@@ -30,29 +30,29 @@ class HealthResponse(BaseModel):
 
 
 class AuthHelloEvent(BaseModel):
-    type: Literal["auth.hello"] = "auth.hello"
+    type: Literal["auth.hello"]
     token: str
 
 
 class PromptSendEvent(BaseModel):
-    type: Literal["prompt.send"] = "prompt.send"
+    type: Literal["prompt.send"]
     client_msg_id: str
     text: str
 
 
 class TurnCancelEvent(BaseModel):
-    type: Literal["turn.cancel"] = "turn.cancel"
+    type: Literal["turn.cancel"]
     turn_id: str
 
 
 class ApprovalRespondEvent(BaseModel):
-    type: Literal["approval.respond"] = "approval.respond"
+    type: Literal["approval.respond"]
     approval_id: str
     decision: Literal["approve", "reject"]
 
 
 class PingEvent(BaseModel):
-    type: Literal["ping"] = "ping"
+    type: Literal["ping"]
     ts: int
 
 
@@ -73,7 +73,7 @@ class PendingApprovalSnapshot(BaseModel):
 
 
 class SessionSnapshotEvent(BaseModel):
-    type: Literal["session.snapshot"] = "session.snapshot"
+    type: Literal["session.snapshot"]
     latest_seq: int
     turn_id: str | None = None
     mascot_state: MascotState | None = None
@@ -83,7 +83,7 @@ class SessionSnapshotEvent(BaseModel):
 
 
 class StatusUpdateEvent(BaseModel):
-    type: Literal["status.update"] = "status.update"
+    type: Literal["status.update"]
     turn_id: str
     mascot_state: MascotState
     stage_text: str
@@ -91,13 +91,13 @@ class StatusUpdateEvent(BaseModel):
 
 
 class TokenDeltaEvent(BaseModel):
-    type: Literal["token.delta"] = "token.delta"
+    type: Literal["token.delta"]
     turn_id: str
     delta: str
 
 
 class TimelineMessageEvent(BaseModel):
-    type: Literal["timeline.message"] = "timeline.message"
+    type: Literal["timeline.message"]
     seq: int
     message_id: str
     role: Literal["user", "assistant"]
@@ -106,22 +106,18 @@ class TimelineMessageEvent(BaseModel):
     client_msg_id: str | None = None
 
 
-class ApprovalRequestEvent(BaseModel):
-    type: Literal["approval.request"] = "approval.request"
-    approval_id: str
-    turn_id: str
-    action_summary: str
-    detail: str
+class ApprovalRequestEvent(PendingApprovalSnapshot):
+    type: Literal["approval.request"]
 
 
 class ApprovalResolvedEvent(BaseModel):
-    type: Literal["approval.resolved"] = "approval.resolved"
+    type: Literal["approval.resolved"]
     approval_id: str
     decision: Literal["approve", "reject", "expired"]
 
 
 class TurnErrorEvent(BaseModel):
-    type: Literal["turn.error"] = "turn.error"
+    type: Literal["turn.error"]
     turn_id: str | None = None
     code: str
     message: str
@@ -129,7 +125,7 @@ class TurnErrorEvent(BaseModel):
 
 
 class PongEvent(BaseModel):
-    type: Literal["pong"] = "pong"
+    type: Literal["pong"]
     ts: int
 
 

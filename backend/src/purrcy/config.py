@@ -102,9 +102,11 @@ _ENV_MAP: dict[str, tuple[str, str, type[Any]]] = {
     "PURRCY_SECURITY_ALLOWED_ORIGINS": ("security", "allowed_origins", list),
     "PURRCY_SECURITY_SECRET_STORE": ("security", "secret_store", str),
     "PURRCY_LLM_DEFAULT_CHAT_MODEL": ("llm", "default_chat_model", str),
+    "PURRCY_LLM_FALLBACK_MODELS": ("llm", "fallback_models", list),
     "PURRCY_MEMORY_EMBEDDING_MODEL": ("memory", "embedding_model", str),
     "PURRCY_MEMORY_TRACE_RETENTION_DAYS": ("memory", "trace_retention_days", int),
     "PURRCY_TOOLS_DEFAULT_WORKING_DIR": ("tools", "default_working_dir", str),
+    "PURRCY_TOOLS_SHELL_ALLOWLIST_PREFIXES": ("tools", "shell_allowlist_prefixes", list),
     "PURRCY_LOGGING_LEVEL": ("logging", "level", str),
     "PURRCY_LOGGING_TO_FILE": ("logging", "to_file", bool),
 }
@@ -120,16 +122,14 @@ def _coerce_env_value(raw: str, target_type: type[Any]) -> Any:
     return raw
 
 
-def load_or_create_config(
+def load_config_readonly(
     config_file: Path,
     env: Mapping[str, str] | None = None,
 ) -> HostConfig:
-    """Create a commented default config.toml if missing, then load with PURRCY_* overrides."""
-    if not config_file.exists():
-        config_file.parent.mkdir(parents=True, exist_ok=True)
-        config_file.write_text(DEFAULT_CONFIG_TOML, encoding="utf-8")
-
-    raw_data: dict[str, Any] = tomllib.loads(config_file.read_text(encoding="utf-8"))
+    """Load config from TOML (if present) and PURRCY_* env overrides without creating files."""
+    raw_data: dict[str, Any] = (
+        tomllib.loads(config_file.read_text(encoding="utf-8")) if config_file.exists() else {}
+    )
     environ = os.environ if env is None else env
 
     for env_key, (section, field_name, target_type) in _ENV_MAP.items():
@@ -139,3 +139,15 @@ def load_or_create_config(
                 section_dict[field_name] = _coerce_env_value(environ[env_key], target_type)
 
     return HostConfig.model_validate(raw_data)
+
+
+def load_or_create_config(
+    config_file: Path,
+    env: Mapping[str, str] | None = None,
+) -> HostConfig:
+    """Create a commented default config.toml if missing, then load with PURRCY_* overrides."""
+    if not config_file.exists():
+        config_file.parent.mkdir(parents=True, exist_ok=True)
+        config_file.write_text(DEFAULT_CONFIG_TOML, encoding="utf-8")
+
+    return load_config_readonly(config_file, env=env)

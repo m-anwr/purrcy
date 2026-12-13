@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 
 from purrcy import PROTOCOL_VERSION, __version__
-from purrcy.config import HostConfig, load_or_create_config
+from purrcy.config import HostConfig, load_config_readonly, load_or_create_config
 from purrcy.contracts import HealthResponse, attach_ws_schemas_to_openapi
 from purrcy.db import Database
 from purrcy.deps import HostNodeDeps, build_production_deps
@@ -56,14 +56,12 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
         lifespan=lifespan,
     )
 
+    boot_paths = resolve_paths(resolved_deps.env)
+    boot_config = load_config_readonly(boot_paths.config_file, env=resolved_deps.env)
+
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[
-            "http://localhost:3000",
-            "http://127.0.0.1:3000",
-            "http://localhost:4173",
-            "http://127.0.0.1:4173",
-        ],
+        allow_origins=boot_config.security.allowed_origins,
         allow_credentials=False,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type"],

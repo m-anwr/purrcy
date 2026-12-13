@@ -23,7 +23,7 @@ export type ApprovalRequestEvent = {
     /**
      * Type
      */
-    type?: 'approval.request';
+    type: 'approval.request';
 };
 
 /**
@@ -41,7 +41,7 @@ export type ApprovalResolvedEvent = {
     /**
      * Type
      */
-    type?: 'approval.resolved';
+    type: 'approval.resolved';
 };
 
 /**
@@ -59,7 +59,7 @@ export type ApprovalRespondEvent = {
     /**
      * Type
      */
-    type?: 'approval.respond';
+    type: 'approval.respond';
 };
 
 /**
@@ -73,7 +73,7 @@ export type AuthHelloEvent = {
     /**
      * Type
      */
-    type?: 'auth.hello';
+    type: 'auth.hello';
 };
 
 export type ClientEvent = ({
@@ -144,7 +144,7 @@ export type PingEvent = {
     /**
      * Type
      */
-    type?: 'ping';
+    type: 'ping';
 };
 
 /**
@@ -158,7 +158,7 @@ export type PongEvent = {
     /**
      * Type
      */
-    type?: 'pong';
+    type: 'pong';
 };
 
 /**
@@ -176,7 +176,7 @@ export type PromptSendEvent = {
     /**
      * Type
      */
-    type?: 'prompt.send';
+    type: 'prompt.send';
 };
 
 export type ServerEvent = ({
@@ -222,7 +222,7 @@ export type SessionSnapshotEvent = {
     /**
      * Type
      */
-    type?: 'session.snapshot';
+    type: 'session.snapshot';
 };
 
 /**
@@ -245,7 +245,7 @@ export type StatusUpdateEvent = {
     /**
      * Type
      */
-    type?: 'status.update';
+    type: 'status.update';
 };
 
 /**
@@ -279,7 +279,7 @@ export type TimelineMessageEvent = {
     /**
      * Type
      */
-    type?: 'timeline.message';
+    type: 'timeline.message';
 };
 
 /**
@@ -297,7 +297,7 @@ export type TokenDeltaEvent = {
     /**
      * Type
      */
-    type?: 'token.delta';
+    type: 'token.delta';
 };
 
 /**
@@ -311,7 +311,7 @@ export type TurnCancelEvent = {
     /**
      * Type
      */
-    type?: 'turn.cancel';
+    type: 'turn.cancel';
 };
 
 /**
@@ -337,7 +337,7 @@ export type TurnErrorEvent = {
     /**
      * Type
      */
-    type?: 'turn.error';
+    type: 'turn.error';
 };
 
 export type GetHealthData = {

@@ -82,6 +82,11 @@ def _xdg_dir(
     return Path(fallback)
 
 
+def _override_dir(env: Mapping[str, str], var: str, default: Path) -> Path:
+    explicit = env.get(var)
+    return Path(explicit).expanduser() if explicit else default
+
+
 def resolve_paths(env: Mapping[str, str] | None = None) -> HostPaths:
     """Resolve Host Node directories from environment and Linux XDG defaults."""
     environ = os.environ if env is None else env
@@ -103,31 +108,13 @@ def resolve_paths(env: Mapping[str, str] | None = None) -> HostPaths:
         xdg_runtime = environ.get("XDG_RUNTIME_DIR")
         base_runtime = Path(xdg_runtime).expanduser() / APP_NAME if xdg_runtime else None
 
-    config_dir = (
-        Path(environ["PURRCY_CONFIG_DIR"]).expanduser()
-        if environ.get("PURRCY_CONFIG_DIR")
-        else base_config
-    )
-    data_dir = (
-        Path(environ["PURRCY_DATA_DIR"]).expanduser()
-        if environ.get("PURRCY_DATA_DIR")
-        else base_data
-    )
-    state_dir = (
-        Path(environ["PURRCY_STATE_DIR"]).expanduser()
-        if environ.get("PURRCY_STATE_DIR")
-        else base_state
-    )
-    cache_dir = (
-        Path(environ["PURRCY_CACHE_DIR"]).expanduser()
-        if environ.get("PURRCY_CACHE_DIR")
-        else base_cache
-    )
+    runtime_override = environ.get("PURRCY_RUNTIME_DIR")
+    runtime_dir = Path(runtime_override).expanduser() if runtime_override else base_runtime
 
     return HostPaths(
-        config_dir=config_dir,
-        data_dir=data_dir,
-        state_dir=state_dir,
-        cache_dir=cache_dir,
-        runtime_dir=base_runtime,
+        config_dir=_override_dir(environ, "PURRCY_CONFIG_DIR", base_config),
+        data_dir=_override_dir(environ, "PURRCY_DATA_DIR", base_data),
+        state_dir=_override_dir(environ, "PURRCY_STATE_DIR", base_state),
+        cache_dir=_override_dir(environ, "PURRCY_CACHE_DIR", base_cache),
+        runtime_dir=runtime_dir,
     )

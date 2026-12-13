@@ -20,7 +20,6 @@
         },
         "type": {
           "const": "approval.request",
-          "default": "approval.request",
           "title": "Type",
           "type": "string"
         }
@@ -29,7 +28,8 @@
         "approval_id",
         "turn_id",
         "action_summary",
-        "detail"
+        "detail",
+        "type"
       ],
       "title": "ApprovalRequestEvent",
       "type": "object"
@@ -51,12 +51,12 @@
         },
         "type": {
           "const": "approval.resolved",
-          "default": "approval.resolved",
           "title": "Type",
           "type": "string"
         }
       },
       "required": [
+        "type",
         "approval_id",
         "decision"
       ],
@@ -79,12 +79,12 @@
         },
         "type": {
           "const": "approval.respond",
-          "default": "approval.respond",
           "title": "Type",
           "type": "string"
         }
       },
       "required": [
+        "type",
         "approval_id",
         "decision"
       ],
@@ -99,12 +99,12 @@
         },
         "type": {
           "const": "auth.hello",
-          "default": "auth.hello",
           "title": "Type",
           "type": "string"
         }
       },
       "required": [
+        "type",
         "token"
       ],
       "title": "AuthHelloEvent",
@@ -159,12 +159,12 @@
         },
         "type": {
           "const": "ping",
-          "default": "ping",
           "title": "Type",
           "type": "string"
         }
       },
       "required": [
+        "type",
         "ts"
       ],
       "title": "PingEvent",
@@ -178,12 +178,12 @@
         },
         "type": {
           "const": "pong",
-          "default": "pong",
           "title": "Type",
           "type": "string"
         }
       },
       "required": [
+        "type",
         "ts"
       ],
       "title": "PongEvent",
@@ -201,12 +201,12 @@
         },
         "type": {
           "const": "prompt.send",
-          "default": "prompt.send",
           "title": "Type",
           "type": "string"
         }
       },
       "required": [
+        "type",
         "client_msg_id",
         "text"
       ],
@@ -279,12 +279,12 @@
         },
         "type": {
           "const": "session.snapshot",
-          "default": "session.snapshot",
           "title": "Type",
           "type": "string"
         }
       },
       "required": [
+        "type",
         "latest_seq"
       ],
       "title": "SessionSnapshotEvent",
@@ -309,12 +309,12 @@
         },
         "type": {
           "const": "status.update",
-          "default": "status.update",
           "title": "Type",
           "type": "string"
         }
       },
       "required": [
+        "type",
         "turn_id",
         "mascot_state",
         "stage_text",
@@ -363,12 +363,12 @@
         },
         "type": {
           "const": "timeline.message",
-          "default": "timeline.message",
           "title": "Type",
           "type": "string"
         }
       },
       "required": [
+        "type",
         "seq",
         "message_id",
         "role",
@@ -390,12 +390,12 @@
         },
         "type": {
           "const": "token.delta",
-          "default": "token.delta",
           "title": "Type",
           "type": "string"
         }
       },
       "required": [
+        "type",
         "turn_id",
         "delta"
       ],
@@ -410,12 +410,12 @@
         },
         "type": {
           "const": "turn.cancel",
-          "default": "turn.cancel",
           "title": "Type",
           "type": "string"
         }
       },
       "required": [
+        "type",
         "turn_id"
       ],
       "title": "TurnCancelEvent",
@@ -449,12 +449,12 @@
         },
         "type": {
           "const": "turn.error",
-          "default": "turn.error",
           "title": "Type",
           "type": "string"
         }
       },
       "required": [
+        "type",
         "code",
         "message",
         "retryable"
