@@ -1,0 +1,281 @@
+"""Canonical Pydantic v2 contracts and deterministic schema export."""
+
+from __future__ import annotations
+
+import json
+from enum import StrEnum
+from pathlib import Path
+from typing import Annotated, Any, Literal, cast
+
+from pydantic import BaseModel, Field, TypeAdapter
+
+
+class MascotState(StrEnum):
+    GREETING = "greeting"
+    THINKING = "thinking"
+    EXECUTING = "executing"
+    ALERT = "alert"
+    COMPLETED = "completed"
+    DOZING = "dozing"
+    EMBARRASSED = "embarrassed"
+
+
+class HealthResponse(BaseModel):
+    status: Literal["ok", "degraded"]
+    version: str
+    protocol_version: int
+
+
+# --- Client -> Host WebSocket events ---
+
+
+class AuthHelloEvent(BaseModel):
+    type: Literal["auth.hello"] = "auth.hello"
+    token: str
+
+
+class PromptSendEvent(BaseModel):
+    type: Literal["prompt.send"] = "prompt.send"
+    client_msg_id: str
+    text: str
+
+
+class TurnCancelEvent(BaseModel):
+    type: Literal["turn.cancel"] = "turn.cancel"
+    turn_id: str
+
+
+class ApprovalRespondEvent(BaseModel):
+    type: Literal["approval.respond"] = "approval.respond"
+    approval_id: str
+    decision: Literal["approve", "reject"]
+
+
+class PingEvent(BaseModel):
+    type: Literal["ping"] = "ping"
+    ts: int
+
+
+ClientEvent = Annotated[
+    AuthHelloEvent | PromptSendEvent | TurnCancelEvent | ApprovalRespondEvent | PingEvent,
+    Field(discriminator="type"),
+]
+
+
+# --- Host -> Client WebSocket events ---
+
+
+class PendingApprovalSnapshot(BaseModel):
+    approval_id: str
+    turn_id: str
+    action_summary: str
+    detail: str
+
+
+class SessionSnapshotEvent(BaseModel):
+    type: Literal["session.snapshot"] = "session.snapshot"
+    latest_seq: int
+    turn_id: str | None = None
+    mascot_state: MascotState | None = None
+    stage_text: str | None = None
+    buffered_text: str | None = None
+    pending_approval: PendingApprovalSnapshot | None = None
+
+
+class StatusUpdateEvent(BaseModel):
+    type: Literal["status.update"] = "status.update"
+    turn_id: str
+    mascot_state: MascotState
+    stage_text: str
+    started_at: str
+
+
+class TokenDeltaEvent(BaseModel):
+    type: Literal["token.delta"] = "token.delta"
+    turn_id: str
+    delta: str
+
+
+class TimelineMessageEvent(BaseModel):
+    type: Literal["timeline.message"] = "timeline.message"
+    seq: int
+    message_id: str
+    role: Literal["user", "assistant"]
+    content: str
+    created_at: str
+    client_msg_id: str | None = None
+
+
+class ApprovalRequestEvent(BaseModel):
+    type: Literal["approval.request"] = "approval.request"
+    approval_id: str
+    turn_id: str
+    action_summary: str
+    detail: str
+
+
+class ApprovalResolvedEvent(BaseModel):
+    type: Literal["approval.resolved"] = "approval.resolved"
+    approval_id: str
+    decision: Literal["approve", "reject", "expired"]
+
+
+class TurnErrorEvent(BaseModel):
+    type: Literal["turn.error"] = "turn.error"
+    turn_id: str | None = None
+    code: str
+    message: str
+    retryable: bool
+
+
+class PongEvent(BaseModel):
+    type: Literal["pong"] = "pong"
+    ts: int
+
+
+ServerEvent = Annotated[
+    SessionSnapshotEvent
+    | StatusUpdateEvent
+    | TokenDeltaEvent
+    | TimelineMessageEvent
+    | ApprovalRequestEvent
+    | ApprovalResolvedEvent
+    | TurnErrorEvent
+    | PongEvent,
+    Field(discriminator="type"),
+]
+
+
+class WebSocketEventEnvelope(BaseModel):
+    """Combined schema container for standalone WebSocket JSON Schema export."""
+
+    client_event: ClientEvent
+    server_event: ServerEvent
+
+
+class MascotAssetEntry(BaseModel):
+    webp: str = Field(min_length=1)
+    png: str = Field(min_length=1)
+
+
+class MascotIconEntry(BaseModel):
+    files: list[str] = Field(default_factory=list)
+
+
+class MascotManifest(BaseModel):
+    states: dict[str, MascotAssetEntry]
+    alternates: dict[str, MascotAssetEntry] = Field(default_factory=dict)
+    icon: MascotIconEntry = Field(default_factory=MascotIconEntry)
+
+
+def _rewrite_defs_refs(node: Any) -> Any:
+    """Rewrite JSON Schema $defs references to OpenAPI components/schemas references."""
+    if isinstance(node, dict):
+        mapping = cast(dict[str, Any], node)
+        result: dict[str, Any] = {}
+        for key, value in mapping.items():
+            if key == "$ref" and isinstance(value, str) and value.startswith("#/$defs/"):
+                result[key] = value.replace("#/$defs/", "#/components/schemas/", 1)
+            else:
+                result[key] = _rewrite_defs_refs(value)
+        return result
+    if isinstance(node, list):
+        items = cast(list[Any], node)
+        return [_rewrite_defs_refs(item) for item in items]
+    return node
+
+
+def attach_ws_schemas_to_openapi(openapi_schema: dict[str, Any]) -> dict[str, Any]:
+    """Attach MascotState, ClientEvent, and ServerEvent under OpenAPI components.schemas."""
+    components = openapi_schema.setdefault("components", {})
+    schemas: dict[str, Any] = components.setdefault("schemas", {})
+
+    client_schema = TypeAdapter(ClientEvent).json_schema(
+        ref_template="#/components/schemas/{model}"
+    )
+    server_schema = TypeAdapter(ServerEvent).json_schema(
+        ref_template="#/components/schemas/{model}"
+    )
+    mascot_schema = TypeAdapter(MascotState).json_schema(
+        ref_template="#/components/schemas/{model}"
+    )
+
+    for raw in (client_schema, server_schema, mascot_schema):
+        defs = raw.pop("$defs", {})
+        if isinstance(defs, dict):
+            typed_defs = cast(dict[str, Any], defs)
+            for def_name, def_schema in typed_defs.items():
+                schemas[def_name] = _rewrite_defs_refs(def_schema)
+
+    schemas["MascotState"] = _rewrite_defs_refs(mascot_schema)
+    schemas["ClientEvent"] = _rewrite_defs_refs(client_schema)
+    schemas["ServerEvent"] = _rewrite_defs_refs(server_schema)
+    return openapi_schema
+
+
+def build_ws_events_json_schema() -> dict[str, Any]:
+    """Build standalone JSON Schema 2020-12 for WebSocket ClientEvent and ServerEvent."""
+    schema = TypeAdapter(WebSocketEventEnvelope).json_schema(mode="serialization")
+    schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
+    schema["title"] = "PurrcyWebSocketEvents"
+    return schema
+
+
+def export_contracts(output_dir: Path) -> tuple[Path, Path]:
+    """Deterministically export OpenAPI 3.1 and WebSocket JSON Schema files."""
+    from purrcy.app import create_app
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    app = create_app()
+    openapi_schema = app.openapi()
+    ws_schema = build_ws_events_json_schema()
+
+    openapi_path = output_dir / "openapi.json"
+    ws_path = output_dir / "ws-events.schema.json"
+
+    openapi_path.write_text(
+        json.dumps(openapi_schema, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    ws_path.write_text(
+        json.dumps(ws_schema, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    return openapi_path, ws_path
+
+
+def validate_mascot_manifest(manifest_path: Path) -> None:
+    """Validate exported mascot manifest against MascotState and verify all asset files."""
+    if not manifest_path.is_file():
+        raise FileNotFoundError(f"Mascot manifest not found: {manifest_path}")
+
+    manifest = MascotManifest.model_validate_json(manifest_path.read_text(encoding="utf-8"))
+    assets_dir = manifest_path.parent
+
+    expected_states = {state.value for state in MascotState}
+    actual_states = set(manifest.states.keys())
+    missing_states = expected_states - actual_states
+    extra_states = actual_states - expected_states
+    if missing_states or extra_states:
+        raise ValueError(
+            f"Mascot manifest states mismatch: missing={sorted(missing_states)}, "
+            f"extra={sorted(extra_states)}"
+        )
+
+    def _check_asset(filename: str, label: str) -> None:
+        if not filename:
+            raise ValueError(f"Invalid asset filename for {label}")
+        asset_path = assets_dir / filename
+        if not asset_path.is_file() or asset_path.stat().st_size == 0:
+            raise ValueError(f"Missing or empty mascot asset for {label}: {asset_path}")
+
+    for state_name, entry in manifest.states.items():
+        _check_asset(entry.webp, f"states.{state_name}.webp")
+        _check_asset(entry.png, f"states.{state_name}.png")
+
+    for alt_name, entry in manifest.alternates.items():
+        _check_asset(entry.webp, f"alternates.{alt_name}.webp")
+        _check_asset(entry.png, f"alternates.{alt_name}.png")
+
+    for idx, filename in enumerate(manifest.icon.files):
+        _check_asset(filename, f"icon.files[{idx}]")

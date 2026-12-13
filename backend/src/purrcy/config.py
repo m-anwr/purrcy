@@ -1,0 +1,141 @@
+"""Static Host Node configuration loaded from TOML with PURRCY_* env overrides."""
+
+from __future__ import annotations
+
+import os
+import tomllib
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+DEFAULT_CONFIG_TOML = """\
+# Purrcy Host Node configuration
+# Static host and boot settings live here. Secrets are stored in SecretStore,
+# never in this file. Environment variables prefixed with PURRCY_ override
+# values below (e.g. PURRCY_SERVER_PORT=8787).
+
+[server]
+host = "127.0.0.1"
+port = 8787
+
+[tunnel]
+# Options: "none", "cloudflared_named", "cloudflared_quick", "tailscale_funnel"
+provider = "none"
+
+[security]
+# Explicit browser origins allowed for CORS and WebSocket upgrades
+allowed_origins = ["http://localhost:3000", "http://127.0.0.1:3000"]
+# Options: "keyring", "vault"
+secret_store = "keyring"
+
+[llm]
+# Initial defaults seeded into runtime settings on first boot
+default_chat_model = ""
+fallback_models = []
+
+[memory]
+embedding_model = "BAAI/bge-small-en-v1.5"
+trace_retention_days = 90
+
+[tools]
+default_working_dir = ""
+shell_allowlist_prefixes = []
+
+[logging]
+level = "INFO"
+to_file = true
+"""
+
+
+class ServerConfig(BaseModel):
+    host: str = "127.0.0.1"
+    port: int = 8787
+
+
+class TunnelConfig(BaseModel):
+    provider: Literal["none", "cloudflared_named", "cloudflared_quick", "tailscale_funnel"] = "none"
+
+
+class SecurityConfig(BaseModel):
+    allowed_origins: list[str] = Field(
+        default_factory=lambda: ["http://localhost:3000", "http://127.0.0.1:3000"]
+    )
+    secret_store: Literal["keyring", "vault"] = "keyring"
+
+
+class LLMConfig(BaseModel):
+    default_chat_model: str = ""
+    fallback_models: list[str] = Field(default_factory=list)
+
+
+class MemoryConfig(BaseModel):
+    embedding_model: str = "BAAI/bge-small-en-v1.5"
+    trace_retention_days: int = 90
+
+
+class ToolsConfig(BaseModel):
+    default_working_dir: str = ""
+    shell_allowlist_prefixes: list[str] = Field(default_factory=list)
+
+
+class LoggingConfig(BaseModel):
+    level: str = "INFO"
+    to_file: bool = True
+
+
+class HostConfig(BaseModel):
+    server: ServerConfig = Field(default_factory=ServerConfig)
+    tunnel: TunnelConfig = Field(default_factory=TunnelConfig)
+    security: SecurityConfig = Field(default_factory=SecurityConfig)
+    llm: LLMConfig = Field(default_factory=LLMConfig)
+    memory: MemoryConfig = Field(default_factory=MemoryConfig)
+    tools: ToolsConfig = Field(default_factory=ToolsConfig)
+    logging: LoggingConfig = Field(default_factory=LoggingConfig)
+
+
+_ENV_MAP: dict[str, tuple[str, str, type[Any]]] = {
+    "PURRCY_SERVER_HOST": ("server", "host", str),
+    "PURRCY_SERVER_PORT": ("server", "port", int),
+    "PURRCY_TUNNEL_PROVIDER": ("tunnel", "provider", str),
+    "PURRCY_SECURITY_ALLOWED_ORIGINS": ("security", "allowed_origins", list),
+    "PURRCY_SECURITY_SECRET_STORE": ("security", "secret_store", str),
+    "PURRCY_LLM_DEFAULT_CHAT_MODEL": ("llm", "default_chat_model", str),
+    "PURRCY_MEMORY_EMBEDDING_MODEL": ("memory", "embedding_model", str),
+    "PURRCY_MEMORY_TRACE_RETENTION_DAYS": ("memory", "trace_retention_days", int),
+    "PURRCY_TOOLS_DEFAULT_WORKING_DIR": ("tools", "default_working_dir", str),
+    "PURRCY_LOGGING_LEVEL": ("logging", "level", str),
+    "PURRCY_LOGGING_TO_FILE": ("logging", "to_file", bool),
+}
+
+
+def _coerce_env_value(raw: str, target_type: type[Any]) -> Any:
+    if target_type is bool:
+        return raw.strip().lower() in {"1", "true", "yes", "on"}
+    if target_type is int:
+        return int(raw.strip())
+    if target_type is list:
+        return [item.strip() for item in raw.split(",") if item.strip()]
+    return raw
+
+
+def load_or_create_config(
+    config_file: Path,
+    env: Mapping[str, str] | None = None,
+) -> HostConfig:
+    """Create a commented default config.toml if missing, then load with PURRCY_* overrides."""
+    if not config_file.exists():
+        config_file.parent.mkdir(parents=True, exist_ok=True)
+        config_file.write_text(DEFAULT_CONFIG_TOML, encoding="utf-8")
+
+    raw_data: dict[str, Any] = tomllib.loads(config_file.read_text(encoding="utf-8"))
+    environ = os.environ if env is None else env
+
+    for env_key, (section, field_name, target_type) in _ENV_MAP.items():
+        if env_key in environ and environ[env_key] != "":
+            section_dict = raw_data.setdefault(section, {})
+            if isinstance(section_dict, dict):
+                section_dict[field_name] = _coerce_env_value(environ[env_key], target_type)
+
+    return HostConfig.model_validate(raw_data)

@@ -1,0 +1,593 @@
+{
+  "components": {
+    "schemas": {
+      "ApprovalRequestEvent": {
+        "properties": {
+          "action_summary": {
+            "title": "Action Summary",
+            "type": "string"
+          },
+          "approval_id": {
+            "title": "Approval Id",
+            "type": "string"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "turn_id": {
+            "title": "Turn Id",
+            "type": "string"
+          },
+          "type": {
+            "const": "approval.request",
+            "default": "approval.request",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "approval_id",
+          "turn_id",
+          "action_summary",
+          "detail"
+        ],
+        "title": "ApprovalRequestEvent",
+        "type": "object"
+      },
+      "ApprovalResolvedEvent": {
+        "properties": {
+          "approval_id": {
+            "title": "Approval Id",
+            "type": "string"
+          },
+          "decision": {
+            "enum": [
+              "approve",
+              "reject",
+              "expired"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "type": {
+            "const": "approval.resolved",
+            "default": "approval.resolved",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "approval_id",
+          "decision"
+        ],
+        "title": "ApprovalResolvedEvent",
+        "type": "object"
+      },
+      "ApprovalRespondEvent": {
+        "properties": {
+          "approval_id": {
+            "title": "Approval Id",
+            "type": "string"
+          },
+          "decision": {
+            "enum": [
+              "approve",
+              "reject"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "type": {
+            "const": "approval.respond",
+            "default": "approval.respond",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "approval_id",
+          "decision"
+        ],
+        "title": "ApprovalRespondEvent",
+        "type": "object"
+      },
+      "AuthHelloEvent": {
+        "properties": {
+          "token": {
+            "title": "Token",
+            "type": "string"
+          },
+          "type": {
+            "const": "auth.hello",
+            "default": "auth.hello",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "AuthHelloEvent",
+        "type": "object"
+      },
+      "ClientEvent": {
+        "discriminator": {
+          "mapping": {
+            "approval.respond": "#/components/schemas/ApprovalRespondEvent",
+            "auth.hello": "#/components/schemas/AuthHelloEvent",
+            "ping": "#/components/schemas/PingEvent",
+            "prompt.send": "#/components/schemas/PromptSendEvent",
+            "turn.cancel": "#/components/schemas/TurnCancelEvent"
+          },
+          "propertyName": "type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/AuthHelloEvent"
+          },
+          {
+            "$ref": "#/components/schemas/PromptSendEvent"
+          },
+          {
+            "$ref": "#/components/schemas/TurnCancelEvent"
+          },
+          {
+            "$ref": "#/components/schemas/ApprovalRespondEvent"
+          },
+          {
+            "$ref": "#/components/schemas/PingEvent"
+          }
+        ]
+      },
+      "HealthResponse": {
+        "properties": {
+          "protocol_version": {
+            "title": "Protocol Version",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "degraded"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "version",
+          "protocol_version"
+        ],
+        "title": "HealthResponse",
+        "type": "object"
+      },
+      "MascotState": {
+        "enum": [
+          "greeting",
+          "thinking",
+          "executing",
+          "alert",
+          "completed",
+          "dozing",
+          "embarrassed"
+        ],
+        "title": "MascotState",
+        "type": "string"
+      },
+      "PendingApprovalSnapshot": {
+        "properties": {
+          "action_summary": {
+            "title": "Action Summary",
+            "type": "string"
+          },
+          "approval_id": {
+            "title": "Approval Id",
+            "type": "string"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "turn_id": {
+            "title": "Turn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "approval_id",
+          "turn_id",
+          "action_summary",
+          "detail"
+        ],
+        "title": "PendingApprovalSnapshot",
+        "type": "object"
+      },
+      "PingEvent": {
+        "properties": {
+          "ts": {
+            "title": "Ts",
+            "type": "integer"
+          },
+          "type": {
+            "const": "ping",
+            "default": "ping",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ts"
+        ],
+        "title": "PingEvent",
+        "type": "object"
+      },
+      "PongEvent": {
+        "properties": {
+          "ts": {
+            "title": "Ts",
+            "type": "integer"
+          },
+          "type": {
+            "const": "pong",
+            "default": "pong",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ts"
+        ],
+        "title": "PongEvent",
+        "type": "object"
+      },
+      "PromptSendEvent": {
+        "properties": {
+          "client_msg_id": {
+            "title": "Client Msg Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "type": {
+            "const": "prompt.send",
+            "default": "prompt.send",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client_msg_id",
+          "text"
+        ],
+        "title": "PromptSendEvent",
+        "type": "object"
+      },
+      "ServerEvent": {
+        "discriminator": {
+          "mapping": {
+            "approval.request": "#/components/schemas/ApprovalRequestEvent",
+            "approval.resolved": "#/components/schemas/ApprovalResolvedEvent",
+            "pong": "#/components/schemas/PongEvent",
+            "session.snapshot": "#/components/schemas/SessionSnapshotEvent",
+            "status.update": "#/components/schemas/StatusUpdateEvent",
+            "timeline.message": "#/components/schemas/TimelineMessageEvent",
+            "token.delta": "#/components/schemas/TokenDeltaEvent",
+            "turn.error": "#/components/schemas/TurnErrorEvent"
+          },
+          "propertyName": "type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/SessionSnapshotEvent"
+          },
+          {
+            "$ref": "#/components/schemas/StatusUpdateEvent"
+          },
+          {
+            "$ref": "#/components/schemas/TokenDeltaEvent"
+          },
+          {
+            "$ref": "#/components/schemas/TimelineMessageEvent"
+          },
+          {
+            "$ref": "#/components/schemas/ApprovalRequestEvent"
+          },
+          {
+            "$ref": "#/components/schemas/ApprovalResolvedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/TurnErrorEvent"
+          },
+          {
+            "$ref": "#/components/schemas/PongEvent"
+          }
+        ]
+      },
+      "SessionSnapshotEvent": {
+        "properties": {
+          "buffered_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Buffered Text"
+          },
+          "latest_seq": {
+            "title": "Latest Seq",
+            "type": "integer"
+          },
+          "mascot_state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MascotState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "pending_approval": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PendingApprovalSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "stage_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Stage Text"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Turn Id"
+          },
+          "type": {
+            "const": "session.snapshot",
+            "default": "session.snapshot",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "latest_seq"
+        ],
+        "title": "SessionSnapshotEvent",
+        "type": "object"
+      },
+      "StatusUpdateEvent": {
+        "properties": {
+          "mascot_state": {
+            "$ref": "#/components/schemas/MascotState"
+          },
+          "stage_text": {
+            "title": "Stage Text",
+            "type": "string"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "turn_id": {
+            "title": "Turn Id",
+            "type": "string"
+          },
+          "type": {
+            "const": "status.update",
+            "default": "status.update",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_id",
+          "mascot_state",
+          "stage_text",
+          "started_at"
+        ],
+        "title": "StatusUpdateEvent",
+        "type": "object"
+      },
+      "TimelineMessageEvent": {
+        "properties": {
+          "client_msg_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Client Msg Id"
+          },
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "message_id": {
+            "title": "Message Id",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "type": {
+            "const": "timeline.message",
+            "default": "timeline.message",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seq",
+          "message_id",
+          "role",
+          "content",
+          "created_at"
+        ],
+        "title": "TimelineMessageEvent",
+        "type": "object"
+      },
+      "TokenDeltaEvent": {
+        "properties": {
+          "delta": {
+            "title": "Delta",
+            "type": "string"
+          },
+          "turn_id": {
+            "title": "Turn Id",
+            "type": "string"
+          },
+          "type": {
+            "const": "token.delta",
+            "default": "token.delta",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_id",
+          "delta"
+        ],
+        "title": "TokenDeltaEvent",
+        "type": "object"
+      },
+      "TurnCancelEvent": {
+        "properties": {
+          "turn_id": {
+            "title": "Turn Id",
+            "type": "string"
+          },
+          "type": {
+            "const": "turn.cancel",
+            "default": "turn.cancel",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_id"
+        ],
+        "title": "TurnCancelEvent",
+        "type": "object"
+      },
+      "TurnErrorEvent": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "retryable": {
+            "title": "Retryable",
+            "type": "boolean"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Turn Id"
+          },
+          "type": {
+            "const": "turn.error",
+            "default": "turn.error",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "retryable"
+        ],
+        "title": "TurnErrorEvent",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "title": "Purrcy Host Node API",
+    "version": "0.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/health": {
+      "get": {
+        "operationId": "getHealth",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Health",
+        "tags": [
+          "system"
+        ]
+      }
+    }
+  }
+}
