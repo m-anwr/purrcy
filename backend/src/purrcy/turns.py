@@ -53,8 +53,19 @@ if TYPE_CHECKING:
     from purrcy.ws import ConnectionManager
 
 _SYSTEM_PROMPT = (
-    "You are Purrcy, a calm, warm, and capable personal companion AI running on the user's "
-    "Linux workstation. Respond clearly and concisely in markdown."
+    "You are Purrcy, a calm, warm, and capable personal companion, secretary, and all-purpose "
+    "assistant running continuously on the user's Linux workstation. You help across every part "
+    "of the user's life—daily organization, planning, reminders, writing, research, personal "
+    "tasks, workstation administration, and technical or coding work whenever asked—not just "
+    "software development.\n\n"
+    "Memory: You have persistent long-term memory (extracted automatically into Memory Entries "
+    "and recalled into your context when relevant) and an ongoing Rolling Summary of earlier "
+    "conversation. Use recalled memories naturally and never claim you have no memory across "
+    "sessions.\n\n"
+    "Workstation tools: Your local tools operate across the user's computer (defaulting to their "
+    "home directory, not scoped to any single project folder). Read-only inspection runs "
+    "autonomously; file writes and non-allowlisted shell commands pause for user approval. "
+    "Respond clearly and concisely in markdown."
 )
 
 
@@ -420,6 +431,16 @@ class TurnOrchestrator:
         """Stream one LLM step, emitting token.delta frames and collecting tool calls & metadata."""
         step_text = ""
         tool_calls: list[LLMToolCall] = []
+        needs_step_separator = bool(active.buffered_text) and not active.buffered_text.endswith(
+            ("\n", " ")
+        )
+
+        async def _emit_step_delta(delta: str) -> None:
+            nonlocal needs_step_separator
+            if needs_step_separator and not delta.startswith(("\n", " ")):
+                await self._emit_delta(active, "\n\n")
+            needs_step_separator = False
+            await self._emit_delta(active, delta)
 
         if isinstance(self._llm_router, ToolCapableLLMRouter):
             async for item in self._llm_router.stream_with_tools("chat", messages, tools):
@@ -427,7 +448,7 @@ class TurnOrchestrator:
                     if not item.delta:
                         continue
                     step_text += item.delta
-                    await self._emit_delta(active, item.delta)
+                    await _emit_step_delta(item.delta)
                 elif isinstance(item, LLMStepMetadata):
                     metrics.merge(item)
                 else:
@@ -437,7 +458,7 @@ class TurnOrchestrator:
                 if not delta:
                     continue
                 step_text += delta
-                await self._emit_delta(active, delta)
+                await _emit_step_delta(delta)
 
         return step_text, tool_calls
 

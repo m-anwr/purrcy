@@ -297,7 +297,7 @@ class LocalToolRunner:
         configured = self._config.default_working_dir.strip()
         if configured:
             return Path(configured).expanduser().resolve()
-        return Path.cwd().resolve()
+        return Path.home().resolve()
 
     def _resolve_path(self, raw_path: str) -> Path:
         candidate = Path(raw_path).expanduser()
