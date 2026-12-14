@@ -30,7 +30,7 @@ from purrcy.tier2_memory import (
 from purrcy.tunnels import TunnelSupervisor
 
 
-def _probe_secret_store(
+def probe_secret_store(
     secret_store: SecretStore,
     backend_name: str,
 ) -> SecretStoreDiagnostics:
@@ -104,7 +104,7 @@ async def collect_diagnostics(
     )
 
     # SecretStore diagnostics
-    secret_diag = _probe_secret_store(secret_store, config.security.secret_store)
+    secret_diag = probe_secret_store(secret_store, config.security.secret_store)
 
     # Model / Provider diagnostics
     try:

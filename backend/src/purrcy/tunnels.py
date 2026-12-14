@@ -39,13 +39,35 @@ def _pick_loopback_port() -> int:
 async def _default_spawn_process(
     *args: str,
     env: dict[str, str] | None = None,
+    capture_output: bool = False,
 ) -> asyncio.subprocess.Process:
+    stdio = asyncio.subprocess.PIPE if capture_output else asyncio.subprocess.DEVNULL
     return await asyncio.create_subprocess_exec(
         *args,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
+        stdout=stdio,
+        stderr=stdio,
         env=env,
     )
+
+
+def resolve_cloudflared_token(
+    *,
+    explicit_token: str | None = None,
+    secret_store: SecretStore | None = None,
+    env: Mapping[str, str] | None = None,
+) -> str | None:
+    """Resolve Cloudflare Named Tunnel token from explicit arg, SecretStore, or env."""
+    if explicit_token and explicit_token.strip():
+        return explicit_token.strip()
+    if secret_store is not None:
+        stored = secret_store.get("tunnel:cloudflared_token")
+        if stored and stored.strip():
+            return stored.strip()
+    resolved_env = os.environ if env is None else env
+    env_token = resolved_env.get("TUNNEL_TOKEN") or resolved_env.get("PURRCY_TUNNEL_TOKEN")
+    if env_token and env_token.strip():
+        return env_token.strip()
+    return None
 
 
 async def _default_http_ready_probe(url: str) -> bool:
@@ -114,15 +136,13 @@ class CloudflaredNamedTunnelProvider:
         self.public_url: str | None = None
 
     def _resolve_token(self) -> str:
-        if self._explicit_token and self._explicit_token.strip():
-            return self._explicit_token.strip()
-        if self._secret_store is not None:
-            stored = self._secret_store.get("tunnel:cloudflared_token")
-            if stored and stored.strip():
-                return stored.strip()
-        env_token = self._env.get("TUNNEL_TOKEN") or self._env.get("PURRCY_TUNNEL_TOKEN")
-        if env_token and env_token.strip():
-            return env_token.strip()
+        token = resolve_cloudflared_token(
+            explicit_token=self._explicit_token,
+            secret_store=self._secret_store,
+            env=self._env,
+        )
+        if token is not None:
+            return token
         raise RuntimeError(
             "Cloudflare Named Tunnel requires TUNNEL_TOKEN in SecretStore "
             "('tunnel:cloudflared_token') or TUNNEL_TOKEN environment variable."
@@ -215,6 +235,7 @@ class CloudflaredQuickTunnelProvider:
             "--url",
             self._target_url,
             env=dict(self._env),
+            capture_output=True,
         )
         self._reader_tasks = [
             asyncio.create_task(self._consume_stream(getattr(self._process, "stderr", None))),
@@ -267,6 +288,7 @@ class TailscaleFunnelTunnelProvider:
                 "status",
                 "--json",
                 env=dict(self._env),
+                capture_output=True,
             )
             stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=5.0)
             if proc.returncode not in (0, None):

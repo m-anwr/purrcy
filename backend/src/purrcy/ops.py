@@ -16,8 +16,9 @@ from typing import Literal
 
 from purrcy.config import HostConfig, load_config_readonly
 from purrcy.deps import ProductionSecretStore
+from purrcy.diagnostics import probe_secret_store
 from purrcy.paths import resolve_paths
-from purrcy.secrets import SecretStoreError
+from purrcy.tunnels import resolve_cloudflared_token
 
 _REQUIRED_MODULES: tuple[str, ...] = (
     "aiosqlite",
@@ -137,8 +138,8 @@ def run_doctor(env: Mapping[str, str] | None = None) -> list[DoctorCheck]:
     # SecretStore unlock probe
     secret_backend = config.security.secret_store if config is not None else "keyring"
     store = ProductionSecretStore(env=resolved_env)
-    try:
-        store.get("__purrcy_doctor_probe__")
+    secret_diag = probe_secret_store(store, secret_backend)
+    if secret_diag.ready:
         checks.append(
             DoctorCheck(
                 name="secret_store",
@@ -146,20 +147,12 @@ def run_doctor(env: Mapping[str, str] | None = None) -> list[DoctorCheck]:
                 detail=f"SecretStore ({secret_backend}) is unlocked and accessible.",
             )
         )
-    except SecretStoreError as exc:
+    else:
         checks.append(
             DoctorCheck(
                 name="secret_store",
                 status="fail",
-                detail=f"SecretStore ({secret_backend}) error [{exc.code}]: {exc.message}",
-            )
-        )
-    except Exception as exc:
-        checks.append(
-            DoctorCheck(
-                name="secret_store",
-                status="fail",
-                detail=f"SecretStore ({secret_backend}) probe failed: {exc}",
+                detail=f"SecretStore ({secret_backend}) error: {secret_diag.error}",
             )
         )
 
@@ -188,19 +181,12 @@ def run_doctor(env: Mapping[str, str] | None = None) -> list[DoctorCheck]:
                 )
             )
         elif tunnel_provider == "cloudflared_named":
-            has_env_token = bool(
-                (
-                    resolved_env.get("TUNNEL_TOKEN")
-                    or resolved_env.get("PURRCY_TUNNEL_TOKEN")
-                    or ""
-                ).strip()
-            )
-            has_stored_token = False
+            resolved_token: str | None = None
             try:
-                has_stored_token = bool((store.get("tunnel:cloudflared_token") or "").strip())
+                resolved_token = resolve_cloudflared_token(secret_store=store, env=resolved_env)
             except Exception:
-                has_stored_token = False
-            if not (has_env_token or has_stored_token):
+                resolved_token = resolve_cloudflared_token(secret_store=None, env=resolved_env)
+            if not resolved_token:
                 checks.append(
                     DoctorCheck(
                         name="tunnel",
@@ -290,8 +276,6 @@ WantedBy=default.target
 
 
 def _run_systemctl(args: list[str], env: Mapping[str, str]) -> tuple[bool, str]:
-    if env.get("PURRCY_SKIP_SYSTEMCTL") == "1":
-        return True, "Skipped systemctl (PURRCY_SKIP_SYSTEMCTL=1)."
     systemctl_bin = shutil.which("systemctl", path=env.get("PATH"))
     if systemctl_bin is None:
         return False, "systemctl not found on PATH."

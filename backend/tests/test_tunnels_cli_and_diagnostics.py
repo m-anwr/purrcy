@@ -577,7 +577,7 @@ class TestCLIOperations:
 
         xdg_config = tmp_path / "xdg-config"
         monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg_config))
-        monkeypatch.setenv("PURRCY_SKIP_SYSTEMCTL", "1")
+        monkeypatch.setenv("PATH", str(tmp_path / "empty-bin"))
 
         rc_install = main(["service", "install"])
         out_install = capsys.readouterr().out

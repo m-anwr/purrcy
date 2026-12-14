@@ -15,7 +15,7 @@ import uvicorn
 from purrcy.admin_ipc import send_admin_request
 from purrcy.app import create_app
 from purrcy.config import load_or_create_config
-from purrcy.contracts import export_contracts, validate_mascot_manifest
+from purrcy.contracts import DiagnosticsResponse, export_contracts, validate_mascot_manifest
 from purrcy.ops import (
     install_systemd_service,
     run_doctor,
@@ -213,44 +213,34 @@ def main(argv: list[str] | None = None) -> int:
         )
         if resp is None:
             return 1
-        diag = cast(dict[str, Any], resp.get("diagnostics", {}))
+        diag_raw = resp.get("diagnostics", {})
         if args.as_json:
-            print(json.dumps(diag, indent=2, sort_keys=True))
+            print(json.dumps(diag_raw, indent=2, sort_keys=True))
             return 0
-        tunnel = cast(dict[str, Any], diag.get("tunnel", {}))
-        sqlite_d = cast(dict[str, Any], diag.get("sqlite", {}))
-        qdrant_d = cast(dict[str, Any], diag.get("qdrant", {}))
-        embedder_d = cast(dict[str, Any], diag.get("embedder", {}))
-        secret_d = cast(dict[str, Any], diag.get("secret_store", {}))
-        model_d = cast(dict[str, Any], diag.get("model", {}))
-        queue_d = cast(dict[str, Any], diag.get("memory_queue", {}))
-
-        print(f"Purrcy Host Node v{diag.get('version', '?')} — {diag.get('status', 'unknown')}")
+        diag = DiagnosticsResponse.model_validate(diag_raw)
+        tunnel_url_suffix = f" ({diag.tunnel.public_url})" if diag.tunnel.public_url else ""
+        print(f"Purrcy Host Node v{diag.version} — {diag.status}")
+        print(f"  Tunnel:       {diag.tunnel.provider} [{diag.tunnel.status}]{tunnel_url_suffix}")
         print(
-            f"  Tunnel:       {tunnel.get('provider', 'none')} "
-            f"[{tunnel.get('status', 'unknown')}]"
-            + (f" ({tunnel['public_url']})" if tunnel.get("public_url") else "")
+            f"  SQLite:       {'ready' if diag.sqlite.ready else 'degraded'} "
+            f"(schema v{diag.sqlite.schema_version})"
+        )
+        print(f"  Qdrant:       {'ready' if diag.qdrant.ready else 'degraded'}")
+        print(
+            f"  Embedder:     {'ready' if diag.embedder.ready else 'warming up'} "
+            f"({diag.embedder.provider}: {diag.embedder.model_name})"
         )
         print(
-            f"  SQLite:       {'ready' if sqlite_d.get('ready') else 'degraded'} "
-            f"(schema v{sqlite_d.get('schema_version', 0)})"
-        )
-        print(f"  Qdrant:       {'ready' if qdrant_d.get('ready') else 'degraded'}")
-        print(
-            f"  Embedder:     {'ready' if embedder_d.get('ready') else 'warming up'} "
-            f"({embedder_d.get('provider', 'fastembed')}: {embedder_d.get('model_name', '')})"
+            f"  SecretStore:  {'ready' if diag.secret_store.ready else 'degraded'} "
+            f"({diag.secret_store.backend})"
         )
         print(
-            f"  SecretStore:  {'ready' if secret_d.get('ready') else 'degraded'} "
-            f"({secret_d.get('backend', '?')})"
+            f"  Active model: {diag.model.active_model or '(not configured)'} "
+            f"[provider={diag.model.active_provider or 'none'}]"
         )
         print(
-            f"  Active model: {model_d.get('active_model') or '(not configured)'} "
-            f"[provider={model_d.get('active_provider') or 'none'}]"
-        )
-        print(
-            f"  Memory queue: extraction_depth={queue_d.get('extraction_queue_depth', 0)}, "
-            f"summarization_pending={queue_d.get('summarization_pending', False)}"
+            f"  Memory queue: extraction_depth={diag.memory_queue.extraction_queue_depth}, "
+            f"summarization_pending={diag.memory_queue.summarization_pending}"
         )
         return 0
 
