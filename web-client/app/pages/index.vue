@@ -231,10 +231,10 @@ const effectivePendingApproval = computed(() =>
 </script>
 
 <template>
-  <main class="fixed inset-0 flex h-dvh w-full flex-col overflow-hidden bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+  <main class="fixed inset-0 flex h-dvh w-full flex-col overflow-hidden bg-muted text-highlighted">
     <!-- Top bar -->
     <header
-      class="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200/80 bg-white/90 px-4 py-3 backdrop-blur-md dark:border-slate-800/80 dark:bg-slate-950/90"
+      class="flex shrink-0 items-center justify-between gap-3 border-b border-default/80 bg-default/90 px-4 py-3 backdrop-blur-md"
       style="padding-top: max(0.75rem, env(safe-area-inset-top))"
     >
       <div class="flex min-w-0 items-center gap-3">
@@ -258,7 +258,7 @@ const effectivePendingApproval = computed(() =>
               {{ connectionBadgeLabel }}
             </UBadge>
           </div>
-          <p class="truncate text-xs text-slate-500 dark:text-slate-400">
+          <p class="truncate text-xs text-muted">
             {{ pairedDevice ? `${pairedDevice.deviceName} · ${activeHostUrl}` : 'Pair with your Host Node to start chatting' }}
           </p>
         </div>
@@ -320,9 +320,9 @@ const effectivePendingApproval = computed(() =>
 
         <div
           v-if="messages.length === 0 && !streamingText"
-          class="my-auto flex flex-col items-center justify-center py-16 text-center text-slate-500 dark:text-slate-400"
+          class="my-auto flex flex-col items-center justify-center py-16 text-center text-muted"
         >
-          <p class="text-sm font-medium text-slate-800 dark:text-slate-200">
+          <p class="text-sm font-medium text-default">
             {{
               !pairedDevice
                 ? 'Connect this browser to your Host Node.'
@@ -331,7 +331,7 @@ const effectivePendingApproval = computed(() =>
                   : 'Your single continuous Timeline is ready.'
             }}
           </p>
-          <p class="mt-1 max-w-sm text-xs text-slate-500 dark:text-slate-400">
+          <p class="mt-1 max-w-sm text-xs text-muted">
             {{
               !pairedDevice
                 ? 'Run `purrcy pair` on your workstation and scan the QR code or enter the Pairing Code.'
@@ -393,7 +393,7 @@ const effectivePendingApproval = computed(() =>
 
     <!-- Composer bar respecting safe-area insets -->
     <footer
-      class="shrink-0 border-t border-slate-200/80 bg-white/95 px-4 pt-3 backdrop-blur-md dark:border-slate-800/80 dark:bg-slate-950/95"
+      class="shrink-0 border-t border-default/80 bg-default/95 px-4 pt-3 backdrop-blur-md"
       style="
         padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
         padding-left: max(1rem, env(safe-area-inset-left));

@@ -280,13 +280,13 @@ watch(open, async (isOpen) => {
             <h2 class="text-base font-semibold">
               Appearance &amp; Stage
             </h2>
-            <p class="text-xs text-slate-500 dark:text-slate-400">
+            <p class="text-xs text-muted">
               Saved on this device only. Switches theme and Floating Status Stage immediately.
             </p>
           </div>
 
           <div class="space-y-2">
-            <h3 class="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            <h3 class="text-xs font-semibold uppercase tracking-wide text-muted">
               Theme
             </h3>
             <div
@@ -304,8 +304,8 @@ watch(open, async (isOpen) => {
                 class="flex flex-col items-start gap-1 rounded-xl border p-2.5 text-left transition-colors"
                 :class="
                   themePreference === option.id
-                    ? 'border-emerald-500/70 bg-emerald-50 text-slate-900 dark:bg-emerald-950/30 dark:text-slate-100'
-                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-300 dark:hover:border-slate-700'
+                    ? 'border-primary/70 bg-primary/10 text-highlighted'
+                    : 'border-default bg-muted text-default hover:border-accented'
                 "
                 @click="setTheme(option.id)"
               >
@@ -317,12 +317,12 @@ watch(open, async (isOpen) => {
                     class="h-3.5 w-3.5 shrink-0 rounded-full border-2"
                     :class="
                       themePreference === option.id
-                        ? 'border-emerald-500 bg-emerald-500 dark:border-emerald-400 dark:bg-emerald-400'
-                        : 'border-slate-300 dark:border-slate-600'
+                        ? 'border-primary bg-primary'
+                        : 'border-accented'
                     "
                   />
                 </div>
-                <span class="text-[11px] text-slate-500 dark:text-slate-400">
+                <span class="text-[11px] text-muted">
                   {{ option.id === 'system' ? `Currently ${systemTheme}` : option.id === 'light' ? 'Bright' : 'Low glare' }}
                 </span>
               </button>
@@ -330,7 +330,7 @@ watch(open, async (isOpen) => {
           </div>
 
           <div class="space-y-2">
-            <h3 class="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            <h3 class="text-xs font-semibold uppercase tracking-wide text-muted">
               Floating Status Stage
             </h3>
             <div
@@ -347,8 +347,8 @@ watch(open, async (isOpen) => {
                 class="flex w-full items-start justify-between gap-3 rounded-xl border p-3 text-left transition-colors"
                 :class="
                   stageLayout === option.id
-                    ? 'border-emerald-500/70 bg-emerald-50 text-slate-900 dark:bg-emerald-950/30 dark:text-slate-100'
-                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-300 dark:hover:border-slate-700'
+                    ? 'border-primary/70 bg-primary/10 text-highlighted'
+                    : 'border-default bg-muted text-default hover:border-accented'
                 "
                 @click="setStageLayout(option.id)"
               >
@@ -366,7 +366,7 @@ watch(open, async (isOpen) => {
                       Default
                     </UBadge>
                   </div>
-                  <p class="text-xs text-slate-500 dark:text-slate-400">
+                  <p class="text-xs text-muted">
                     {{ option.description }}
                   </p>
                 </div>
@@ -374,8 +374,8 @@ watch(open, async (isOpen) => {
                   class="mt-1 h-4 w-4 shrink-0 rounded-full border-2"
                   :class="
                     stageLayout === option.id
-                      ? 'border-emerald-500 bg-emerald-500 dark:border-emerald-400 dark:bg-emerald-400'
-                      : 'border-slate-300 dark:border-slate-600'
+                      ? 'border-primary bg-primary'
+                      : 'border-accented'
                   "
                 />
               </button>
@@ -384,19 +384,19 @@ watch(open, async (isOpen) => {
         </section>
 
         <!-- Models & Providers (Host Node-synced) -->
-        <section class="space-y-4 border-t border-slate-200 pt-6 dark:border-slate-800">
+        <section class="space-y-4 border-t border-default pt-6">
           <div>
             <h2 class="text-base font-semibold">
               Models &amp; Providers
             </h2>
-            <p class="text-xs text-slate-500 dark:text-slate-400">
+            <p class="text-xs text-muted">
               Manage LLM provider API keys, active model, role overrides, and fallback chain.
             </p>
           </div>
 
           <div
             v-if="!pairedDevice"
-            class="rounded-lg border border-slate-200 p-4 text-sm text-slate-500 dark:border-slate-800 dark:text-slate-400"
+            class="rounded-lg border border-default p-4 text-sm text-muted"
           >
             Pair this device with a Host Node to configure LLM providers and models.
           </div>
@@ -419,19 +419,19 @@ watch(open, async (isOpen) => {
         </section>
 
         <!-- Memory (Host Node-synced) -->
-        <section class="space-y-4 border-t border-slate-200 pt-6 dark:border-slate-800">
+        <section class="space-y-4 border-t border-default pt-6">
           <div>
             <h2 class="text-base font-semibold">
               Memory
             </h2>
-            <p class="text-xs text-slate-500 dark:text-slate-400">
+            <p class="text-xs text-muted">
               Search, edit, or forget long-term Memory Entries and manage the Rolling Summary.
             </p>
           </div>
 
           <div
             v-if="!pairedDevice"
-            class="rounded-lg border border-slate-200 p-4 text-sm text-slate-500 dark:border-slate-800 dark:text-slate-400"
+            class="rounded-lg border border-default p-4 text-sm text-muted"
           >
             Pair this device with a Host Node to view and manage Memory.
           </div>
@@ -457,19 +457,19 @@ watch(open, async (isOpen) => {
         </section>
 
         <!-- Devices & Host (Host Node-synced) -->
-        <section class="space-y-4 border-t border-slate-200 pt-6 dark:border-slate-800">
+        <section class="space-y-4 border-t border-default pt-6">
           <div>
             <h2 class="text-base font-semibold">
               Devices &amp; Host
             </h2>
-            <p class="text-xs text-slate-500 dark:text-slate-400">
+            <p class="text-xs text-muted">
               Live Host Node diagnostics, Quick Tunnel URL updates, and Paired Devices.
             </p>
           </div>
 
           <div
             v-if="!pairedDevice"
-            class="space-y-3 rounded-lg border border-slate-200 p-4 text-sm text-slate-500 dark:border-slate-800 dark:text-slate-400"
+            class="space-y-3 rounded-lg border border-default p-4 text-sm text-muted"
           >
             <p>This browser is not paired with a Host Node yet.</p>
             <UButton

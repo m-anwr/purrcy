@@ -186,7 +186,7 @@ watch(
     <template #body>
       <div class="space-y-6">
         <div class="flex items-center justify-between gap-2">
-          <p class="truncate font-mono text-xs text-slate-500 dark:text-slate-400">
+          <p class="truncate font-mono text-xs text-muted">
             {{ turnId ?? 'No Turn selected' }}
           </p>
           <UButton
@@ -210,14 +210,14 @@ watch(
 
         <div
           v-else-if="loading && !trace"
-          class="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-400"
+          class="rounded-xl border border-default bg-muted p-4 text-xs text-muted"
         >
           Loading Turn Trace…
         </div>
 
         <template v-else-if="trace">
           <!-- Model, status & latency summary -->
-          <section class="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-900/60">
+          <section class="space-y-3 rounded-xl border border-default bg-muted p-4">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex flex-wrap items-center gap-2">
                 <UBadge
@@ -236,14 +236,14 @@ watch(
                   Fallback
                 </UBadge>
               </div>
-              <span class="font-mono text-xs text-slate-700 dark:text-slate-300">
+              <span class="font-mono text-xs text-default">
                 {{ formatLatencyMs(trace.latency_ms) }}
               </span>
             </div>
 
             <div
               v-if="isPruned"
-              class="rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-500 dark:border-slate-800/80 dark:bg-slate-950/60 dark:text-slate-400"
+              class="rounded-lg border border-default bg-default p-3 text-xs text-muted"
             >
               Diagnostic details for this older Turn were pruned by retention policy.
             </div>
@@ -253,58 +253,58 @@ watch(
               class="grid grid-cols-2 gap-3 text-xs"
             >
               <div class="col-span-2 space-y-0.5">
-                <dt class="text-slate-500 dark:text-slate-400">
+                <dt class="text-muted">
                   Model
                 </dt>
-                <dd class="break-all font-mono text-slate-900 dark:text-slate-100">
+                <dd class="break-all font-mono text-highlighted">
                   {{ trace.model_id ?? '—' }}
                 </dd>
               </div>
 
               <div class="space-y-0.5">
-                <dt class="text-slate-500 dark:text-slate-400">
+                <dt class="text-muted">
                   Provider
                 </dt>
-                <dd class="font-medium text-slate-800 dark:text-slate-200">
+                <dd class="font-medium text-default">
                   {{ trace.model_provider ?? '—' }}
                 </dd>
               </div>
 
               <div class="space-y-0.5">
-                <dt class="text-slate-500 dark:text-slate-400">
+                <dt class="text-muted">
                   Latency
                 </dt>
-                <dd class="font-mono text-slate-800 dark:text-slate-200">
+                <dd class="font-mono text-default">
                   {{ formatLatencyMs(trace.latency_ms) }}
                 </dd>
               </div>
 
               <div class="space-y-0.5">
-                <dt class="text-slate-500 dark:text-slate-400">
+                <dt class="text-muted">
                   Prompt tokens
                 </dt>
-                <dd class="font-mono text-slate-800 dark:text-slate-200">
+                <dd class="font-mono text-default">
                   {{ trace.prompt_tokens ?? '—' }}
                 </dd>
               </div>
 
               <div class="space-y-0.5">
-                <dt class="text-slate-500 dark:text-slate-400">
+                <dt class="text-muted">
                   Completion tokens
                 </dt>
-                <dd class="font-mono text-slate-800 dark:text-slate-200">
+                <dd class="font-mono text-default">
                   {{ trace.completion_tokens ?? '—' }}
                 </dd>
               </div>
 
               <div
                 v-if="totalTokens !== null"
-                class="col-span-2 flex items-center justify-between border-t border-slate-200 pt-2 dark:border-slate-800/80"
+                class="col-span-2 flex items-center justify-between border-t border-default pt-2"
               >
-                <dt class="text-slate-500 dark:text-slate-400">
+                <dt class="text-muted">
                   Total tokens
                 </dt>
-                <dd class="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                <dd class="font-mono font-semibold text-highlighted">
                   {{ totalTokens }}
                 </dd>
               </div>
@@ -323,17 +323,17 @@ watch(
           <!-- Ordered Tool Runs -->
           <section class="space-y-3">
             <div class="flex items-center justify-between">
-              <h3 class="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              <h3 class="text-sm font-semibold text-highlighted">
                 Tool Runs
               </h3>
-              <span class="text-xs text-slate-500 dark:text-slate-400">
+              <span class="text-xs text-muted">
                 {{ trace.tool_runs?.length ?? 0 }}
               </span>
             </div>
 
             <div
               v-if="!trace.tool_runs || trace.tool_runs.length === 0"
-              class="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-500 dark:border-slate-800/80 dark:bg-slate-900/40 dark:text-slate-400"
+              class="rounded-xl border border-default bg-muted p-3 text-xs text-muted"
             >
               No local tools were executed in this Turn.
             </div>
@@ -345,20 +345,20 @@ watch(
               <li
                 v-for="run in trace.tool_runs"
                 :key="run.tool_run_id"
-                class="overflow-hidden rounded-xl border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-900/60"
+                class="overflow-hidden rounded-xl border border-default bg-muted"
               >
                 <button
                   type="button"
                   data-testid="tool-run-toggle"
                   :aria-expanded="isExpanded(run.tool_run_id)"
-                  class="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors hover:bg-slate-100 dark:hover:bg-slate-800/50"
+                  class="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors hover:bg-elevated"
                   @click="toggleToolRun(run.tool_run_id)"
                 >
                   <div class="flex min-w-0 items-center gap-2">
-                    <span class="font-mono text-[11px] text-slate-500">
+                    <span class="font-mono text-[11px] text-muted">
                       #{{ run.ordinal }}
                     </span>
-                    <span class="truncate font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">
+                    <span class="truncate font-mono text-xs font-semibold text-highlighted">
                       {{ run.tool_name }}
                     </span>
                     <UBadge
@@ -378,7 +378,7 @@ watch(
                     </UBadge>
                   </div>
 
-                  <div class="flex shrink-0 items-center gap-2 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                  <div class="flex shrink-0 items-center gap-2 font-mono text-[11px] text-muted">
                     <span v-if="run.exit_code !== null && run.exit_code !== undefined">
                       exit {{ run.exit_code }}
                     </span>
@@ -394,20 +394,20 @@ watch(
                 <div
                   v-if="isExpanded(run.tool_run_id)"
                   data-testid="tool-run-details"
-                  class="space-y-3 border-t border-slate-200 bg-white p-3 text-xs dark:border-slate-800 dark:bg-slate-950/60"
+                  class="space-y-3 border-t border-default bg-default p-3 text-xs"
                 >
                   <div class="space-y-1">
-                    <p class="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    <p class="text-[11px] font-medium text-muted">
                       Arguments
                     </p>
-                    <pre class="max-h-48 overflow-auto rounded-lg border border-slate-200 bg-slate-50 p-2 font-mono text-[11px] text-slate-800 dark:border-slate-800/80 dark:bg-slate-950 dark:text-slate-200">{{ prettyPrintJson(run.args_json) }}</pre>
+                    <pre class="max-h-48 overflow-auto rounded-lg border border-default bg-elevated p-2 font-mono text-[11px] text-highlighted">{{ prettyPrintJson(run.args_json) }}</pre>
                   </div>
 
                   <div class="space-y-1">
-                    <p class="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    <p class="text-[11px] font-medium text-muted">
                       Output
                     </p>
-                    <pre class="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-slate-200 bg-slate-50 p-2 font-mono text-[11px] text-slate-800 dark:border-slate-800/80 dark:bg-slate-950 dark:text-slate-200">{{ run.output_text || '(empty)' }}</pre>
+                    <pre class="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-default bg-elevated p-2 font-mono text-[11px] text-highlighted">{{ run.output_text || '(empty)' }}</pre>
                   </div>
                 </div>
               </li>
@@ -418,10 +418,10 @@ watch(
           <section
             v-if="memoryTrace"
             data-testid="memory-trace-section"
-            class="space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800"
+            class="space-y-3 border-t border-default pt-4"
           >
             <div class="flex items-center justify-between gap-2">
-              <h3 class="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              <h3 class="text-sm font-semibold text-highlighted">
                 Memory Trace
               </h3>
               <div class="flex flex-wrap items-center gap-1.5">
@@ -444,20 +444,20 @@ watch(
             </div>
 
             <!-- Tier 1 context counts -->
-            <div class="grid grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs dark:border-slate-800 dark:bg-slate-900/60">
+            <div class="grid grid-cols-2 gap-2 rounded-xl border border-default bg-muted p-3 text-xs">
               <div>
-                <p class="text-[11px] text-slate-500 dark:text-slate-400">
+                <p class="text-[11px] text-muted">
                   Tier 1 Turns
                 </p>
-                <p class="font-mono text-slate-800 dark:text-slate-200">
+                <p class="font-mono text-default">
                   {{ memoryTrace.tier1_turn_count ?? '—' }}
                 </p>
               </div>
               <div>
-                <p class="text-[11px] text-slate-500 dark:text-slate-400">
+                <p class="text-[11px] text-muted">
                   Tier 1 Tokens
                 </p>
-                <p class="font-mono text-slate-800 dark:text-slate-200">
+                <p class="font-mono text-default">
                   {{ memoryTrace.tier1_tokens ?? '—' }} / {{ memoryTrace.tier1_budget_tokens ?? '—' }}
                 </p>
               </div>
@@ -466,17 +466,17 @@ watch(
             <!-- Retrieved Memory Entries -->
             <div class="space-y-1.5">
               <div class="flex items-center justify-between">
-                <h4 class="text-xs font-medium text-slate-700 dark:text-slate-300">
+                <h4 class="text-xs font-medium text-default">
                   Retrieved Memory Entries
                 </h4>
-                <span class="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                <span class="font-mono text-[11px] text-muted">
                   {{ retrievedMemories.length }}
                 </span>
               </div>
 
               <p
                 v-if="retrievedMemories.length === 0"
-                class="rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs text-slate-500 dark:border-slate-800/80 dark:bg-slate-900/40 dark:text-slate-400"
+                class="rounded-lg border border-default bg-muted p-2.5 text-xs text-muted"
               >
                 No long-term Memory Entries retrieved for this Turn.
               </p>
@@ -489,7 +489,7 @@ watch(
                   v-for="(item, idx) in retrievedMemories"
                   :key="item.id ?? idx"
                   data-testid="retrieved-memory-item"
-                  class="space-y-1 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900/60"
+                  class="space-y-1 rounded-lg border border-default bg-muted p-2.5 text-xs"
                 >
                   <div class="flex items-center justify-between gap-2">
                     <UBadge
@@ -502,12 +502,12 @@ watch(
                     </UBadge>
                     <span
                       v-if="typeof item.score === 'number'"
-                      class="font-mono text-[11px] text-emerald-700 dark:text-emerald-300"
+                      class="font-mono text-[11px] text-primary"
                     >
                       score {{ item.score.toFixed(2) }}
                     </span>
                   </div>
-                  <p class="text-slate-800 dark:text-slate-200">
+                  <p class="text-default">
                     {{ item.text }}
                   </p>
                 </li>
@@ -520,10 +520,10 @@ watch(
               class="space-y-2"
             >
               <div class="flex items-center justify-between gap-2">
-                <h4 class="text-xs font-medium text-slate-700 dark:text-slate-300">
+                <h4 class="text-xs font-medium text-default">
                   Memory Extraction
                 </h4>
-                <div class="flex items-center gap-2 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                <div class="flex items-center gap-2 font-mono text-[11px] text-muted">
                   <span v-if="extractionTrace.model">
                     {{ extractionTrace.model }}
                   </span>
@@ -536,7 +536,7 @@ watch(
               <div
                 v-if="extractionTrace.status === 'pending'"
                 data-testid="memory-extraction-pending"
-                class="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-300"
+                class="flex items-center justify-between gap-3 rounded-lg border border-default bg-muted p-3 text-xs text-default"
               >
                 <span>Extraction in progress…</span>
                 <UButton
@@ -553,7 +553,7 @@ watch(
 
               <div
                 v-else-if="extractionTrace.status === 'skipped'"
-                class="rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs text-slate-500 dark:border-slate-800/80 dark:bg-slate-900/40 dark:text-slate-400"
+                class="rounded-lg border border-default bg-muted p-2.5 text-xs text-muted"
               >
                 Extraction skipped ({{ extractionTrace.reason ?? 'trivial turn' }}).
               </div>
@@ -581,7 +581,7 @@ watch(
 
                 <p
                   v-if="!extractionTrace.operations || extractionTrace.operations.length === 0"
-                  class="rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs text-slate-500 dark:border-slate-800/80 dark:bg-slate-900/40 dark:text-slate-400"
+                  class="rounded-lg border border-default bg-muted p-2.5 text-xs text-muted"
                 >
                   No memory changes recorded.
                 </p>
@@ -594,7 +594,7 @@ watch(
                     v-for="(op, idx) in extractionTrace.operations"
                     :key="`${op.op}-${op.target_id ?? idx}`"
                     data-testid="extraction-op-item"
-                    class="space-y-1 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900/60"
+                    class="space-y-1 rounded-lg border border-default bg-muted p-2.5 text-xs"
                   >
                     <div class="flex flex-wrap items-center gap-1.5">
                       <UBadge
@@ -614,20 +614,20 @@ watch(
                       </UBadge>
                       <span
                         v-if="op.target_id"
-                        class="truncate font-mono text-[10px] text-slate-500"
+                        class="truncate font-mono text-[10px] text-muted"
                       >
                         {{ op.target_id }}
                       </span>
                     </div>
                     <p
                       v-if="op.text"
-                      class="text-slate-800 dark:text-slate-200"
+                      class="text-default"
                     >
                       {{ op.text }}
                     </p>
                     <p
                       v-if="op.reason"
-                      class="text-[11px] text-slate-500 dark:text-slate-400"
+                      class="text-[11px] text-muted"
                     >
                       {{ op.reason }}
                     </p>

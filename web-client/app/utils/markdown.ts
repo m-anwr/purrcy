@@ -52,9 +52,7 @@ export function renderSafeMarkdown(markdown: string): string {
     const lang = escapeHtml(match[1] ?? '')
     const code = escapeHtml(match[2] ?? '')
     const langAttr = lang ? ` data-lang="${lang}"` : ''
-    blocks.push(
-      `<pre class="my-2 overflow-x-auto rounded-lg bg-slate-900 p-3 text-xs font-mono text-emerald-100 dark:bg-slate-950/80 [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-inherit"><code${langAttr}>${code}</code></pre>`,
-    )
+    blocks.push(`<pre><code${langAttr}>${code}</code></pre>`)
     lastIndex = fenceRegex.lastIndex
   }
 

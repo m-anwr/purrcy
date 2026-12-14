@@ -25,19 +25,19 @@ const emit = defineEmits<{
     <p
       v-if="showSummary"
       data-testid="approval-summary"
-      class="m-0 text-xs text-amber-800/90 dark:text-amber-100/90"
+      class="m-0 text-xs text-warning"
     >
       {{ approval.action_summary }}
     </p>
     <pre
       data-testid="approval-detail"
-      class="m-0 max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-amber-500/40 bg-white/90 p-2 font-mono text-[11px] leading-relaxed text-slate-800 dark:border-amber-500/30 dark:bg-slate-950/80 dark:text-slate-200"
+      class="m-0 max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-warning/40 bg-default/90 p-2 font-mono text-[11px] leading-relaxed text-default"
     >{{ approval.detail }}</pre>
     <div class="flex items-center justify-end gap-2">
       <button
         type="button"
         data-testid="approval-reject-btn"
-        class="rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700 ring-1 ring-slate-300 hover:bg-slate-200 dark:bg-slate-800/90 dark:text-slate-200 dark:ring-slate-600/70 dark:hover:bg-slate-700"
+        class="rounded-lg bg-elevated px-3 py-1.5 text-xs font-semibold text-default ring-1 ring-accented hover:bg-accented"
         @click="emit('reject', approval.approval_id)"
       >
         Reject
@@ -45,7 +45,7 @@ const emit = defineEmits<{
       <button
         type="button"
         data-testid="approval-approve-btn"
-        class="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white ring-1 ring-emerald-500/50 hover:bg-emerald-500 dark:bg-emerald-500/25 dark:text-emerald-100 dark:ring-emerald-400/50 dark:hover:bg-emerald-500/35"
+        class="rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-inverted ring-1 ring-primary/50 hover:opacity-90"
         @click="emit('approve', approval.approval_id)"
       >
         Approve

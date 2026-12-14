@@ -261,4 +261,22 @@ describe('TimelineBubble', () => {
     expect(wrapper.find('time').exists()).toBe(true)
     expect(wrapper.find('img').exists()).toBe(false)
   })
+
+  it('renders fenced code blocks without conflicting inline-code utility classes', () => {
+    const wrapper = mount(TimelineBubble, {
+      props: {
+        role: 'assistant',
+        content: 'Result:\n\n```txt\nstarted 00:37:23\nfinished 00:37:43\n```',
+        createdAt: '2026-12-14T00:05:00Z',
+      },
+    })
+
+    const markdownEl = wrapper.find('.purrcy-markdown')
+    expect(markdownEl.attributes('data-role')).toBe('assistant')
+    expect(markdownEl.classes().join(' ')).not.toContain('[&_code]')
+    const pre = markdownEl.find('pre')
+    expect(pre.exists()).toBe(true)
+    expect(pre.classes()).toEqual([])
+    expect(pre.find('code[data-lang="txt"]').text()).toContain('started 00:37:23')
+  })
 })

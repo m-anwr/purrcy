@@ -60,22 +60,22 @@ function handleInspectTrace(): void {
         class="w-full rounded-2xl px-4 py-3 text-sm leading-relaxed shadow-xs"
         :class="
           role === 'user'
-            ? 'bg-emerald-600 text-white'
-            : 'border border-slate-200 bg-white text-slate-900 dark:border-slate-800 dark:bg-slate-900/90 dark:text-slate-100'
+            ? 'bg-primary text-inverted'
+            : 'border border-default bg-default text-highlighted'
         "
         @click="handleBubbleClick"
       >
         <header class="mb-1.5 flex items-center justify-between gap-3 text-[11px]">
           <span
             class="font-semibold tracking-wide"
-            :class="role === 'user' ? 'text-emerald-100' : 'text-emerald-700 dark:text-emerald-400'"
+            :class="role === 'user' ? 'opacity-90' : 'text-primary'"
           >
             {{ authorLabel }}
           </span>
           <time
             v-if="formattedTime"
             :datetime="createdAt"
-            :class="role === 'user' ? 'text-emerald-100/80' : 'text-slate-500 dark:text-slate-400'"
+            :class="role === 'user' ? 'opacity-75' : 'text-muted'"
           >
             {{ formattedTime }}
           </time>
@@ -83,12 +83,8 @@ function handleInspectTrace(): void {
 
         <!-- eslint-disable vue/no-v-html -->
         <div
-          class="purrcy-markdown break-words [&_code]:rounded [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs"
-          :class="
-            role === 'user'
-              ? '[&_code]:bg-emerald-700/60 [&_code]:text-white'
-              : '[&_code]:bg-slate-100 [&_code]:text-slate-800 dark:[&_code]:bg-slate-950/60 dark:[&_code]:text-slate-100'
-          "
+          class="purrcy-markdown break-words"
+          :data-role="role"
           v-html="renderedHtml"
         />
         <!-- eslint-enable vue/no-v-html -->
@@ -101,7 +97,7 @@ function handleInspectTrace(): void {
         <button
           type="button"
           data-testid="inspect-trace-btn"
-          class="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-slate-500 transition-opacity hover:text-emerald-600 focus:text-emerald-600 focus:outline-none dark:text-slate-400 dark:hover:text-emerald-300 dark:focus:text-emerald-300"
+          class="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-muted transition-opacity hover:text-primary focus:text-primary focus:outline-none"
           :class="
             actionsRevealed
               ? 'opacity-100 pointer-events-auto'
