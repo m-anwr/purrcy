@@ -26,6 +26,66 @@ class HealthResponse(BaseModel):
     protocol_version: int
 
 
+class TunnelDiagnostics(BaseModel):
+    provider: Literal["none", "cloudflared_named", "cloudflared_quick", "tailscale_funnel"]
+    status: Literal["disabled", "starting", "ready", "degraded", "stopped"]
+    ready: bool
+    public_url: str | None = None
+    startup_latency_ms: int | None = None
+    restart_count: int = 0
+    error: str | None = None
+
+
+class DatabaseDiagnostics(BaseModel):
+    ready: bool
+    schema_version: int = 0
+    error: str | None = None
+
+
+class QdrantDiagnostics(BaseModel):
+    ready: bool
+    error: str | None = None
+
+
+class EmbedderDiagnostics(BaseModel):
+    ready: bool
+    provider: Literal["fastembed", "litellm"]
+    model_name: str
+    dimension: int | None = None
+    error: str | None = None
+
+
+class SecretStoreDiagnostics(BaseModel):
+    backend: str
+    ready: bool
+    error: str | None = None
+
+
+class ModelDiagnostics(BaseModel):
+    active_provider: str | None = None
+    active_model: str = ""
+    has_configured_provider: bool = False
+
+
+class MemoryQueueDiagnostics(BaseModel):
+    extraction_queue_depth: int = 0
+    summarization_pending: bool = False
+
+
+class DiagnosticsResponse(BaseModel):
+    status: Literal["ok", "degraded"]
+    version: str
+    protocol_version: int
+    uptime_seconds: int
+    tunnel: TunnelDiagnostics
+    sqlite: DatabaseDiagnostics
+    qdrant: QdrantDiagnostics
+    embedder: EmbedderDiagnostics
+    secret_store: SecretStoreDiagnostics
+    model: ModelDiagnostics
+    memory_queue: MemoryQueueDiagnostics
+
+
 # --- Auth & Paired Device REST contracts ---
 
 

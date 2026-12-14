@@ -380,6 +380,10 @@ class RollingSummaryService:
         self._worker_task: asyncio.Task[None] | None = None
         self._reset_generation = 0
 
+    @property
+    def is_pending(self) -> bool:
+        return self._queue.qsize() > 0
+
     def start(self) -> None:
         """Start the single background worker task."""
         if self._worker_task is None or self._worker_task.done():

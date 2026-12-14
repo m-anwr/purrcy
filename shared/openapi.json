@@ -145,6 +145,35 @@
           }
         ]
       },
+      "DatabaseDiagnostics": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "schema_version": {
+            "default": 0,
+            "title": "Schema Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ready"
+        ],
+        "title": "DatabaseDiagnostics",
+        "type": "object"
+      },
       "DeviceListResponse": {
         "properties": {
           "devices": {
@@ -177,6 +206,115 @@
           "revoked"
         ],
         "title": "DeviceRevokeResponse",
+        "type": "object"
+      },
+      "DiagnosticsResponse": {
+        "properties": {
+          "embedder": {
+            "$ref": "#/components/schemas/EmbedderDiagnostics"
+          },
+          "memory_queue": {
+            "$ref": "#/components/schemas/MemoryQueueDiagnostics"
+          },
+          "model": {
+            "$ref": "#/components/schemas/ModelDiagnostics"
+          },
+          "protocol_version": {
+            "title": "Protocol Version",
+            "type": "integer"
+          },
+          "qdrant": {
+            "$ref": "#/components/schemas/QdrantDiagnostics"
+          },
+          "secret_store": {
+            "$ref": "#/components/schemas/SecretStoreDiagnostics"
+          },
+          "sqlite": {
+            "$ref": "#/components/schemas/DatabaseDiagnostics"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "degraded"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "tunnel": {
+            "$ref": "#/components/schemas/TunnelDiagnostics"
+          },
+          "uptime_seconds": {
+            "title": "Uptime Seconds",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "version",
+          "protocol_version",
+          "uptime_seconds",
+          "tunnel",
+          "sqlite",
+          "qdrant",
+          "embedder",
+          "secret_store",
+          "model",
+          "memory_queue"
+        ],
+        "title": "DiagnosticsResponse",
+        "type": "object"
+      },
+      "EmbedderDiagnostics": {
+        "properties": {
+          "dimension": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dimension"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "model_name": {
+            "title": "Model Name",
+            "type": "string"
+          },
+          "provider": {
+            "enum": [
+              "fastembed",
+              "litellm"
+            ],
+            "title": "Provider",
+            "type": "string"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ready",
+          "provider",
+          "model_name"
+        ],
+        "title": "EmbedderDiagnostics",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -342,6 +480,22 @@
         "title": "MemoryListResponse",
         "type": "object"
       },
+      "MemoryQueueDiagnostics": {
+        "properties": {
+          "extraction_queue_depth": {
+            "default": 0,
+            "title": "Extraction Queue Depth",
+            "type": "integer"
+          },
+          "summarization_pending": {
+            "default": false,
+            "title": "Summarization Pending",
+            "type": "boolean"
+          }
+        },
+        "title": "MemoryQueueDiagnostics",
+        "type": "object"
+      },
       "MemoryUpdateRequest": {
         "properties": {
           "category": {
@@ -373,6 +527,33 @@
           "text"
         ],
         "title": "MemoryUpdateRequest",
+        "type": "object"
+      },
+      "ModelDiagnostics": {
+        "properties": {
+          "active_model": {
+            "default": "",
+            "title": "Active Model",
+            "type": "string"
+          },
+          "active_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Provider"
+          },
+          "has_configured_provider": {
+            "default": false,
+            "title": "Has Configured Provider",
+            "type": "boolean"
+          }
+        },
+        "title": "ModelDiagnostics",
         "type": "object"
       },
       "ModelOption": {
@@ -1077,6 +1258,30 @@
         "title": "ProviderVerifyResponse",
         "type": "object"
       },
+      "QdrantDiagnostics": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ready"
+        ],
+        "title": "QdrantDiagnostics",
+        "type": "object"
+      },
       "RefreshRequest": {
         "properties": {
           "refresh_token": {
@@ -1123,6 +1328,35 @@
           "last_summarized_turn_seq"
         ],
         "title": "RollingSummaryResponse",
+        "type": "object"
+      },
+      "SecretStoreDiagnostics": {
+        "properties": {
+          "backend": {
+            "title": "Backend",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "backend",
+          "ready"
+        ],
+        "title": "SecretStoreDiagnostics",
         "type": "object"
       },
       "ServerEvent": {
@@ -1611,6 +1845,80 @@
         "title": "ToolRunTraceItem",
         "type": "object"
       },
+      "TunnelDiagnostics": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "provider": {
+            "enum": [
+              "none",
+              "cloudflared_named",
+              "cloudflared_quick",
+              "tailscale_funnel"
+            ],
+            "title": "Provider",
+            "type": "string"
+          },
+          "public_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Url"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "restart_count": {
+            "default": 0,
+            "title": "Restart Count",
+            "type": "integer"
+          },
+          "startup_latency_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Startup Latency Ms"
+          },
+          "status": {
+            "enum": [
+              "disabled",
+              "starting",
+              "ready",
+              "degraded",
+              "stopped"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "status",
+          "ready"
+        ],
+        "title": "TunnelDiagnostics",
+        "type": "object"
+      },
       "TurnCancelEvent": {
         "properties": {
           "turn_id": {
@@ -2018,6 +2326,32 @@
         "summary": "Refresh Tokens",
         "tags": [
           "auth"
+        ]
+      }
+    },
+    "/api/diagnostics": {
+      "get": {
+        "operationId": "getDiagnostics",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiagnosticsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Diagnostics",
+        "tags": [
+          "system"
         ]
       }
     },

@@ -272,6 +272,9 @@ class LiteLLMEmbedder:
 class Tier2MemoryStore(Protocol):
     """Narrow storage protocol for Tier 2 semantic Memory Entries."""
 
+    @property
+    def is_open(self) -> bool: ...
+
     async def open(self) -> None: ...
 
     async def close(self) -> None: ...
@@ -432,6 +435,10 @@ class QdrantTier2MemoryStore:
         if self._client is None:
             raise RuntimeError("QdrantTier2MemoryStore is not open. Call open() first.")
         return self._client
+
+    @property
+    def is_open(self) -> bool:
+        return self._client is not None
 
     async def open(self) -> None:
         if self._client is not None:
@@ -909,6 +916,10 @@ class Tier2MemoryExtractor:
         self._queue: asyncio.Queue[ExtractionJob] = asyncio.Queue()
         self._worker_task: asyncio.Task[None] | None = None
         self._background_tasks: set[asyncio.Task[None]] = set()
+
+    @property
+    def queue_depth(self) -> int:
+        return self._queue.qsize()
 
     def start(self) -> None:
         if self._worker_task is None or self._worker_task.done():

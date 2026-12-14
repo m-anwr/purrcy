@@ -1,11 +1,16 @@
 <script setup lang="ts">
 import type {
+  DiagnosticsResponse,
   MemoryEntryItem,
   MemoryUpdateRequest,
   PairedDeviceInfo,
   RollingSummaryResponse,
 } from '~/types/generated/types.gen'
 import type { MemoryFilterState } from './MemorySettings.vue'
+import {
+  fetchDiagnostics,
+  updateHostUrlWithValidation,
+} from '~/utils/diagnosticsClient'
 import {
   deleteMemory,
   fetchMemories,
@@ -17,7 +22,7 @@ import {
 
 const open = defineModel<boolean>('open', { default: false })
 
-const { client, activeHostUrl, pairedDevice } = useAuth()
+const { client, activeHostUrl, pairedDevice, disconnectHost } = useAuth()
 const { layout: stageLayout, options: stageLayoutOptions, setStageLayout } = useStageLayout()
 const {
   providers,
@@ -40,6 +45,10 @@ const devices = ref<PairedDeviceInfo[]>([])
 const loading = ref(false)
 const revokingId = ref<string | null>(null)
 const errorMessage = ref<string | null>(null)
+
+const diagnostics = ref<DiagnosticsResponse | null>(null)
+const loadingDiagnostics = ref(false)
+const diagnosticsError = ref<string | null>(null)
 
 const rollingSummary = ref<RollingSummaryResponse | null>(null)
 const loadingSummary = ref(false)
@@ -192,10 +201,55 @@ async function handleRevoke(deviceId: string) {
   }
 }
 
+async function loadDiagnostics() {
+  if (!pairedDevice.value) {
+    diagnostics.value = null
+    return
+  }
+  loadingDiagnostics.value = true
+  diagnosticsError.value = null
+  try {
+    diagnostics.value = await fetchDiagnostics(
+      (hostUrl, path, init) => client.authorizedFetch(hostUrl, path, init),
+      activeHostUrl.value,
+    )
+  } catch (err) {
+    diagnosticsError.value =
+      err instanceof Error ? err.message : 'Unable to load Host Node diagnostics'
+  } finally {
+    loadingDiagnostics.value = false
+  }
+}
+
+async function refreshDevicesAndDiagnostics() {
+  await Promise.all([loadDiagnostics(), loadDevices()])
+}
+
+async function handleUpdateHostUrl(nextUrl: string): Promise<{ ok: boolean; error?: string }> {
+  const result = await updateHostUrlWithValidation({
+    client,
+    currentHostUrl: activeHostUrl.value,
+    nextHostUrl: nextUrl,
+  })
+  if (!result.ok) {
+    return { ok: false, error: result.error }
+  }
+  diagnostics.value = result.diagnostics
+  diagnosticsError.value = null
+  await loadDevices()
+  return { ok: true }
+}
+
+function handleDisconnectHost() {
+  open.value = false
+  disconnectHost()
+}
+
 watch(open, async (isOpen) => {
   if (isOpen) {
     void loadDevices()
     if (pairedDevice.value) {
+      void loadDiagnostics()
       void loadRollingSummary()
       void loadMemories()
       await refreshProvidersAndModels()
@@ -349,32 +403,14 @@ watch(open, async (isOpen) => {
 
         <!-- Devices & Host (Host Node-synced) -->
         <section class="space-y-4 border-t border-slate-800 pt-6">
-          <div class="flex items-center justify-between">
-            <div>
-              <h2 class="text-base font-semibold">
-                Devices &amp; Host
-              </h2>
-              <p class="text-xs text-slate-400">
-                {{ activeHostUrl }}
-              </p>
-            </div>
-            <UButton
-              size="xs"
-              color="neutral"
-              variant="soft"
-              :loading="loading"
-              @click="loadDevices"
-            >
-              Refresh
-            </UButton>
+          <div>
+            <h2 class="text-base font-semibold">
+              Devices &amp; Host
+            </h2>
+            <p class="text-xs text-slate-400">
+              Live Host Node diagnostics, Quick Tunnel URL updates, and Paired Devices.
+            </p>
           </div>
-
-          <UAlert
-            v-if="errorMessage"
-            color="error"
-            variant="subtle"
-            :description="errorMessage"
-          />
 
           <div
             v-if="!pairedDevice"
@@ -389,54 +425,22 @@ watch(open, async (isOpen) => {
             </UButton>
           </div>
 
-          <ul
+          <DevicesHostSettings
             v-else
-            class="space-y-2"
-          >
-            <li
-              v-for="device in devices"
-              :key="device.device_id"
-              class="flex items-center justify-between gap-3 rounded-lg border border-slate-800 p-3"
-            >
-              <div class="min-w-0">
-                <div class="flex items-center gap-2">
-                  <span class="truncate text-sm font-medium">
-                    {{ device.device_name }}
-                  </span>
-                  <UBadge
-                    v-if="device.device_id === pairedDevice.deviceId"
-                    color="primary"
-                    variant="subtle"
-                    size="xs"
-                  >
-                    This device
-                  </UBadge>
-                  <UBadge
-                    v-if="device.revoked_at"
-                    color="neutral"
-                    variant="subtle"
-                    size="xs"
-                  >
-                    Revoked
-                  </UBadge>
-                </div>
-                <p class="truncate font-mono text-xs text-slate-400">
-                  {{ device.device_id }}
-                </p>
-              </div>
-
-              <UButton
-                v-if="!device.revoked_at"
-                size="xs"
-                color="error"
-                variant="soft"
-                :loading="revokingId === device.device_id"
-                @click="handleRevoke(device.device_id)"
-              >
-                Revoke
-              </UButton>
-            </li>
-          </ul>
+            :active-host-url="activeHostUrl"
+            :current-device-id="pairedDevice.deviceId"
+            :diagnostics="diagnostics"
+            :loading-diagnostics="loadingDiagnostics"
+            :diagnostics-error="diagnosticsError"
+            :devices="devices"
+            :loading-devices="loading"
+            :revoking-id="revokingId"
+            :devices-error="errorMessage"
+            :on-refresh="refreshDevicesAndDiagnostics"
+            :on-revoke-device="handleRevoke"
+            :on-update-host-url="handleUpdateHostUrl"
+            :on-disconnect-host="handleDisconnectHost"
+          />
         </section>
       </div>
     </template>

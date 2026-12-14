@@ -42,11 +42,22 @@ export function useAuth() {
     pairedDevice.value = client.getTokens(normalized)
   }
 
+  const disconnectHost = () => {
+    const current = activeHostUrl.value
+    client.clearTokens(current)
+    syncFromStorage()
+    void navigateTo({
+      path: '/pair',
+      query: { host: current },
+    })
+  }
+
   return {
     client,
     activeHostUrl,
     pairedDevice,
     syncFromStorage,
     setHostUrl,
+    disconnectHost,
   }
 }

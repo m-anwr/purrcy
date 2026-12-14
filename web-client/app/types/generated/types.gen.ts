@@ -93,6 +93,24 @@ export type ClientEvent = ({
 } & PingEvent);
 
 /**
+ * DatabaseDiagnostics
+ */
+export type DatabaseDiagnostics = {
+    /**
+     * Error
+     */
+    error?: string | null;
+    /**
+     * Ready
+     */
+    ready: boolean;
+    /**
+     * Schema Version
+     */
+    schema_version?: number;
+};
+
+/**
  * DeviceListResponse
  */
 export type DeviceListResponse = {
@@ -114,6 +132,61 @@ export type DeviceRevokeResponse = {
      * Revoked
      */
     revoked: boolean;
+};
+
+/**
+ * DiagnosticsResponse
+ */
+export type DiagnosticsResponse = {
+    embedder: EmbedderDiagnostics;
+    memory_queue: MemoryQueueDiagnostics;
+    model: ModelDiagnostics;
+    /**
+     * Protocol Version
+     */
+    protocol_version: number;
+    qdrant: QdrantDiagnostics;
+    secret_store: SecretStoreDiagnostics;
+    sqlite: DatabaseDiagnostics;
+    /**
+     * Status
+     */
+    status: 'ok' | 'degraded';
+    tunnel: TunnelDiagnostics;
+    /**
+     * Uptime Seconds
+     */
+    uptime_seconds: number;
+    /**
+     * Version
+     */
+    version: string;
+};
+
+/**
+ * EmbedderDiagnostics
+ */
+export type EmbedderDiagnostics = {
+    /**
+     * Dimension
+     */
+    dimension?: number | null;
+    /**
+     * Error
+     */
+    error?: string | null;
+    /**
+     * Model Name
+     */
+    model_name: string;
+    /**
+     * Provider
+     */
+    provider: 'fastembed' | 'litellm';
+    /**
+     * Ready
+     */
+    ready: boolean;
 };
 
 /**
@@ -210,6 +283,20 @@ export type MemoryListResponse = {
 };
 
 /**
+ * MemoryQueueDiagnostics
+ */
+export type MemoryQueueDiagnostics = {
+    /**
+     * Extraction Queue Depth
+     */
+    extraction_queue_depth?: number;
+    /**
+     * Summarization Pending
+     */
+    summarization_pending?: boolean;
+};
+
+/**
  * MemoryUpdateRequest
  */
 export type MemoryUpdateRequest = {
@@ -221,6 +308,24 @@ export type MemoryUpdateRequest = {
      * Text
      */
     text: string;
+};
+
+/**
+ * ModelDiagnostics
+ */
+export type ModelDiagnostics = {
+    /**
+     * Active Model
+     */
+    active_model?: string;
+    /**
+     * Active Provider
+     */
+    active_provider?: string | null;
+    /**
+     * Has Configured Provider
+     */
+    has_configured_provider?: boolean;
 };
 
 /**
@@ -617,6 +722,20 @@ export type ProviderVerifyResponse = {
 };
 
 /**
+ * QdrantDiagnostics
+ */
+export type QdrantDiagnostics = {
+    /**
+     * Error
+     */
+    error?: string | null;
+    /**
+     * Ready
+     */
+    ready: boolean;
+};
+
+/**
  * RefreshRequest
  */
 export type RefreshRequest = {
@@ -646,6 +765,24 @@ export type RollingSummaryResponse = {
      * Updated At
      */
     updated_at?: string | null;
+};
+
+/**
+ * SecretStoreDiagnostics
+ */
+export type SecretStoreDiagnostics = {
+    /**
+     * Backend
+     */
+    backend: string;
+    /**
+     * Error
+     */
+    error?: string | null;
+    /**
+     * Ready
+     */
+    ready: boolean;
 };
 
 export type ServerEvent = ({
@@ -922,6 +1059,40 @@ export type ToolRunTraceItem = {
 };
 
 /**
+ * TunnelDiagnostics
+ */
+export type TunnelDiagnostics = {
+    /**
+     * Error
+     */
+    error?: string | null;
+    /**
+     * Provider
+     */
+    provider: 'none' | 'cloudflared_named' | 'cloudflared_quick' | 'tailscale_funnel';
+    /**
+     * Public Url
+     */
+    public_url?: string | null;
+    /**
+     * Ready
+     */
+    ready: boolean;
+    /**
+     * Restart Count
+     */
+    restart_count?: number;
+    /**
+     * Startup Latency Ms
+     */
+    startup_latency_ms?: number | null;
+    /**
+     * Status
+     */
+    status: 'disabled' | 'starting' | 'ready' | 'degraded' | 'stopped';
+};
+
+/**
  * TurnCancelEvent
  */
 export type TurnCancelEvent = {
@@ -1148,6 +1319,22 @@ export type RefreshTokensResponses = {
 };
 
 export type RefreshTokensResponse = RefreshTokensResponses[keyof RefreshTokensResponses];
+
+export type GetDiagnosticsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/diagnostics';
+};
+
+export type GetDiagnosticsResponses = {
+    /**
+     * Successful Response
+     */
+    200: DiagnosticsResponse;
+};
+
+export type GetDiagnosticsResponse = GetDiagnosticsResponses[keyof GetDiagnosticsResponses];
 
 export type GetHealthData = {
     body?: never;

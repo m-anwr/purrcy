@@ -23,6 +23,10 @@ port = 8787
 [tunnel]
 # Options: "none", "cloudflared_named", "cloudflared_quick", "tailscale_funnel"
 provider = "none"
+# Optional public URL for cloudflared_named (e.g. "https://purrcy.example.com")
+# public_url = ""
+# Target startup readiness timeout in seconds
+readiness_timeout_seconds = 10.0
 
 [security]
 # Explicit browser origins allowed for CORS and WebSocket upgrades
@@ -58,6 +62,8 @@ class ServerConfig(BaseModel):
 
 class TunnelConfig(BaseModel):
     provider: Literal["none", "cloudflared_named", "cloudflared_quick", "tailscale_funnel"] = "none"
+    public_url: str = ""
+    readiness_timeout_seconds: float = Field(default=10.0, gt=0.0, le=120.0)
 
 
 class SecurityConfig(BaseModel):
@@ -106,6 +112,8 @@ _ENV_MAP: dict[str, tuple[str, str, type[Any]]] = {
     "PURRCY_SERVER_HOST": ("server", "host", str),
     "PURRCY_SERVER_PORT": ("server", "port", int),
     "PURRCY_TUNNEL_PROVIDER": ("tunnel", "provider", str),
+    "PURRCY_TUNNEL_PUBLIC_URL": ("tunnel", "public_url", str),
+    "PURRCY_TUNNEL_READINESS_TIMEOUT_SECONDS": ("tunnel", "readiness_timeout_seconds", float),
     "PURRCY_SECURITY_ALLOWED_ORIGINS": ("security", "allowed_origins", list),
     "PURRCY_SECURITY_SECRET_STORE": ("security", "secret_store", str),
     "PURRCY_LLM_DEFAULT_CHAT_MODEL": ("llm", "default_chat_model", str),
@@ -125,6 +133,8 @@ def _coerce_env_value(raw: str, target_type: type[Any]) -> Any:
         return raw.strip().lower() in {"1", "true", "yes", "on"}
     if target_type is int:
         return int(raw.strip())
+    if target_type is float:
+        return float(raw.strip())
     if target_type is list:
         return [item.strip() for item in raw.split(",") if item.strip()]
     return raw

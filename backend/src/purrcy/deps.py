@@ -44,7 +44,8 @@ class SecretStore(Protocol):
 
 @runtime_checkable
 class TunnelProvider(Protocol):
-    public_url: str | None
+    @property
+    def public_url(self) -> str | None: ...
 
     async def start(self) -> None: ...
 
@@ -161,18 +162,70 @@ class ProductionSecretStore:
 
 
 class ProductionTunnelProvider:
-    """Production tunnel supervision seam (local-only until Issue 19 adapters)."""
+    """Production tunnel provider delegating to the configured v1 TunnelProvider adapter."""
 
-    public_url: str | None = None
+    def __init__(
+        self,
+        env: Mapping[str, str] | None = None,
+        secret_store: SecretStore | None = None,
+    ) -> None:
+        self._env = os.environ if env is None else env
+        self._secret_store = secret_store
+        self._delegate: TunnelProvider | None = None
+
+    def _resolve(self) -> TunnelProvider:
+        if self._delegate is not None:
+            return self._delegate
+        from purrcy.config import load_config_readonly
+        from purrcy.paths import resolve_paths
+        from purrcy.tunnels import (
+            CloudflaredNamedTunnelProvider,
+            CloudflaredQuickTunnelProvider,
+            NoneTunnelProvider,
+            TailscaleFunnelTunnelProvider,
+        )
+
+        paths = resolve_paths(self._env)
+        config = load_config_readonly(paths.config_file, env=self._env)
+        provider_name = config.tunnel.provider
+        if provider_name == "cloudflared_named":
+            self._delegate = CloudflaredNamedTunnelProvider(
+                secret_store=self._secret_store,
+                env=self._env,
+                public_url=config.tunnel.public_url or None,
+            )
+        elif provider_name == "cloudflared_quick":
+            target_url = f"http://{config.server.host}:{config.server.port}"
+            self._delegate = CloudflaredQuickTunnelProvider(
+                target_url=target_url,
+                env=self._env,
+            )
+        elif provider_name == "tailscale_funnel":
+            self._delegate = TailscaleFunnelTunnelProvider(
+                local_port=config.server.port,
+                env=self._env,
+            )
+        else:
+            self._delegate = NoneTunnelProvider()
+        return self._delegate
+
+    @property
+    def public_url(self) -> str | None:
+        if self._delegate is None:
+            return None
+        return self._delegate.public_url
 
     async def start(self) -> None:
-        self.public_url = None
+        await self._resolve().start()
 
     async def stop(self) -> None:
-        self.public_url = None
+        if self._delegate is not None:
+            await self._delegate.stop()
 
     async def ready(self) -> bool:
-        return True
+        if self._delegate is None:
+            return False
+        return await self._delegate.ready()
 
 
 @dataclass(slots=True)
@@ -194,7 +247,7 @@ def build_production_deps(env: Mapping[str, str] | None = None) -> HostNodeDeps:
         llm_router=ProductionLLMRouter(env=resolved_env),
         embedder=ProductionEmbedder(env=resolved_env, secret_store=secret_store),
         secret_store=secret_store,
-        tunnel_provider=ProductionTunnelProvider(),
+        tunnel_provider=ProductionTunnelProvider(env=resolved_env, secret_store=secret_store),
         env=resolved_env,
         provider_discovery=HttpProviderDiscoveryClient(),
     )

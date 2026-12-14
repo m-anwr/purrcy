@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, suppress
 from typing import Annotated, Any, cast
@@ -27,6 +28,7 @@ from purrcy.config import HostConfig, load_config_readonly, load_or_create_confi
 from purrcy.contracts import (
     DeviceListResponse,
     DeviceRevokeResponse,
+    DiagnosticsResponse,
     HealthResponse,
     MemoryCategory,
     MemoryEntryItem,
@@ -52,6 +54,7 @@ from purrcy.contracts import (
 )
 from purrcy.db import Database
 from purrcy.deps import HostNodeDeps, build_production_deps
+from purrcy.diagnostics import collect_diagnostics
 from purrcy.lock import InstanceLock
 from purrcy.memory import RollingSummaryService
 from purrcy.paths import HostPaths, resolve_paths
@@ -59,6 +62,7 @@ from purrcy.providers import ProviderSettingsService
 from purrcy.secrets import SecretStoreError
 from purrcy.tier2_memory import QdrantTier2MemoryStore, Tier2MemoryExtractor, Tier2MemoryStore
 from purrcy.traces import StructuredTraceLogger, TurnTraceService
+from purrcy.tunnels import TunnelSupervisor
 from purrcy.turns import TurnOrchestrator
 from purrcy.ws import ConnectionManager, handle_agent_websocket
 
@@ -102,8 +106,10 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
 
         lock = InstanceLock(paths.lock_file)
         lock.acquire()
+        started_monotonic = time.monotonic()
         db = Database(paths.db_file)
         admin_server: AdminSocketServer | None = None
+        tunnel_supervisor: TunnelSupervisor | None = None
         turns: TurnOrchestrator | None = None
         rolling_summary: RollingSummaryService | None = None
         tier2_store: QdrantTier2MemoryStore | None = None
@@ -196,13 +202,36 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             )
             await providers.initialize()
             rate_limiter = SlidingWindowRateLimiter()
-            await resolved_deps.tunnel_provider.start()
+            tunnel_supervisor = TunnelSupervisor(
+                provider=resolved_deps.tunnel_provider,
+                provider_name=config.tunnel.provider,
+                readiness_timeout_seconds=config.tunnel.readiness_timeout_seconds,
+                trace_logger=trace_logger,
+            )
+            tunnel_supervisor.start_background()
+            if config.tunnel.provider == "none":
+                await tunnel_supervisor.wait_until_ready(timeout=2.0)
+
+            async def _get_diagnostics() -> DiagnosticsResponse:
+                return await collect_diagnostics(
+                    started_monotonic=started_monotonic,
+                    config=config,
+                    db=db,
+                    tier2_store=tier2_store,
+                    tier2_extractor=tier2_extractor,
+                    rolling_summary=rolling_summary,
+                    embedder=resolved_deps.embedder,
+                    secret_store=resolved_deps.secret_store,
+                    providers=providers,
+                    tunnel_supervisor=tunnel_supervisor,
+                )
 
             admin_server = AdminSocketServer(
                 sock_path=paths.admin_sock,
                 auth=auth,
                 config=config,
                 tunnel_provider=resolved_deps.tunnel_provider,
+                get_diagnostics=_get_diagnostics,
             )
             await admin_server.start()
 
@@ -221,6 +250,15 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             app.state.ws_manager = ws_manager
             app.state.admin_server = admin_server
             app.state.rate_limiter = rate_limiter
+            app.state.tunnel_supervisor = tunnel_supervisor
+            app.state.get_diagnostics = _get_diagnostics
+            app.state.started_monotonic = started_monotonic
+            trace_logger.emit(
+                "host.started",
+                host=config.server.host,
+                port=config.server.port,
+                tunnel_provider=config.tunnel.provider,
+            )
             yield
         finally:
             if warmup_task is not None and not warmup_task.done():
@@ -247,7 +285,10 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                             await admin_server.stop()
                     finally:
                         try:
-                            await resolved_deps.tunnel_provider.stop()
+                            if tunnel_supervisor is not None:
+                                await tunnel_supervisor.stop()
+                            else:
+                                await resolved_deps.tunnel_provider.stop()
                         finally:
                             try:
                                 if tier2_store is not None:
@@ -307,12 +348,29 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
         operation_id="getHealth",
         tags=["system"],
     )
-    async def get_health() -> HealthResponse:
+    async def get_health(request: Request) -> HealthResponse:
+        tier2_store: QdrantTier2MemoryStore | None = getattr(request.app.state, "tier2_store", None)
+        health_status = "ok"
+        if tier2_store is not None and not tier2_store.is_open:
+            health_status = "degraded"
         return HealthResponse(
-            status="ok",
+            status=health_status,
             version=__version__,
             protocol_version=PROTOCOL_VERSION,
         )
+
+    @app.get(
+        "/api/diagnostics",
+        response_model=DiagnosticsResponse,
+        operation_id="getDiagnostics",
+        tags=["system"],
+    )
+    async def get_diagnostics(
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> DiagnosticsResponse:
+        collector = request.app.state.get_diagnostics
+        return cast(DiagnosticsResponse, await collector())
 
     @app.post(
         "/api/auth/pair",

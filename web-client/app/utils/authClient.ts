@@ -119,6 +119,35 @@ export class AuthClient {
     }
   }
 
+  migrateHostUrl(
+    oldHostUrl: string,
+    newHostUrl: string,
+    overrideTokens?: Partial<Pick<StoredHostTokens, 'accessToken' | 'refreshToken' | 'expiresAt'>>,
+  ): StoredHostTokens | null {
+    const oldNorm = normalizeHostUrl(oldHostUrl)
+    const newNorm = normalizeHostUrl(newHostUrl)
+    const map = this.readHostMap()
+    const existing = map[oldNorm]
+    if (!existing) {
+      return null
+    }
+    const migrated: StoredHostTokens = {
+      ...existing,
+      ...overrideTokens,
+      hostUrl: newNorm,
+    }
+    const nextMap: Record<string, StoredHostTokens> = {}
+    for (const [key, value] of Object.entries(map)) {
+      if (key !== oldNorm) {
+        nextMap[key] = value
+      }
+    }
+    nextMap[newNorm] = migrated
+    this.writeHostMap(nextMap)
+    this.setActiveHostUrl(newNorm)
+    return migrated
+  }
+
   async pair(hostUrl: string, code: string, deviceName: string): Promise<PairResult> {
     const normalized = normalizeHostUrl(hostUrl)
     try {

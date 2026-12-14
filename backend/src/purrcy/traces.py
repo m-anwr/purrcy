@@ -79,12 +79,18 @@ class StructuredTraceLogger:
         self._file_handler: RotatingFileHandler | None = None
         resolved_level = getattr(logging, level.upper(), logging.INFO)
         _TRACE_LOGGER.setLevel(resolved_level)
-        if not any(h.get_name() == "purrcy_trace_stdout" for h in _TRACE_LOGGER.handlers):
+        existing_stdout = next(
+            (h for h in _TRACE_LOGGER.handlers if h.get_name() == "purrcy_trace_stdout"),
+            None,
+        )
+        if existing_stdout is None:
             stdout_handler = logging.StreamHandler(sys.stdout)
             stdout_handler.set_name("purrcy_trace_stdout")
             stdout_handler.setFormatter(logging.Formatter("%(message)s"))
             _TRACE_LOGGER.addHandler(stdout_handler)
             _TRACE_LOGGER.propagate = False
+        elif isinstance(existing_stdout, logging.StreamHandler):
+            existing_stdout.stream = sys.stdout
 
         if self._log_file is not None:
             self._log_file.parent.mkdir(parents=True, exist_ok=True)

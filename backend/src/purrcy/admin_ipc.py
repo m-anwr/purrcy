@@ -7,12 +7,14 @@ import contextlib
 import json
 import os
 import socket
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import quote
 
 from purrcy.auth import AuthService
 from purrcy.config import HostConfig
+from purrcy.contracts import DiagnosticsResponse
 from purrcy.deps import TunnelProvider
 
 DEFAULT_PWA_ORIGIN = "https://app.purrcy.ai"
@@ -35,11 +37,13 @@ class AdminSocketServer:
         auth: AuthService,
         config: HostConfig,
         tunnel_provider: TunnelProvider,
+        get_diagnostics: Callable[[], Awaitable[DiagnosticsResponse]] | None = None,
     ) -> None:
         self._sock_path = sock_path
         self._auth = auth
         self._config = config
         self._tunnel_provider = tunnel_provider
+        self._get_diagnostics = get_diagnostics
         self._server: asyncio.AbstractServer | None = None
 
     def _effective_host_url(self) -> str:
@@ -138,6 +142,15 @@ class AdminSocketServer:
                 "ok": True,
                 "device_id": device_id.strip(),
                 "revoked": revoked,
+            }
+
+        if action == "diagnostics":
+            if self._get_diagnostics is None:
+                return {"ok": False, "error": "Diagnostics collector is not configured"}
+            diag = await self._get_diagnostics()
+            return {
+                "ok": True,
+                "diagnostics": diag.model_dump(mode="json"),
             }
 
         return {"ok": False, "error": f"Unknown admin action: {action!r}"}
