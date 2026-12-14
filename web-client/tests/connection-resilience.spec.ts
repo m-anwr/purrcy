@@ -577,6 +577,118 @@ describe('RealtimeSession watchdog, keepalives, backoff, and smart retry', () =>
 
     session.dispose()
   })
+
+  it('clears Embarrassed retry state when retrying a stalled Turn hydrated from another device (no pendingPrompt)', async () => {
+    vi.useFakeTimers()
+    const sockets: FakeWebSocket[] = []
+
+    const session = new RealtimeSession({
+      getHostUrl: () => 'https://host.example',
+      getAccessToken: () => 'tok-1',
+      refreshAccessToken: async () => false,
+      authorizedFetch: async () =>
+        makeTimelineResponse({
+          messages: [
+            {
+              seq: 1,
+              message_id: 'm1',
+              role: 'user',
+              content: 'From phone',
+              client_msg_id: 'phone-1',
+              created_at: '2026-12-14T00:00:01Z',
+            },
+            {
+              seq: 2,
+              message_id: 'm2',
+              role: 'assistant',
+              content: 'Completed on host',
+              client_msg_id: null,
+              created_at: '2026-12-14T00:00:05Z',
+            },
+          ],
+          latest_seq: 2,
+          has_more: false,
+        }),
+      createWebSocket: (url) => {
+        const ws = new FakeWebSocket(url)
+        sockets.push(ws)
+        return ws
+      },
+    })
+
+    session.connect()
+    sockets[0]!.open()
+    // Hydrate an active Turn started on another Paired Device (pendingPrompt is null)
+    sockets[0]!.receive({
+      type: 'session.snapshot',
+      latest_seq: 1,
+      turn_id: 'turn_remote',
+      mascot_state: 'thinking',
+      stage_text: 'Thinking...',
+    })
+    await flushMicrotasks()
+
+    vi.advanceTimersByTime(WATCHDOG_HARD_MS)
+    expect(session.getState().timeline.mascotState).toBe('embarrassed')
+    expect(session.getState().timeline.retryAvailable).toBe(true)
+
+    session.retryStalledTurn()
+    sockets[1]!.open()
+    sockets[1]!.receive({ type: 'session.snapshot', latest_seq: 2, turn_id: null })
+    await flushMicrotasks()
+
+    expect(session.getState().timeline.retryAvailable).toBe(false)
+    expect(session.getState().timeline.stageVisible).toBe(false)
+    expect(session.getState().timeline.messages.map((m) => m.seq)).toEqual([1, 2])
+
+    session.dispose()
+  })
+
+  it('reconciles and re-sends pendingPrompt if socket drops and auto-reconnects before 35s', async () => {
+    vi.useFakeTimers()
+    const sockets: FakeWebSocket[] = []
+
+    const session = new RealtimeSession({
+      getHostUrl: () => 'https://host.example',
+      getAccessToken: () => 'tok-1',
+      refreshAccessToken: async () => false,
+      authorizedFetch: async () =>
+        makeTimelineResponse({ messages: [], latest_seq: 0, has_more: false }),
+      createWebSocket: (url) => {
+        const ws = new FakeWebSocket(url)
+        sockets.push(ws)
+        return ws
+      },
+      random: () => 0.5,
+      generateId: () => 'cmsg-drop-fast',
+    })
+
+    session.connect()
+    sockets[0]!.open()
+    sockets[0]!.receive({ type: 'session.snapshot', latest_seq: 0 })
+    session.sendPrompt('Fast drop prompt')
+
+    // Socket drops immediately before Host Node receives prompt.send
+    sockets[0]!.drop()
+    vi.advanceTimersByTime(1000)
+    expect(sockets).toHaveLength(2)
+
+    // Reconnects cleanly; Host Node reports latest_seq=0, turn_id=null -> re-sends prompt with same client_msg_id
+    sockets[1]!.open()
+    sockets[1]!.receive({ type: 'session.snapshot', latest_seq: 0, turn_id: null })
+    await flushMicrotasks()
+
+    const resent = sockets[1]!.sent.filter((e) => e.type === 'prompt.send')
+    expect(resent).toEqual([
+      {
+        type: 'prompt.send',
+        client_msg_id: 'cmsg-drop-fast',
+        text: 'Fast drop prompt',
+      },
+    ])
+
+    session.dispose()
+  })
 })
 
 describe('FloatingStatusStage compact collapse and inline Retry control', () => {

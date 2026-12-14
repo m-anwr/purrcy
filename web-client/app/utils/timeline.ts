@@ -163,9 +163,7 @@ export class TimelineController {
         if (event.turn_id) {
           this.clearCompletedTimer()
           this.clearDozingTimer()
-          this.watchdogSlow = false
-          this.preWatchdogStageText = null
-          this.retryAvailable = false
+          this.clearWatchdogFlags(true)
           this.activeTurnId = event.turn_id
           this.streamingText = event.buffered_text ?? ''
           this.mascotState = event.mascot_state ?? 'thinking'
@@ -176,8 +174,7 @@ export class TimelineController {
             this.triggerCompletedDismiss(event.turn_id)
           }
         } else {
-          this.watchdogSlow = false
-          this.preWatchdogStageText = null
+          this.clearWatchdogFlags(false)
           this.clearActiveTurnState()
           if (!this.retryAvailable) {
             this.scheduleDozingTimer()
@@ -191,9 +188,7 @@ export class TimelineController {
         this.clearCompletedTimer()
         this.clearDozingTimer()
         this.lastError = null
-        this.watchdogSlow = false
-        this.preWatchdogStageText = null
-        this.retryAvailable = false
+        this.clearWatchdogFlags(true)
         this.activeTurnId = event.turn_id
         this.mascotState = event.mascot_state
         this.stageText = event.stage_text
@@ -206,9 +201,7 @@ export class TimelineController {
 
       case 'token.delta': {
         this.clearDozingTimer()
-        this.watchdogSlow = false
-        this.preWatchdogStageText = null
-        this.retryAvailable = false
+        this.clearWatchdogFlags(true)
         this.activeTurnId = event.turn_id
         this.streamingText += event.delta
         if (this.completedTriggeredForTurn !== event.turn_id) {
@@ -231,9 +224,7 @@ export class TimelineController {
           this.latestSeq = event.seq
         }
         if (event.role === 'assistant') {
-          this.watchdogSlow = false
-          this.preWatchdogStageText = null
-          this.retryAvailable = false
+          this.clearWatchdogFlags(true)
           this.clearActiveTurnState()
           this.scheduleDozingTimer()
         }
@@ -270,8 +261,7 @@ export class TimelineController {
       case 'approval.request': {
         this.clearCompletedTimer()
         this.clearDozingTimer()
-        this.watchdogSlow = false
-        this.preWatchdogStageText = null
+        this.clearWatchdogFlags(false)
         this.activeTurnId = event.turn_id
         this.mascotState = 'alert'
         this.stageText = 'Needs your approval'
@@ -297,11 +287,17 @@ export class TimelineController {
     this.stageText = 'Ready when you are.'
     this.stageVisible = true
     this.lastError = null
-    this.watchdogSlow = false
-    this.preWatchdogStageText = null
-    this.retryAvailable = false
+    this.clearWatchdogFlags(true)
     this.activeSpriteUrl = this.picker.pick('greeting')
     this.emit()
+  }
+
+  private clearWatchdogFlags(clearRetry: boolean): void {
+    this.watchdogSlow = false
+    this.preWatchdogStageText = null
+    if (clearRetry) {
+      this.retryAvailable = false
+    }
   }
 
   private clearActiveTurnState(): void {

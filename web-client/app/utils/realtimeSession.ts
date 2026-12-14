@@ -36,7 +36,6 @@ export interface RealtimeSessionOptions {
   getAccessToken: () => string | null
   refreshAccessToken: () => Promise<boolean>
   authorizedFetch: (hostUrl: string, path: string, init?: RequestInit) => Promise<Response>
-  controller?: TimelineController
   createWebSocket?: (url: string) => WebSocketLike
   onStateChange?: (snapshot: RealtimeSessionSnapshot) => void
   onRestoreComposerDraft?: (text: string) => void
@@ -85,7 +84,6 @@ function defaultGenerateClientMsgId(): string {
 export class RealtimeSession {
   readonly controller: TimelineController
   private readonly options: RealtimeSessionOptions
-  private readonly ownsController: boolean
   private readonly createWebSocket: (url: string) => WebSocketLike
   private readonly random: () => number
   private readonly generateId: () => string
@@ -115,8 +113,7 @@ export class RealtimeSession {
 
   constructor(options: RealtimeSessionOptions) {
     this.options = options
-    this.ownsController = !options.controller
-    this.controller = options.controller ?? new TimelineController({
+    this.controller = new TimelineController({
       onChange: () => {
         this.emitState()
       },
@@ -328,7 +325,7 @@ export class RealtimeSession {
 
   retryStalledTurn(): void {
     this.awaitingManualRetry = false
-    this.reconcilingRetry = this.pendingPrompt !== null
+    this.reconcilingRetry = true
     this.reconnectAttempt = 0
     this.connect()
   }
@@ -345,13 +342,7 @@ export class RealtimeSession {
   handleOnline(): void {
     this.isOffline = false
     this.emitState()
-    if (
-      !this.disposed &&
-      !this.manualDisconnect &&
-      !this.awaitingManualRetry &&
-      this.connectionStatus !== 'connected' &&
-      this.options.getAccessToken()
-    ) {
+    if (this.canAutoReconnect()) {
       this.clearReconnectTimer()
       this.reconnectAttempt = 0
       this.connect()
@@ -364,17 +355,20 @@ export class RealtimeSession {
   }
 
   handleVisibilityChange(visible: boolean): void {
-    if (
-      visible &&
-      !this.disposed &&
-      !this.manualDisconnect &&
-      !this.awaitingManualRetry &&
-      this.connectionStatus !== 'connected' &&
-      this.options.getAccessToken()
-    ) {
+    if (visible && this.canAutoReconnect()) {
       this.clearReconnectTimer()
       this.connect()
     }
+  }
+
+  private canAutoReconnect(): boolean {
+    return (
+      !this.disposed
+      && !this.manualDisconnect
+      && !this.awaitingManualRetry
+      && this.connectionStatus !== 'connected'
+      && Boolean(this.options.getAccessToken())
+    )
   }
 
   reset(): void {
@@ -390,9 +384,7 @@ export class RealtimeSession {
   dispose(): void {
     this.disposed = true
     this.disconnect()
-    if (this.ownsController) {
-      this.controller.dispose()
-    }
+    this.controller.dispose()
   }
 
   private handleServerEvent(ws: WebSocketLike, event: ServerEvent): void {
@@ -415,10 +407,10 @@ export class RealtimeSession {
         }
 
         const localLatest = this.controller.getState().latestSeq
-        const needsHistory = event.latest_seq > localLatest || this.reconcilingRetry
-        if (this.reconcilingRetry) {
+        const needsReconcile = this.reconcilingRetry || this.pendingPrompt !== null
+        if (needsReconcile) {
           void this.reconcileRetryAfterSnapshot(ws, event, localLatest)
-        } else if (needsHistory) {
+        } else if (event.latest_seq > localLatest) {
           void this.fetchTimeline(localLatest > 0 ? { afterSeq: localLatest } : {})
         }
         this.emitState()
@@ -497,7 +489,11 @@ export class RealtimeSession {
     }
     const pending = this.pendingPrompt
     this.reconcilingRetry = false
-    if (!ok || !pending) {
+    if (!ok) {
+      return
+    }
+    if (!pending) {
+      this.controller.clearRetryState(!snapshot.turn_id)
       return
     }
 
