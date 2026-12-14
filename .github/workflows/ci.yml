@@ -50,9 +50,7 @@ jobs:
           key: fastembed-bge-small-en-v1.5-${{ runner.os }}
 
       - name: Slow real-embedding integration tier
-        env:
-          FASTEMBED_CACHE_PATH: ${{ env.HOME }}/.cache/purrcy/fastembed
-        run: uv run --directory backend pytest -m slow
+        run: FASTEMBED_CACHE_PATH="$HOME/.cache/purrcy/fastembed" uv run --directory backend pytest -m slow
 
   web-client:
     name: Web Client (typecheck, lint, vitest, generate)

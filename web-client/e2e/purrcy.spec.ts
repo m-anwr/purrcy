@@ -9,7 +9,7 @@ import {
 } from './helpers'
 
 test.describe.serial('Purrcy v1 full-stack E2E suite', () => {
-  test('pairing code deep link, fragment stripping, session persistence/refresh, and first-run provider setup', async ({
+  test('pairing code deep link, fragment stripping, Paired Device auth persistence/refresh, and first-run provider setup', async ({
     page,
     request,
   }) => {
@@ -21,7 +21,7 @@ test.describe.serial('Purrcy v1 full-stack E2E suite', () => {
     await expect(stage.getByTestId('stage-action-btn')).toHaveText('Configure provider')
     await expect(page.locator('footer input')).toBeDisabled()
 
-    // Reload verifies authenticated session persists cleanly
+    // Reload verifies Paired Device auth persists cleanly
     await page.reload()
     await expect(page.getByText('Connected', { exact: true })).toBeVisible()
     await expect(stage.getByTestId('stage-action-btn')).toHaveText('Configure provider')
@@ -130,12 +130,15 @@ test.describe.serial('Purrcy v1 full-stack E2E suite', () => {
     const stage = page.locator('[data-stage-layout="center"]')
     await sendComposerPrompt(page, 'Hello Purrcy [DELAY_MS=250]')
 
-    // Floating Status Stage should appear during Turn and complete cleanly
+    // Floating Status Stage should appear during Turn, show Completed, then auto-dismiss after ~1.2s
     await expect(stage).toBeVisible()
     await waitForAssistantReply(page, 'Purrcy E2E response: Hello Purrcy [DELAY_MS=250]')
+    await expect(stage.locator('img[alt="Purrcy completed"]').first()).toBeVisible()
 
-    // Verify 1.2s Completed auto-dismissal hides the Floating Status Stage
-    await expect(stage).toBeHidden({ timeout: 5_000 })
+    const completedSeenAt = Date.now()
+    await expect(stage).toBeHidden({ timeout: 4_000 })
+    const dismissElapsedMs = Date.now() - completedSeenAt
+    expect(dismissElapsedMs).toBeGreaterThanOrEqual(800)
 
     // Verify emit/receipt-to-render latency meets target
     const latencies = await page.evaluate(() => {
@@ -292,6 +295,9 @@ test.describe.serial('Purrcy v1 full-stack E2E suite', () => {
     await page.reload()
     await expect(page.getByText('Connected', { exact: true })).toBeVisible()
     await expect(page.locator('[data-stage-layout="dock"]')).toHaveCount(1)
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    await expect(page.getByTestId('chat-model-select-trigger')).toContainText('gpt-4.1')
+    await page.keyboard.press('Escape')
 
     // Open a second isolated browser context (Device B) paired to the same Host Node
     const secondContext = await browser.newContext()
@@ -332,7 +338,9 @@ test.describe.serial('Purrcy v1 full-stack E2E suite', () => {
       }
     })
 
-    // Intercept the real /ws/agent socket: blackhole connection #1 on prompt.send, allow connection #2
+    // Intercept the real /ws/agent socket: forward prompt.send to the Host Node on connection #1
+    // so the Host Node processes it while server->client frames are blackholed, then let connection #2
+    // reconcile via after_seq replay + client_msg_id dedup without creating duplicate bubbles.
     let wsConnectionCount = 0
     await page.routeWebSocket(/\/ws\/agent$/, (ws) => {
       wsConnectionCount += 1
@@ -346,6 +354,7 @@ test.describe.serial('Purrcy v1 full-stack E2E suite', () => {
             const parsed = JSON.parse(String(raw)) as { type?: string }
             if (parsed.type === 'prompt.send') {
               blackholed = true
+              server.send(raw)
               return
             }
             if (blackholed && parsed.type === 'ping') {
