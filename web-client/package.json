@@ -2,6 +2,7 @@
   "name": "purrcy-web-client",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@12.21.0",
   "scripts": {
     "dev": "nuxt dev",
     "build": "nuxt build",
