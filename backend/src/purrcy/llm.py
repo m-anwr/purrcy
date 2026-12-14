@@ -16,29 +16,16 @@ def _field(obj: Any, name: str) -> Any:
     return getattr(obj, name, None)
 
 
-def _extract_chunk_delta(chunk: Any) -> str:
-    """Extract text delta from a LiteLLM streaming chunk object or dict."""
-    choices = _field(chunk, "choices")
+def _extract_choice_content(payload: Any, container_field: str) -> str:
+    """Extract text content from choices[0].<delta|message>.content."""
+    choices = _field(payload, "choices")
     if not isinstance(choices, list) or not choices:
         return ""
     typed_choices = cast(list[Any], choices)
-    delta = _field(typed_choices[0], "delta")
-    if delta is None:
+    container = _field(typed_choices[0], container_field)
+    if container is None:
         return ""
-    content = _field(delta, "content")
-    return content if isinstance(content, str) else ""
-
-
-def _extract_completion_text(response: Any) -> str:
-    """Extract text content from a non-streaming LiteLLM completion response."""
-    choices = _field(response, "choices")
-    if not isinstance(choices, list) or not choices:
-        return ""
-    typed_choices = cast(list[Any], choices)
-    message = _field(typed_choices[0], "message")
-    if message is None:
-        return ""
-    content = _field(message, "content")
+    content = _field(container, "content")
     return content if isinstance(content, str) else ""
 
 
@@ -61,7 +48,7 @@ class LiteLLMRouter:
         paths = resolve_paths(self._env)
         return load_config_readonly(paths.config_file, env=self._env)
 
-    def _ensure_router(self) -> tuple[Any, str]:
+    def _ensure_router(self, role: str) -> tuple[Any, str]:
         cfg = self._resolve_config()
         primary = cfg.llm.default_chat_model.strip()
         fallbacks = tuple(m.strip() for m in cfg.llm.fallback_models if m.strip())
@@ -101,29 +88,29 @@ class LiteLLMRouter:
             )
             self._configured_signature = signature
 
-        return self._router, "chat"
+        # Per-role overrides are configured in Issue 14; unset roles inherit "chat" per ADR 0003.
+        role_routes = {"chat": "chat"}
+        return self._router, role_routes.get(role, "chat")
 
     async def complete(self, role: str, messages: list[dict[str, Any]]) -> str:
-        router, model_name = self._ensure_router()
-        _ = role
+        router, model_name = self._ensure_router(role)
         response = await router.acompletion(
             model=model_name,
             messages=messages,
             stream=False,
         )
-        return _extract_completion_text(response)
+        return _extract_choice_content(response, "message")
 
     async def stream_complete(
         self, role: str, messages: list[dict[str, Any]]
     ) -> AsyncIterator[str]:
-        router, model_name = self._ensure_router()
-        _ = role
+        router, model_name = self._ensure_router(role)
         stream = await router.acompletion(
             model=model_name,
             messages=messages,
             stream=True,
         )
         async for chunk in cast(AsyncIterator[Any], stream):
-            delta = _extract_chunk_delta(chunk)
+            delta = _extract_choice_content(chunk, "delta")
             if delta:
                 yield delta

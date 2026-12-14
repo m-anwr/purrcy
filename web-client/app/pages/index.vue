@@ -179,7 +179,6 @@ const connectionBadgeLabel = computed(() => {
           role="assistant"
           :content="streamingText"
           :created-at="new Date().toISOString()"
-          streaming
         />
       </div>
     </section>

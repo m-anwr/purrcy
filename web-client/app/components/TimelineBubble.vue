@@ -6,7 +6,6 @@ const props = defineProps<{
   role: 'user' | 'assistant'
   content: string
   createdAt: string
-  streaming?: boolean
 }>()
 
 const authorLabel = computed(() => (props.role === 'user' ? 'You' : 'Purrcy'))

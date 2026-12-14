@@ -7,6 +7,8 @@ from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
+from purrcy.llm import LiteLLMRouter
+
 
 @runtime_checkable
 class LLMRouter(Protocol):
@@ -40,19 +42,8 @@ class TunnelProvider(Protocol):
     async def ready(self) -> bool: ...
 
 
-class ProductionLLMRouter:
+class ProductionLLMRouter(LiteLLMRouter):
     """Production in-process LiteLLM router seam."""
-
-    def __init__(self, env: Mapping[str, str] | None = None) -> None:
-        from purrcy.llm import LiteLLMRouter
-
-        self._delegate = LiteLLMRouter(env=env)
-
-    async def complete(self, role: str, messages: list[dict[str, Any]]) -> str:
-        return await self._delegate.complete(role, messages)
-
-    def stream_complete(self, role: str, messages: list[dict[str, Any]]) -> AsyncIterator[str]:
-        return self._delegate.stream_complete(role, messages)
 
 
 class ProductionEmbedder:

@@ -167,6 +167,41 @@ describe('TimelineController', () => {
 
     controller.dispose()
   })
+
+  it('preserves active Turn stage on turn_in_progress error and does not advance latestSeq on session.snapshot alone', () => {
+    const controller = new TimelineController()
+
+    controller.applyServerEvent({
+      type: 'session.snapshot',
+      latest_seq: 5,
+    })
+    // latestSeq stays 0 until messages are actually merged so failed history replay can retry
+    expect(controller.getState().latestSeq).toBe(0)
+
+    controller.applyServerEvent({
+      type: 'status.update',
+      turn_id: 'turn_live',
+      mascot_state: 'thinking',
+      stage_text: 'Thinking...',
+      started_at: '2026-12-14T00:00:00Z',
+    })
+    controller.applyServerEvent({
+      type: 'turn.error',
+      turn_id: 'turn_live',
+      code: 'turn_in_progress',
+      message: 'Another Turn is currently running.',
+      retryable: true,
+    })
+
+    const snap = controller.getState()
+    expect(snap.activeTurnId).toBe('turn_live')
+    expect(snap.mascotState).toBe('thinking')
+    expect(snap.stageText).toBe('Thinking...')
+    expect(snap.stageVisible).toBe(true)
+    expect(snap.lastError?.code).toBe('turn_in_progress')
+
+    controller.dispose()
+  })
 })
 
 describe('Stage layout persistence and FloatingStatusStage layouts', () => {

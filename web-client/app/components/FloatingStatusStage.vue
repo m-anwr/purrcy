@@ -12,11 +12,9 @@ const props = withDefaults(
     spriteUrl: string
     activeTurnId: string | null
     elapsedLabel?: string
-    compact?: boolean
   }>(),
   {
     elapsedLabel: '',
-    compact: false,
   },
 )
 
@@ -44,8 +42,12 @@ const accentClasses = computed(() => {
 
 <template>
   <div
-    class="pointer-events-none w-full px-3"
+    class="pointer-events-none w-full"
     :class="layout === 'dock' ? 'pb-0' : 'pb-2'"
+    style="
+      padding-left: max(0.75rem, env(safe-area-inset-left));
+      padding-right: max(0.75rem, env(safe-area-inset-right));
+    "
   >
     <!-- Peeking Center Stage (default) -->
     <div
@@ -56,10 +58,7 @@ const accentClasses = computed(() => {
       role="status"
       aria-live="polite"
     >
-      <div
-        v-if="!compact"
-        class="flex h-[84px] w-[92px] items-end justify-center drop-shadow-md"
-      >
+      <div class="flex h-[84px] w-[92px] items-end justify-center drop-shadow-md">
         <img
           :src="spriteUrl"
           :alt="`Purrcy ${mascotState}`"
@@ -74,14 +73,6 @@ const accentClasses = computed(() => {
         class="inline-flex max-w-full items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold text-slate-100 shadow-lg backdrop-blur-md"
         :class="accentClasses"
       >
-        <img
-          v-if="compact"
-          :src="spriteUrl"
-          :alt="`Purrcy ${mascotState}`"
-          width="28"
-          height="28"
-          class="h-7 w-7 shrink-0 object-contain"
-        >
         <span
           class="h-2 w-2 shrink-0 rounded-full"
           :class="{

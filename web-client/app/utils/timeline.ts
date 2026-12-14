@@ -91,9 +91,8 @@ export class TimelineController {
   applyServerEvent(event: ServerEvent): void {
     switch (event.type) {
       case 'session.snapshot': {
-        if (event.latest_seq > this.latestSeq) {
-          this.latestSeq = event.latest_seq
-        }
+        // Do not advance latestSeq here; latestSeq only advances from actually received
+        // messages (mergeHistory / timeline.message) so failed history fetches can retry.
         if (event.turn_id) {
           this.clearCompletedTimer()
           this.clearDozingTimer()
@@ -107,8 +106,7 @@ export class TimelineController {
             this.triggerCompletedDismiss(event.turn_id)
           }
         } else {
-          this.activeTurnId = null
-          this.streamingText = ''
+          this.clearActiveTurnState()
           this.scheduleDozingTimer()
         }
         this.emit()
@@ -153,10 +151,7 @@ export class TimelineController {
           this.latestSeq = event.seq
         }
         if (event.role === 'assistant') {
-          this.activeTurnId = null
-          this.streamingText = ''
-          this.startedAt = null
-          this.completedTriggeredForTurn = null
+          this.clearActiveTurnState()
           this.scheduleDozingTimer()
         }
         this.emit()
@@ -164,18 +159,18 @@ export class TimelineController {
       }
 
       case 'turn.error': {
-        this.clearCompletedTimer()
         this.lastError = {
           code: event.code,
           message: event.message,
           retryable: event.retryable,
         }
-        if (event.code !== 'turn_in_progress') {
-          this.activeTurnId = null
-          this.streamingText = ''
-          this.startedAt = null
-          this.completedTriggeredForTurn = null
+        if (event.code === 'turn_in_progress') {
+          // Keep the running Turn's live stage and Completed countdown intact
+          this.emit()
+          return
         }
+        this.clearCompletedTimer()
+        this.clearActiveTurnState()
         if (event.code === 'turn_cancelled') {
           this.stageVisible = false
         } else {
@@ -201,16 +196,20 @@ export class TimelineController {
     this.clearDozingTimer()
     this.messagesBySeq.clear()
     this.latestSeq = 0
-    this.activeTurnId = null
-    this.streamingText = ''
+    this.clearActiveTurnState()
     this.mascotState = 'greeting'
     this.stageText = 'Ready when you are.'
     this.stageVisible = true
-    this.startedAt = null
     this.lastError = null
-    this.completedTriggeredForTurn = null
     this.activeSpriteUrl = this.picker.pick('greeting')
     this.emit()
+  }
+
+  private clearActiveTurnState(): void {
+    this.activeTurnId = null
+    this.streamingText = ''
+    this.startedAt = null
+    this.completedTriggeredForTurn = null
   }
 
   dispose(): void {
