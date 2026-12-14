@@ -71,94 +71,158 @@ const accentClasses = computed(() => {
       padding-right: max(0.75rem, env(safe-area-inset-right));
     "
   >
-    <!-- Peeking Center Stage (default, collapses into compact horizontal header on Approval Gate or retry) -->
+    <!-- Peeking Center Stage (default: centered peeking mascot on sm+, collapses to compact horizontal header on mobile) -->
     <div
       v-if="layout === 'center'"
       data-stage-layout="center"
       :data-stage-compact="isCompactCenter ? 'true' : 'false'"
-      class="stage-transition pointer-events-auto mx-auto flex w-full"
-      :class="
-        isCompactCenter
-          ? [
-              hasApproval ? 'max-w-lg flex-col gap-2.5' : 'max-w-md flex-row items-center gap-3',
-              'rounded-2xl border px-3.5 py-2.5 shadow-lg backdrop-blur-md',
-              accentClasses,
-            ]
-          : 'max-w-md flex-col items-center gap-1.5'
-      "
+      class="stage-transition pointer-events-auto mx-auto flex w-full flex-col items-center"
+      :class="hasApproval ? 'max-w-lg' : 'max-w-md gap-1.5'"
       :hidden="!visible"
       role="status"
       aria-live="polite"
     >
       <template v-if="isCompactCenter">
+        <!-- Desktop/tablet: signature centered peeking mascot resting above the card -->
+        <div class="hidden h-[78px] w-[92px] items-end justify-center drop-shadow-md sm:flex">
+          <img
+            :src="spriteUrl"
+            :alt="`Purrcy ${mascotState}`"
+            width="88"
+            height="88"
+            class="h-[88px] w-[88px] translate-y-2 object-contain"
+          >
+        </div>
+
         <div
-          class="flex items-center gap-3"
-          :class="hasApproval ? 'w-full' : 'min-w-0 flex-1'"
+          class="flex w-full flex-col gap-2.5 rounded-2xl border px-4 py-3 shadow-lg backdrop-blur-md"
+          :class="accentClasses"
         >
-          <div class="flex h-12 w-12 shrink-0 items-center justify-center">
-            <img
-              :src="spriteUrl"
-              :alt="`Purrcy ${mascotState}`"
-              width="48"
-              height="48"
-              class="h-12 w-12 object-contain"
+          <!-- Mobile (< sm): compact horizontal header -->
+          <div class="flex w-full items-center gap-3 sm:hidden">
+            <div class="flex h-12 w-12 shrink-0 items-center justify-center">
+              <img
+                :src="spriteUrl"
+                :alt="`Purrcy ${mascotState}`"
+                width="48"
+                height="48"
+                class="h-12 w-12 object-contain"
+              >
+            </div>
+
+            <div class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <p class="m-0 text-xs font-semibold text-slate-100">
+                  {{ stageText }}
+                </p>
+                <span
+                  v-if="pendingApproval?.tool_name"
+                  class="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-200 ring-1 ring-amber-400/40"
+                >
+                  {{ pendingApproval.tool_name }}
+                </span>
+                <span
+                  v-if="activeTurnId && elapsedLabel"
+                  class="ml-auto shrink-0 font-mono text-[11px] text-amber-200/80"
+                >
+                  {{ elapsedLabel }}
+                </span>
+              </div>
+              <p
+                v-if="pendingApproval"
+                class="m-0 mt-0.5 truncate text-xs text-amber-100/90"
+              >
+                {{ pendingApproval.action_summary }}
+              </p>
+            </div>
+
+            <button
+              v-if="!hasApproval && retryAvailable"
+              type="button"
+              class="shrink-0 rounded-lg bg-rose-500/20 px-3 py-1.5 text-xs font-semibold text-rose-100 ring-1 ring-rose-400/40 hover:bg-rose-500/30"
+              @click="emit('retry')"
             >
+              Retry
+            </button>
+            <button
+              v-else-if="!hasApproval && actionLabel"
+              type="button"
+              class="shrink-0 rounded-lg bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-amber-100 ring-1 ring-amber-400/50 hover:bg-amber-500/30"
+              @click="emit('action')"
+            >
+              {{ actionLabel }}
+            </button>
           </div>
 
-          <div class="min-w-0 flex-1">
-            <div class="flex flex-wrap items-center gap-1.5">
-              <p class="m-0 text-xs font-semibold text-slate-100">
+          <!-- Desktop/tablet (sm+): centered stage header -->
+          <div class="hidden w-full flex-col items-center text-center sm:flex">
+            <div class="flex flex-wrap items-center justify-center gap-2">
+              <span
+                class="h-2 w-2 shrink-0 rounded-full"
+                :class="{
+                  'bg-amber-400': mascotState === 'alert',
+                  'bg-rose-400': mascotState === 'embarrassed',
+                  'bg-emerald-400': mascotState !== 'alert' && mascotState !== 'embarrassed',
+                }"
+              />
+              <p class="m-0 text-sm font-semibold text-slate-100">
                 {{ stageText }}
               </p>
               <span
                 v-if="pendingApproval?.tool_name"
                 data-testid="approval-tool-name"
-                class="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-200 ring-1 ring-amber-400/40"
+                class="rounded-full bg-amber-500/20 px-2 py-0.5 font-mono text-[11px] font-semibold text-amber-200 ring-1 ring-amber-400/40"
               >
                 {{ pendingApproval.tool_name }}
               </span>
               <span
                 v-if="activeTurnId && elapsedLabel"
-                class="ml-auto shrink-0 font-mono text-[11px] text-amber-200/80"
+                class="font-mono text-[11px] text-amber-200/80"
               >
                 {{ elapsedLabel }}
               </span>
             </div>
+
             <p
               v-if="pendingApproval"
               data-testid="approval-summary"
-              class="m-0 mt-0.5 truncate text-xs text-amber-100/90"
+              class="m-0 mt-1 text-xs text-amber-100/90"
             >
               {{ pendingApproval.action_summary }}
             </p>
+
+            <div
+              v-if="!hasApproval && (retryAvailable || actionLabel)"
+              class="mt-2.5 flex items-center justify-center gap-2"
+            >
+              <button
+                v-if="retryAvailable"
+                type="button"
+                data-testid="stage-retry-btn"
+                class="rounded-lg bg-rose-500/20 px-3.5 py-1.5 text-xs font-semibold text-rose-100 ring-1 ring-rose-400/40 hover:bg-rose-500/30"
+                @click="emit('retry')"
+              >
+                Retry
+              </button>
+              <button
+                v-else-if="actionLabel"
+                type="button"
+                data-testid="stage-action-btn"
+                class="rounded-lg bg-amber-500/20 px-3.5 py-1.5 text-xs font-semibold text-amber-100 ring-1 ring-amber-400/50 hover:bg-amber-500/30"
+                @click="emit('action')"
+              >
+                {{ actionLabel }}
+              </button>
+            </div>
           </div>
 
-          <button
-            v-if="!hasApproval && retryAvailable"
-            type="button"
-            data-testid="stage-retry-btn"
-            class="shrink-0 rounded-lg bg-rose-500/20 px-3 py-1.5 text-xs font-semibold text-rose-100 ring-1 ring-rose-400/40 hover:bg-rose-500/30"
-            @click="emit('retry')"
-          >
-            Retry
-          </button>
-          <button
-            v-else-if="!hasApproval && actionLabel"
-            type="button"
-            data-testid="stage-action-btn"
-            class="shrink-0 rounded-lg bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-amber-100 ring-1 ring-amber-400/50 hover:bg-amber-500/30"
-            @click="emit('action')"
-          >
-            {{ actionLabel }}
-          </button>
+          <ApprovalGateCard
+            v-if="pendingApproval"
+            :approval="pendingApproval"
+            @approve="emit('approve', $event)"
+            @reject="emit('reject', $event)"
+          />
         </div>
-
-        <ApprovalGateCard
-          v-if="pendingApproval"
-          :approval="pendingApproval"
-          @approve="emit('approve', $event)"
-          @reject="emit('reject', $event)"
-        />
       </template>
 
       <template v-else>
@@ -205,11 +269,11 @@ const accentClasses = computed(() => {
       </template>
     </div>
 
-    <!-- Companion Shelf Dock (top-aligned mascot) -->
+    <!-- Companion Shelf Dock (flush docked full-width shelf with top-aligned mascot column) -->
     <section
       v-else-if="layout === 'dock'"
       data-stage-layout="dock"
-      class="stage-transition pointer-events-auto mx-auto flex w-full max-w-2xl items-start gap-3.5 rounded-t-2xl border border-b-0 px-4 py-3 shadow-lg backdrop-blur-md"
+      class="stage-transition pointer-events-auto mx-auto flex w-full max-w-3xl items-start gap-4 rounded-t-2xl border border-b-0 px-4 py-3.5 shadow-lg backdrop-blur-md"
       :class="accentClasses"
       :hidden="!visible"
       role="status"
@@ -298,13 +362,13 @@ const accentClasses = computed(() => {
       aria-live="polite"
     >
       <div class="flex items-center gap-3">
-        <div class="relative h-[56px] w-[82px] shrink-0">
+        <div class="relative h-[52px] w-[82px] shrink-0">
           <img
             :src="spriteUrl"
             :alt="`Purrcy ${mascotState}`"
-            width="82"
-            height="82"
-            class="pointer-events-none absolute -bottom-1 left-0 h-[82px] w-[82px] object-contain"
+            width="84"
+            height="84"
+            class="pointer-events-none absolute -bottom-1 -left-2 h-[84px] w-[84px] object-contain drop-shadow-md"
             :class="{ 'mascot-animated': isAnimated }"
           >
         </div>
