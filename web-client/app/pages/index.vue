@@ -66,7 +66,7 @@ const connectionBadgeLabel = computed(() => {
 </script>
 
 <template>
-  <main class="flex h-dvh w-full flex-col overflow-hidden bg-slate-950 text-slate-100">
+  <main class="fixed inset-0 flex h-dvh w-full flex-col overflow-hidden bg-slate-950 text-slate-100">
     <!-- Top bar -->
     <header
       class="flex shrink-0 items-center justify-between gap-3 border-b border-slate-800/80 bg-slate-950/90 px-4 py-3 backdrop-blur-md"
