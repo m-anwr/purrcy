@@ -89,6 +89,40 @@ export type ClientEvent = ({
 } & PingEvent);
 
 /**
+ * DeviceListResponse
+ */
+export type DeviceListResponse = {
+    /**
+     * Devices
+     */
+    devices: Array<PairedDeviceInfo>;
+};
+
+/**
+ * DeviceRevokeResponse
+ */
+export type DeviceRevokeResponse = {
+    /**
+     * Device Id
+     */
+    device_id: string;
+    /**
+     * Revoked
+     */
+    revoked: boolean;
+};
+
+/**
+ * HTTPValidationError
+ */
+export type HttpValidationError = {
+    /**
+     * Detail
+     */
+    detail?: Array<ValidationError>;
+};
+
+/**
  * HealthResponse
  */
 export type HealthResponse = {
@@ -110,6 +144,46 @@ export type HealthResponse = {
  * MascotState
  */
 export type MascotState = 'greeting' | 'thinking' | 'executing' | 'alert' | 'completed' | 'dozing' | 'embarrassed';
+
+/**
+ * PairRequest
+ */
+export type PairRequest = {
+    /**
+     * Code
+     */
+    code: string;
+    /**
+     * Device Name
+     */
+    device_name: string;
+};
+
+/**
+ * PairedDeviceInfo
+ */
+export type PairedDeviceInfo = {
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Device Id
+     */
+    device_id: string;
+    /**
+     * Device Name
+     */
+    device_name: string;
+    /**
+     * Last Seen At
+     */
+    last_seen_at: string;
+    /**
+     * Revoked At
+     */
+    revoked_at?: string | null;
+};
 
 /**
  * PendingApprovalSnapshot
@@ -177,6 +251,16 @@ export type PromptSendEvent = {
      * Type
      */
     type: 'prompt.send';
+};
+
+/**
+ * RefreshRequest
+ */
+export type RefreshRequest = {
+    /**
+     * Refresh Token
+     */
+    refresh_token: string;
 };
 
 export type ServerEvent = ({
@@ -301,6 +385,36 @@ export type TokenDeltaEvent = {
 };
 
 /**
+ * TokenResponse
+ */
+export type TokenResponse = {
+    /**
+     * Access Token
+     */
+    access_token: string;
+    /**
+     * Device Id
+     */
+    device_id: string;
+    /**
+     * Device Name
+     */
+    device_name: string;
+    /**
+     * Expires In
+     */
+    expires_in: number;
+    /**
+     * Refresh Token
+     */
+    refresh_token: string;
+    /**
+     * Token Type
+     */
+    token_type?: 'Bearer';
+};
+
+/**
  * TurnCancelEvent
  */
 export type TurnCancelEvent = {
@@ -339,6 +453,130 @@ export type TurnErrorEvent = {
      */
     type: 'turn.error';
 };
+
+/**
+ * ValidationError
+ */
+export type ValidationError = {
+    /**
+     * Context
+     */
+    ctx?: {
+        [key: string]: unknown;
+    };
+    /**
+     * Input
+     */
+    input?: unknown;
+    /**
+     * Location
+     */
+    loc: Array<string | number>;
+    /**
+     * Message
+     */
+    msg: string;
+    /**
+     * Error Type
+     */
+    type: string;
+};
+
+export type ListPairedDevicesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/auth/devices';
+};
+
+export type ListPairedDevicesResponses = {
+    /**
+     * Successful Response
+     */
+    200: DeviceListResponse;
+};
+
+export type ListPairedDevicesResponse = ListPairedDevicesResponses[keyof ListPairedDevicesResponses];
+
+export type RevokePairedDeviceData = {
+    body?: never;
+    path: {
+        /**
+         * Device Id
+         */
+        device_id: string;
+    };
+    query?: never;
+    url: '/api/auth/devices/{device_id}';
+};
+
+export type RevokePairedDeviceErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RevokePairedDeviceError = RevokePairedDeviceErrors[keyof RevokePairedDeviceErrors];
+
+export type RevokePairedDeviceResponses = {
+    /**
+     * Successful Response
+     */
+    200: DeviceRevokeResponse;
+};
+
+export type RevokePairedDeviceResponse = RevokePairedDeviceResponses[keyof RevokePairedDeviceResponses];
+
+export type PairDeviceData = {
+    body: PairRequest;
+    path?: never;
+    query?: never;
+    url: '/api/auth/pair';
+};
+
+export type PairDeviceErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type PairDeviceError = PairDeviceErrors[keyof PairDeviceErrors];
+
+export type PairDeviceResponses = {
+    /**
+     * Successful Response
+     */
+    200: TokenResponse;
+};
+
+export type PairDeviceResponse = PairDeviceResponses[keyof PairDeviceResponses];
+
+export type RefreshTokensData = {
+    body: RefreshRequest;
+    path?: never;
+    query?: never;
+    url: '/api/auth/refresh';
+};
+
+export type RefreshTokensErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RefreshTokensError = RefreshTokensErrors[keyof RefreshTokensErrors];
+
+export type RefreshTokensResponses = {
+    /**
+     * Successful Response
+     */
+    200: TokenResponse;
+};
+
+export type RefreshTokensResponse = RefreshTokensResponses[keyof RefreshTokensResponses];
 
 export type GetHealthData = {
     body?: never;

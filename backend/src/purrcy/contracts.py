@@ -26,6 +26,44 @@ class HealthResponse(BaseModel):
     protocol_version: int
 
 
+# --- Auth & Paired Device REST contracts ---
+
+
+class PairRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+    device_name: str = Field(min_length=1, max_length=120)
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str = Field(min_length=1)
+
+
+class TokenResponse(BaseModel):
+    device_id: str
+    device_name: str
+    access_token: str
+    refresh_token: str
+    token_type: Literal["Bearer"] = "Bearer"
+    expires_in: int
+
+
+class PairedDeviceInfo(BaseModel):
+    device_id: str
+    device_name: str
+    created_at: str
+    last_seen_at: str
+    revoked_at: str | None = None
+
+
+class DeviceListResponse(BaseModel):
+    devices: list[PairedDeviceInfo]
+
+
+class DeviceRevokeResponse(BaseModel):
+    device_id: str
+    revoked: bool
+
+
 # --- Client -> Host WebSocket events ---
 
 

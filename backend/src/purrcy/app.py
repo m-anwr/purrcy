@@ -4,19 +4,67 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
+from fastapi.responses import JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from starlette.middleware.base import RequestResponseEndpoint
+from starlette.responses import Response
 
 from purrcy import PROTOCOL_VERSION, __version__
+from purrcy.admin_ipc import AdminSocketServer
+from purrcy.auth import (
+    AuthService,
+    SlidingWindowRateLimiter,
+    is_origin_allowed,
+    resolve_client_ip,
+)
 from purrcy.config import HostConfig, load_config_readonly, load_or_create_config
-from purrcy.contracts import HealthResponse, attach_ws_schemas_to_openapi
+from purrcy.contracts import (
+    DeviceListResponse,
+    DeviceRevokeResponse,
+    HealthResponse,
+    PairRequest,
+    RefreshRequest,
+    TokenResponse,
+    attach_ws_schemas_to_openapi,
+)
 from purrcy.db import Database
 from purrcy.deps import HostNodeDeps, build_production_deps
 from purrcy.lock import InstanceLock
 from purrcy.paths import HostPaths, resolve_paths
+from purrcy.ws import ConnectionManager, handle_agent_websocket
+
+_bearer_scheme = HTTPBearer(auto_error=False)
+
+
+async def require_paired_device(
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer_scheme)],
+) -> str:
+    """Authenticate an HTTP request via Bearer JWT and return the active device_id."""
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing Bearer authorization token.",
+        )
+    auth: AuthService = request.app.state.auth
+    return await auth.verify_access_token(credentials.credentials)
+
+
+def _enforce_rate_limit(request: Request, bucket: str) -> None:
+    limiter: SlidingWindowRateLimiter = request.app.state.rate_limiter
+    client_ip = resolve_client_ip(request)
+    retry_after = limiter.check(f"{bucket}:{client_ip}")
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many authentication attempts. Try again shortly.",
+            headers={"Retry-After": str(retry_after)},
+        )
 
 
 def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
@@ -31,24 +79,52 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
         lock = InstanceLock(paths.lock_file)
         lock.acquire()
         db = Database(paths.db_file)
+        admin_server: AdminSocketServer | None = None
+        ws_manager = ConnectionManager()
         try:
             config: HostConfig = load_or_create_config(paths.config_file, env=resolved_deps.env)
             await db.open()
+            auth = AuthService(
+                db=db,
+                secret_store=resolved_deps.secret_store,
+                on_device_revoked=ws_manager.disconnect_device,
+            )
+            auth.ensure_signing_key()
+            rate_limiter = SlidingWindowRateLimiter()
             await resolved_deps.tunnel_provider.start()
+
+            admin_server = AdminSocketServer(
+                sock_path=paths.admin_sock,
+                auth=auth,
+                config=config,
+                tunnel_provider=resolved_deps.tunnel_provider,
+            )
+            await admin_server.start()
 
             app.state.deps = resolved_deps
             app.state.paths = paths
             app.state.config = config
             app.state.db = db
+            app.state.auth = auth
+            app.state.ws_manager = ws_manager
+            app.state.admin_server = admin_server
+            app.state.rate_limiter = rate_limiter
             yield
         finally:
             try:
-                await resolved_deps.tunnel_provider.stop()
+                await ws_manager.close_all()
             finally:
                 try:
-                    await db.close()
+                    if admin_server is not None:
+                        await admin_server.stop()
                 finally:
-                    lock.release()
+                    try:
+                        await resolved_deps.tunnel_provider.stop()
+                    finally:
+                        try:
+                            await db.close()
+                        finally:
+                            lock.release()
 
     app = FastAPI(
         title="Purrcy Host Node API",
@@ -58,6 +134,20 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
 
     boot_paths = resolve_paths(resolved_deps.env)
     boot_config = load_config_readonly(boot_paths.config_file, env=resolved_deps.env)
+
+    @app.middleware("http")
+    async def enforce_allowed_origins(
+        request: Request,
+        call_next: RequestResponseEndpoint,
+    ) -> Response:
+        origin = request.headers.get("origin")
+        config: HostConfig = getattr(request.app.state, "config", boot_config)
+        if not is_origin_allowed(origin, config.security.allowed_origins):
+            return JSONResponse(
+                status_code=status.HTTP_403_FORBIDDEN,
+                content={"detail": "Origin is not allowed by Host Node policy."},
+            )
+        return await call_next(request)
 
     app.add_middleware(
         CORSMiddleware,
@@ -79,6 +169,66 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             version=__version__,
             protocol_version=PROTOCOL_VERSION,
         )
+
+    @app.post(
+        "/api/auth/pair",
+        response_model=TokenResponse,
+        operation_id="pairDevice",
+        tags=["auth"],
+    )
+    async def pair_device(body: PairRequest, request: Request) -> TokenResponse:
+        _enforce_rate_limit(request, "pair")
+        auth: AuthService = request.app.state.auth
+        return await auth.pair_device(code=body.code, device_name=body.device_name)
+
+    @app.post(
+        "/api/auth/refresh",
+        response_model=TokenResponse,
+        operation_id="refreshTokens",
+        tags=["auth"],
+    )
+    async def refresh_tokens(body: RefreshRequest, request: Request) -> TokenResponse:
+        _enforce_rate_limit(request, "refresh")
+        auth: AuthService = request.app.state.auth
+        return await auth.refresh_tokens(refresh_token=body.refresh_token)
+
+    @app.get(
+        "/api/auth/devices",
+        response_model=DeviceListResponse,
+        operation_id="listPairedDevices",
+        tags=["auth"],
+    )
+    async def list_devices(
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> DeviceListResponse:
+        auth: AuthService = request.app.state.auth
+        devices = await auth.list_devices()
+        return DeviceListResponse(devices=devices)
+
+    @app.delete(
+        "/api/auth/devices/{device_id}",
+        response_model=DeviceRevokeResponse,
+        operation_id="revokePairedDevice",
+        tags=["auth"],
+    )
+    async def revoke_device(
+        device_id: str,
+        request: Request,
+        _caller_device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> DeviceRevokeResponse:
+        auth: AuthService = request.app.state.auth
+        revoked = await auth.revoke_device(device_id)
+        if not revoked:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Paired Device not found.",
+            )
+        return DeviceRevokeResponse(device_id=device_id, revoked=True)
+
+    @app.websocket("/ws/agent")
+    async def ws_agent(websocket: WebSocket) -> None:
+        await handle_agent_websocket(websocket)
 
     def custom_openapi() -> dict[str, Any]:
         if app.openapi_schema:

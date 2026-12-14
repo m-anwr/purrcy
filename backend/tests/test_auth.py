@@ -1,0 +1,256 @@
+"""Tests for pairing, Bearer JWT auth, refresh rotation/reuse, origin checks, and rate limits."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import httpx
+from asgi_lifespan import LifespanManager
+
+from purrcy.app import create_app
+from purrcy.deps import HostNodeDeps
+from purrcy.secrets import InMemorySecretStore
+
+
+class _FakeLLMRouter:
+    async def complete(self, role: str, messages: list[dict[str, Any]]) -> str:
+        return "ok"
+
+
+class _FakeEmbedder:
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        return [[0.0] for _ in texts]
+
+
+class _FakeTunnelProvider:
+    public_url: str | None = "https://purrcy.example.com"
+
+    async def start(self) -> None:
+        pass
+
+    async def stop(self) -> None:
+        pass
+
+    async def ready(self) -> bool:
+        return True
+
+
+def _deps(home: Path, extra_env: dict[str, str] | None = None) -> HostNodeDeps:
+    env = {"PURRCY_HOME": str(home)}
+    if extra_env:
+        env.update(extra_env)
+    return HostNodeDeps(
+        llm_router=_FakeLLMRouter(),
+        embedder=_FakeEmbedder(),
+        secret_store=InMemorySecretStore(),
+        tunnel_provider=_FakeTunnelProvider(),
+        env=env,
+    )
+
+
+class TestPairingAndTokenLifecycle:
+    async def test_pair_device_issues_jwt_and_refresh_and_lists_devices(
+        self, tmp_path: Path
+    ) -> None:
+        app = create_app(deps=_deps(tmp_path / "home"))
+        async with LifespanManager(app):
+            pairing = app.state.auth.create_pairing_code()
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                pair_resp = await client.post(
+                    "/api/auth/pair",
+                    json={"code": pairing.code, "device_name": "Pixel 9"},
+                )
+                assert pair_resp.status_code == 200
+                tokens = pair_resp.json()
+                assert tokens["device_name"] == "Pixel 9"
+                assert tokens["token_type"] == "Bearer"
+                assert tokens["expires_in"] == 900
+                assert tokens["access_token"]
+                assert tokens["refresh_token"]
+
+                # Pairing code is single-use -> 410 Gone on second attempt
+                replay_resp = await client.post(
+                    "/api/auth/pair",
+                    json={"code": pairing.code, "device_name": "Another"},
+                )
+                assert replay_resp.status_code == 410
+
+                # Authenticated GET /api/auth/devices returns the paired device
+                devices_resp = await client.get(
+                    "/api/auth/devices",
+                    headers={"Authorization": f"Bearer {tokens['access_token']}"},
+                )
+                assert devices_resp.status_code == 200
+                devices = devices_resp.json()["devices"]
+                assert len(devices) == 1
+                assert devices[0]["device_id"] == tokens["device_id"]
+                assert devices[0]["device_name"] == "Pixel 9"
+                assert devices[0]["revoked_at"] is None
+
+    async def test_expired_and_invalid_pairing_codes_return_410_and_401(
+        self, tmp_path: Path
+    ) -> None:
+        app = create_app(deps=_deps(tmp_path / "home"))
+        async with LifespanManager(app):
+            expired = app.state.auth.create_pairing_code(ttl_seconds=-1)
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                expired_resp = await client.post(
+                    "/api/auth/pair",
+                    json={"code": expired.code, "device_name": "Laptop"},
+                )
+                assert expired_resp.status_code == 410
+
+                invalid_resp = await client.post(
+                    "/api/auth/pair",
+                    json={"code": "INVALID-CODE", "device_name": "Laptop"},
+                )
+                assert invalid_resp.status_code == 401
+
+    async def test_refresh_rotates_token_and_reuse_revokes_device(self, tmp_path: Path) -> None:
+        app = create_app(deps=_deps(tmp_path / "home"))
+        async with LifespanManager(app):
+            pairing = app.state.auth.create_pairing_code()
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                pair_resp = await client.post(
+                    "/api/auth/pair",
+                    json={"code": pairing.code, "device_name": "Workstation"},
+                )
+                first = pair_resp.json()
+
+                # Rotate refresh token
+                refreshed_resp = await client.post(
+                    "/api/auth/refresh",
+                    json={"refresh_token": first["refresh_token"]},
+                )
+                assert refreshed_resp.status_code == 200
+                second = refreshed_resp.json()
+                assert second["refresh_token"] != first["refresh_token"]
+                assert second["access_token"] != first["access_token"]
+
+                # Reusing the rotated (old) refresh token immediately revokes the device
+                reuse_resp = await client.post(
+                    "/api/auth/refresh",
+                    json={"refresh_token": first["refresh_token"]},
+                )
+                assert reuse_resp.status_code == 401
+
+                # Even the newly issued tokens are now rejected because the device is revoked
+                after_revoke_devices = await client.get(
+                    "/api/auth/devices",
+                    headers={"Authorization": f"Bearer {second['access_token']}"},
+                )
+                assert after_revoke_devices.status_code == 401
+
+                after_revoke_refresh = await client.post(
+                    "/api/auth/refresh",
+                    json={"refresh_token": second["refresh_token"]},
+                )
+                assert after_revoke_refresh.status_code == 401
+
+    async def test_delete_device_revokes_and_blocks_future_auth(self, tmp_path: Path) -> None:
+        app = create_app(deps=_deps(tmp_path / "home"))
+        async with LifespanManager(app):
+            code1 = app.state.auth.create_pairing_code().code
+            code2 = app.state.auth.create_pairing_code().code
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                dev1 = (
+                    await client.post("/api/auth/pair", json={"code": code1, "device_name": "Dev1"})
+                ).json()
+                dev2 = (
+                    await client.post("/api/auth/pair", json={"code": code2, "device_name": "Dev2"})
+                ).json()
+
+                revoke_resp = await client.delete(
+                    f"/api/auth/devices/{dev2['device_id']}",
+                    headers={"Authorization": f"Bearer {dev1['access_token']}"},
+                )
+                assert revoke_resp.status_code == 200
+                assert revoke_resp.json() == {"device_id": dev2["device_id"], "revoked": True}
+
+                # Dev2 token is now rejected, Dev1 still works
+                assert (
+                    await client.get(
+                        "/api/auth/devices",
+                        headers={"Authorization": f"Bearer {dev2['access_token']}"},
+                    )
+                ).status_code == 401
+                assert (
+                    await client.get(
+                        "/api/auth/devices",
+                        headers={"Authorization": f"Bearer {dev1['access_token']}"},
+                    )
+                ).status_code == 200
+
+
+class TestOriginAndRateLimiting:
+    async def test_rejects_disallowed_origin_and_allows_missing_origin(
+        self, tmp_path: Path
+    ) -> None:
+        app = create_app(
+            deps=_deps(
+                tmp_path / "home",
+                extra_env={"PURRCY_SECURITY_ALLOWED_ORIGINS": "https://app.purrcy.ai"},
+            )
+        )
+        async with LifespanManager(app):
+            pairing = app.state.auth.create_pairing_code()
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                bad_origin = await client.post(
+                    "/api/auth/pair",
+                    headers={"Origin": "https://evil.example"},
+                    json={"code": pairing.code, "device_name": "Evil"},
+                )
+                assert bad_origin.status_code == 403
+
+                good_origin = await client.post(
+                    "/api/auth/pair",
+                    headers={"Origin": "https://app.purrcy.ai"},
+                    json={"code": pairing.code, "device_name": "PWA"},
+                )
+                assert good_origin.status_code == 200
+                assert good_origin.headers.get("access-control-allow-origin") == (
+                    "https://app.purrcy.ai"
+                )
+
+                # Native/CLI client with no Origin header is allowed
+                no_origin = await client.get(
+                    "/api/auth/devices",
+                    headers={"Authorization": f"Bearer {good_origin.json()['access_token']}"},
+                )
+                assert no_origin.status_code == 200
+
+    async def test_rate_limits_pair_and_refresh_5_per_minute_per_ip(self, tmp_path: Path) -> None:
+        app = create_app(deps=_deps(tmp_path / "home"))
+        async with LifespanManager(app):
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                # 5 attempts from IP 203.0.113.10 (forwarded from loopback/testclient)
+                for _ in range(5):
+                    resp = await client.post(
+                        "/api/auth/pair",
+                        headers={"X-Forwarded-For": "203.0.113.10"},
+                        json={"code": "WRONG", "device_name": "Bot"},
+                    )
+                    assert resp.status_code == 401
+
+                # 6th attempt within the same minute is rate-limited
+                limited = await client.post(
+                    "/api/auth/pair",
+                    headers={"X-Forwarded-For": "203.0.113.10"},
+                    json={"code": "WRONG", "device_name": "Bot"},
+                )
+                assert limited.status_code == 429
+
+                # A different client IP is unaffected
+                other_ip = await client.post(
+                    "/api/auth/pair",
+                    headers={"X-Forwarded-For": "203.0.113.11"},
+                    json={"code": "WRONG", "device_name": "Other"},
+                )
+                assert other_ip.status_code == 401

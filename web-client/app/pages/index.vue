@@ -1,8 +1,16 @@
 <script setup lang="ts">
-const runtimeConfig = useRuntimeConfig()
-const { hostUrl, loading, health, error, checkHealth } = useHostHealth(
-  runtimeConfig.public.defaultHostUrl,
-)
+const { activeHostUrl, session, setHostUrl } = useAuth()
+const { hostUrl, loading, health, error, checkHealth } = useHostHealth(activeHostUrl.value)
+const settingsOpen = ref(false)
+
+watch(activeHostUrl, (val) => {
+  hostUrl.value = val
+})
+
+async function handleCheckHealth() {
+  setHostUrl(hostUrl.value)
+  await checkHealth()
+}
 
 onMounted(() => {
   void checkHealth()
@@ -13,28 +21,39 @@ onMounted(() => {
   <main class="min-h-dvh flex items-center justify-center p-6 bg-slate-950 text-slate-100">
     <UCard class="w-full max-w-md">
       <template #header>
-        <div class="flex items-center gap-4">
-          <img
-            src="/mascot/greeting.webp"
-            alt="Purrcy greeting mascot"
-            width="64"
-            height="64"
-            class="h-16 w-16 rounded-xl object-contain"
-          >
-          <div>
-            <h1 class="text-xl font-semibold">
-              Purrcy
-            </h1>
-            <p class="text-sm text-slate-400">
-              Host Node connectivity check
-            </p>
+        <div class="flex items-center justify-between gap-3">
+          <div class="flex items-center gap-4">
+            <img
+              src="/mascot/greeting.webp"
+              alt="Purrcy greeting mascot"
+              width="64"
+              height="64"
+              class="h-16 w-16 rounded-xl object-contain"
+            >
+            <div>
+              <h1 class="text-xl font-semibold">
+                Purrcy
+              </h1>
+              <p class="text-sm text-slate-400">
+                {{ session ? `Paired as ${session.deviceName}` : 'Not paired with a Host Node' }}
+              </p>
+            </div>
           </div>
+
+          <UButton
+            color="neutral"
+            variant="soft"
+            size="sm"
+            @click="settingsOpen = true"
+          >
+            Settings
+          </UButton>
         </div>
       </template>
 
       <form
         class="space-y-4"
-        @submit.prevent="checkHealth"
+        @submit.prevent="handleCheckHealth"
       >
         <UFormField
           label="Host Node URL"
@@ -84,7 +103,23 @@ onMounted(() => {
         >
           {{ error }}
         </p>
+
+        <div class="flex items-center justify-between border-t border-slate-800 pt-4">
+          <span class="text-xs text-slate-400">
+            {{ session ? `Device ID: ${session.deviceId}` : 'Run `purrcy pair` on your Host Node' }}
+          </span>
+          <UButton
+            to="/pair"
+            size="xs"
+            color="primary"
+            variant="soft"
+          >
+            {{ session ? 'Re-pair / Switch Host' : 'Pair this device' }}
+          </UButton>
+        </div>
       </form>
     </UCard>
+
+    <SettingsDrawer v-model:open="settingsOpen" />
   </main>
 </template>

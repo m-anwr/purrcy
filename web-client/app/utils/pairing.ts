@@ -1,0 +1,73 @@
+export interface LocationLike {
+  pathname: string
+  search: string
+  hash: string
+}
+
+export interface HistoryLike {
+  replaceState(data: unknown, unused: string, url?: string | URL | null): void
+}
+
+export interface ParsedPairingFragment {
+  hostUrl: string | null
+  code: string | null
+}
+
+/**
+ * Parse `#host=...&code=...` from the URL fragment and immediately strip the fragment
+ * via `history.replaceState` so the Pairing Code never lingers in browser history.
+ */
+export function parseAndStripPairingFragment(
+  locationLike: LocationLike,
+  historyLike: HistoryLike,
+): ParsedPairingFragment {
+  const rawHash = locationLike.hash ?? ''
+  if (!rawHash || rawHash === '#') {
+    return { hostUrl: null, code: null }
+  }
+
+  const params = new URLSearchParams(rawHash.startsWith('#') ? rawHash.slice(1) : rawHash)
+  const hostUrl = params.get('host')?.trim() || null
+  const code = params.get('code')?.trim() || null
+
+  const cleanUrl = `${locationLike.pathname}${locationLike.search}`
+  historyLike.replaceState(null, '', cleanUrl)
+
+  return { hostUrl, code }
+}
+
+export function suggestDeviceName(userAgent?: string): string {
+  const ua = userAgent ?? (typeof navigator !== 'undefined' ? navigator.userAgent : '')
+  if (!ua) {
+    return 'Web Browser'
+  }
+
+  let browser = 'Browser'
+  if (/Edg\//i.test(ua)) browser = 'Edge'
+  else if (/Firefox\//i.test(ua)) browser = 'Firefox'
+  else if (/Chrome\//i.test(ua)) browser = 'Chrome'
+  else if (/Safari\//i.test(ua)) browser = 'Safari'
+
+  let os = ''
+  if (/iPhone/i.test(ua)) os = 'iPhone'
+  else if (/iPad/i.test(ua)) os = 'iPad'
+  else if (/Android/i.test(ua)) os = 'Android'
+  else if (/Mac OS X|Macintosh/i.test(ua)) os = 'macOS'
+  else if (/Windows/i.test(ua)) os = 'Windows'
+  else if (/Linux/i.test(ua)) os = 'Linux'
+
+  return os ? `${browser} on ${os}` : browser
+}
+
+export function getPairingErrorHint(status: number): string {
+  if (status === 401) {
+    return 'Invalid Pairing Code. Double-check the code printed by `purrcy pair` on your Host Node.'
+  }
+  if (status === 410) {
+    return 'This Pairing Code has expired or was already used. Run `purrcy pair` on your Host Node to generate a new code.'
+  }
+  if (status === 429) {
+    return 'Too many pairing attempts. Wait a minute before trying again.'
+  }
+  return `Pairing failed (HTTP ${status}). Verify your Host Node URL and try again.`
+}

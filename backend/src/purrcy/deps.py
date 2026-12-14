@@ -53,16 +53,38 @@ class ProductionEmbedder:
 
 
 class ProductionSecretStore:
-    """Production Linux SecretStore seam (wired to keyring/vault in Issue 11)."""
+    """Production Linux SecretStore delegating to keyring or encrypted 0600 vault."""
+
+    def __init__(self, env: Mapping[str, str] | None = None) -> None:
+        self._env = os.environ if env is None else env
+        self._delegate: SecretStore | None = None
+
+    def _resolve(self) -> SecretStore:
+        if self._delegate is not None:
+            return self._delegate
+        from purrcy.config import load_config_readonly
+        from purrcy.paths import resolve_paths
+        from purrcy.secrets import EncryptedVaultSecretStore, KeyringSecretStore
+
+        paths = resolve_paths(self._env)
+        config = load_config_readonly(paths.config_file, env=self._env)
+        if config.security.secret_store == "vault":
+            self._delegate = EncryptedVaultSecretStore(
+                vault_path=paths.data_dir / "vault.enc",
+                env=self._env,
+            )
+        else:
+            self._delegate = KeyringSecretStore()
+        return self._delegate
 
     def get(self, key: str) -> str | None:
-        raise NotImplementedError("Linux SecretStore backend is not yet initialized")
+        return self._resolve().get(key)
 
     def set(self, key: str, value: str) -> None:
-        raise NotImplementedError("Linux SecretStore backend is not yet initialized")
+        self._resolve().set(key, value)
 
     def delete(self, key: str) -> None:
-        raise NotImplementedError("Linux SecretStore backend is not yet initialized")
+        self._resolve().delete(key)
 
 
 class ProductionTunnelProvider:
@@ -91,10 +113,11 @@ class HostNodeDeps:
 
 def build_production_deps(env: Mapping[str, str] | None = None) -> HostNodeDeps:
     """Wire real production implementations; never accepts a fake-LLM env toggle."""
+    resolved_env = os.environ if env is None else env
     return HostNodeDeps(
         llm_router=ProductionLLMRouter(),
         embedder=ProductionEmbedder(),
-        secret_store=ProductionSecretStore(),
+        secret_store=ProductionSecretStore(env=resolved_env),
         tunnel_provider=ProductionTunnelProvider(),
-        env=os.environ if env is None else env,
+        env=resolved_env,
     )
