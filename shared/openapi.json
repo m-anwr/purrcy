@@ -246,6 +246,7 @@
         "type": "object"
       },
       "ModelRoleRouting": {
+        "additionalProperties": true,
         "properties": {
           "chat": {
             "default": "",

@@ -12,6 +12,7 @@ import type {
 import {
   ProvidersClient,
   inferProviderFromModelId,
+  isComposerBlockedByProvider,
   shouldShowMissingProviderGuard,
 } from '../app/utils/providersClient'
 import { RealtimeSession, type WebSocketLike } from '../app/utils/realtimeSession'
@@ -203,6 +204,11 @@ describe('ModelsProvidersSettings component', () => {
     await wrapper.get('[data-testid="toggle-advanced-routing"]').trigger('click')
     expect(wrapper.find('[data-testid="role-override-utility"]').exists()).toBe(true)
 
+    // Switching provider clears stale model ID from previous provider
+    await wrapper.get('[data-testid="active-provider-select"]').setValue('anthropic')
+    expect(onLoadModels).toHaveBeenCalledWith('anthropic', false)
+    expect((wrapper.get('[data-testid="custom-model-input"]').element as HTMLInputElement).value).toBe('')
+
     // Enter custom model ID and utility role override, then save
     await wrapper.get('[data-testid="custom-model-input"]').setValue('openai/custom-4.1')
     await wrapper.get('[data-testid="role-override-utility"]').setValue('openai/gpt-4o-mini')
@@ -292,6 +298,17 @@ describe('First-run missing-provider guard', () => {
         providersLoaded: true,
         hasConfiguredProvider: true,
       }),
+    ).toBe(false)
+
+    // Composer guard fails closed while paired until a provider is confirmed configured
+    expect(
+      isComposerBlockedByProvider({ isPaired: true, hasConfiguredProvider: false }),
+    ).toBe(true)
+    expect(
+      isComposerBlockedByProvider({ isPaired: true, hasConfiguredProvider: true }),
+    ).toBe(false)
+    expect(
+      isComposerBlockedByProvider({ isPaired: false, hasConfiguredProvider: false }),
     ).toBe(false)
 
     const wrapper = mount(MissingProviderBanner)

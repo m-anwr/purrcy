@@ -41,7 +41,13 @@ export function inferProviderFromModelId(modelId: string | null | undefined): Pr
     }
   }
   const lowered = trimmed.toLowerCase()
-  if (lowered.startsWith('gpt-') || lowered.startsWith('o1') || lowered.startsWith('o3')) {
+  if (
+    lowered.startsWith('gpt-')
+    || lowered.startsWith('o1')
+    || lowered.startsWith('o3')
+    || lowered.startsWith('o4')
+    || lowered.startsWith('chatgpt-')
+  ) {
     return 'openai'
   }
   if (lowered.startsWith('claude-')) {
@@ -59,6 +65,13 @@ export function shouldShowMissingProviderGuard(params: {
   hasConfiguredProvider: boolean
 }): boolean {
   return params.isPaired && params.providersLoaded && !params.hasConfiguredProvider
+}
+
+export function isComposerBlockedByProvider(params: {
+  isPaired: boolean
+  hasConfiguredProvider: boolean
+}): boolean {
+  return params.isPaired && !params.hasConfiguredProvider
 }
 
 async function readErrorMessage(response: Response, fallback: string): Promise<string> {
@@ -80,107 +93,92 @@ export class ProvidersClient {
     this.authorizedFetch = authorizedFetch
   }
 
-  async listProviders(hostUrl: string): Promise<ProviderListResponse> {
-    const response = await this.authorizedFetch(normalizeHostUrl(hostUrl), '/api/providers', {
-      method: 'GET',
-    })
+  private async requestJson<T>(
+    hostUrl: string,
+    path: string,
+    fallbackError: string,
+    init: RequestInit = { method: 'GET' },
+  ): Promise<T> {
+    const response = await this.authorizedFetch(normalizeHostUrl(hostUrl), path, init)
     if (!response.ok) {
-      throw new Error(await readErrorMessage(response, 'Failed to load LLM providers'))
+      throw new Error(await readErrorMessage(response, fallbackError))
     }
-    return (await response.json()) as ProviderListResponse
+    return (await response.json()) as T
   }
 
-  async saveProviderKey(
+  private jsonBodyInit(method: 'PUT' | 'POST', payload: unknown): RequestInit {
+    return {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }
+  }
+
+  listProviders(hostUrl: string): Promise<ProviderListResponse> {
+    return this.requestJson(hostUrl, '/api/providers', 'Failed to load LLM providers')
+  }
+
+  saveProviderKey(
     hostUrl: string,
     providerId: ProviderId,
     payload: ProviderKeyUpdateRequest,
   ): Promise<ProviderInfo> {
-    const response = await this.authorizedFetch(
-      normalizeHostUrl(hostUrl),
+    return this.requestJson(
+      hostUrl,
       `/api/providers/${encodeURIComponent(providerId)}/key`,
-      {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      },
+      'Failed to save provider credentials',
+      this.jsonBodyInit('PUT', payload),
     )
-    if (!response.ok) {
-      throw new Error(await readErrorMessage(response, 'Failed to save provider credentials'))
-    }
-    return (await response.json()) as ProviderInfo
   }
 
-  async deleteProviderKey(hostUrl: string, providerId: ProviderId): Promise<ProviderInfo> {
-    const response = await this.authorizedFetch(
-      normalizeHostUrl(hostUrl),
+  deleteProviderKey(hostUrl: string, providerId: ProviderId): Promise<ProviderInfo> {
+    return this.requestJson(
+      hostUrl,
       `/api/providers/${encodeURIComponent(providerId)}/key`,
+      'Failed to remove provider credentials',
       { method: 'DELETE' },
     )
-    if (!response.ok) {
-      throw new Error(await readErrorMessage(response, 'Failed to remove provider credentials'))
-    }
-    return (await response.json()) as ProviderInfo
   }
 
-  async verifyProvider(
+  verifyProvider(
     hostUrl: string,
     providerId: ProviderId,
     payload: ProviderVerifyRequest = {},
   ): Promise<ProviderVerifyResponse> {
-    const response = await this.authorizedFetch(
-      normalizeHostUrl(hostUrl),
+    return this.requestJson(
+      hostUrl,
       `/api/providers/${encodeURIComponent(providerId)}/verify`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      },
+      'Failed to verify provider credentials',
+      this.jsonBodyInit('POST', payload),
     )
-    if (!response.ok) {
-      throw new Error(await readErrorMessage(response, 'Failed to verify provider credentials'))
-    }
-    return (await response.json()) as ProviderVerifyResponse
   }
 
-  async listProviderModels(
+  listProviderModels(
     hostUrl: string,
     providerId: ProviderId,
     refresh = false,
   ): Promise<ProviderModelsResponse> {
     const query = refresh ? '?refresh=true' : ''
-    const response = await this.authorizedFetch(
-      normalizeHostUrl(hostUrl),
+    return this.requestJson(
+      hostUrl,
       `/api/providers/${encodeURIComponent(providerId)}/models${query}`,
-      { method: 'GET' },
+      'Failed to load provider models',
     )
-    if (!response.ok) {
-      throw new Error(await readErrorMessage(response, 'Failed to load provider models'))
-    }
-    return (await response.json()) as ProviderModelsResponse
   }
 
-  async getModelSettings(hostUrl: string): Promise<ModelSettingsResponse> {
-    const response = await this.authorizedFetch(normalizeHostUrl(hostUrl), '/api/settings/model', {
-      method: 'GET',
-    })
-    if (!response.ok) {
-      throw new Error(await readErrorMessage(response, 'Failed to load model settings'))
-    }
-    return (await response.json()) as ModelSettingsResponse
+  getModelSettings(hostUrl: string): Promise<ModelSettingsResponse> {
+    return this.requestJson(hostUrl, '/api/settings/model', 'Failed to load model settings')
   }
 
-  async updateModelSettings(
+  updateModelSettings(
     hostUrl: string,
     payload: ModelSettingsUpdateRequest,
   ): Promise<ModelSettingsResponse> {
-    const response = await this.authorizedFetch(normalizeHostUrl(hostUrl), '/api/settings/model', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    })
-    if (!response.ok) {
-      throw new Error(await readErrorMessage(response, 'Failed to save model settings'))
-    }
-    return (await response.json()) as ModelSettingsResponse
+    return this.requestJson(
+      hostUrl,
+      '/api/settings/model',
+      'Failed to save model settings',
+      this.jsonBodyInit('PUT', payload),
+    )
   }
 }

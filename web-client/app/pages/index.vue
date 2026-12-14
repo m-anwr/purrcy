@@ -5,7 +5,10 @@ import {
   saveComposerDraft,
 } from '~/utils/composerDraft'
 import { MASCOT_POOLS } from '~/utils/mascot'
-import { shouldShowMissingProviderGuard } from '~/utils/providersClient'
+import {
+  isComposerBlockedByProvider,
+  shouldShowMissingProviderGuard,
+} from '~/utils/providersClient'
 
 const { activeHostUrl, pairedDevice } = useAuth()
 const { layout: stageLayout } = useStageLayout()
@@ -29,7 +32,12 @@ const showMissingProviderBanner = computed(() =>
   }),
 )
 
-const composerBlockedByMissingProvider = computed(() => showMissingProviderBanner.value)
+const composerBlockedByMissingProvider = computed(() =>
+  isComposerBlockedByProvider({
+    isPaired: Boolean(pairedDevice.value),
+    hasConfiguredProvider: hasConfiguredProvider.value,
+  }),
+)
 
 onMounted(() => {
   if (pairedDevice.value) {

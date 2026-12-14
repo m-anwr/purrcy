@@ -179,6 +179,7 @@ export type ModelRoleRouting = {
      * Utility
      */
     utility?: string | null;
+    [key: string]: unknown | string | (string | null) | (string | null) | (string | null) | undefined;
 };
 
 /**

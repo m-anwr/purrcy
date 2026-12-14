@@ -7,7 +7,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast
 
-from pydantic import BaseModel, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 
 class MascotState(StrEnum):
@@ -134,6 +134,8 @@ class ProviderModelsResponse(BaseModel):
 
 
 class ModelRoleRouting(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     chat: str = ""
     utility: str | None = None
     summarization: str | None = None

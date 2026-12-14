@@ -143,9 +143,14 @@ class LiteLLMRouter:
                 "in Settings."
             )
 
+        all_roles: list[str] = list(MODEL_ROLES)
+        for extra_role in cfg.roles:
+            if extra_role not in all_roles:
+                all_roles.append(extra_role)
+
         effective_roles: dict[str, str] = {}
         model_list: list[dict[str, Any]] = []
-        for role in MODEL_ROLES:
+        for role in all_roles:
             override = cfg.roles.get(role, "").strip()
             resolved = override or primary
             effective_roles[role] = resolved
@@ -174,7 +179,7 @@ class LiteLLMRouter:
 
         fallback_specs: list[dict[str, list[str]]] = []
         if fallback_names:
-            for role in MODEL_ROLES:
+            for role in all_roles:
                 fallback_specs.append({role: list(fallback_names)})
 
         router = self._router_factory(model_list, fallback_specs)
@@ -199,12 +204,12 @@ class LiteLLMRouter:
         self._snapshot = snapshot
         return snapshot
 
-    def _resolve_role_name(self, role: str) -> str:
-        return role if role in MODEL_ROLES else "chat"
+    def _resolve_role_name(self, role: str, snapshot: _RouterSnapshot) -> str:
+        return role if role in snapshot.effective_roles else "chat"
 
     async def complete(self, role: str, messages: list[dict[str, Any]]) -> str:
         snapshot = self._acquire_snapshot()
-        model_name = self._resolve_role_name(role)
+        model_name = self._resolve_role_name(role, snapshot)
         response = await snapshot.router.acompletion(
             model=model_name,
             messages=messages,
@@ -216,7 +221,7 @@ class LiteLLMRouter:
         self, role: str, messages: list[dict[str, Any]]
     ) -> AsyncIterator[str]:
         snapshot = self._acquire_snapshot()
-        model_name = self._resolve_role_name(role)
+        model_name = self._resolve_role_name(role, snapshot)
         stream = await snapshot.router.acompletion(
             model=model_name,
             messages=messages,

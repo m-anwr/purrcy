@@ -502,3 +502,54 @@ class TestModelRoutingAndHotRebuild:
             async for delta in router.stream_complete("chat", [{"role": "user", "content": "hi2"}])
         ]
         assert collected_turn_2 == ["next[openai/model-v2]"]
+
+    async def test_role_inheritance_extensible_roles_and_fallback_failover(self) -> None:
+        class _FailoverRouter:
+            def __init__(
+                self,
+                model_list: list[dict[str, Any]],
+                fallbacks: list[dict[str, list[str]]],
+            ) -> None:
+                self.model_map = {e["model_name"]: e["litellm_params"]["model"] for e in model_list}
+                self.fallbacks = {k: v for spec in fallbacks for k, v in spec.items()}
+
+            async def acompletion(
+                self,
+                *,
+                model: str,
+                messages: list[dict[str, Any]],
+                stream: bool = False,
+            ) -> Any:
+                resolved = self.model_map[model]
+                if resolved == "openai/failing-primary":
+                    fb_name = self.fallbacks[model][0]
+                    resolved = self.model_map[fb_name]
+                return {"choices": [{"message": {"content": f"used:{resolved}"}}]}
+
+        router = LiteLLMRouter(router_factory=lambda ml, fb: _FailoverRouter(ml, fb))
+        router.configure(
+            RouterConfig(
+                roles={
+                    "chat": "openai/gpt-4o",
+                    "utility": "openai/gpt-4o-mini",
+                    "coding": "anthropic/claude-3-7-sonnet",
+                },
+                fallback_models=("anthropic/claude-3-5-sonnet-20241022",),
+            )
+        )
+
+        # Overridden roles use their configured model; unset & unknown roles inherit chat
+        assert await router.complete("utility", []) == "used:openai/gpt-4o-mini"
+        assert await router.complete("summarization", []) == "used:openai/gpt-4o"
+        assert await router.complete("memory_extraction", []) == "used:openai/gpt-4o"
+        assert await router.complete("coding", []) == "used:anthropic/claude-3-7-sonnet"
+        assert await router.complete("unknown_role", []) == "used:openai/gpt-4o"
+
+        # Primary failure routes through ordered fallback chain
+        router.configure(
+            RouterConfig(
+                roles={"chat": "openai/failing-primary"},
+                fallback_models=("anthropic/claude-3-5-sonnet-20241022",),
+            )
+        )
+        assert await router.complete("chat", []) == "used:anthropic/claude-3-5-sonnet-20241022"

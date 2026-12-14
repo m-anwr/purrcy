@@ -8,7 +8,7 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Protocol, cast, runtime_checkable
+from typing import Any, Literal, Protocol, cast, runtime_checkable
 from urllib.parse import urlparse
 
 import httpx
@@ -382,21 +382,35 @@ class ProviderSettingsService:
     async def _write_provider_configs(self, configs: dict[str, dict[str, Any]]) -> None:
         await self._write_setting(_PROVIDER_CONFIG_SETTINGS_KEY, configs)
 
+    def _get_stored_key(self, provider_id: ProviderId) -> str | None:
+        raw_key: str | None = self._secret_store.get(provider_secret_key(provider_id))
+        if raw_key and raw_key.strip():
+            return raw_key.strip()
+        return None
+
+    def _resolve_base_url(
+        self,
+        spec: ProviderSpec,
+        provider_configs: dict[str, dict[str, Any]],
+        override: str | None = None,
+    ) -> str | None:
+        if override is not None:
+            return override
+        meta = provider_configs.get(spec.id, {})
+        stored_url = meta.get("base_url")
+        return (
+            str(stored_url) if isinstance(stored_url, str) and stored_url else spec.default_base_url
+        )
+
     def _build_provider_info(
         self,
         spec: ProviderSpec,
         provider_configs: dict[str, dict[str, Any]],
     ) -> ProviderInfo:
-        raw_key: str | None = self._secret_store.get(provider_secret_key(spec.id))
-        has_key = bool(raw_key and raw_key.strip())
+        raw_key = self._get_stored_key(spec.id)
+        has_key = raw_key is not None
         meta = provider_configs.get(spec.id, {})
-        stored_base_url = meta.get("base_url")
-        base_url = (
-            str(stored_base_url)
-            if isinstance(stored_base_url, str) and stored_base_url
-            else spec.default_base_url
-        )
-
+        base_url = self._resolve_base_url(spec, provider_configs)
         configured = has_key if spec.requires_api_key else bool(meta.get("configured")) or has_key
 
         return ProviderInfo(
@@ -404,7 +418,7 @@ class ProviderSettingsService:
             name=spec.name,
             requires_api_key=spec.requires_api_key,
             configured=configured,
-            masked_suffix=mask_api_key(raw_key) if has_key and raw_key is not None else None,
+            masked_suffix=mask_api_key(raw_key) if raw_key is not None else None,
             base_url=base_url,
         )
 
@@ -471,21 +485,16 @@ class ProviderSettingsService:
     ) -> ProviderVerifyResponse:
         spec = validate_provider_id(raw_provider_id)
         provider_configs = await self._read_provider_configs()
-        meta = provider_configs.get(spec.id, {})
 
         api_key = req.api_key.strip() if req.api_key and req.api_key.strip() else None
         if api_key is None:
-            stored_key = self._secret_store.get(provider_secret_key(spec.id))
-            api_key = stored_key.strip() if stored_key and stored_key.strip() else None
+            api_key = self._get_stored_key(spec.id)
 
-        base_url = _normalize_base_url(req.base_url)
-        if base_url is None:
-            stored_url = meta.get("base_url")
-            base_url = (
-                str(stored_url)
-                if isinstance(stored_url, str) and stored_url
-                else spec.default_base_url
-            )
+        base_url = self._resolve_base_url(
+            spec,
+            provider_configs,
+            override=_normalize_base_url(req.base_url),
+        )
 
         if spec.requires_api_key and not api_key:
             return ProviderVerifyResponse(
@@ -515,11 +524,7 @@ class ProviderSettingsService:
     ) -> ProviderModelsResponse:
         spec = validate_provider_id(raw_provider_id)
         provider_configs = await self._read_provider_configs()
-        meta = provider_configs.get(spec.id, {})
-        stored_url = meta.get("base_url")
-        base_url = (
-            str(stored_url) if isinstance(stored_url, str) and stored_url else spec.default_base_url
-        )
+        base_url = self._resolve_base_url(spec, provider_configs)
 
         cache_key = (spec.id, base_url or "")
         now = time.monotonic()
@@ -533,8 +538,7 @@ class ProviderSettingsService:
                     allows_custom=True,
                 )
 
-        stored_key = self._secret_store.get(provider_secret_key(spec.id))
-        api_key = stored_key.strip() if stored_key and stored_key.strip() else None
+        api_key = self._get_stored_key(spec.id)
 
         warning: str | None = None
         if not spec.requires_api_key or api_key is not None:
@@ -579,11 +583,19 @@ class ProviderSettingsService:
             data, updated_at = stored
             raw_roles = data.get("roles", {})
             roles_dict = cast(dict[str, Any], raw_roles) if isinstance(raw_roles, dict) else {}
-            roles = ModelRoleRouting(
-                chat=str(roles_dict.get("chat") or "").strip(),
-                utility=_clean_optional(roles_dict.get("utility")),
-                summarization=_clean_optional(roles_dict.get("summarization")),
-                memory_extraction=_clean_optional(roles_dict.get("memory_extraction")),
+            extra_roles: dict[str, Any] = {
+                str(k): _clean_optional(v)
+                for k, v in roles_dict.items()
+                if str(k) not in MODEL_ROLES and _clean_optional(v) is not None
+            }
+            roles = ModelRoleRouting.model_validate(
+                {
+                    "chat": str(roles_dict.get("chat") or "").strip(),
+                    "utility": _clean_optional(roles_dict.get("utility")),
+                    "summarization": _clean_optional(roles_dict.get("summarization")),
+                    "memory_extraction": _clean_optional(roles_dict.get("memory_extraction")),
+                    **extra_roles,
+                }
             )
             raw_fb = data.get("fallback_models", [])
             fallbacks = (
@@ -610,11 +622,21 @@ class ProviderSettingsService:
                 detail="roles.chat is required and must be a non-empty model ID.",
             )
 
-        cleaned_roles = ModelRoleRouting(
-            chat=chat_model,
-            utility=_clean_optional(req.roles.utility),
-            summarization=_clean_optional(req.roles.summarization),
-            memory_extraction=_clean_optional(req.roles.memory_extraction),
+        raw_extra = req.roles.model_extra or {}
+        cleaned_extra: dict[str, str] = {}
+        for extra_k, extra_v in raw_extra.items():
+            cleaned_v = _clean_optional(extra_v)
+            if extra_k.strip() and cleaned_v is not None:
+                cleaned_extra[extra_k.strip()] = cleaned_v
+
+        cleaned_roles = ModelRoleRouting.model_validate(
+            {
+                "chat": chat_model,
+                "utility": _clean_optional(req.roles.utility),
+                "summarization": _clean_optional(req.roles.summarization),
+                "memory_extraction": _clean_optional(req.roles.memory_extraction),
+                **cleaned_extra,
+            }
         )
         cleaned_fallbacks: list[str] = []
         seen_fb: set[str] = set()
@@ -630,6 +652,7 @@ class ProviderSettingsService:
                 "utility": cleaned_roles.utility,
                 "summarization": cleaned_roles.summarization,
                 "memory_extraction": cleaned_roles.memory_extraction,
+                **cleaned_extra,
             },
             "fallback_models": cleaned_fallbacks,
         }
@@ -655,15 +678,12 @@ class ProviderSettingsService:
         api_keys: dict[str, str] = {}
         base_urls: dict[str, str] = {}
         for spec in SUPPORTED_PROVIDERS:
-            raw_key = self._secret_store.get(provider_secret_key(spec.id))
-            if raw_key and raw_key.strip():
-                api_keys[spec.id] = raw_key.strip()
-            meta = provider_configs.get(spec.id, {})
-            stored_url = meta.get("base_url")
-            if isinstance(stored_url, str) and stored_url:
-                base_urls[spec.id] = stored_url
-            elif spec.default_base_url:
-                base_urls[spec.id] = spec.default_base_url
+            stored_key = self._get_stored_key(spec.id)
+            if stored_key is not None:
+                api_keys[spec.id] = stored_key
+            resolved_url = self._resolve_base_url(spec, provider_configs)
+            if resolved_url is not None:
+                base_urls[spec.id] = resolved_url
 
         roles_map: dict[str, str] = {"chat": settings.roles.chat}
         for role in MODEL_ROLES:
@@ -672,6 +692,9 @@ class ProviderSettingsService:
             override = getattr(settings.roles, role, None)
             if isinstance(override, str) and override.strip():
                 roles_map[role] = override.strip()
+        for extra_role, extra_val in (settings.roles.model_extra or {}).items():
+            if isinstance(extra_val, str) and extra_val.strip():
+                roles_map[extra_role] = extra_val.strip()
 
         configurable = cast(_ConfigurableRouter, self._llm_router)
         configurable.configure(
@@ -688,13 +711,10 @@ class ProviderSettingsService:
         for key in keys:
             self._model_cache.pop(key, None)
 
-    async def _emit_updated(self, scope: str) -> None:
+    async def _emit_updated(self, scope: Literal["providers", "model"]) -> None:
         if self._on_settings_updated is None:
             return
-        event = SettingsUpdatedEvent(
-            type="settings.updated",
-            scope="providers" if scope == "providers" else "model",
-        )
+        event = SettingsUpdatedEvent(type="settings.updated", scope=scope)
         await self._on_settings_updated(event)
 
 
@@ -707,9 +727,15 @@ def _clean_optional(value: Any) -> str | None:
 
 def _compute_effective_roles(roles: ModelRoleRouting) -> dict[str, str]:
     chat = roles.chat.strip()
-    return {
+    effective = {
         "chat": chat,
         "utility": roles.utility or chat,
         "summarization": roles.summarization or chat,
         "memory_extraction": roles.memory_extraction or chat,
     }
+    for extra_role, extra_val in (roles.model_extra or {}).items():
+        if isinstance(extra_val, str) and extra_val.strip():
+            effective[extra_role] = extra_val.strip()
+        else:
+            effective[extra_role] = chat
+    return effective

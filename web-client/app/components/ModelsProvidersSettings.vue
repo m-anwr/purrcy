@@ -98,76 +98,72 @@ watch(
   { immediate: true },
 )
 
-async function handleSaveKey(provider: ProviderInfo): Promise<void> {
-  providerBusy[provider.id] = true
-  providerFeedback[provider.id] = null
+function buildCredentialPayload(provider: ProviderInfo): ProviderKeyUpdateRequest {
+  const rawKey = (keyInputs[provider.id] ?? '').trim()
+  const rawBaseUrl = (baseUrlInputs[provider.id] ?? '').trim()
+  return {
+    api_key: rawKey || null,
+    base_url: !provider.requires_api_key ? rawBaseUrl || provider.base_url || null : null,
+  }
+}
+
+async function runProviderAction(
+  providerId: ProviderId,
+  fallbackError: string,
+  action: () => Promise<{ ok: boolean; message: string }>,
+): Promise<void> {
+  providerBusy[providerId] = true
+  providerFeedback[providerId] = null
   try {
-    const rawKey = (keyInputs[provider.id] ?? '').trim()
-    const rawBaseUrl = (baseUrlInputs[provider.id] ?? '').trim()
-    await props.onSaveKey(provider.id, {
-      api_key: rawKey || null,
-      base_url: !provider.requires_api_key ? rawBaseUrl || provider.base_url || null : null,
-    })
-    keyInputs[provider.id] = ''
-    providerFeedback[provider.id] = {
-      ok: true,
-      message: provider.requires_api_key ? 'API key saved securely.' : 'Local provider saved.',
+    providerFeedback[providerId] = await action()
+  } catch (err) {
+    providerFeedback[providerId] = {
+      ok: false,
+      message: err instanceof Error ? err.message : fallbackError,
     }
+  } finally {
+    providerBusy[providerId] = false
+  }
+}
+
+async function handleSaveKey(provider: ProviderInfo): Promise<void> {
+  await runProviderAction(provider.id, 'Unable to save provider credentials.', async () => {
+    await props.onSaveKey(provider.id, buildCredentialPayload(provider))
+    keyInputs[provider.id] = ''
     if (selectedProviderId.value === provider.id) {
       await props.onLoadModels(provider.id, true)
     }
-  } catch (err) {
-    providerFeedback[provider.id] = {
-      ok: false,
-      message: err instanceof Error ? err.message : 'Unable to save provider credentials.',
+    return {
+      ok: true,
+      message: provider.requires_api_key ? 'API key saved securely.' : 'Local provider saved.',
     }
-  } finally {
-    providerBusy[provider.id] = false
-  }
+  })
 }
 
 async function handleVerify(provider: ProviderInfo): Promise<void> {
-  providerBusy[provider.id] = true
-  providerFeedback[provider.id] = null
-  try {
-    const rawKey = (keyInputs[provider.id] ?? '').trim()
-    const rawBaseUrl = (baseUrlInputs[provider.id] ?? '').trim()
-    const result = await props.onVerify(provider.id, {
-      api_key: rawKey || null,
-      base_url: !provider.requires_api_key ? rawBaseUrl || provider.base_url || null : null,
-    })
-    providerFeedback[provider.id] = { ok: result.ok, message: result.message }
-  } catch (err) {
-    providerFeedback[provider.id] = {
-      ok: false,
-      message: err instanceof Error ? err.message : 'Verification failed.',
-    }
-  } finally {
-    providerBusy[provider.id] = false
-  }
+  await runProviderAction(provider.id, 'Verification failed.', async () => {
+    const result = await props.onVerify(provider.id, buildCredentialPayload(provider))
+    return { ok: result.ok, message: result.message }
+  })
 }
 
 async function handleDeleteKey(provider: ProviderInfo): Promise<void> {
-  providerBusy[provider.id] = true
-  providerFeedback[provider.id] = null
-  try {
+  await runProviderAction(provider.id, 'Unable to remove credentials.', async () => {
     await props.onDeleteKey(provider.id)
     keyInputs[provider.id] = ''
-    providerFeedback[provider.id] = { ok: true, message: 'Credentials removed.' }
-  } catch (err) {
-    providerFeedback[provider.id] = {
-      ok: false,
-      message: err instanceof Error ? err.message : 'Unable to remove credentials.',
-    }
-  } finally {
-    providerBusy[provider.id] = false
-  }
+    return { ok: true, message: 'Credentials removed.' }
+  })
 }
 
 async function handleProviderSelectChange(event: Event): Promise<void> {
   const target = event.target as HTMLSelectElement
   const nextId = target.value as ProviderId
+  const previousProvider = inferProviderFromModelId(customModelId.value || selectedModelId.value)
   selectedProviderId.value = nextId
+  if (previousProvider && previousProvider !== nextId) {
+    selectedModelId.value = ''
+    customModelId.value = ''
+  }
   await props.onLoadModels(nextId, false)
 }
 
