@@ -10,7 +10,7 @@ from typing import Any, cast
 from starlette.testclient import TestClient
 
 from purrcy.app import create_app
-from purrcy.contracts import ModelOption, ProviderId
+from purrcy.contracts import ModelOption, ProviderType
 from purrcy.deps import HostNodeDeps
 from purrcy.llm import LiteLLMRouter, RouterConfig
 from purrcy.secrets import InMemorySecretStore, SecretStoreError
@@ -81,7 +81,7 @@ class _FakeProviderDiscovery:
 
     async def list_models(
         self,
-        provider_id: ProviderId,
+        provider_id: ProviderType,
         *,
         api_key: str | None,
         base_url: str | None,
@@ -93,7 +93,7 @@ class _FakeProviderDiscovery:
 
     async def verify(
         self,
-        provider_id: ProviderId,
+        provider_id: ProviderType,
         *,
         api_key: str | None,
         base_url: str | None,
@@ -254,6 +254,90 @@ class TestProviderKeyManagement:
             assert del_resp.json()["masked_suffix"] is None
             assert secret_store.get("provider:openai:api_key") is None
 
+    def test_multiple_named_instances_of_same_provider_route_distinct_keys(
+        self, tmp_path: Path
+    ) -> None:
+        built_routers: list[_FakeUnderlyingRouter] = []
+
+        def _factory(
+            model_list: list[dict[str, Any]], fallbacks: list[dict[str, list[str]]]
+        ) -> _FakeUnderlyingRouter:
+            r = _FakeUnderlyingRouter(model_list=model_list, fallbacks=fallbacks)
+            built_routers.append(r)
+            return r
+
+        home = tmp_path / "home"
+        secret_store = InMemorySecretStore()
+        discovery = _FakeProviderDiscovery(
+            models_by_provider={
+                "openrouter": [
+                    ModelOption(
+                        id="openrouter/deepseek/deepseek-v4.1-flash", label="deepseek-v4.1"
+                    ),
+                ]
+            }
+        )
+        deps = HostNodeDeps(
+            llm_router=LiteLLMRouter(env={"PURRCY_HOME": str(home)}, router_factory=_factory),
+            embedder=_FakeEmbedder(),
+            secret_store=secret_store,
+            tunnel_provider=_FakeTunnelProvider(),
+            provider_discovery=discovery,
+            env={"PURRCY_HOME": str(home)},
+        )
+        app = create_app(deps=deps)
+
+        with TestClient(app) as raw_client:
+            client: Any = cast(Any, raw_client)
+            token = _pair_device(client, app)
+
+            # Create two distinct OpenRouter instances with different names and keys
+            or1 = client.post(
+                "/api/providers",
+                headers=_auth_headers(token),
+                json={
+                    "provider_type": "openrouter",
+                    "name": "OpenRouter 1",
+                    "api_key": "sk-or-key-1111",
+                },
+            )
+            assert or1.status_code == 200
+            or1_id = or1.json()["id"]
+            assert or1.json()["name"] == "OpenRouter 1"
+            assert or1.json()["provider_type"] == "openrouter"
+            assert or1.json()["masked_suffix"] == "••••1111"
+
+            or2 = client.post(
+                "/api/providers",
+                headers=_auth_headers(token),
+                json={
+                    "provider_type": "openrouter",
+                    "name": "OpenRouter 2",
+                    "api_key": "sk-or-key-2222",
+                },
+            )
+            assert or2.status_code == 200
+            or2_id = or2.json()["id"]
+            assert or2_id != or1_id
+            assert or2.json()["masked_suffix"] == "••••2222"
+
+            # Route chat to OpenRouter 1 and fallback to OpenRouter 2
+            upd = client.put(
+                "/api/settings/model",
+                headers=_auth_headers(token),
+                json={
+                    "roles": {"chat": "openrouter/deepseek/deepseek-v4.1-flash"},
+                    "role_providers": {"chat": or1_id},
+                    "fallback_models": ["openrouter/anthropic/claude-3.5-sonnet"],
+                    "fallback_providers": [or2_id],
+                },
+            )
+            assert upd.status_code == 200
+            latest = built_routers[-1]
+            entries = {e["model_name"]: e["litellm_params"] for e in latest.model_list}
+            assert entries["chat"]["api_key"] == "sk-or-key-1111"
+            assert entries["fallback_0"]["api_key"] == "sk-or-key-2222"
+
     def test_locked_keyring_returns_structured_503(self, tmp_path: Path) -> None:
         deps = HostNodeDeps(
             llm_router=LiteLLMRouter(env={"PURRCY_HOME": str(tmp_path / "home")}),
@@ -353,7 +437,7 @@ class TestModelRoutingAndHotRebuild:
             built_routers.append(r)
             return r
 
-        secret_store = InMemorySecretStore({"provider:openai:api_key": "sk-key-1111"})
+        secret_store = InMemorySecretStore()
         llm_router = LiteLLMRouter(env={"PURRCY_HOME": str(home)}, router_factory=_factory)
         deps = HostNodeDeps(
             llm_router=llm_router,
@@ -369,6 +453,15 @@ class TestModelRoutingAndHotRebuild:
             client: Any = cast(Any, raw_client)
             token_a = _pair_device(client, app, "Laptop")
             token_b = _pair_device(client, app, "Phone")
+
+            assert (
+                client.put(
+                    "/api/providers/openai/key",
+                    headers=_auth_headers(token_a),
+                    json={"api_key": "sk-key-1111"},
+                ).status_code
+                == 200
+            )
 
             # Seeded from static TOML on first boot
             seeded = client.get("/api/settings/model", headers=_auth_headers(token_a))

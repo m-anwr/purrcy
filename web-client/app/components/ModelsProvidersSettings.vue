@@ -4,223 +4,297 @@ import type {
   ModelOption,
   ModelSettingsResponse,
   ModelSettingsUpdateRequest,
+  ProviderCreateRequest,
   ProviderInfo,
   ProviderKeyUpdateRequest,
+  ProviderTypeInfo,
   ProviderVerifyRequest,
   ProviderVerifyResponse,
 } from '../types/generated/types.gen'
-import { inferProviderFromModelId, type ProviderId } from '../utils/providersClient'
+import type { ProviderModelsEntry } from '../composables/useProviders'
+import { inferProviderFromModelId } from '../utils/providersClient'
+import ModelSearchSelect from './ModelSearchSelect.vue'
+import ProviderConfigModal from './ProviderConfigModal.vue'
+
+interface FallbackEntry {
+  modelId: string
+  providerId: string | null
+}
 
 const props = defineProps<{
   providers: ProviderInfo[]
+  providerTypes: ProviderTypeInfo[]
   modelSettings: ModelSettingsResponse | null
-  modelsByProvider: Partial<Record<ProviderId, ModelOption[]>>
-  modelSourceByProvider: Partial<Record<ProviderId, 'live' | 'registry' | 'cache'>>
-  modelWarningByProvider: Partial<Record<ProviderId, string | null>>
+  modelsCache: Record<string, ProviderModelsEntry>
   loadingModels: boolean
-  onSaveKey: (providerId: ProviderId, payload: ProviderKeyUpdateRequest) => Promise<void>
-  onDeleteKey: (providerId: ProviderId) => Promise<void>
+  onCreateProvider: (payload: ProviderCreateRequest) => Promise<ProviderInfo>
+  onSaveKey: (providerId: string, payload: ProviderKeyUpdateRequest) => Promise<ProviderInfo>
+  onDeleteKey: (providerId: string) => Promise<void>
+  onVerifyDraft: (payload: ProviderVerifyRequest) => Promise<ProviderVerifyResponse>
   onVerify: (
-    providerId: ProviderId,
+    providerId: string,
     payload?: ProviderVerifyRequest,
   ) => Promise<ProviderVerifyResponse>
-  onLoadModels: (providerId: ProviderId, refresh?: boolean) => Promise<void>
+  onLoadModels: (providerId: string, refresh?: boolean) => Promise<void>
   onSaveModelSettings: (payload: ModelSettingsUpdateRequest) => Promise<void>
 }>()
 
-const keyInputs = reactive<Record<string, string>>({})
-const baseUrlInputs = reactive<Record<string, string>>({})
+const modalOpen = ref(false)
+const editingProvider = ref<ProviderInfo | null>(null)
 const providerBusy = reactive<Record<string, boolean>>({})
 const providerFeedback = reactive<Record<string, { ok: boolean; message: string } | null>>({})
 
-const selectedProviderId = ref<ProviderId>('openai')
-const selectedModelId = ref<string>('')
-const customModelId = ref<string>('')
+const selectedProviderId = ref<string>('')
+const chatModelId = ref<string>('')
 const advancedOpen = ref(false)
-const utilityOverride = ref('')
-const summarizationOverride = ref('')
-const memoryExtractionOverride = ref('')
-const fallbackModels = ref<string[]>([])
-const newFallbackInput = ref('')
+
+const utilityModelId = ref('')
+const utilityProviderId = ref<string | null>(null)
+const summarizationModelId = ref('')
+const summarizationProviderId = ref<string | null>(null)
+const memoryExtractionModelId = ref('')
+const memoryExtractionProviderId = ref<string | null>(null)
+
+const fallbackEntries = ref<FallbackEntry[]>([])
 const savingModel = ref(false)
 const modelFeedback = ref<{ ok: boolean; message: string } | null>(null)
 
-const sortedProviders = computed(() => {
-  return [...props.providers].sort((a, b) => Number(b.configured) - Number(a.configured))
+const providerTypeLabelMap = computed(() => {
+  const map: Record<string, string> = {}
+  for (const pt of props.providerTypes) {
+    map[pt.id] = pt.name
+  }
+  return map
 })
 
-const activeProviderModels = computed<ModelOption[]>(() => {
-  return props.modelsByProvider[selectedProviderId.value] ?? []
+const providerNameMap = computed(() => {
+  const map: Record<string, string> = {}
+  for (const p of props.providers) {
+    map[p.id] = p.name
+  }
+  return map
 })
 
-const activeModelSource = computed(() => props.modelSourceByProvider[selectedProviderId.value])
-const activeModelWarning = computed(() => props.modelWarningByProvider[selectedProviderId.value])
+const activeProviderEntry = computed<ProviderModelsEntry | undefined>(() =>
+  selectedProviderId.value ? props.modelsCache[selectedProviderId.value] : undefined,
+)
+
+const activeProviderModels = computed<ModelOption[]>(() => activeProviderEntry.value?.models ?? [])
+
+const allConfiguredModels = computed<ModelOption[]>(() => {
+  const combined: ModelOption[] = []
+  for (const p of props.providers) {
+    const entry = props.modelsCache[p.id]
+    if (!entry) {
+      continue
+    }
+    for (const m of entry.models) {
+      combined.push({
+        ...m,
+        provider_id: m.provider_id ?? p.id,
+        provider_name: m.provider_name ?? p.name,
+      })
+    }
+  }
+  return combined
+})
+
+function resolveProviderForRole(
+  role: string,
+  modelId: string,
+  settings: ModelSettingsResponse | null,
+): string {
+  const explicit = settings?.role_providers?.[role]
+  if (explicit && props.providers.some((p) => p.id === explicit)) {
+    return explicit
+  }
+  const inferredType = inferProviderFromModelId(modelId)
+  if (inferredType) {
+    const matching = props.providers.find((p) => p.provider_type === inferredType)
+    if (matching) {
+      return matching.id
+    }
+  }
+  return props.providers[0]?.id ?? ''
+}
 
 function syncFromSettings(settings: ModelSettingsResponse | null): void {
   if (!settings) {
+    if (!selectedProviderId.value && props.providers[0]) {
+      selectedProviderId.value = props.providers[0].id
+    }
     return
   }
   const chat = settings.roles.chat ?? ''
-  const inferred = inferProviderFromModelId(chat)
-  if (inferred) {
-    selectedProviderId.value = inferred
-  } else {
-    const firstConfigured = props.providers.find((p) => p.configured)
-    if (firstConfigured) {
-      selectedProviderId.value = firstConfigured.id
-    }
-  }
-  selectedModelId.value = chat
-  customModelId.value = chat
-  utilityOverride.value = settings.roles.utility ?? ''
-  summarizationOverride.value = settings.roles.summarization ?? ''
-  memoryExtractionOverride.value = settings.roles.memory_extraction ?? ''
-  fallbackModels.value = [...settings.fallback_models]
+  chatModelId.value = chat
+  selectedProviderId.value = resolveProviderForRole('chat', chat, settings)
+
+  utilityModelId.value = settings.roles.utility ?? ''
+  utilityProviderId.value = settings.role_providers?.utility ?? null
+
+  summarizationModelId.value = settings.roles.summarization ?? ''
+  summarizationProviderId.value = settings.role_providers?.summarization ?? null
+
+  memoryExtractionModelId.value = settings.roles.memory_extraction ?? ''
+  memoryExtractionProviderId.value = settings.role_providers?.memory_extraction ?? null
+
+  fallbackEntries.value = settings.fallback_models.map((modelId, idx) => ({
+    modelId,
+    providerId: settings.fallback_providers?.[idx] ?? null,
+  }))
 }
 
 watch(
-  () => props.providers,
-  (list) => {
-    for (const p of list) {
-      if (p.base_url && !(p.id in baseUrlInputs)) {
-        baseUrlInputs[p.id] = p.base_url
-      }
-    }
+  () => [props.modelSettings, props.providers] as const,
+  ([nextSettings]) => {
+    syncFromSettings(nextSettings)
   },
   { immediate: true },
 )
 
-watch(
-  () => props.modelSettings,
-  (next) => {
-    syncFromSettings(next)
-  },
-  { immediate: true },
-)
+function openAddProviderModal(): void {
+  editingProvider.value = null
+  modalOpen.value = true
+}
 
-function buildCredentialPayload(provider: ProviderInfo): ProviderKeyUpdateRequest {
-  const rawKey = (keyInputs[provider.id] ?? '').trim()
-  const rawBaseUrl = (baseUrlInputs[provider.id] ?? '').trim()
-  return {
-    api_key: rawKey || null,
-    base_url: !provider.requires_api_key ? rawBaseUrl || provider.base_url || null : null,
+function openEditProviderModal(provider: ProviderInfo): void {
+  editingProvider.value = provider
+  modalOpen.value = true
+}
+
+async function handleCreateProvider(payload: ProviderCreateRequest): Promise<void> {
+  const created = await props.onCreateProvider(payload)
+  if (!selectedProviderId.value) {
+    selectedProviderId.value = created.id
   }
 }
 
-async function runProviderAction(
-  providerId: ProviderId,
-  fallbackError: string,
-  action: () => Promise<{ ok: boolean; message: string }>,
+async function handleUpdateProvider(
+  providerId: string,
+  payload: ProviderKeyUpdateRequest,
 ): Promise<void> {
-  providerBusy[providerId] = true
-  providerFeedback[providerId] = null
+  await props.onSaveKey(providerId, payload)
+}
+
+async function handleVerifyCard(provider: ProviderInfo): Promise<void> {
+  providerBusy[provider.id] = true
+  providerFeedback[provider.id] = null
   try {
-    providerFeedback[providerId] = await action()
+    const result = await props.onVerify(provider.id, {})
+    providerFeedback[provider.id] = { ok: result.ok, message: result.message }
   } catch (err) {
-    providerFeedback[providerId] = {
+    providerFeedback[provider.id] = {
       ok: false,
-      message: err instanceof Error ? err.message : fallbackError,
+      message: err instanceof Error ? err.message : 'Verification failed.',
     }
   } finally {
-    providerBusy[providerId] = false
+    providerBusy[provider.id] = false
   }
 }
 
-async function handleSaveKey(provider: ProviderInfo): Promise<void> {
-  await runProviderAction(provider.id, 'Unable to save provider credentials.', async () => {
-    await props.onSaveKey(provider.id, buildCredentialPayload(provider))
-    keyInputs[provider.id] = ''
-    if (selectedProviderId.value === provider.id) {
-      await props.onLoadModels(provider.id, true)
-    }
-    return {
-      ok: true,
-      message: provider.requires_api_key ? 'API key saved securely.' : 'Local provider saved.',
-    }
-  })
-}
-
-async function handleVerify(provider: ProviderInfo): Promise<void> {
-  await runProviderAction(provider.id, 'Verification failed.', async () => {
-    const result = await props.onVerify(provider.id, buildCredentialPayload(provider))
-    return { ok: result.ok, message: result.message }
-  })
-}
-
-async function handleDeleteKey(provider: ProviderInfo): Promise<void> {
-  await runProviderAction(provider.id, 'Unable to remove credentials.', async () => {
+async function handleDeleteCard(provider: ProviderInfo): Promise<void> {
+  providerBusy[provider.id] = true
+  providerFeedback[provider.id] = null
+  try {
     await props.onDeleteKey(provider.id)
-    keyInputs[provider.id] = ''
-    return { ok: true, message: 'Credentials removed.' }
-  })
+    if (selectedProviderId.value === provider.id) {
+      const next = props.providers.find((p) => p.id !== provider.id)
+      selectedProviderId.value = next?.id ?? ''
+      chatModelId.value = ''
+    }
+  } catch (err) {
+    providerFeedback[provider.id] = {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Unable to remove provider.',
+    }
+  } finally {
+    providerBusy[provider.id] = false
+  }
 }
 
 async function handleProviderSelectChange(event: Event): Promise<void> {
-  const target = event.target as HTMLSelectElement
-  const nextId = target.value as ProviderId
-  const previousProvider = inferProviderFromModelId(customModelId.value || selectedModelId.value)
+  const nextId = (event.target as HTMLSelectElement).value
+  const prevProvider = props.providers.find((p) => p.id === selectedProviderId.value)
+  const nextProvider = props.providers.find((p) => p.id === nextId)
   selectedProviderId.value = nextId
-  if (previousProvider && previousProvider !== nextId) {
-    selectedModelId.value = ''
-    customModelId.value = ''
+  if (prevProvider && nextProvider && prevProvider.provider_type !== nextProvider.provider_type) {
+    chatModelId.value = ''
   }
-  await props.onLoadModels(nextId, false)
-}
-
-function handleDiscoveredModelSelect(event: Event): void {
-  const target = event.target as HTMLSelectElement
-  selectedModelId.value = target.value
-  if (target.value) {
-    customModelId.value = target.value
+  if (nextId) {
+    await props.onLoadModels(nextId, false)
   }
 }
 
-function addFallbackModel(): void {
-  const trimmed = newFallbackInput.value.trim()
-  if (!trimmed || fallbackModels.value.includes(trimmed)) {
+function handleAddFallback(selection: { modelId: string; providerId: string | null }): void {
+  const trimmed = selection.modelId.trim()
+  if (!trimmed) {
     return
   }
-  fallbackModels.value = [...fallbackModels.value, trimmed]
-  newFallbackInput.value = ''
+  const exists = fallbackEntries.value.some(
+    (entry) => entry.modelId === trimmed && entry.providerId === selection.providerId,
+  )
+  if (exists) {
+    return
+  }
+  fallbackEntries.value = [
+    ...fallbackEntries.value,
+    { modelId: trimmed, providerId: selection.providerId },
+  ]
 }
 
 function removeFallbackModel(index: number): void {
-  fallbackModels.value = fallbackModels.value.filter((_, idx) => idx !== index)
+  fallbackEntries.value = fallbackEntries.value.filter((_, idx) => idx !== index)
 }
 
 function moveFallback(index: number, delta: -1 | 1): void {
   const nextIndex = index + delta
-  if (nextIndex < 0 || nextIndex >= fallbackModels.value.length) {
+  if (nextIndex < 0 || nextIndex >= fallbackEntries.value.length) {
     return
   }
-  const copy = [...fallbackModels.value]
+  const copy = [...fallbackEntries.value]
   const [moved] = copy.splice(index, 1)
   if (moved !== undefined) {
     copy.splice(nextIndex, 0, moved)
-    fallbackModels.value = copy
+    fallbackEntries.value = copy
   }
 }
 
 async function handleSaveModelSettings(): Promise<void> {
-  const chatModel = customModelId.value.trim() || selectedModelId.value.trim()
-  if (!chatModel) {
+  const chat = chatModelId.value.trim()
+  if (!chat) {
     modelFeedback.value = {
       ok: false,
-      message: 'Select a model or enter a custom model ID first.',
+      message: 'Select a chat model first.',
     }
     return
   }
   savingModel.value = true
   modelFeedback.value = null
   try {
+    const roleProviders: Record<string, string> = {}
+    if (selectedProviderId.value) {
+      roleProviders.chat = selectedProviderId.value
+    }
+    if (utilityModelId.value.trim() && utilityProviderId.value) {
+      roleProviders.utility = utilityProviderId.value
+    }
+    if (summarizationModelId.value.trim() && summarizationProviderId.value) {
+      roleProviders.summarization = summarizationProviderId.value
+    }
+    if (memoryExtractionModelId.value.trim() && memoryExtractionProviderId.value) {
+      roleProviders.memory_extraction = memoryExtractionProviderId.value
+    }
+
     await props.onSaveModelSettings({
       roles: {
-        chat: chatModel,
-        utility: utilityOverride.value.trim() || null,
-        summarization: summarizationOverride.value.trim() || null,
-        memory_extraction: memoryExtractionOverride.value.trim() || null,
+        chat,
+        utility: utilityModelId.value.trim() || null,
+        summarization: summarizationModelId.value.trim() || null,
+        memory_extraction: memoryExtractionModelId.value.trim() || null,
       },
-      fallback_models: [...fallbackModels.value],
+      role_providers: roleProviders,
+      fallback_models: fallbackEntries.value.map((e) => e.modelId),
+      fallback_providers: fallbackEntries.value.map((e) => e.providerId),
     })
     modelFeedback.value = {
       ok: true,
@@ -239,109 +313,94 @@ async function handleSaveModelSettings(): Promise<void> {
 
 <template>
   <div class="space-y-6">
-    <!-- Provider API Key Cards -->
+    <!-- Configured Provider Instances -->
     <div class="space-y-3">
-      <div>
-        <h3 class="text-sm font-semibold text-slate-100">
-          Providers
-        </h3>
-        <p class="text-xs text-slate-400">
-          API keys are write-only and stored in the Host Node's SecretStore. Raw keys are never sent back.
-        </p>
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <h3 class="text-sm font-semibold text-slate-100">
+            Providers
+          </h3>
+          <p class="text-xs text-slate-400">
+            Add one or more named provider instances (e.g. OpenRouter 1, Google Dev).
+          </p>
+        </div>
+        <button
+          type="button"
+          data-testid="open-configure-provider-btn"
+          class="shrink-0 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+          @click="openAddProviderModal"
+        >
+          + Configure provider
+        </button>
       </div>
 
-      <div class="space-y-3">
-        <div
+      <div
+        v-if="providers.length === 0"
+        data-testid="empty-providers-state"
+        class="rounded-xl border border-dashed border-slate-700 bg-slate-900/40 p-4 text-center text-xs text-slate-400"
+      >
+        No providers configured yet. Click <strong class="text-slate-200">+ Configure provider</strong> to add an API key or local Ollama endpoint.
+      </div>
+
+      <ul
+        v-else
+        class="space-y-2"
+      >
+        <li
           v-for="provider in providers"
           :key="provider.id"
           :data-testid="`provider-card-${provider.id}`"
-          class="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/60 p-3"
+          class="space-y-2 rounded-xl border border-slate-800 bg-slate-900/60 p-3"
         >
-          <div class="flex items-center justify-between gap-2">
-            <div class="flex items-center gap-2">
-              <span class="text-sm font-semibold text-slate-100">
-                {{ provider.name }}
-              </span>
-              <span
-                v-if="provider.configured"
-                class="rounded-full bg-emerald-950/80 px-2 py-0.5 text-[11px] font-medium text-emerald-300"
-              >
-                Configured
-              </span>
-              <span
-                v-else
-                class="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-400"
-              >
-                Not configured
-              </span>
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="truncate text-sm font-semibold text-slate-100">
+                  {{ provider.name }}
+                </span>
+                <span class="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-medium text-slate-300">
+                  {{ providerTypeLabelMap[provider.provider_type] ?? provider.provider_type }}
+                </span>
+              </div>
+              <p class="mt-0.5 font-mono text-[11px] text-slate-400">
+                <template v-if="provider.masked_suffix">
+                  Key {{ provider.masked_suffix }}
+                </template>
+                <template v-else-if="provider.base_url">
+                  {{ provider.base_url }}
+                </template>
+              </p>
             </div>
-            <span
-              v-if="provider.masked_suffix"
-              class="font-mono text-xs text-slate-400"
-            >
-              {{ provider.masked_suffix }}
-            </span>
-          </div>
 
-          <div
-            v-if="provider.requires_api_key"
-            class="flex items-center gap-2"
-          >
-            <input
-              v-model="keyInputs[provider.id]"
-              :data-testid="`provider-key-input-${provider.id}`"
-              type="password"
-              autocomplete="off"
-              :placeholder="provider.configured ? 'Enter new API key to replace…' : 'Paste API key…'"
-              class="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
-            >
-          </div>
-
-          <div
-            v-else
-            class="space-y-1"
-          >
-            <label class="block text-[11px] text-slate-400">
-              Ollama Base URL
-            </label>
-            <input
-              v-model="baseUrlInputs[provider.id]"
-              :data-testid="`provider-url-input-${provider.id}`"
-              type="url"
-              placeholder="http://127.0.0.1:11434"
-              class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
-            >
-          </div>
-
-          <div class="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              :data-testid="`provider-save-${provider.id}`"
-              :disabled="providerBusy[provider.id]"
-              class="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
-              @click="handleSaveKey(provider)"
-            >
-              {{ provider.requires_api_key ? 'Save key' : 'Enable Ollama' }}
-            </button>
-            <button
-              type="button"
-              :data-testid="`provider-verify-${provider.id}`"
-              :disabled="providerBusy[provider.id]"
-              class="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
-              @click="handleVerify(provider)"
-            >
-              Verify
-            </button>
-            <button
-              v-if="provider.configured"
-              type="button"
-              :data-testid="`provider-delete-${provider.id}`"
-              :disabled="providerBusy[provider.id]"
-              class="rounded-lg border border-rose-900/60 bg-rose-950/50 px-2.5 py-1 text-xs font-medium text-rose-300 hover:bg-rose-900/50 disabled:opacity-50"
-              @click="handleDeleteKey(provider)"
-            >
-              Remove
-            </button>
+            <div class="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                :data-testid="`provider-verify-${provider.id}`"
+                :disabled="providerBusy[provider.id]"
+                class="rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+                @click="handleVerifyCard(provider)"
+              >
+                Verify
+              </button>
+              <button
+                type="button"
+                :data-testid="`provider-edit-${provider.id}`"
+                :disabled="providerBusy[provider.id]"
+                class="rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+                @click="openEditProviderModal(provider)"
+              >
+                Edit
+              </button>
+              <button
+                type="button"
+                :data-testid="`provider-delete-${provider.id}`"
+                :disabled="providerBusy[provider.id]"
+                class="rounded-md border border-rose-900/60 bg-rose-950/50 px-2 py-1 text-[11px] font-medium text-rose-300 hover:bg-rose-900/50 disabled:opacity-50"
+                @click="handleDeleteCard(provider)"
+              >
+                Remove
+              </button>
+            </div>
           </div>
 
           <p
@@ -351,11 +410,11 @@ async function handleSaveModelSettings(): Promise<void> {
           >
             {{ providerFeedback[provider.id]?.message }}
           </p>
-        </div>
-      </div>
+        </li>
+      </ul>
     </div>
 
-    <!-- Active Model Selector (Provider-first -> Model + Custom ID) -->
+    <!-- Active Chat Model Selector -->
     <div class="space-y-3 border-t border-slate-800 pt-5">
       <div>
         <h3 class="text-sm font-semibold text-slate-100">
@@ -369,29 +428,36 @@ async function handleSaveModelSettings(): Promise<void> {
       <div class="space-y-2.5">
         <div class="space-y-1">
           <label class="block text-xs font-medium text-slate-300">
-            Provider
+            Provider instance
           </label>
           <div class="flex items-center gap-2">
             <select
               :value="selectedProviderId"
+              :disabled="providers.length === 0"
               data-testid="active-provider-select"
-              class="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+              class="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none disabled:opacity-50"
               @change="handleProviderSelectChange"
             >
               <option
-                v-for="p in sortedProviders"
+                v-if="providers.length === 0"
+                value=""
+              >
+                Configure a provider first…
+              </option>
+              <option
+                v-for="p in providers"
                 :key="p.id"
                 :value="p.id"
               >
-                {{ p.name }}{{ p.configured ? ' (Configured)' : '' }}
+                {{ p.name }} ({{ providerTypeLabelMap[p.provider_type] ?? p.provider_type }})
               </option>
             </select>
             <button
               type="button"
               data-testid="refresh-models-btn"
-              :disabled="loadingModels"
+              :disabled="loadingModels || !selectedProviderId"
               class="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
-              @click="onLoadModels(selectedProviderId, true)"
+              @click="selectedProviderId && onLoadModels(selectedProviderId, true)"
             >
               {{ loadingModels ? 'Loading…' : 'Discover' }}
             </button>
@@ -401,51 +467,33 @@ async function handleSaveModelSettings(): Promise<void> {
         <div class="space-y-1">
           <div class="flex items-center justify-between">
             <label class="block text-xs font-medium text-slate-300">
-              Discovered / Registry Models
+              Chat model
             </label>
             <span
-              v-if="activeModelSource"
+              v-if="activeProviderEntry?.source"
+              data-testid="active-model-source"
               class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-slate-400"
             >
-              {{ activeModelSource }}
+              {{ activeProviderEntry.source }}
             </span>
           </div>
-          <select
-            :value="selectedModelId"
-            data-testid="discovered-model-select"
-            class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
-            @change="handleDiscoveredModelSelect"
-          >
-            <option value="">
-              -- Select a model or enter a custom ID below --
-            </option>
-            <option
-              v-for="m in activeProviderModels"
-              :key="m.id"
-              :value="m.id"
-            >
-              {{ m.label }} ({{ m.id }})
-            </option>
-          </select>
+
+          <ModelSearchSelect
+            v-model="chatModelId"
+            :provider-id="selectedProviderId || null"
+            :options="activeProviderModels"
+            :loading="loadingModels"
+            :disabled="providers.length === 0"
+            placeholder="Search and select a chat model…"
+            test-id="chat-model-select"
+          />
+
           <p
-            v-if="activeModelWarning"
+            v-if="activeProviderEntry?.warning"
             class="text-[11px] text-amber-400"
           >
-            {{ activeModelWarning }}
+            {{ activeProviderEntry.warning }}
           </p>
-        </div>
-
-        <div class="space-y-1">
-          <label class="block text-xs font-medium text-slate-300">
-            Chat Model ID (supports custom model IDs)
-          </label>
-          <input
-            v-model="customModelId"
-            data-testid="custom-model-input"
-            type="text"
-            placeholder="e.g. openai/gpt-4o or ollama/llama3.2"
-            class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
-          >
         </div>
       </div>
 
@@ -468,43 +516,55 @@ async function handleSaveModelSettings(): Promise<void> {
         >
           <div class="space-y-2.5">
             <p class="text-[11px] text-slate-400">
-              Leave any optional role blank to inherit the active chat model.
+              Leave any optional role unset to inherit the active chat model.
             </p>
+
             <div class="space-y-1">
               <label class="block text-[11px] font-medium text-slate-300">
                 Utility model override
               </label>
-              <input
-                v-model="utilityOverride"
-                data-testid="role-override-utility"
-                type="text"
-                :placeholder="`Inherit chat (${customModelId || 'unset'})`"
-                class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
-              >
+              <ModelSearchSelect
+                v-model="utilityModelId"
+                :provider-id="utilityProviderId"
+                :options="allConfiguredModels"
+                :loading="loadingModels"
+                clearable
+                :placeholder="`Inherit chat (${chatModelId || 'unset'})`"
+                test-id="role-override-utility"
+                @select="(sel) => { utilityProviderId = sel.providerId }"
+              />
             </div>
+
             <div class="space-y-1">
               <label class="block text-[11px] font-medium text-slate-300">
                 Summarization model override
               </label>
-              <input
-                v-model="summarizationOverride"
-                data-testid="role-override-summarization"
-                type="text"
-                :placeholder="`Inherit chat (${customModelId || 'unset'})`"
-                class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
-              >
+              <ModelSearchSelect
+                v-model="summarizationModelId"
+                :provider-id="summarizationProviderId"
+                :options="allConfiguredModels"
+                :loading="loadingModels"
+                clearable
+                :placeholder="`Inherit chat (${chatModelId || 'unset'})`"
+                test-id="role-override-summarization"
+                @select="(sel) => { summarizationProviderId = sel.providerId }"
+              />
             </div>
+
             <div class="space-y-1">
               <label class="block text-[11px] font-medium text-slate-300">
                 Memory extraction model override
               </label>
-              <input
-                v-model="memoryExtractionOverride"
-                data-testid="role-override-memory-extraction"
-                type="text"
-                :placeholder="`Inherit chat (${customModelId || 'unset'})`"
-                class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
-              >
+              <ModelSearchSelect
+                v-model="memoryExtractionModelId"
+                :provider-id="memoryExtractionProviderId"
+                :options="allConfiguredModels"
+                :loading="loadingModels"
+                clearable
+                :placeholder="`Inherit chat (${chatModelId || 'unset'})`"
+                test-id="role-override-memory-extraction"
+                @select="(sel) => { memoryExtractionProviderId = sel.providerId }"
+              />
             </div>
           </div>
 
@@ -512,37 +572,37 @@ async function handleSaveModelSettings(): Promise<void> {
             <label class="block text-[11px] font-medium text-slate-300">
               Ordered Fallback Chain
             </label>
-            <div class="flex items-center gap-2">
-              <input
-                v-model="newFallbackInput"
-                data-testid="fallback-model-input"
-                type="text"
-                placeholder="e.g. anthropic/claude-3-5-sonnet-20241022"
-                class="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
-                @keydown.enter.prevent="addFallbackModel"
-              >
-              <button
-                type="button"
-                data-testid="add-fallback-btn"
-                class="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
-                @click="addFallbackModel"
-              >
-                Add
-              </button>
-            </div>
+            <ModelSearchSelect
+              model-value=""
+              :options="allConfiguredModels"
+              :loading="loadingModels"
+              reset-after-select
+              placeholder="Search and add a fallback model…"
+              test-id="fallback-model-select"
+              @select="handleAddFallback"
+            />
 
             <ul
-              v-if="fallbackModels.length > 0"
+              v-if="fallbackEntries.length > 0"
               class="space-y-1.5"
             >
               <li
-                v-for="(fb, idx) in fallbackModels"
-                :key="fb"
+                v-for="(fb, idx) in fallbackEntries"
+                :key="`${fb.providerId ?? ''}:${fb.modelId}:${idx}`"
                 class="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1.5"
               >
-                <span class="truncate font-mono text-xs text-slate-200">
-                  {{ idx + 1 }}. {{ fb }}
-                </span>
+                <div class="flex min-w-0 items-center gap-1.5">
+                  <span class="shrink-0 text-[11px] text-slate-500">{{ idx + 1 }}.</span>
+                  <span
+                    v-if="fb.providerId && providerNameMap[fb.providerId]"
+                    class="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-emerald-300"
+                  >
+                    {{ providerNameMap[fb.providerId] }}
+                  </span>
+                  <span class="truncate font-mono text-xs text-slate-200">
+                    {{ fb.modelId }}
+                  </span>
+                </div>
                 <div class="flex shrink-0 items-center gap-1">
                   <button
                     type="button"
@@ -554,7 +614,7 @@ async function handleSaveModelSettings(): Promise<void> {
                   </button>
                   <button
                     type="button"
-                    :disabled="idx === fallbackModels.length - 1"
+                    :disabled="idx === fallbackEntries.length - 1"
                     class="rounded px-1.5 py-0.5 text-[11px] text-slate-400 hover:bg-slate-800 disabled:opacity-30"
                     @click="moveFallback(idx, 1)"
                   >
@@ -578,7 +638,7 @@ async function handleSaveModelSettings(): Promise<void> {
         <button
           type="button"
           data-testid="save-model-settings"
-          :disabled="savingModel"
+          :disabled="savingModel || providers.length === 0"
           class="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
           @click="handleSaveModelSettings"
         >
@@ -593,5 +653,16 @@ async function handleSaveModelSettings(): Promise<void> {
         </p>
       </div>
     </div>
+
+    <ProviderConfigModal
+      v-model:open="modalOpen"
+      :provider-types="providerTypes"
+      :existing-providers="providers"
+      :editing-provider="editingProvider"
+      :on-create="handleCreateProvider"
+      :on-update="handleUpdateProvider"
+      :on-verify-draft="onVerifyDraft"
+      :on-verify-existing="onVerify"
+    />
   </div>
 </template>

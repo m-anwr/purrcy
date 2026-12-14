@@ -157,6 +157,14 @@ export type ModelOption = {
      * Label
      */
     label: string;
+    /**
+     * Provider Id
+     */
+    provider_id?: string | null;
+    /**
+     * Provider Name
+     */
+    provider_name?: string | null;
 };
 
 /**
@@ -196,6 +204,16 @@ export type ModelSettingsResponse = {
      * Fallback Models
      */
     fallback_models: Array<string>;
+    /**
+     * Fallback Providers
+     */
+    fallback_providers?: Array<string | null>;
+    /**
+     * Role Providers
+     */
+    role_providers?: {
+        [key: string]: string;
+    };
     roles: ModelRoleRouting;
     /**
      * Updated At
@@ -211,6 +229,16 @@ export type ModelSettingsUpdateRequest = {
      * Fallback Models
      */
     fallback_models?: Array<string>;
+    /**
+     * Fallback Providers
+     */
+    fallback_providers?: Array<string | null>;
+    /**
+     * Role Providers
+     */
+    role_providers?: {
+        [key: string]: string;
+    };
     roles: ModelRoleRouting;
 };
 
@@ -323,6 +351,28 @@ export type PromptSendEvent = {
 };
 
 /**
+ * ProviderCreateRequest
+ */
+export type ProviderCreateRequest = {
+    /**
+     * Api Key
+     */
+    api_key?: string | null;
+    /**
+     * Base Url
+     */
+    base_url?: string | null;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Provider Type
+     */
+    provider_type: 'openai' | 'anthropic' | 'gemini' | 'openrouter' | 'ollama';
+};
+
+/**
  * ProviderInfo
  */
 export type ProviderInfo = {
@@ -337,7 +387,7 @@ export type ProviderInfo = {
     /**
      * Id
      */
-    id: 'openai' | 'anthropic' | 'gemini' | 'openrouter' | 'ollama';
+    id: string;
     /**
      * Masked Suffix
      */
@@ -346,6 +396,10 @@ export type ProviderInfo = {
      * Name
      */
     name: string;
+    /**
+     * Provider Type
+     */
+    provider_type: 'openai' | 'anthropic' | 'gemini' | 'openrouter' | 'ollama';
     /**
      * Requires Api Key
      */
@@ -364,6 +418,10 @@ export type ProviderKeyUpdateRequest = {
      * Base Url
      */
     base_url?: string | null;
+    /**
+     * Name
+     */
+    name?: string | null;
 };
 
 /**
@@ -374,6 +432,10 @@ export type ProviderListResponse = {
      * Has Configured Provider
      */
     has_configured_provider: boolean;
+    /**
+     * Provider Types
+     */
+    provider_types: Array<ProviderTypeInfo>;
     /**
      * Providers
      */
@@ -395,7 +457,11 @@ export type ProviderModelsResponse = {
     /**
      * Provider Id
      */
-    provider_id: 'openai' | 'anthropic' | 'gemini' | 'openrouter' | 'ollama';
+    provider_id: string;
+    /**
+     * Provider Type
+     */
+    provider_type: 'openai' | 'anthropic' | 'gemini' | 'openrouter' | 'ollama';
     /**
      * Source
      */
@@ -404,6 +470,28 @@ export type ProviderModelsResponse = {
      * Warning
      */
     warning?: string | null;
+};
+
+/**
+ * ProviderTypeInfo
+ */
+export type ProviderTypeInfo = {
+    /**
+     * Default Base Url
+     */
+    default_base_url?: string | null;
+    /**
+     * Id
+     */
+    id: 'openai' | 'anthropic' | 'gemini' | 'openrouter' | 'ollama';
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Requires Api Key
+     */
+    requires_api_key: boolean;
 };
 
 /**
@@ -418,6 +506,10 @@ export type ProviderVerifyRequest = {
      * Base Url
      */
     base_url?: string | null;
+    /**
+     * Provider Type
+     */
+    provider_type?: ('openai' | 'anthropic' | 'gemini' | 'openrouter' | 'ollama') | null;
 };
 
 /**
@@ -439,7 +531,7 @@ export type ProviderVerifyResponse = {
     /**
      * Provider Id
      */
-    provider_id: 'openai' | 'anthropic' | 'gemini' | 'openrouter' | 'ollama';
+    provider_id: string;
 };
 
 /**
@@ -866,6 +958,56 @@ export type ListProvidersResponses = {
 };
 
 export type ListProvidersResponse = ListProvidersResponses[keyof ListProvidersResponses];
+
+export type CreateProviderData = {
+    body: ProviderCreateRequest;
+    path?: never;
+    query?: never;
+    url: '/api/providers';
+};
+
+export type CreateProviderErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CreateProviderError = CreateProviderErrors[keyof CreateProviderErrors];
+
+export type CreateProviderResponses = {
+    /**
+     * Successful Response
+     */
+    200: ProviderInfo;
+};
+
+export type CreateProviderResponse = CreateProviderResponses[keyof CreateProviderResponses];
+
+export type VerifyProviderDraftData = {
+    body: ProviderVerifyRequest;
+    path?: never;
+    query?: never;
+    url: '/api/providers/verify';
+};
+
+export type VerifyProviderDraftErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type VerifyProviderDraftError = VerifyProviderDraftErrors[keyof VerifyProviderDraftErrors];
+
+export type VerifyProviderDraftResponses = {
+    /**
+     * Successful Response
+     */
+    200: ProviderVerifyResponse;
+};
+
+export type VerifyProviderDraftResponse = VerifyProviderDraftResponses[keyof VerifyProviderDraftResponses];
 
 export type DeleteProviderKeyData = {
     body?: never;

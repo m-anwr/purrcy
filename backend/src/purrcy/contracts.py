@@ -86,11 +86,20 @@ class TimelineResponse(BaseModel):
 # --- Provider & Model Routing REST contracts ---
 
 
-ProviderId = Literal["openai", "anthropic", "gemini", "openrouter", "ollama"]
+ProviderType = Literal["openai", "anthropic", "gemini", "openrouter", "ollama"]
+ProviderId = ProviderType
+
+
+class ProviderTypeInfo(BaseModel):
+    id: ProviderType
+    name: str
+    requires_api_key: bool
+    default_base_url: str | None = None
 
 
 class ProviderInfo(BaseModel):
-    id: ProviderId
+    id: str
+    provider_type: ProviderType
     name: str
     requires_api_key: bool
     configured: bool
@@ -100,21 +109,31 @@ class ProviderInfo(BaseModel):
 
 class ProviderListResponse(BaseModel):
     providers: list[ProviderInfo]
+    provider_types: list[ProviderTypeInfo]
     has_configured_provider: bool
 
 
+class ProviderCreateRequest(BaseModel):
+    provider_type: ProviderType
+    name: str = Field(min_length=1, max_length=80)
+    api_key: str | None = None
+    base_url: str | None = None
+
+
 class ProviderKeyUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
     api_key: str | None = None
     base_url: str | None = None
 
 
 class ProviderVerifyRequest(BaseModel):
+    provider_type: ProviderType | None = None
     api_key: str | None = None
     base_url: str | None = None
 
 
 class ProviderVerifyResponse(BaseModel):
-    provider_id: ProviderId
+    provider_id: str
     ok: bool
     message: str
     model_count: int | None = None
@@ -123,10 +142,13 @@ class ProviderVerifyResponse(BaseModel):
 class ModelOption(BaseModel):
     id: str
     label: str
+    provider_id: str | None = None
+    provider_name: str | None = None
 
 
 class ProviderModelsResponse(BaseModel):
-    provider_id: ProviderId
+    provider_id: str
+    provider_type: ProviderType
     source: Literal["live", "registry", "cache"]
     models: list[ModelOption]
     allows_custom: bool = True
@@ -142,16 +164,24 @@ class ModelRoleRouting(BaseModel):
     memory_extraction: str | None = None
 
 
+def _empty_optional_str_list() -> list[str | None]:
+    return []
+
+
 class ModelSettingsResponse(BaseModel):
     roles: ModelRoleRouting
+    role_providers: dict[str, str] = Field(default_factory=dict)
     effective_roles: dict[str, str]
     fallback_models: list[str]
+    fallback_providers: list[str | None] = Field(default_factory=_empty_optional_str_list)
     updated_at: str | None = None
 
 
 class ModelSettingsUpdateRequest(BaseModel):
     roles: ModelRoleRouting
+    role_providers: dict[str, str] = Field(default_factory=dict)
     fallback_models: list[str] = Field(default_factory=list)
+    fallback_providers: list[str | None] = Field(default_factory=_empty_optional_str_list)
 
 
 # --- Client -> Host WebSocket events ---

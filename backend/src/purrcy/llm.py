@@ -26,6 +26,10 @@ class RouterConfig:
     fallback_models: tuple[str, ...] = ()
     api_keys: Mapping[str, str] = field(default_factory=_empty_str_dict)
     base_urls: Mapping[str, str] = field(default_factory=_empty_str_dict)
+    role_providers: Mapping[str, str] = field(default_factory=_empty_str_dict)
+    fallback_providers: tuple[str | None, ...] = ()
+    instance_api_keys: Mapping[str, str] = field(default_factory=_empty_str_dict)
+    instance_base_urls: Mapping[str, str] = field(default_factory=_empty_str_dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,8 +91,22 @@ def _build_litellm_params(
     model_id: str,
     api_keys: Mapping[str, str],
     base_urls: Mapping[str, str],
+    *,
+    provider_instance_id: str | None = None,
+    instance_api_keys: Mapping[str, str] = {},
+    instance_base_urls: Mapping[str, str] = {},
 ) -> dict[str, Any]:
     params: dict[str, Any] = {"model": model_id}
+    if provider_instance_id:
+        inst_key = instance_api_keys.get(provider_instance_id)
+        if inst_key:
+            params["api_key"] = inst_key
+        inst_url = instance_base_urls.get(provider_instance_id)
+        if inst_url:
+            params["api_base"] = inst_url
+        if "api_key" in params or "api_base" in params:
+            return params
+
     provider = infer_provider_from_model(model_id)
     if provider is not None:
         api_key = api_keys.get(provider)
@@ -150,14 +168,23 @@ class LiteLLMRouter:
 
         effective_roles: dict[str, str] = {}
         model_list: list[dict[str, Any]] = []
+        chat_instance_id = cfg.role_providers.get("chat")
         for role in all_roles:
             override = cfg.roles.get(role, "").strip()
             resolved = override or primary
             effective_roles[role] = resolved
+            role_instance_id = cfg.role_providers.get(role) if override else chat_instance_id
             model_list.append(
                 {
                     "model_name": role,
-                    "litellm_params": _build_litellm_params(resolved, cfg.api_keys, cfg.base_urls),
+                    "litellm_params": _build_litellm_params(
+                        resolved,
+                        cfg.api_keys,
+                        cfg.base_urls,
+                        provider_instance_id=role_instance_id,
+                        instance_api_keys=cfg.instance_api_keys,
+                        instance_base_urls=cfg.instance_base_urls,
+                    ),
                 }
             )
 
@@ -167,11 +194,19 @@ class LiteLLMRouter:
             if not cleaned_fb:
                 continue
             fb_name = f"fallback_{idx}"
+            fb_instance_id = (
+                cfg.fallback_providers[idx] if idx < len(cfg.fallback_providers) else None
+            )
             model_list.append(
                 {
                     "model_name": fb_name,
                     "litellm_params": _build_litellm_params(
-                        cleaned_fb, cfg.api_keys, cfg.base_urls
+                        cleaned_fb,
+                        cfg.api_keys,
+                        cfg.base_urls,
+                        provider_instance_id=fb_instance_id,
+                        instance_api_keys=cfg.instance_api_keys,
+                        instance_base_urls=cfg.instance_base_urls,
                     ),
                 }
             )

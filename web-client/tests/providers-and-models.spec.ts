@@ -7,6 +7,7 @@ import type {
   ProviderInfo,
   ProviderListResponse,
   ProviderModelsResponse,
+  ProviderTypeInfo,
   ProviderVerifyResponse,
 } from '../app/types/generated/types.gen'
 import {
@@ -24,100 +25,107 @@ function jsonResponse(payload: unknown, status = 200): Response {
   })
 }
 
+const SAMPLE_PROVIDER_TYPES: ProviderTypeInfo[] = [
+  { id: 'openai', name: 'OpenAI', requires_api_key: true, default_base_url: null },
+  { id: 'anthropic', name: 'Anthropic', requires_api_key: true, default_base_url: null },
+  { id: 'gemini', name: 'Google Gemini', requires_api_key: true, default_base_url: null },
+  { id: 'openrouter', name: 'OpenRouter', requires_api_key: true, default_base_url: null },
+  {
+    id: 'ollama',
+    name: 'Ollama (Local)',
+    requires_api_key: false,
+    default_base_url: 'http://127.0.0.1:11434',
+  },
+]
+
 const SAMPLE_PROVIDERS: ProviderInfo[] = [
   {
-    id: 'openai',
-    name: 'OpenAI',
+    id: 'prov_or1',
+    provider_type: 'openrouter',
+    name: 'OpenRouter 1',
     requires_api_key: true,
     configured: true,
     masked_suffix: '••••4f9a',
     base_url: null,
   },
   {
-    id: 'anthropic',
-    name: 'Anthropic',
+    id: 'prov_or2',
+    provider_type: 'openrouter',
+    name: 'OpenRouter 2',
     requires_api_key: true,
-    configured: false,
-    masked_suffix: null,
+    configured: true,
+    masked_suffix: '••••9999',
     base_url: null,
-  },
-  {
-    id: 'ollama',
-    name: 'Ollama (Local)',
-    requires_api_key: false,
-    configured: false,
-    masked_suffix: null,
-    base_url: 'http://127.0.0.1:11434',
   },
 ]
 
 const SAMPLE_SETTINGS: ModelSettingsResponse = {
   roles: {
-    chat: 'openai/gpt-4o',
+    chat: 'openrouter/deepseek/deepseek-v4.1-flash',
     utility: null,
     summarization: null,
     memory_extraction: null,
   },
-  effective_roles: {
-    chat: 'openai/gpt-4o',
-    utility: 'openai/gpt-4o',
-    summarization: 'openai/gpt-4o',
-    memory_extraction: 'openai/gpt-4o',
+  role_providers: {
+    chat: 'prov_or1',
   },
-  fallback_models: ['anthropic/claude-3-5-sonnet-20241022'],
+  effective_roles: {
+    chat: 'openrouter/deepseek/deepseek-v4.1-flash',
+    utility: 'openrouter/deepseek/deepseek-v4.1-flash',
+    summarization: 'openrouter/deepseek/deepseek-v4.1-flash',
+    memory_extraction: 'openrouter/deepseek/deepseek-v4.1-flash',
+  },
+  fallback_models: ['openrouter/anthropic/claude-3.5-sonnet'],
+  fallback_providers: ['prov_or2'],
   updated_at: '2026-12-14T12:00:00Z',
 }
 
 describe('ProvidersClient', () => {
-  it('saves, verifies, deletes keys and surfaces structured locked-keyring 503 errors', async () => {
-    const calls: Array<{ path: string; method: string; body?: string }> = []
+  it('creates named provider instances, verifies drafts, and surfaces locked-keyring 503 errors', async () => {
     const fetchMock = vi.fn(async (_host: string, path: string, init?: RequestInit) => {
-      calls.push({
-        path,
-        method: init?.method ?? 'GET',
-        body: typeof init?.body === 'string' ? init.body : undefined,
-      })
-
       if (path === '/api/providers' && (!init?.method || init.method === 'GET')) {
         const res: ProviderListResponse = {
           providers: SAMPLE_PROVIDERS,
+          provider_types: SAMPLE_PROVIDER_TYPES,
           has_configured_provider: true,
         }
         return jsonResponse(res)
       }
-      if (path === '/api/providers/openai/key' && init?.method === 'PUT') {
-        return jsonResponse({
-          ...SAMPLE_PROVIDERS[0],
-          masked_suffix: '••••9999',
-        })
+      if (path === '/api/providers' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as { name: string }
+        if (body.name === 'Locked Keyring') {
+          return jsonResponse(
+            { code: 'keyring_locked', detail: 'Linux Secret Service keyring is locked.' },
+            503,
+          )
+        }
+        return jsonResponse(SAMPLE_PROVIDERS[0])
       }
-      if (path === '/api/providers/anthropic/key' && init?.method === 'PUT') {
-        return jsonResponse(
-          { code: 'keyring_locked', detail: 'Linux Secret Service keyring is locked.' },
-          503,
-        )
-      }
-      if (path === '/api/providers/openai/verify' && init?.method === 'POST') {
+      if (path === '/api/providers/verify' && init?.method === 'POST') {
         const res: ProviderVerifyResponse = {
-          provider_id: 'openai',
+          provider_id: 'openrouter',
           ok: true,
-          message: 'Verified (2 models available).',
-          model_count: 2,
+          message: 'Verified (437 models available).',
+          model_count: 437,
         }
         return jsonResponse(res)
       }
-      if (path === '/api/providers/openai/models') {
+      if (path === '/api/providers/prov_or1/models') {
         const res: ProviderModelsResponse = {
-          provider_id: 'openai',
-          source: 'registry',
-          models: [{ id: 'openai/gpt-4o', label: 'gpt-4o' }],
+          provider_id: 'prov_or1',
+          provider_type: 'openrouter',
+          source: 'live',
+          models: [
+            {
+              id: 'openrouter/deepseek/deepseek-v4.1-flash',
+              label: 'deepseek/deepseek-v4.1-flash',
+              provider_id: 'prov_or1',
+              provider_name: 'OpenRouter 1',
+            },
+          ],
           allows_custom: true,
-          warning: 'Live discovery unavailable; showing built-in registry.',
         }
         return jsonResponse(res)
-      }
-      if (path === '/api/settings/model' && init?.method === 'PUT') {
-        return jsonResponse(SAMPLE_SETTINGS)
       }
       return jsonResponse({ detail: 'Not found' }, 404)
     })
@@ -126,24 +134,25 @@ describe('ProvidersClient', () => {
 
     const list = await client.listProviders('http://127.0.0.1:8787')
     expect(list.has_configured_provider).toBe(true)
-    expect(list.providers[0]?.masked_suffix).toBe('••••4f9a')
+    expect(list.providers).toHaveLength(2)
+    expect(list.provider_types).toHaveLength(5)
 
-    const saved = await client.saveProviderKey('http://127.0.0.1:8787', 'openai', {
-      api_key: 'sk-test-9999',
+    const verified = await client.verifyProviderDraft('http://127.0.0.1:8787', {
+      provider_type: 'openrouter',
+      api_key: 'sk-or-test',
     })
-    expect(saved.masked_suffix).toBe('••••9999')
+    expect(verified.ok).toBe(true)
 
     await expect(
-      client.saveProviderKey('http://127.0.0.1:8787', 'anthropic', {
+      client.createProvider('http://127.0.0.1:8787', {
+        provider_type: 'anthropic',
+        name: 'Locked Keyring',
         api_key: 'sk-ant-1234',
       }),
     ).rejects.toThrow(/keyring is locked/i)
 
-    const verified = await client.verifyProvider('http://127.0.0.1:8787', 'openai')
-    expect(verified.ok).toBe(true)
-
-    const models = await client.listProviderModels('http://127.0.0.1:8787', 'openai')
-    expect(models.source).toBe('registry')
+    const models = await client.listProviderModels('http://127.0.0.1:8787', 'prov_or1')
+    expect(models.source).toBe('live')
     expect(models.allows_custom).toBe(true)
 
     expect(inferProviderFromModelId('openai/gpt-4o')).toBe('openai')
@@ -152,14 +161,21 @@ describe('ProvidersClient', () => {
 })
 
 describe('ModelsProvidersSettings component', () => {
-  it('renders provider cards, clears write-only key input on save, and toggles Advanced role overrides & fallbacks', async () => {
-    const onSaveKey = vi.fn(async () => {})
+  it('opens Configure provider modal to add named instances and uses searchable dropdowns for all model inputs', async () => {
+    const onCreateProvider = vi.fn(async () => SAMPLE_PROVIDERS[1]!)
+    const onSaveKey = vi.fn(async () => SAMPLE_PROVIDERS[0]!)
     const onDeleteKey = vi.fn(async () => {})
+    const onVerifyDraft = vi.fn(async (): Promise<ProviderVerifyResponse> => ({
+      provider_id: 'openrouter',
+      ok: true,
+      message: 'Verified (2 models available).',
+      model_count: 2,
+    }))
     const onVerify = vi.fn(async (): Promise<ProviderVerifyResponse> => ({
-      provider_id: 'openai',
+      provider_id: 'prov_or1',
       ok: true,
       message: 'Verified.',
-      model_count: 1,
+      model_count: 2,
     }))
     const onLoadModels = vi.fn(async () => {})
     const onSaveModelSettings = vi.fn(async () => {})
@@ -167,61 +183,106 @@ describe('ModelsProvidersSettings component', () => {
     const wrapper = mount(ModelsProvidersSettings, {
       props: {
         providers: SAMPLE_PROVIDERS,
+        providerTypes: SAMPLE_PROVIDER_TYPES,
         modelSettings: SAMPLE_SETTINGS,
-        modelsByProvider: {
-          openai: [
-            { id: 'openai/gpt-4o', label: 'gpt-4o' },
-            { id: 'openai/gpt-4o-mini', label: 'gpt-4o-mini' },
-          ],
+        modelsCache: {
+          prov_or1: {
+            source: 'live',
+            warning: null,
+            models: [
+              {
+                id: 'openrouter/deepseek/deepseek-v4.1-flash',
+                label: 'deepseek/deepseek-v4.1-flash',
+                provider_id: 'prov_or1',
+                provider_name: 'OpenRouter 1',
+              },
+              {
+                id: 'openrouter/openai/gpt-4o-mini',
+                label: 'openai/gpt-4o-mini',
+                provider_id: 'prov_or1',
+                provider_name: 'OpenRouter 1',
+              },
+            ],
+          },
+          prov_or2: {
+            source: 'live',
+            warning: null,
+            models: [
+              {
+                id: 'openrouter/anthropic/claude-3.5-sonnet',
+                label: 'anthropic/claude-3.5-sonnet',
+                provider_id: 'prov_or2',
+                provider_name: 'OpenRouter 2',
+              },
+            ],
+          },
         },
-        modelSourceByProvider: { openai: 'live' },
-        modelWarningByProvider: {},
         loadingModels: false,
+        onCreateProvider,
         onSaveKey,
         onDeleteKey,
+        onVerifyDraft,
         onVerify,
         onLoadModels,
         onSaveModelSettings,
       },
     })
 
-    // Shows configured badge & masked suffix (never raw key)
-    expect(wrapper.text()).toContain('OpenAI')
+    // Displays named instances with masked suffixes (no inline raw password inputs)
+    expect(wrapper.text()).toContain('OpenRouter 1')
+    expect(wrapper.text()).toContain('OpenRouter 2')
     expect(wrapper.text()).toContain('••••4f9a')
+    expect(wrapper.find('input[type="password"]').exists()).toBe(false)
 
-    // Write-only API key input clears after saving
-    const anthropicInput = wrapper.get('[data-testid="provider-key-input-anthropic"]')
-    await anthropicInput.setValue('sk-ant-secret-1234')
-    await wrapper.get('[data-testid="provider-save-anthropic"]').trigger('click')
-    expect(onSaveKey).toHaveBeenCalledWith('anthropic', {
-      api_key: 'sk-ant-secret-1234',
+    // Open Configure provider modal, pick provider type, name it, verify, and submit
+    await wrapper.get('[data-testid="open-configure-provider-btn"]').trigger('click')
+    expect(wrapper.find('[data-testid="provider-config-modal"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="modal-provider-type-select"]').setValue('gemini')
+    await wrapper.get('[data-testid="modal-provider-name-input"]').setValue('Google Dev')
+    await wrapper.get('[data-testid="modal-provider-key-input"]').setValue('AIza-test-secret')
+    await wrapper.get('[data-testid="modal-provider-verify-btn"]').trigger('click')
+    expect(onVerifyDraft).toHaveBeenCalledWith({
+      provider_type: 'gemini',
+      api_key: 'AIza-test-secret',
       base_url: null,
     })
-    expect((anthropicInput.element as HTMLInputElement).value).toBe('')
 
-    // Advanced section starts collapsed and reveals role overrides + fallback chain when toggled
-    expect(wrapper.find('[data-testid="role-override-utility"]').exists()).toBe(false)
+    await wrapper.get('form').trigger('submit')
+    expect(onCreateProvider).toHaveBeenCalledWith({
+      provider_type: 'gemini',
+      name: 'Google Dev',
+      api_key: 'AIza-test-secret',
+      base_url: null,
+    })
+
+    // Searchable dropdown for Active Chat Model filters models and supports custom model IDs
+    await wrapper.get('[data-testid="chat-model-select-trigger"]').trigger('click')
+    await wrapper.get('[data-testid="chat-model-select-search"]').setValue('openrouter/custom-model')
+    await wrapper.get('[data-testid="chat-model-select-custom-option"]').trigger('click')
+
+    // Expand Advanced: Role Overrides & Fallbacks — all model selectors are searchable dropdowns
     await wrapper.get('[data-testid="toggle-advanced-routing"]').trigger('click')
-    expect(wrapper.find('[data-testid="role-override-utility"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="role-override-utility-trigger"]').trigger('click')
+    await wrapper.get('[data-testid="role-override-utility-search"]').setValue('gpt-4o-mini')
+    const utilityOptions = wrapper.findAll('[data-testid="role-override-utility-dropdown"] [role="option"]')
+    expect(utilityOptions).toHaveLength(1)
+    await utilityOptions[0]!.trigger('click')
 
-    // Switching provider clears stale model ID from previous provider
-    await wrapper.get('[data-testid="active-provider-select"]').setValue('anthropic')
-    expect(onLoadModels).toHaveBeenCalledWith('anthropic', false)
-    expect((wrapper.get('[data-testid="custom-model-input"]').element as HTMLInputElement).value).toBe('')
-
-    // Enter custom model ID and utility role override, then save
-    await wrapper.get('[data-testid="custom-model-input"]').setValue('openai/custom-4.1')
-    await wrapper.get('[data-testid="role-override-utility"]').setValue('openai/gpt-4o-mini')
     await wrapper.get('[data-testid="save-model-settings"]').trigger('click')
-
     expect(onSaveModelSettings).toHaveBeenCalledWith({
       roles: {
-        chat: 'openai/custom-4.1',
-        utility: 'openai/gpt-4o-mini',
+        chat: 'openrouter/custom-model',
+        utility: 'openrouter/openai/gpt-4o-mini',
         summarization: null,
         memory_extraction: null,
       },
-      fallback_models: ['anthropic/claude-3-5-sonnet-20241022'],
+      role_providers: {
+        chat: 'prov_or1',
+        utility: 'prov_or1',
+      },
+      fallback_models: ['openrouter/anthropic/claude-3.5-sonnet'],
+      fallback_providers: ['prov_or2'],
     })
   })
 })
@@ -300,7 +361,6 @@ describe('First-run missing-provider guard', () => {
       }),
     ).toBe(false)
 
-    // Composer guard fails closed while paired until a provider is confirmed configured
     expect(
       isComposerBlockedByProvider({ isPaired: true, hasConfiguredProvider: false }),
     ).toBe(true)

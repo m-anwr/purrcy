@@ -1,4 +1,4 @@
-"""Multi-provider API key storage, live model discovery, and SQLite model routing settings."""
+"""Multi-provider instance management, live model discovery, and SQLite model routing settings."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol, cast, runtime_checkable
 from urllib.parse import urlparse
+from uuid import uuid4
 
 import httpx
 from fastapi import HTTPException, status
@@ -20,11 +21,13 @@ from purrcy.contracts import (
     ModelRoleRouting,
     ModelSettingsResponse,
     ModelSettingsUpdateRequest,
-    ProviderId,
+    ProviderCreateRequest,
     ProviderInfo,
     ProviderKeyUpdateRequest,
     ProviderListResponse,
     ProviderModelsResponse,
+    ProviderType,
+    ProviderTypeInfo,
     ProviderVerifyRequest,
     ProviderVerifyResponse,
     SettingsUpdatedEvent,
@@ -36,14 +39,14 @@ from purrcy.secrets import SecretStoreError
 logger = logging.getLogger(__name__)
 
 _MODEL_ROUTING_SETTINGS_KEY = "model_routing"
-_PROVIDER_CONFIG_SETTINGS_KEY = "provider_config"
+_PROVIDER_INSTANCES_SETTINGS_KEY = "provider_instances"
 _MODEL_CACHE_TTL_SECONDS = 300.0
 _MAX_REGISTRY_MODELS = 150
 
 
 @dataclass(frozen=True, slots=True)
 class ProviderSpec:
-    id: ProviderId
+    id: ProviderType
     name: str
     requires_api_key: bool
     default_base_url: str | None = None
@@ -62,23 +65,23 @@ SUPPORTED_PROVIDERS: tuple[ProviderSpec, ...] = (
     ),
 )
 
-_PROVIDER_MAP: dict[str, ProviderSpec] = {spec.id: spec for spec in SUPPORTED_PROVIDERS}
+_PROVIDER_TYPE_MAP: dict[str, ProviderSpec] = {spec.id: spec for spec in SUPPORTED_PROVIDERS}
 
 
-def validate_provider_id(raw_id: str) -> ProviderSpec:
-    """Validate provider_id against the strict allowlist (prevents arbitrary SecretStore access)."""
-    spec = _PROVIDER_MAP.get(raw_id)
+def validate_provider_type(raw_type: str) -> ProviderSpec:
+    """Validate provider_type against the strict allowlist."""
+    spec = _PROVIDER_TYPE_MAP.get(raw_type)
     if spec is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Unknown LLM provider: {raw_id}",
+            detail=f"Unknown LLM provider: {raw_type}",
         )
     return spec
 
 
-def provider_secret_key(provider_id: ProviderId) -> str:
-    """Namespaced SecretStore key for an LLM provider's API key."""
-    return f"provider:{provider_id}:api_key"
+def provider_secret_key(instance_id: str) -> str:
+    """Namespaced SecretStore key for a validated provider instance's API key."""
+    return f"provider:{instance_id}:api_key"
 
 
 def mask_api_key(raw_key: str) -> str:
@@ -104,11 +107,11 @@ def _normalize_base_url(raw_url: str | None) -> str | None:
     return cleaned
 
 
-def _normalize_model_id(provider_id: ProviderId, raw_id: str) -> str:
+def _normalize_model_id(provider_type: ProviderType, raw_id: str) -> str:
     cleaned = raw_id.strip()
-    if provider_id == "gemini" and cleaned.startswith("models/"):
+    if provider_type == "gemini" and cleaned.startswith("models/"):
         cleaned = cleaned.removeprefix("models/")
-    prefix = f"{provider_id}/"
+    prefix = f"{provider_type}/"
     if cleaned.startswith(prefix):
         return cleaned
     return f"{prefix}{cleaned}"
@@ -118,23 +121,34 @@ def _utc_now_iso() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def list_registry_models(provider_id: ProviderId) -> list[ModelOption]:
-    """Fall back to LiteLLM's built-in model registry for a provider."""
+def list_registry_models(
+    provider_type: ProviderType,
+    *,
+    provider_id: str | None = None,
+    provider_name: str | None = None,
+) -> list[ModelOption]:
+    """Fall back to LiteLLM's built-in model registry for a provider type."""
     import litellm
 
-    raw_models = litellm.models_by_provider.get(provider_id, set())
+    raw_models = litellm.models_by_provider.get(provider_type, set())
     options: list[ModelOption] = []
     seen: set[str] = set()
     for raw_name in sorted(str(m) for m in raw_models):
-        # Skip non-chat image-dimension keys like "1024-x-1024/gpt-image-1.5"
         if "-x-" in raw_name.split("/", 1)[0]:
             continue
-        full_id = _normalize_model_id(provider_id, raw_name)
+        full_id = _normalize_model_id(provider_type, raw_name)
         if full_id in seen:
             continue
         seen.add(full_id)
-        label = full_id.removeprefix(f"{provider_id}/")
-        options.append(ModelOption(id=full_id, label=label))
+        label = full_id.removeprefix(f"{provider_type}/")
+        options.append(
+            ModelOption(
+                id=full_id,
+                label=label,
+                provider_id=provider_id,
+                provider_name=provider_name,
+            )
+        )
         if len(options) >= _MAX_REGISTRY_MODELS:
             break
     return options
@@ -144,7 +158,7 @@ def list_registry_models(provider_id: ProviderId) -> list[ModelOption]:
 class ProviderDiscoveryClient(Protocol):
     async def list_models(
         self,
-        provider_id: ProviderId,
+        provider_id: ProviderType,
         *,
         api_key: str | None,
         base_url: str | None,
@@ -152,7 +166,7 @@ class ProviderDiscoveryClient(Protocol):
 
     async def verify(
         self,
-        provider_id: ProviderId,
+        provider_id: ProviderType,
         *,
         api_key: str | None,
         base_url: str | None,
@@ -167,7 +181,7 @@ class HttpProviderDiscoveryClient:
 
     async def list_models(
         self,
-        provider_id: ProviderId,
+        provider_id: ProviderType,
         *,
         api_key: str | None,
         base_url: str | None,
@@ -230,7 +244,6 @@ class HttpProviderDiscoveryClient:
                 data = cast(dict[str, Any], resp.json())
                 return self._parse_data_list(provider_id, data.get("data", []))
 
-            # Ollama local endpoint
             resolved_base = (base_url or "http://127.0.0.1:11434").rstrip("/")
             resp = await client.get(f"{resolved_base}/api/tags")
             resp.raise_for_status()
@@ -249,7 +262,7 @@ class HttpProviderDiscoveryClient:
                     options.append(ModelOption(id=full_id, label=name))
             return sorted(options, key=lambda opt: opt.id)
 
-    def _parse_data_list(self, provider_id: ProviderId, items: Any) -> list[ModelOption]:
+    def _parse_data_list(self, provider_id: ProviderType, items: Any) -> list[ModelOption]:
         options: list[ModelOption] = []
         if not isinstance(items, list):
             return options
@@ -267,7 +280,7 @@ class HttpProviderDiscoveryClient:
 
     async def verify(
         self,
-        provider_id: ProviderId,
+        provider_id: ProviderType,
         *,
         api_key: str | None,
         base_url: str | None,
@@ -290,12 +303,20 @@ class _CacheEntry:
     expires_at: float
 
 
+@dataclass(slots=True)
+class _ProviderInstanceRecord:
+    id: str
+    provider_type: ProviderType
+    name: str
+    base_url: str | None = None
+
+
 class _ConfigurableRouter(Protocol):
     def configure(self, router_config: RouterConfig) -> None: ...
 
 
 class ProviderSettingsService:
-    """Manages provider credentials, live model discovery, and SQLite model routing settings."""
+    """Manages named provider instances, live model discovery, and SQLite model routing settings."""
 
     def __init__(
         self,
@@ -328,9 +349,11 @@ class ProviderSettingsService:
                     "summarization": None,
                     "memory_extraction": None,
                 },
+                "role_providers": {},
                 "fallback_models": [
                     m.strip() for m in self._config.llm.fallback_models if m.strip()
                 ],
+                "fallback_providers": [],
             }
             await self._write_setting(_MODEL_ROUTING_SETTINGS_KEY, seeded)
 
@@ -368,74 +391,99 @@ class ProviderSettingsService:
         await self._db.connection.commit()
         return now
 
-    async def _read_provider_configs(self) -> dict[str, dict[str, Any]]:
-        stored = await self._read_setting(_PROVIDER_CONFIG_SETTINGS_KEY)
+    async def _read_instances(self) -> list[_ProviderInstanceRecord]:
+        stored = await self._read_setting(_PROVIDER_INSTANCES_SETTINGS_KEY)
         if stored is None:
-            return {}
-        raw_map, _ = stored
-        result: dict[str, dict[str, Any]] = {}
-        for k, v in raw_map.items():
-            if isinstance(v, dict):
-                result[str(k)] = cast(dict[str, Any], v)
-        return result
+            return []
+        raw_data, _ = stored
+        raw_items = raw_data.get("instances", [])
+        if not isinstance(raw_items, list):
+            return []
+        records: list[_ProviderInstanceRecord] = []
+        for item in cast(list[Any], raw_items):
+            if not isinstance(item, dict):
+                continue
+            typed = cast(dict[str, Any], item)
+            raw_id = str(typed.get("id", "")).strip()
+            raw_type = str(typed.get("provider_type", "")).strip()
+            raw_name = str(typed.get("name", "")).strip()
+            if not raw_id or raw_type not in _PROVIDER_TYPE_MAP or not raw_name:
+                continue
+            raw_url = typed.get("base_url")
+            base_url = str(raw_url) if isinstance(raw_url, str) and raw_url.strip() else None
+            records.append(
+                _ProviderInstanceRecord(
+                    id=raw_id,
+                    provider_type=cast(ProviderType, raw_type),
+                    name=raw_name,
+                    base_url=base_url,
+                )
+            )
+        return records
 
-    async def _write_provider_configs(self, configs: dict[str, dict[str, Any]]) -> None:
-        await self._write_setting(_PROVIDER_CONFIG_SETTINGS_KEY, configs)
+    async def _write_instances(self, records: list[_ProviderInstanceRecord]) -> None:
+        payload = {
+            "instances": [
+                {
+                    "id": rec.id,
+                    "provider_type": rec.provider_type,
+                    "name": rec.name,
+                    "base_url": rec.base_url,
+                }
+                for rec in records
+            ]
+        }
+        await self._write_setting(_PROVIDER_INSTANCES_SETTINGS_KEY, payload)
 
-    def _get_stored_key(self, provider_id: ProviderId) -> str | None:
-        raw_key: str | None = self._secret_store.get(provider_secret_key(provider_id))
+    def _get_stored_key(self, instance_id: str) -> str | None:
+        raw_key: str | None = self._secret_store.get(provider_secret_key(instance_id))
         if raw_key and raw_key.strip():
             return raw_key.strip()
         return None
 
-    def _resolve_base_url(
-        self,
-        spec: ProviderSpec,
-        provider_configs: dict[str, dict[str, Any]],
-        override: str | None = None,
-    ) -> str | None:
-        if override is not None:
-            return override
-        meta = provider_configs.get(spec.id, {})
-        stored_url = meta.get("base_url")
-        return (
-            str(stored_url) if isinstance(stored_url, str) and stored_url else spec.default_base_url
-        )
-
-    def _build_provider_info(
-        self,
-        spec: ProviderSpec,
-        provider_configs: dict[str, dict[str, Any]],
-    ) -> ProviderInfo:
-        raw_key = self._get_stored_key(spec.id)
+    def _build_provider_info(self, rec: _ProviderInstanceRecord) -> ProviderInfo:
+        spec = _PROVIDER_TYPE_MAP[rec.provider_type]
+        raw_key = self._get_stored_key(rec.id)
         has_key = raw_key is not None
-        meta = provider_configs.get(spec.id, {})
-        base_url = self._resolve_base_url(spec, provider_configs)
-        configured = has_key if spec.requires_api_key else bool(meta.get("configured")) or has_key
-
+        configured = has_key if spec.requires_api_key else True
         return ProviderInfo(
-            id=spec.id,
-            name=spec.name,
+            id=rec.id,
+            provider_type=rec.provider_type,
+            name=rec.name,
             requires_api_key=spec.requires_api_key,
             configured=configured,
             masked_suffix=mask_api_key(raw_key) if raw_key is not None else None,
-            base_url=base_url,
+            base_url=rec.base_url or spec.default_base_url,
         )
 
+    def _provider_types_catalog(self) -> list[ProviderTypeInfo]:
+        return [
+            ProviderTypeInfo(
+                id=spec.id,
+                name=spec.name,
+                requires_api_key=spec.requires_api_key,
+                default_base_url=spec.default_base_url,
+            )
+            for spec in SUPPORTED_PROVIDERS
+        ]
+
     async def list_providers(self) -> ProviderListResponse:
-        provider_configs = await self._read_provider_configs()
-        items = [self._build_provider_info(spec, provider_configs) for spec in SUPPORTED_PROVIDERS]
+        instances = await self._read_instances()
+        items = [self._build_provider_info(rec) for rec in instances]
         return ProviderListResponse(
             providers=items,
+            provider_types=self._provider_types_catalog(),
             has_configured_provider=any(item.configured for item in items),
         )
 
-    async def set_provider_key(
-        self,
-        raw_provider_id: str,
-        req: ProviderKeyUpdateRequest,
-    ) -> ProviderInfo:
-        spec = validate_provider_id(raw_provider_id)
+    async def create_provider(self, req: ProviderCreateRequest) -> ProviderInfo:
+        spec = validate_provider_type(req.provider_type)
+        cleaned_name = req.name.strip()
+        if not cleaned_name:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Provider name must be non-empty.",
+            )
         cleaned_key = req.api_key.strip() if req.api_key is not None else ""
         cleaned_base_url = _normalize_base_url(req.base_url)
 
@@ -445,62 +493,115 @@ class ProviderSettingsService:
                 detail=f"{spec.name} requires a non-empty API key.",
             )
 
+        instance_id = f"prov_{uuid4().hex[:12]}"
         if cleaned_key:
-            self._secret_store.set(provider_secret_key(spec.id), cleaned_key)
+            self._secret_store.set(provider_secret_key(instance_id), cleaned_key)
 
-        provider_configs = await self._read_provider_configs()
-        entry = dict(provider_configs.get(spec.id, {}))
-        if not spec.requires_api_key:
-            entry["configured"] = True
-            entry["base_url"] = cleaned_base_url or spec.default_base_url
-        elif cleaned_base_url is not None:
-            entry["base_url"] = cleaned_base_url
-        if entry:
-            provider_configs[spec.id] = entry
-            await self._write_provider_configs(provider_configs)
+        record = _ProviderInstanceRecord(
+            id=instance_id,
+            provider_type=spec.id,
+            name=cleaned_name,
+            base_url=cleaned_base_url or spec.default_base_url,
+        )
+        instances = await self._read_instances()
+        instances.append(record)
+        await self._write_instances(instances)
 
-        self._invalidate_cache(spec.id)
         await self.sync_router()
         await self._emit_updated("providers")
-        return self._build_provider_info(spec, provider_configs)
+        return self._build_provider_info(record)
 
-    async def delete_provider_key(self, raw_provider_id: str) -> ProviderInfo:
-        spec = validate_provider_id(raw_provider_id)
-        self._secret_store.delete(provider_secret_key(spec.id))
-
-        provider_configs = await self._read_provider_configs()
-        if spec.id in provider_configs:
-            del provider_configs[spec.id]
-            await self._write_provider_configs(provider_configs)
-
-        self._invalidate_cache(spec.id)
-        await self.sync_router()
-        await self._emit_updated("providers")
-        return self._build_provider_info(spec, provider_configs)
-
-    async def verify_provider(
+    async def set_provider_key(
         self,
         raw_provider_id: str,
-        req: ProviderVerifyRequest,
-    ) -> ProviderVerifyResponse:
-        spec = validate_provider_id(raw_provider_id)
-        provider_configs = await self._read_provider_configs()
+        req: ProviderKeyUpdateRequest,
+    ) -> ProviderInfo:
+        instances = await self._read_instances()
+        existing = next((rec for rec in instances if rec.id == raw_provider_id), None)
 
-        api_key = req.api_key.strip() if req.api_key and req.api_key.strip() else None
-        if api_key is None:
-            api_key = self._get_stored_key(spec.id)
+        if existing is None:
+            # Backwards-compatible upsert when caller addresses a canonical provider type directly
+            spec = validate_provider_type(raw_provider_id)
+            cleaned_key = req.api_key.strip() if req.api_key is not None else ""
+            cleaned_base_url = _normalize_base_url(req.base_url)
+            if spec.requires_api_key and not cleaned_key:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=f"{spec.name} requires a non-empty API key.",
+                )
+            if cleaned_key:
+                self._secret_store.set(provider_secret_key(spec.id), cleaned_key)
+            record = _ProviderInstanceRecord(
+                id=spec.id,
+                provider_type=spec.id,
+                name=(req.name.strip() if req.name and req.name.strip() else spec.name),
+                base_url=cleaned_base_url or spec.default_base_url,
+            )
+            instances.append(record)
+            await self._write_instances(instances)
+            self._invalidate_cache(record.id)
+            await self.sync_router()
+            await self._emit_updated("providers")
+            return self._build_provider_info(record)
 
-        base_url = self._resolve_base_url(
-            spec,
-            provider_configs,
-            override=_normalize_base_url(req.base_url),
+        spec = _PROVIDER_TYPE_MAP[existing.provider_type]
+        cleaned_key = req.api_key.strip() if req.api_key is not None else ""
+        cleaned_base_url = _normalize_base_url(req.base_url)
+
+        if cleaned_key:
+            self._secret_store.set(provider_secret_key(existing.id), cleaned_key)
+        if req.name is not None and req.name.strip():
+            existing.name = req.name.strip()
+        if cleaned_base_url is not None:
+            existing.base_url = cleaned_base_url
+
+        await self._write_instances(instances)
+        self._invalidate_cache(existing.id)
+        await self.sync_router()
+        await self._emit_updated("providers")
+        return self._build_provider_info(existing)
+
+    async def delete_provider_key(self, raw_provider_id: str) -> ProviderInfo:
+        instances = await self._read_instances()
+        target = next((rec for rec in instances if rec.id == raw_provider_id), None)
+        if target is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Provider instance not found: {raw_provider_id}",
+            )
+
+        spec = _PROVIDER_TYPE_MAP[target.provider_type]
+        self._secret_store.delete(provider_secret_key(target.id))
+        remaining = [rec for rec in instances if rec.id != target.id]
+        await self._write_instances(remaining)
+        self._invalidate_cache(target.id)
+        await self.sync_router()
+        await self._emit_updated("providers")
+        return ProviderInfo(
+            id=target.id,
+            provider_type=target.provider_type,
+            name=target.name,
+            requires_api_key=spec.requires_api_key,
+            configured=False,
+            masked_suffix=None,
+            base_url=target.base_url,
         )
+
+    async def verify_provider_draft(self, req: ProviderVerifyRequest) -> ProviderVerifyResponse:
+        if req.provider_type is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="provider_type is required when verifying a new provider.",
+            )
+        spec = validate_provider_type(req.provider_type)
+        api_key = req.api_key.strip() if req.api_key and req.api_key.strip() else None
+        base_url = _normalize_base_url(req.base_url) or spec.default_base_url
 
         if spec.requires_api_key and not api_key:
             return ProviderVerifyResponse(
                 provider_id=spec.id,
                 ok=False,
-                message=f"No API key provided or stored for {spec.name}.",
+                message=f"Enter an API key to verify {spec.name}.",
                 model_count=None,
             )
 
@@ -516,47 +617,112 @@ class ProviderSettingsService:
             model_count=model_count,
         )
 
+    async def verify_provider(
+        self,
+        raw_provider_id: str,
+        req: ProviderVerifyRequest,
+    ) -> ProviderVerifyResponse:
+        instances = await self._read_instances()
+        record = next((rec for rec in instances if rec.id == raw_provider_id), None)
+        if record is None:
+            spec = validate_provider_type(raw_provider_id)
+            provider_type = spec.id
+            stored_base_url = spec.default_base_url
+            instance_id = spec.id
+        else:
+            spec = _PROVIDER_TYPE_MAP[record.provider_type]
+            provider_type = record.provider_type
+            stored_base_url = record.base_url or spec.default_base_url
+            instance_id = record.id
+
+        api_key = req.api_key.strip() if req.api_key and req.api_key.strip() else None
+        if api_key is None:
+            api_key = self._get_stored_key(instance_id)
+        base_url = _normalize_base_url(req.base_url) or stored_base_url
+
+        if spec.requires_api_key and not api_key:
+            return ProviderVerifyResponse(
+                provider_id=instance_id,
+                ok=False,
+                message=f"No API key provided or stored for {spec.name}.",
+                model_count=None,
+            )
+
+        ok, message, model_count = await self._discovery.verify(
+            provider_type,
+            api_key=api_key,
+            base_url=base_url,
+        )
+        return ProviderVerifyResponse(
+            provider_id=instance_id,
+            ok=ok,
+            message=message,
+            model_count=model_count,
+        )
+
     async def list_provider_models(
         self,
         raw_provider_id: str,
         *,
         refresh: bool = False,
     ) -> ProviderModelsResponse:
-        spec = validate_provider_id(raw_provider_id)
-        provider_configs = await self._read_provider_configs()
-        base_url = self._resolve_base_url(spec, provider_configs)
+        instances = await self._read_instances()
+        record = next((rec for rec in instances if rec.id == raw_provider_id), None)
+        if record is None:
+            spec = validate_provider_type(raw_provider_id)
+            instance_id = spec.id
+            provider_type = spec.id
+            provider_name = spec.name
+            base_url = spec.default_base_url
+        else:
+            spec = _PROVIDER_TYPE_MAP[record.provider_type]
+            instance_id = record.id
+            provider_type = record.provider_type
+            provider_name = record.name
+            base_url = record.base_url or spec.default_base_url
 
-        cache_key = (spec.id, base_url or "")
+        cache_key = (instance_id, base_url or "")
         now = time.monotonic()
         if not refresh:
             cached = self._model_cache.get(cache_key)
             if cached is not None and cached.expires_at > now:
                 return ProviderModelsResponse(
-                    provider_id=spec.id,
+                    provider_id=instance_id,
+                    provider_type=provider_type,
                     source="cache",
                     models=list(cached.models),
                     allows_custom=True,
                 )
 
-        api_key = self._get_stored_key(spec.id)
+        api_key = self._get_stored_key(instance_id)
 
         warning: str | None = None
         if not spec.requires_api_key or api_key is not None:
             try:
                 live_models = await self._discovery.list_models(
-                    spec.id,
+                    provider_type,
                     api_key=api_key,
                     base_url=base_url,
                 )
                 if live_models:
+                    tagged = [
+                        ModelOption(
+                            id=m.id,
+                            label=m.label,
+                            provider_id=instance_id,
+                            provider_name=provider_name,
+                        )
+                        for m in live_models
+                    ]
                     self._model_cache[cache_key] = _CacheEntry(
-                        models=list(live_models),
+                        models=list(tagged),
                         expires_at=now + self._cache_ttl,
                     )
                     return ProviderModelsResponse(
-                        provider_id=spec.id,
+                        provider_id=instance_id,
+                        provider_type=provider_type,
                         source="live",
-                        models=live_models,
+                        models=tagged,
                         allows_custom=True,
                     )
             except Exception as exc:
@@ -564,9 +730,14 @@ class ProviderSettingsService:
         else:
             warning = "Save an API key to query live models; showing built-in registry."
 
-        registry_models = list_registry_models(spec.id)
+        registry_models = list_registry_models(
+            provider_type,
+            provider_id=instance_id,
+            provider_name=provider_name,
+        )
         return ProviderModelsResponse(
-            provider_id=spec.id,
+            provider_id=instance_id,
+            provider_type=provider_type,
             source="registry",
             models=registry_models,
             allows_custom=True,
@@ -577,7 +748,9 @@ class ProviderSettingsService:
         stored = await self._read_setting(_MODEL_ROUTING_SETTINGS_KEY)
         if stored is None:
             roles = ModelRoleRouting(chat=self._config.llm.default_chat_model.strip())
+            role_providers: dict[str, str] = {}
             fallbacks = [m.strip() for m in self._config.llm.fallback_models if m.strip()]
+            fallback_providers: list[str | None] = []
             updated_at: str | None = None
         else:
             data, updated_at = stored
@@ -597,17 +770,38 @@ class ProviderSettingsService:
                     **extra_roles,
                 }
             )
+            raw_rp = data.get("role_providers", {})
+            role_providers = (
+                {
+                    str(k).strip(): str(v).strip()
+                    for k, v in cast(dict[Any, Any], raw_rp).items()
+                    if str(k).strip() and isinstance(v, str) and v.strip()
+                }
+                if isinstance(raw_rp, dict)
+                else {}
+            )
             raw_fb = data.get("fallback_models", [])
             fallbacks = (
                 [str(m).strip() for m in cast(list[Any], raw_fb) if str(m).strip()]
                 if isinstance(raw_fb, list)
                 else []
             )
+            raw_fbp = data.get("fallback_providers", [])
+            fallback_providers = (
+                [
+                    (str(p).strip() if isinstance(p, str) and p.strip() else None)
+                    for p in cast(list[Any], raw_fbp)
+                ]
+                if isinstance(raw_fbp, list)
+                else []
+            )
 
         return ModelSettingsResponse(
             roles=roles,
+            role_providers=role_providers,
             effective_roles=_compute_effective_roles(roles),
             fallback_models=fallbacks,
+            fallback_providers=fallback_providers,
             updated_at=updated_at,
         )
 
@@ -638,13 +832,26 @@ class ProviderSettingsService:
                 **cleaned_extra,
             }
         )
+        cleaned_role_providers = {
+            k.strip(): v.strip() for k, v in req.role_providers.items() if k.strip() and v.strip()
+        }
+
         cleaned_fallbacks: list[str] = []
-        seen_fb: set[str] = set()
-        for item in req.fallback_models:
+        cleaned_fallback_providers: list[str | None] = []
+        seen_fb: set[tuple[str, str | None]] = set()
+        for idx, item in enumerate(req.fallback_models):
             cleaned = item.strip()
-            if cleaned and cleaned not in seen_fb:
-                seen_fb.add(cleaned)
+            raw_fb_prov = req.fallback_providers[idx] if idx < len(req.fallback_providers) else None
+            fb_prov = (
+                raw_fb_prov.strip()
+                if isinstance(raw_fb_prov, str) and raw_fb_prov.strip()
+                else None
+            )
+            key = (cleaned, fb_prov)
+            if cleaned and key not in seen_fb:
+                seen_fb.add(key)
                 cleaned_fallbacks.append(cleaned)
+                cleaned_fallback_providers.append(fb_prov)
 
         payload = {
             "roles": {
@@ -654,7 +861,9 @@ class ProviderSettingsService:
                 "memory_extraction": cleaned_roles.memory_extraction,
                 **cleaned_extra,
             },
+            "role_providers": cleaned_role_providers,
             "fallback_models": cleaned_fallbacks,
+            "fallback_providers": cleaned_fallback_providers,
         }
         updated_at = await self._write_setting(_MODEL_ROUTING_SETTINGS_KEY, payload)
 
@@ -662,8 +871,10 @@ class ProviderSettingsService:
         await self._emit_updated("model")
         return ModelSettingsResponse(
             roles=cleaned_roles,
+            role_providers=cleaned_role_providers,
             effective_roles=_compute_effective_roles(cleaned_roles),
             fallback_models=cleaned_fallbacks,
+            fallback_providers=cleaned_fallback_providers,
             updated_at=updated_at,
         )
 
@@ -673,17 +884,23 @@ class ProviderSettingsService:
             return
 
         settings = await self.get_model_settings()
-        provider_configs = await self._read_provider_configs()
+        instances = await self._read_instances()
 
-        api_keys: dict[str, str] = {}
-        base_urls: dict[str, str] = {}
-        for spec in SUPPORTED_PROVIDERS:
-            stored_key = self._get_stored_key(spec.id)
+        api_keys_by_type: dict[str, str] = {}
+        base_urls_by_type: dict[str, str] = {}
+        instance_api_keys: dict[str, str] = {}
+        instance_base_urls: dict[str, str] = {}
+
+        for rec in instances:
+            spec = _PROVIDER_TYPE_MAP[rec.provider_type]
+            stored_key = self._get_stored_key(rec.id)
             if stored_key is not None:
-                api_keys[spec.id] = stored_key
-            resolved_url = self._resolve_base_url(spec, provider_configs)
+                instance_api_keys[rec.id] = stored_key
+                api_keys_by_type.setdefault(rec.provider_type, stored_key)
+            resolved_url = rec.base_url or spec.default_base_url
             if resolved_url is not None:
-                base_urls[spec.id] = resolved_url
+                instance_base_urls[rec.id] = resolved_url
+                base_urls_by_type.setdefault(rec.provider_type, resolved_url)
 
         roles_map: dict[str, str] = {"chat": settings.roles.chat}
         for role in MODEL_ROLES:
@@ -701,13 +918,17 @@ class ProviderSettingsService:
             RouterConfig(
                 roles=roles_map,
                 fallback_models=tuple(settings.fallback_models),
-                api_keys=api_keys,
-                base_urls=base_urls,
+                api_keys=api_keys_by_type,
+                base_urls=base_urls_by_type,
+                role_providers=settings.role_providers,
+                fallback_providers=tuple(settings.fallback_providers),
+                instance_api_keys=instance_api_keys,
+                instance_base_urls=instance_base_urls,
             )
         )
 
-    def _invalidate_cache(self, provider_id: ProviderId) -> None:
-        keys = [k for k in self._model_cache if k[0] == provider_id]
+    def _invalidate_cache(self, instance_id: str) -> None:
+        keys = [k for k in self._model_cache if k[0] == instance_id]
         for key in keys:
             self._model_cache.pop(key, None)
 

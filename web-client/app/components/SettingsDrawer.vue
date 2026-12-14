@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import type { PairedDeviceInfo } from '~/types/generated/types.gen'
-import { inferProviderFromModelId } from '~/utils/providersClient'
 
 const open = defineModel<boolean>('open', { default: false })
 
@@ -8,15 +7,17 @@ const { client, activeHostUrl, pairedDevice } = useAuth()
 const { layout: stageLayout, options: stageLayoutOptions, setStageLayout } = useStageLayout()
 const {
   providers,
+  providerTypes,
   modelSettings,
-  modelsByProvider,
-  modelSourceByProvider,
-  modelWarningByProvider,
+  modelsCache,
   loadingModels,
   refreshAll: refreshProvidersAndModels,
   loadModels,
+  loadAllConfiguredModels,
+  createProvider,
   saveKey,
   deleteKey,
+  verifyDraft,
   verify,
   saveModelSettings,
 } = useProviders()
@@ -60,11 +61,7 @@ watch(open, async (isOpen) => {
     void loadDevices()
     if (pairedDevice.value) {
       await refreshProvidersAndModels()
-      const activeProvider =
-        inferProviderFromModelId(modelSettings.value?.roles.chat)
-        ?? providers.value.find((p) => p.configured)?.id
-        ?? 'openai'
-      void loadModels(activeProvider, false)
+      void loadAllConfiguredModels(false)
     }
   }
 })
@@ -160,13 +157,14 @@ watch(open, async (isOpen) => {
           <ModelsProvidersSettings
             v-else
             :providers="providers"
+            :provider-types="providerTypes"
             :model-settings="modelSettings"
-            :models-by-provider="modelsByProvider"
-            :model-source-by-provider="modelSourceByProvider"
-            :model-warning-by-provider="modelWarningByProvider"
+            :models-cache="modelsCache"
             :loading-models="loadingModels"
+            :on-create-provider="createProvider"
             :on-save-key="saveKey"
             :on-delete-key="deleteKey"
+            :on-verify-draft="verifyDraft"
             :on-verify="verify"
             :on-load-models="loadModels"
             :on-save-model-settings="saveModelSettings"

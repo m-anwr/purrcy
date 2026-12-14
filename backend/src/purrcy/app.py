@@ -30,6 +30,7 @@ from purrcy.contracts import (
     ModelSettingsResponse,
     ModelSettingsUpdateRequest,
     PairRequest,
+    ProviderCreateRequest,
     ProviderInfo,
     ProviderKeyUpdateRequest,
     ProviderListResponse,
@@ -306,6 +307,34 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
     ) -> ProviderListResponse:
         providers: ProviderSettingsService = request.app.state.providers
         return await providers.list_providers()
+
+    @app.post(
+        "/api/providers",
+        response_model=ProviderInfo,
+        operation_id="createProvider",
+        tags=["providers"],
+    )
+    async def create_provider(
+        body: ProviderCreateRequest,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> ProviderInfo:
+        providers: ProviderSettingsService = request.app.state.providers
+        return await providers.create_provider(body)
+
+    @app.post(
+        "/api/providers/verify",
+        response_model=ProviderVerifyResponse,
+        operation_id="verifyProviderDraft",
+        tags=["providers"],
+    )
+    async def verify_provider_draft(
+        body: ProviderVerifyRequest,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> ProviderVerifyResponse:
+        providers: ProviderSettingsService = request.app.state.providers
+        return await providers.verify_provider_draft(body)
 
     @app.put(
         "/api/providers/{provider_id}/key",

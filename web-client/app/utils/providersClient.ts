@@ -1,16 +1,19 @@
 import type {
   ModelSettingsResponse,
   ModelSettingsUpdateRequest,
+  ProviderCreateRequest,
   ProviderInfo,
   ProviderKeyUpdateRequest,
   ProviderListResponse,
   ProviderModelsResponse,
+  ProviderTypeInfo,
   ProviderVerifyRequest,
   ProviderVerifyResponse,
 } from '../types/generated/types.gen'
 import { normalizeHostUrl } from './authClient'
 
-export type ProviderId = ProviderInfo['id']
+export type ProviderType = ProviderTypeInfo['id']
+export type ProviderId = string
 
 export type AuthorizedFetchFn = (
   hostUrl: string,
@@ -18,7 +21,7 @@ export type AuthorizedFetchFn = (
   init?: RequestInit,
 ) => Promise<Response>
 
-const KNOWN_PROVIDERS: ReadonlySet<ProviderId> = new Set([
+const KNOWN_PROVIDER_TYPES: ReadonlySet<ProviderType> = new Set([
   'openai',
   'anthropic',
   'gemini',
@@ -26,15 +29,15 @@ const KNOWN_PROVIDERS: ReadonlySet<ProviderId> = new Set([
   'ollama',
 ])
 
-export function inferProviderFromModelId(modelId: string | null | undefined): ProviderId | null {
+export function inferProviderFromModelId(modelId: string | null | undefined): ProviderType | null {
   if (!modelId) {
     return null
   }
   const trimmed = modelId.trim()
   if (trimmed.includes('/')) {
     const prefix = trimmed.split('/', 1)[0]?.toLowerCase() ?? ''
-    if (KNOWN_PROVIDERS.has(prefix as ProviderId)) {
-      return prefix as ProviderId
+    if (KNOWN_PROVIDER_TYPES.has(prefix as ProviderType)) {
+      return prefix as ProviderType
     }
     if (prefix === 'ollama_chat') {
       return 'ollama'
@@ -118,6 +121,15 @@ export class ProvidersClient {
     return this.requestJson(hostUrl, '/api/providers', 'Failed to load LLM providers')
   }
 
+  createProvider(hostUrl: string, payload: ProviderCreateRequest): Promise<ProviderInfo> {
+    return this.requestJson(
+      hostUrl,
+      '/api/providers',
+      'Failed to configure provider',
+      this.jsonBodyInit('POST', payload),
+    )
+  }
+
   saveProviderKey(
     hostUrl: string,
     providerId: ProviderId,
@@ -126,7 +138,7 @@ export class ProvidersClient {
     return this.requestJson(
       hostUrl,
       `/api/providers/${encodeURIComponent(providerId)}/key`,
-      'Failed to save provider credentials',
+      'Failed to update provider credentials',
       this.jsonBodyInit('PUT', payload),
     )
   }
@@ -135,8 +147,20 @@ export class ProvidersClient {
     return this.requestJson(
       hostUrl,
       `/api/providers/${encodeURIComponent(providerId)}/key`,
-      'Failed to remove provider credentials',
+      'Failed to remove provider',
       { method: 'DELETE' },
+    )
+  }
+
+  verifyProviderDraft(
+    hostUrl: string,
+    payload: ProviderVerifyRequest,
+  ): Promise<ProviderVerifyResponse> {
+    return this.requestJson(
+      hostUrl,
+      '/api/providers/verify',
+      'Failed to verify provider credentials',
+      this.jsonBodyInit('POST', payload),
     )
   }
 
