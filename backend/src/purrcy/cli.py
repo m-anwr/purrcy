@@ -18,6 +18,22 @@ from purrcy.contracts import export_contracts, validate_mascot_manifest
 from purrcy.paths import resolve_paths
 
 
+def _call_admin_socket(
+    sock_path: Path,
+    payload: dict[str, Any],
+    fallback_error: str,
+) -> dict[str, Any] | None:
+    try:
+        resp = send_admin_request(sock_path, payload)
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return None
+    if not resp.get("ok"):
+        print(f"Error: {resp.get('error', fallback_error)}", file=sys.stderr)
+        return None
+    return resp
+
+
 def _render_qr_terminal(url: str) -> str:
     qr = segno.make(url)
     buf = io.StringIO()
@@ -95,13 +111,8 @@ def main(argv: list[str] | None = None) -> int:
         req: dict[str, Any] = {"action": "pair.create"}
         if args.pwa_url:
             req["pwa_origin"] = args.pwa_url
-        try:
-            resp = send_admin_request(paths.admin_sock, req)
-        except Exception as exc:
-            print(f"Error: {exc}", file=sys.stderr)
-            return 1
-        if not resp.get("ok"):
-            print(f"Error: {resp.get('error', 'Failed to generate Pairing Code')}", file=sys.stderr)
+        resp = _call_admin_socket(paths.admin_sock, req, "Failed to generate Pairing Code")
+        if resp is None:
             return 1
 
         deep_link = str(resp["deep_link"])
@@ -120,13 +131,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "devices":
         paths = resolve_paths()
         if args.devices_command == "list":
-            try:
-                resp = send_admin_request(paths.admin_sock, {"action": "devices.list"})
-            except Exception as exc:
-                print(f"Error: {exc}", file=sys.stderr)
-                return 1
-            if not resp.get("ok"):
-                print(f"Error: {resp.get('error', 'Failed to list devices')}", file=sys.stderr)
+            resp = _call_admin_socket(
+                paths.admin_sock,
+                {"action": "devices.list"},
+                "Failed to list devices",
+            )
+            if resp is None:
                 return 1
             devices = cast(list[dict[str, Any]], resp.get("devices", []))
             if not devices:
@@ -141,15 +151,12 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.devices_command == "revoke":
-            try:
-                resp = send_admin_request(
-                    paths.admin_sock,
-                    {"action": "devices.revoke", "device_id": args.device_id},
-                )
-            except Exception as exc:
-                print(f"Error: {exc}", file=sys.stderr)
-                return 1
-            if not resp.get("ok") or not resp.get("revoked"):
+            resp = _call_admin_socket(
+                paths.admin_sock,
+                {"action": "devices.revoke", "device_id": args.device_id},
+                "Failed to revoke Paired Device",
+            )
+            if resp is None or not resp.get("revoked"):
                 print(
                     f"Error: Paired Device '{args.device_id}' was not found.",
                     file=sys.stderr,

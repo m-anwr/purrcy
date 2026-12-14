@@ -3,14 +3,14 @@ import type { PairedDeviceInfo } from '~/types/generated/types.gen'
 
 const open = defineModel<boolean>('open', { default: false })
 
-const { client, activeHostUrl, session } = useAuth()
+const { client, activeHostUrl, pairedDevice } = useAuth()
 const devices = ref<PairedDeviceInfo[]>([])
 const loading = ref(false)
 const revokingId = ref<string | null>(null)
 const errorMessage = ref<string | null>(null)
 
 async function loadDevices() {
-  if (!session.value) {
+  if (!pairedDevice.value) {
     devices.value = []
     return
   }
@@ -81,7 +81,7 @@ watch(open, (isOpen) => {
         />
 
         <div
-          v-if="!session"
+          v-if="!pairedDevice"
           class="rounded-lg border border-slate-800 p-4 text-sm text-slate-400 space-y-3"
         >
           <p>This browser is not paired with a Host Node yet.</p>
@@ -108,7 +108,7 @@ watch(open, (isOpen) => {
                   {{ device.device_name }}
                 </span>
                 <UBadge
-                  v-if="device.device_id === session.deviceId"
+                  v-if="device.device_id === pairedDevice.deviceId"
                   color="primary"
                   variant="subtle"
                   size="xs"

@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
 import httpx
 from asgi_lifespan import LifespanManager
+from starlette.requests import Request
 
 from purrcy.app import create_app
+from purrcy.auth import resolve_client_ip
 from purrcy.deps import HostNodeDeps
 from purrcy.secrets import InMemorySecretStore
 
@@ -254,3 +257,57 @@ class TestOriginAndRateLimiting:
                     json={"code": "WRONG", "device_name": "Other"},
                 )
                 assert other_ip.status_code == 401
+
+                # /api/auth/refresh is also rate-limited at 5 attempts/minute per IP
+                for _ in range(5):
+                    ref_resp = await client.post(
+                        "/api/auth/refresh",
+                        headers={"X-Forwarded-For": "203.0.113.20"},
+                        json={"refresh_token": "bogus-token"},
+                    )
+                    assert ref_resp.status_code == 401
+
+                ref_limited = await client.post(
+                    "/api/auth/refresh",
+                    headers={"X-Forwarded-For": "203.0.113.20"},
+                    json={"refresh_token": "bogus-token"},
+                )
+                assert ref_limited.status_code == 429
+
+    def test_ignores_forwarded_ip_headers_from_non_loopback_peer(self) -> None:
+        scope = {
+            "type": "http",
+            "method": "POST",
+            "path": "/api/auth/pair",
+            "headers": [
+                (b"x-forwarded-for", b"198.51.100.9"),
+                (b"cf-connecting-ip", b"198.51.100.10"),
+            ],
+            "client": ("192.0.2.55", 54321),
+        }
+        assert resolve_client_ip(Request(scope)) == "192.0.2.55"
+
+    async def test_concurrent_refresh_reuse_revokes_device_atomically(self, tmp_path: Path) -> None:
+        app = create_app(deps=_deps(tmp_path / "home"))
+        async with LifespanManager(app):
+            code = app.state.auth.create_pairing_code().code
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                paired = (
+                    await client.post("/api/auth/pair", json={"code": code, "device_name": "Race"})
+                ).json()
+
+                r1, r2 = await asyncio.gather(
+                    client.post(
+                        "/api/auth/refresh", json={"refresh_token": paired["refresh_token"]}
+                    ),
+                    client.post(
+                        "/api/auth/refresh", json={"refresh_token": paired["refresh_token"]}
+                    ),
+                )
+                statuses = sorted([r1.status_code, r2.status_code])
+                assert statuses == [200, 401]
+
+                # Device is now revoked
+                devices = await app.state.auth.list_devices()
+                assert devices[0].revoked_at is not None

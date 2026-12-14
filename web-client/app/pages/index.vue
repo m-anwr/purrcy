@@ -1,5 +1,5 @@
 <script setup lang="ts">
-const { activeHostUrl, session, setHostUrl } = useAuth()
+const { activeHostUrl, pairedDevice, setHostUrl } = useAuth()
 const { hostUrl, loading, health, error, checkHealth } = useHostHealth(activeHostUrl.value)
 const settingsOpen = ref(false)
 
@@ -35,7 +35,7 @@ onMounted(() => {
                 Purrcy
               </h1>
               <p class="text-sm text-slate-400">
-                {{ session ? `Paired as ${session.deviceName}` : 'Not paired with a Host Node' }}
+                {{ pairedDevice ? `Paired as ${pairedDevice.deviceName}` : 'Not paired with a Host Node' }}
               </p>
             </div>
           </div>
@@ -106,7 +106,7 @@ onMounted(() => {
 
         <div class="flex items-center justify-between border-t border-slate-800 pt-4">
           <span class="text-xs text-slate-400">
-            {{ session ? `Device ID: ${session.deviceId}` : 'Run `purrcy pair` on your Host Node' }}
+            {{ pairedDevice ? `Device ID: ${pairedDevice.deviceId}` : 'Run `purrcy pair` on your Host Node' }}
           </span>
           <UButton
             to="/pair"
@@ -114,7 +114,7 @@ onMounted(() => {
             color="primary"
             variant="soft"
           >
-            {{ session ? 'Re-pair / Switch Host' : 'Pair this device' }}
+            {{ pairedDevice ? 'Re-pair / Switch Host' : 'Pair this device' }}
           </UButton>
         </div>
       </form>

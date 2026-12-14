@@ -174,11 +174,11 @@ class TestAdminSocketAndCli:
 
             monkeypatch.setenv("PURRCY_HOME", str(home))
 
-            # CLI `purrcy pair` generates a pairing code and prints QR + fragment deep link
+            # CLI `purrcy pair` generates a pairing code and prints QR + hosted PWA deep link
             exit_code = await asyncio.to_thread(cli_main, ["pair"])
             assert exit_code == 0
             pair_output = capsys.readouterr().out
-            assert "/pair#host=" in pair_output
+            assert "https://app.purrcy.ai/pair#host=" in pair_output
             assert "&code=" in pair_output
 
             # Admin IPC pair.create directly returns structured code

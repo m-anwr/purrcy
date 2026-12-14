@@ -8,7 +8,7 @@ export function useAuth() {
     'purrcy:activeHostUrl',
     () => runtimeConfig.public.defaultHostUrl,
   )
-  const session = useState<StoredHostTokens | null>('purrcy:authSession', () => null)
+  const pairedDevice = useState<StoredHostTokens | null>('purrcy:pairedDevice', () => null)
 
   const syncFromStorage = () => {
     if (!singletonClient) return
@@ -16,7 +16,7 @@ export function useAuth() {
     if (storedHost) {
       activeHostUrl.value = storedHost
     }
-    session.value = singletonClient.getTokens(activeHostUrl.value)
+    pairedDevice.value = singletonClient.getTokens(activeHostUrl.value)
   }
 
   if (!singletonClient) {
@@ -39,20 +39,14 @@ export function useAuth() {
     const normalized = normalizeHostUrl(url)
     activeHostUrl.value = normalized
     client.setActiveHostUrl(normalized)
-    session.value = client.getTokens(normalized)
-  }
-
-  const disconnectHost = () => {
-    client.clearTokens(activeHostUrl.value)
-    session.value = null
+    pairedDevice.value = client.getTokens(normalized)
   }
 
   return {
     client,
     activeHostUrl,
-    session,
+    pairedDevice,
     syncFromStorage,
     setHostUrl,
-    disconnectHost,
   }
 }

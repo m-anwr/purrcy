@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import secrets
 import time
@@ -130,12 +131,7 @@ class AuthService:
         self._on_device_revoked = on_device_revoked
         self._pairing_codes: dict[str, PairingCodeRecord] = {}
         self._signing_key: str | None = None
-
-    def set_revocation_callback(
-        self,
-        callback: Callable[[str], Awaitable[None]],
-    ) -> None:
-        self._on_device_revoked = callback
+        self._refresh_lock = asyncio.Lock()
 
     def ensure_signing_key(self) -> str:
         """Load or generate the HS256 JWT signing key inside SecretStore."""
@@ -239,89 +235,102 @@ class AuthService:
 
     async def refresh_tokens(self, refresh_token: str) -> TokenResponse:
         """Rotate a refresh token; revoke the Paired Device immediately on reuse detection."""
-        presented_hash = _hash_token(refresh_token)
-        cursor = await self._db.connection.execute(
-            """
-            SELECT device_id, device_name, refresh_token_hash, previous_refresh_hash,
-                   revoked_at, refresh_expires_at
-            FROM paired_devices
-            WHERE refresh_token_hash = ? OR previous_refresh_hash = ?
-            """,
-            (presented_hash, presented_hash),
-        )
-        row = await cursor.fetchone()
-        await cursor.close()
-
-        if row is None:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid refresh token.",
+        async with self._refresh_lock:
+            presented_hash = _hash_token(refresh_token)
+            cursor = await self._db.connection.execute(
+                """
+                SELECT device_id, device_name, refresh_token_hash, previous_refresh_hash,
+                       revoked_at, refresh_expires_at
+                FROM paired_devices
+                WHERE refresh_token_hash = ? OR previous_refresh_hash = ?
+                """,
+                (presented_hash, presented_hash),
             )
+            row = await cursor.fetchone()
+            await cursor.close()
 
-        device_id = str(row["device_id"])
-        device_name = str(row["device_name"])
-        current_hash = str(row["refresh_token_hash"])
-        previous_hash = row["previous_refresh_hash"]
-        revoked_at = row["revoked_at"]
-        refresh_expires_at_raw = row["refresh_expires_at"]
+            if row is None:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Invalid refresh token.",
+                )
 
-        if revoked_at is not None:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Paired Device has been revoked.",
+            device_id = str(row["device_id"])
+            device_name = str(row["device_name"])
+            current_hash = str(row["refresh_token_hash"])
+            previous_hash = row["previous_refresh_hash"]
+            revoked_at = row["revoked_at"]
+            refresh_expires_at_raw = row["refresh_expires_at"]
+
+            if revoked_at is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Paired Device has been revoked.",
+                )
+
+            if previous_hash is not None and str(previous_hash) == presented_hash:
+                await self.revoke_device(device_id)
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Refresh token reuse detected; Paired Device revoked.",
+                )
+
+            if current_hash != presented_hash:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Invalid refresh token.",
+                )
+
+            now = _utc_now()
+            if (
+                refresh_expires_at_raw is not None
+                and _parse_iso(str(refresh_expires_at_raw)) <= now
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Refresh token expired; re-pair this device.",
+                )
+
+            new_refresh_token = secrets.token_urlsafe(32)
+            new_hash = _hash_token(new_refresh_token)
+            new_expiry = now + timedelta(seconds=REFRESH_TOKEN_TTL_SECONDS)
+
+            update_cursor = await self._db.connection.execute(
+                """
+                UPDATE paired_devices
+                SET previous_refresh_hash = ?,
+                    refresh_token_hash = ?,
+                    last_seen_at = ?,
+                    refresh_expires_at = ?
+                WHERE device_id = ? AND refresh_token_hash = ? AND revoked_at IS NULL
+                """,
+                (
+                    current_hash,
+                    new_hash,
+                    _format_iso(now),
+                    _format_iso(new_expiry),
+                    device_id,
+                    current_hash,
+                ),
             )
+            await self._db.connection.commit()
+            updated = update_cursor.rowcount
+            await update_cursor.close()
+            if updated != 1:
+                await self.revoke_device(device_id)
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Refresh token reuse detected; Paired Device revoked.",
+                )
 
-        if previous_hash is not None and str(previous_hash) == presented_hash:
-            await self.revoke_device(device_id)
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Refresh token reuse detected; Paired Device revoked.",
+            return TokenResponse(
+                device_id=device_id,
+                device_name=device_name,
+                access_token=self._mint_access_token(device_id),
+                refresh_token=new_refresh_token,
+                token_type="Bearer",
+                expires_in=ACCESS_TOKEN_TTL_SECONDS,
             )
-
-        if current_hash != presented_hash:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid refresh token.",
-            )
-
-        now = _utc_now()
-        if refresh_expires_at_raw is not None and _parse_iso(str(refresh_expires_at_raw)) <= now:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Refresh token expired; re-pair this device.",
-            )
-
-        new_refresh_token = secrets.token_urlsafe(32)
-        new_hash = _hash_token(new_refresh_token)
-        new_expiry = now + timedelta(seconds=REFRESH_TOKEN_TTL_SECONDS)
-
-        await self._db.connection.execute(
-            """
-            UPDATE paired_devices
-            SET previous_refresh_hash = ?,
-                refresh_token_hash = ?,
-                last_seen_at = ?,
-                refresh_expires_at = ?
-            WHERE device_id = ?
-            """,
-            (
-                current_hash,
-                new_hash,
-                _format_iso(now),
-                _format_iso(new_expiry),
-                device_id,
-            ),
-        )
-        await self._db.connection.commit()
-
-        return TokenResponse(
-            device_id=device_id,
-            device_name=device_name,
-            access_token=self._mint_access_token(device_id),
-            refresh_token=new_refresh_token,
-            token_type="Bearer",
-            expires_in=ACCESS_TOKEN_TTL_SECONDS,
-        )
 
     async def verify_access_token(self, token: str) -> str:
         """Verify a Bearer JWT access token and confirm the Paired Device is active."""

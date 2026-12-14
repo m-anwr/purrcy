@@ -26,7 +26,7 @@ provider = "none"
 
 [security]
 # Explicit browser origins allowed for CORS and WebSocket upgrades
-allowed_origins = ["http://localhost:3000", "http://127.0.0.1:3000"]
+allowed_origins = ["https://app.purrcy.ai", "http://localhost:3000", "http://127.0.0.1:3000"]
 # Options: "keyring", "vault"
 secret_store = "keyring"
 
@@ -60,7 +60,11 @@ class TunnelConfig(BaseModel):
 
 class SecurityConfig(BaseModel):
     allowed_origins: list[str] = Field(
-        default_factory=lambda: ["http://localhost:3000", "http://127.0.0.1:3000"]
+        default_factory=lambda: [
+            "https://app.purrcy.ai",
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+        ]
     )
     secret_store: Literal["keyring", "vault"] = "keyring"
 
