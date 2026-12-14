@@ -13,28 +13,29 @@ async function extractErrorDetail(response: Response, fallback: string): Promise
   return `${fallback} (${response.status})`
 }
 
-export async function fetchRollingSummary(
+async function requestRollingSummary(
   authorizedFetch: AuthorizedFetchFn,
   hostUrl: string,
+  method: 'GET' | 'DELETE',
+  fallbackError: string,
 ): Promise<RollingSummaryResponse> {
-  const response = await authorizedFetch(hostUrl, '/api/memories/summary', {
-    method: 'GET',
-  })
+  const response = await authorizedFetch(hostUrl, '/api/memories/summary', { method })
   if (!response.ok) {
-    throw new Error(await extractErrorDetail(response, 'Failed to load Rolling Summary'))
+    throw new Error(await extractErrorDetail(response, fallbackError))
   }
   return (await response.json()) as RollingSummaryResponse
 }
 
-export async function resetRollingSummary(
+export function fetchRollingSummary(
   authorizedFetch: AuthorizedFetchFn,
   hostUrl: string,
 ): Promise<RollingSummaryResponse> {
-  const response = await authorizedFetch(hostUrl, '/api/memories/summary', {
-    method: 'DELETE',
-  })
-  if (!response.ok) {
-    throw new Error(await extractErrorDetail(response, 'Failed to reset Rolling Summary'))
-  }
-  return (await response.json()) as RollingSummaryResponse
+  return requestRollingSummary(authorizedFetch, hostUrl, 'GET', 'Failed to load Rolling Summary')
+}
+
+export function resetRollingSummary(
+  authorizedFetch: AuthorizedFetchFn,
+  hostUrl: string,
+): Promise<RollingSummaryResponse> {
+  return requestRollingSummary(authorizedFetch, hostUrl, 'DELETE', 'Failed to reset Rolling Summary')
 }

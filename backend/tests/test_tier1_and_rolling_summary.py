@@ -510,3 +510,31 @@ def test_prompt_assembly_preserves_cache_friendly_order_with_tier2_slot(tmp_path
         assert msgs[3]["content"] == "Previous question"
         assert msgs[4]["content"] == "Previous answer"
         assert msgs[5]["content"] == "Current question"
+
+
+def test_rolling_summary_enforces_token_bound_on_oversized_llm_output(tmp_path: Path) -> None:
+    oversized = "detailed narrative sentence about ongoing work " * 400
+    router = _CapturingLLMRouter(summary_replies=[oversized], default_reply="Ok.")
+    app = create_app(deps=_deps(tmp_path, router))
+
+    with TestClient(app) as client:
+        assert client.portal is not None
+        token = _pair_device(client, app)
+        with client.websocket_connect("/ws/agent") as ws:
+            ws.send_json({"type": "auth.hello", "token": token})
+            _recv_until(ws, lambda ev: ev.get("type") == "session.snapshot")
+            for i in range(1, 11):
+                _send_turn(ws, f"cid_bound_{i}", f"Turn {i}")
+            client.portal.call(app.state.rolling_summary.drain)
+
+        resp = client.get(
+            "/api/memories/summary",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert resp.status_code == 200
+        summary_text = resp.json()["summary_text"]
+        assert summary_text.endswith("…")
+
+        from purrcy.memory import SUMMARY_TARGET_MAX_TOKENS, estimate_tokens
+
+        assert estimate_tokens(summary_text) <= SUMMARY_TARGET_MAX_TOKENS + 2

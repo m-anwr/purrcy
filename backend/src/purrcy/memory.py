@@ -98,6 +98,65 @@ def compute_tier1_budget(
     return min(remaining // 2, MAX_TIER1_HISTORY_TOKENS)
 
 
+def _pair_completed_turns(
+    rows: list[Any],
+    *,
+    min_assistant_seq: int | None = None,
+) -> list[CompletedTurnPair]:
+    """Group timeline_messages rows into atomic (user, assistant) CompletedTurnPairs."""
+    grouped: dict[str, dict[str, tuple[int, str]]] = {}
+    order: list[str] = []
+    for row in rows:
+        tid = str(row["turn_id"])
+        role = str(row["role"])
+        seq = int(row["seq"])
+        content = str(row["content"])
+        if tid not in grouped:
+            grouped[tid] = {}
+            order.append(tid)
+        if role not in grouped[tid]:
+            grouped[tid][role] = (seq, content)
+
+    turns: list[CompletedTurnPair] = []
+    for tid in order:
+        pair = grouped[tid]
+        if "user" in pair and "assistant" in pair:
+            user_seq, user_content = pair["user"]
+            asst_seq, asst_content = pair["assistant"]
+            if min_assistant_seq is not None and asst_seq <= min_assistant_seq:
+                continue
+            turns.append(
+                CompletedTurnPair(
+                    turn_id=tid,
+                    user_seq=user_seq,
+                    assistant_seq=asst_seq,
+                    user_content=user_content,
+                    assistant_content=asst_content,
+                )
+            )
+    return turns
+
+
+def _enforce_summary_bound(text: str, *, max_tokens: int = SUMMARY_TARGET_MAX_TOKENS) -> str:
+    """Guarantee persisted Rolling Summary stays bounded even if a model ignores prompt guidance."""
+    cleaned = text.strip()
+    if not cleaned or estimate_tokens(cleaned) <= max_tokens:
+        return cleaned
+
+    words = cleaned.split()
+    lo, hi = 1, len(words)
+    best = words[0]
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        candidate = " ".join(words[:mid])
+        if estimate_tokens(candidate) <= max_tokens:
+            best = candidate
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return best.rstrip(" ,;:-") + "…"
+
+
 class Tier1ContextAssembler:
     """Builds cache-friendly prompts with dynamic Tier 1 Turn-boundary budgeting."""
 
@@ -148,36 +207,7 @@ class Tier1ContextAssembler:
         )
         rows = list(await cursor.fetchall())
         await cursor.close()
-
-        grouped: dict[str, dict[str, tuple[int, str]]] = {}
-        order: list[str] = []
-        for row in rows:
-            tid = str(row["turn_id"])
-            role = str(row["role"])
-            seq = int(row["seq"])
-            content = str(row["content"])
-            if tid not in grouped:
-                grouped[tid] = {}
-                order.append(tid)
-            if role not in grouped[tid]:
-                grouped[tid][role] = (seq, content)
-
-        turns: list[CompletedTurnPair] = []
-        for tid in order:
-            pair = grouped[tid]
-            if "user" in pair and "assistant" in pair:
-                user_seq, user_content = pair["user"]
-                asst_seq, asst_content = pair["assistant"]
-                turns.append(
-                    CompletedTurnPair(
-                        turn_id=tid,
-                        user_seq=user_seq,
-                        assistant_seq=asst_seq,
-                        user_content=user_content,
-                        assistant_content=asst_content,
-                    )
-                )
-        return turns
+        return _pair_completed_turns(rows)
 
     async def _load_active_user_content(self, turn_id: str) -> str:
         cursor = await self._db.connection.execute(
@@ -386,21 +416,34 @@ class RollingSummaryService:
             chunk_count=chunk_count,
         )
 
-    async def reset_summary(self) -> RollingSummaryResponse:
-        """Clear the active Rolling Summary and advance watermark to the latest completed Turn."""
-        self._reset_generation += 1
-        latest_seq = await self._latest_completed_assistant_seq()
-        now = _utc_now_iso()
+    async def _upsert_rolling_summary(
+        self,
+        *,
+        summary_text: str,
+        last_summarized_turn_seq: int,
+        updated_at: str,
+    ) -> None:
         await self._db.connection.execute(
             """
             INSERT INTO rolling_summary (id, summary_text, last_summarized_turn_seq, updated_at)
-            VALUES (1, '', ?, ?)
+            VALUES (1, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 summary_text = excluded.summary_text,
                 last_summarized_turn_seq = excluded.last_summarized_turn_seq,
                 updated_at = excluded.updated_at
             """,
-            (latest_seq, now),
+            (summary_text, last_summarized_turn_seq, updated_at),
+        )
+
+    async def reset_summary(self) -> RollingSummaryResponse:
+        """Clear the active Rolling Summary and advance watermark to the latest completed Turn."""
+        self._reset_generation += 1
+        latest_seq = await self._latest_completed_assistant_seq()
+        now = _utc_now_iso()
+        await self._upsert_rolling_summary(
+            summary_text="",
+            last_summarized_turn_seq=latest_seq,
+            updated_at=now,
         )
         await self._db.connection.commit()
 
@@ -465,31 +508,7 @@ class RollingSummaryService:
         rows = list(await cursor.fetchall())
         await cursor.close()
 
-        grouped: dict[str, dict[str, tuple[int, str]]] = {}
-        for row in rows:
-            tid = str(row["turn_id"])
-            role = str(row["role"])
-            seq = int(row["seq"])
-            content = str(row["content"])
-            bucket = grouped.setdefault(tid, {})
-            if role not in bucket:
-                bucket[role] = (seq, content)
-
-        turns: list[CompletedTurnPair] = []
-        for tid, pair in grouped.items():
-            if "user" in pair and "assistant" in pair:
-                user_seq, user_content = pair["user"]
-                asst_seq, asst_content = pair["assistant"]
-                if asst_seq > after_seq:
-                    turns.append(
-                        CompletedTurnPair(
-                            turn_id=tid,
-                            user_seq=user_seq,
-                            assistant_seq=asst_seq,
-                            user_content=user_content,
-                            assistant_content=asst_content,
-                        )
-                    )
+        turns = _pair_completed_turns(rows, min_assistant_seq=after_seq)
         turns.sort(key=lambda item: item.assistant_seq)
         return turns
 
@@ -527,7 +546,7 @@ class RollingSummaryService:
             ]
 
             raw_summary = await self._llm_router.complete("summarization", messages)
-            cleaned_summary = sanitize_text(raw_summary).strip()
+            cleaned_summary = _enforce_summary_bound(sanitize_text(raw_summary))
             if not cleaned_summary:
                 return
 
@@ -544,16 +563,10 @@ class RollingSummaryService:
                 """,
                 (chunk_id, from_seq, to_seq, cleaned_summary, now),
             )
-            await self._db.connection.execute(
-                """
-                INSERT INTO rolling_summary (id, summary_text, last_summarized_turn_seq, updated_at)
-                VALUES (1, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                    summary_text = excluded.summary_text,
-                    last_summarized_turn_seq = excluded.last_summarized_turn_seq,
-                    updated_at = excluded.updated_at
-                """,
-                (cleaned_summary, to_seq, now),
+            await self._upsert_rolling_summary(
+                summary_text=cleaned_summary,
+                last_summarized_turn_seq=to_seq,
+                updated_at=now,
             )
             await self._db.connection.commit()
 
