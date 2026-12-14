@@ -11,6 +11,7 @@ import {
 } from '~/utils/providersClient'
 import { fetchTurnTrace } from '~/utils/tracesClient'
 
+const { $pwa } = useNuxtApp()
 const { client, activeHostUrl, pairedDevice } = useAuth()
 const { layout: stageLayout } = useStageLayout()
 const {
@@ -264,6 +265,17 @@ const effectivePendingApproval = computed(() =>
       </div>
 
       <div class="flex shrink-0 items-center gap-2">
+        <UButton
+          v-if="$pwa?.showInstallPrompt && !$pwa?.isPWAInstalled"
+          size="sm"
+          color="primary"
+          variant="soft"
+          icon="i-lucide-download"
+          data-testid="pwa-install-button"
+          @click="$pwa?.install()"
+        >
+          Install
+        </UButton>
         <UButton
           v-if="!pairedDevice"
           to="/pair"

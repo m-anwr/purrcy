@@ -7,8 +7,39 @@ export default defineNuxtConfig({
 
   app: {
     head: {
+      htmlAttrs: {
+        lang: 'en',
+      },
+      title: 'Purrcy',
       meta: [
+        {
+          name: 'description',
+          content: 'Personal companion AI connected to your self-hosted Purrcy Host Node.',
+        },
+        {
+          name: 'viewport',
+          content: 'width=device-width, initial-scale=1, viewport-fit=cover',
+        },
         { name: 'color-scheme', content: 'light dark' },
+        {
+          name: 'theme-color',
+          content: '#f8fafc',
+          media: '(prefers-color-scheme: light)',
+        },
+        {
+          name: 'theme-color',
+          content: '#020617',
+          media: '(prefers-color-scheme: dark)',
+        },
+        { name: 'mobile-web-app-capable', content: 'yes' },
+        { name: 'apple-mobile-web-app-capable', content: 'yes' },
+        { name: 'apple-mobile-web-app-title', content: 'Purrcy' },
+        { name: 'apple-mobile-web-app-status-bar-style', content: 'default' },
+      ],
+      link: [
+        { rel: 'manifest', href: '/manifest.webmanifest' },
+        { rel: 'icon', type: 'image/png', sizes: '64x64', href: '/icons/app-icon-64.png' },
+        { rel: 'apple-touch-icon', sizes: '180x180', href: '/icons/apple-touch-icon.png' },
       ],
     },
   },
@@ -22,31 +53,60 @@ export default defineNuxtConfig({
   pwa: {
     strategies: 'generateSW',
     registerType: 'autoUpdate',
+    registerWebManifestInRouteRules: true,
     manifest: {
+      id: '/',
       name: 'Purrcy',
       short_name: 'Purrcy',
       description: 'Personal companion AI connected to your self-hosted Purrcy Host Node.',
+      start_url: '/',
+      scope: '/',
       display: 'standalone',
+      display_override: ['standalone', 'minimal-ui'],
       theme_color: '#10b981',
       background_color: '#0f172a',
+      categories: ['productivity', 'utilities'],
       icons: [
         {
           src: '/icons/app-icon-192.png',
           sizes: '192x192',
           type: 'image/png',
+          purpose: 'any',
         },
         {
           src: '/icons/app-icon-512.png',
           sizes: '512x512',
           type: 'image/png',
-          purpose: 'any maskable',
+          purpose: 'any',
+        },
+        {
+          src: '/icons/app-icon-maskable-192.png',
+          sizes: '192x192',
+          type: 'image/png',
+          purpose: 'maskable',
+        },
+        {
+          src: '/icons/app-icon-maskable-512.png',
+          sizes: '512x512',
+          type: 'image/png',
+          purpose: 'maskable',
         },
       ],
     },
     workbox: {
       globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff2}'],
+      globIgnores: [
+        '**/node_modules/**/*',
+        'sw.js',
+        'workbox-*.js',
+        '**/200.html',
+        '**/404.html',
+      ],
       navigateFallback: '/',
       navigateFallbackDenylist: [/^\/api\//, /^\/ws\//],
+      cleanupOutdatedCaches: true,
+      clientsClaim: true,
+      skipWaiting: true,
       runtimeCaching: [],
     },
     client: {
