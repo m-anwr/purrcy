@@ -50,13 +50,10 @@ describe('PWA installability configuration', () => {
     expect(nuxtConfigSource).toContain('**/404.html')
   })
 
-  it('configures Cloudflare Pages _headers for manifest MIME type and sw.js revalidation', () => {
-    const headersPath = resolve(publicDir, '_headers')
-    expect(existsSync(headersPath)).toBe(true)
-    const headers = readFileSync(headersPath, 'utf-8')
-    expect(headers).toContain('/manifest.webmanifest')
-    expect(headers).toContain('application/manifest+json')
-    expect(headers).toContain('/sw.js')
-    expect(headers).toContain('must-revalidate')
+  it('uses NetworkFirst navigation caching instead of precache-only navigateFallback', () => {
+    expect(nuxtConfigSource).toContain('navigateFallback: null')
+    expect(nuxtConfigSource).toContain("handler: 'NetworkFirst'")
+    expect(nuxtConfigSource).toContain('registerWebManifestInRouteRules: true')
+    expect(existsSync(resolve(publicDir, '_headers'))).toBe(false)
   })
 })

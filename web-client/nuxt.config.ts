@@ -102,12 +102,23 @@ export default defineNuxtConfig({
         '**/200.html',
         '**/404.html',
       ],
-      navigateFallback: '/',
-      navigateFallbackDenylist: [/^\/api\//, /^\/ws\//],
+      navigateFallback: null,
       cleanupOutdatedCaches: true,
       clientsClaim: true,
       skipWaiting: true,
-      runtimeCaching: [],
+      runtimeCaching: [
+        {
+          urlPattern: ({ request }) => request.mode === 'navigate',
+          handler: 'NetworkFirst',
+          options: {
+            cacheName: 'purrcy-pages',
+            networkTimeoutSeconds: 3,
+            cacheableResponse: {
+              statuses: [200],
+            },
+          },
+        },
+      ],
     },
     client: {
       installPrompt: true,
