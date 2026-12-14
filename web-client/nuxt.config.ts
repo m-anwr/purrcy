@@ -5,6 +5,14 @@ export default defineNuxtConfig({
   modules: ['@nuxt/ui', '@vite-pwa/nuxt', '@nuxt/eslint'],
   css: ['~/assets/css/main.css'],
 
+  app: {
+    head: {
+      meta: [
+        { name: 'color-scheme', content: 'light dark' },
+      ],
+    },
+  },
+
   runtimeConfig: {
     public: {
       defaultHostUrl: 'http://127.0.0.1:8787',

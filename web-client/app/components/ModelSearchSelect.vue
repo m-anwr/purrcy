@@ -158,7 +158,7 @@ onBeforeUnmount(() => {
         :aria-expanded="open"
         :disabled="disabled"
         :data-testid="`${testId}-trigger`"
-        class="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-left text-xs text-slate-100 transition-colors hover:border-slate-600 focus:border-emerald-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+        class="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-left text-xs text-slate-900 transition-colors hover:border-slate-400 focus:border-emerald-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:hover:border-slate-600"
         @click="toggleOpen"
       >
         <span
@@ -167,21 +167,21 @@ onBeforeUnmount(() => {
         >
           <span
             v-if="selectedOption?.provider_name"
-            class="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300"
+            class="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:bg-slate-800 dark:text-emerald-300"
           >
             {{ selectedOption.provider_name }}
           </span>
-          <span class="truncate font-mono text-xs text-slate-100">
+          <span class="truncate font-mono text-xs text-slate-900 dark:text-slate-100">
             {{ selectedOption ? selectedOption.label : modelValue }}
           </span>
         </span>
         <span
           v-else
-          class="truncate text-slate-500"
+          class="truncate text-slate-400 dark:text-slate-500"
         >
           {{ loading ? 'Loading models…' : placeholder }}
         </span>
-        <span class="shrink-0 text-[10px] text-slate-400">
+        <span class="shrink-0 text-[10px] text-slate-500 dark:text-slate-400">
           {{ open ? '▴' : '▾' }}
         </span>
       </button>
@@ -191,7 +191,7 @@ onBeforeUnmount(() => {
         type="button"
         :data-testid="`${testId}-clear`"
         title="Clear selection"
-        class="shrink-0 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+        class="shrink-0 rounded-lg border border-slate-300 bg-slate-50 px-2 py-1.5 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
         @click="handleClear"
       >
         ×
@@ -202,16 +202,16 @@ onBeforeUnmount(() => {
       v-if="open"
       role="listbox"
       :data-testid="`${testId}-dropdown`"
-      class="absolute z-50 mt-1 w-full overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl"
+      class="absolute z-50 mt-1 w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900"
     >
-      <div class="border-b border-slate-800 p-2">
+      <div class="border-b border-slate-200 p-2 dark:border-slate-800">
         <input
           ref="searchInputEl"
           v-model="query"
           type="search"
           :data-testid="`${testId}-search`"
           :placeholder="searchPlaceholder"
-          class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+          class="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
           @keydown.esc.stop.prevent="close"
           @keydown.enter.prevent="handleEnter"
         >
@@ -221,7 +221,7 @@ onBeforeUnmount(() => {
         <button
           v-if="clearable && modelValue"
           type="button"
-          class="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+          class="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
           @click="handleClear"
         >
           <span>{{ clearLabel }}</span>
@@ -231,7 +231,7 @@ onBeforeUnmount(() => {
           v-if="customQueryOption"
           type="button"
           :data-testid="`${testId}-custom-option`"
-          class="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-emerald-300 hover:bg-emerald-950/50"
+          class="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-emerald-700 hover:bg-emerald-50 dark:text-emerald-300 dark:hover:bg-emerald-950/50"
           @click="chooseOption(customQueryOption, providerId ?? null)"
         >
           <span class="truncate">
@@ -245,11 +245,11 @@ onBeforeUnmount(() => {
           type="button"
           role="option"
           :aria-selected="opt.id === modelValue && (!providerId || opt.provider_id === providerId)"
-          class="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-slate-800"
+          class="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-slate-100 dark:hover:bg-slate-800"
           :class="
             opt.id === modelValue && (!providerId || opt.provider_id === providerId)
-              ? 'bg-emerald-950/50 text-emerald-200'
-              : 'text-slate-200'
+              ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200'
+              : 'text-slate-800 dark:text-slate-200'
           "
           @click="chooseOption(opt.id, opt.provider_id ?? null)"
         >
@@ -257,13 +257,13 @@ onBeforeUnmount(() => {
             <div class="truncate font-medium">
               {{ opt.label }}
             </div>
-            <div class="truncate font-mono text-[10px] text-slate-400">
+            <div class="truncate font-mono text-[10px] text-slate-500 dark:text-slate-400">
               {{ opt.id }}
             </div>
           </div>
           <span
             v-if="opt.provider_name"
-            class="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300"
+            class="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300"
           >
             {{ opt.provider_name }}
           </span>
@@ -278,7 +278,7 @@ onBeforeUnmount(() => {
 
         <p
           v-if="filteredOptions.length > MAX_VISIBLE_OPTIONS"
-          class="border-t border-slate-800 px-2.5 py-1.5 text-center text-[10px] text-slate-500"
+          class="border-t border-slate-200 px-2.5 py-1.5 text-center text-[10px] text-slate-500 dark:border-slate-800"
         >
           Showing {{ MAX_VISIBLE_OPTIONS }} of {{ filteredOptions.length }} models — type to narrow results.
         </p>

@@ -25,6 +25,12 @@ const open = defineModel<boolean>('open', { default: false })
 const { client, activeHostUrl, pairedDevice, disconnectHost } = useAuth()
 const { layout: stageLayout, options: stageLayoutOptions, setStageLayout } = useStageLayout()
 const {
+  preference: themePreference,
+  systemTheme,
+  options: themeOptions,
+  setTheme,
+} = useThemeMode()
+const {
   providers,
   providerTypes,
   modelSettings,
@@ -269,79 +275,128 @@ watch(open, async (isOpen) => {
     <template #body>
       <div class="space-y-8">
         <!-- Appearance & Stage (per-device localStorage) -->
-        <section class="space-y-3">
+        <section class="space-y-4">
           <div>
             <h2 class="text-base font-semibold">
               Appearance &amp; Stage
             </h2>
-            <p class="text-xs text-slate-400">
-              Saved on this device only. Switches the Floating Status Stage immediately.
+            <p class="text-xs text-slate-500 dark:text-slate-400">
+              Saved on this device only. Switches theme and Floating Status Stage immediately.
             </p>
           </div>
 
-          <div
-            class="space-y-2"
-            role="radiogroup"
-            aria-label="Floating Status Stage layout"
-          >
-            <button
-              v-for="option in stageLayoutOptions"
-              :key="option.id"
-              type="button"
-              role="radio"
-              :aria-checked="stageLayout === option.id"
-              class="flex w-full items-start justify-between gap-3 rounded-xl border p-3 text-left transition-colors"
-              :class="
-                stageLayout === option.id
-                  ? 'border-emerald-500/70 bg-emerald-950/30 text-slate-100'
-                  : 'border-slate-800 bg-slate-900/60 text-slate-300 hover:border-slate-700'
-              "
-              @click="setStageLayout(option.id)"
+          <div class="space-y-2">
+            <h3 class="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              Theme
+            </h3>
+            <div
+              class="grid grid-cols-3 gap-2"
+              role="radiogroup"
+              aria-label="Color theme"
             >
-              <div class="space-y-0.5">
-                <div class="flex items-center gap-2">
-                  <span class="text-sm font-semibold">
+              <button
+                v-for="option in themeOptions"
+                :key="option.id"
+                type="button"
+                role="radio"
+                :data-testid="`theme-option-${option.id}`"
+                :aria-checked="themePreference === option.id"
+                class="flex flex-col items-start gap-1 rounded-xl border p-2.5 text-left transition-colors"
+                :class="
+                  themePreference === option.id
+                    ? 'border-emerald-500/70 bg-emerald-50 text-slate-900 dark:bg-emerald-950/30 dark:text-slate-100'
+                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-300 dark:hover:border-slate-700'
+                "
+                @click="setTheme(option.id)"
+              >
+                <div class="flex w-full items-center justify-between gap-1.5">
+                  <span class="text-xs font-semibold">
                     {{ option.label }}
                   </span>
-                  <UBadge
-                    v-if="option.id === 'center'"
-                    color="neutral"
-                    variant="subtle"
-                    size="xs"
-                  >
-                    Default
-                  </UBadge>
+                  <span
+                    class="h-3.5 w-3.5 shrink-0 rounded-full border-2"
+                    :class="
+                      themePreference === option.id
+                        ? 'border-emerald-500 bg-emerald-500 dark:border-emerald-400 dark:bg-emerald-400'
+                        : 'border-slate-300 dark:border-slate-600'
+                    "
+                  />
                 </div>
-                <p class="text-xs text-slate-400">
-                  {{ option.description }}
-                </p>
-              </div>
-              <span
-                class="mt-1 h-4 w-4 shrink-0 rounded-full border-2"
+                <span class="text-[11px] text-slate-500 dark:text-slate-400">
+                  {{ option.id === 'system' ? `Currently ${systemTheme}` : option.id === 'light' ? 'Bright' : 'Low glare' }}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <div class="space-y-2">
+            <h3 class="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              Floating Status Stage
+            </h3>
+            <div
+              class="space-y-2"
+              role="radiogroup"
+              aria-label="Floating Status Stage layout"
+            >
+              <button
+                v-for="option in stageLayoutOptions"
+                :key="option.id"
+                type="button"
+                role="radio"
+                :aria-checked="stageLayout === option.id"
+                class="flex w-full items-start justify-between gap-3 rounded-xl border p-3 text-left transition-colors"
                 :class="
                   stageLayout === option.id
-                    ? 'border-emerald-400 bg-emerald-400'
-                    : 'border-slate-600'
+                    ? 'border-emerald-500/70 bg-emerald-50 text-slate-900 dark:bg-emerald-950/30 dark:text-slate-100'
+                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-300 dark:hover:border-slate-700'
                 "
-              />
-            </button>
+                @click="setStageLayout(option.id)"
+              >
+                <div class="space-y-0.5">
+                  <div class="flex items-center gap-2">
+                    <span class="text-sm font-semibold">
+                      {{ option.label }}
+                    </span>
+                    <UBadge
+                      v-if="option.id === 'center'"
+                      color="neutral"
+                      variant="subtle"
+                      size="xs"
+                    >
+                      Default
+                    </UBadge>
+                  </div>
+                  <p class="text-xs text-slate-500 dark:text-slate-400">
+                    {{ option.description }}
+                  </p>
+                </div>
+                <span
+                  class="mt-1 h-4 w-4 shrink-0 rounded-full border-2"
+                  :class="
+                    stageLayout === option.id
+                      ? 'border-emerald-500 bg-emerald-500 dark:border-emerald-400 dark:bg-emerald-400'
+                      : 'border-slate-300 dark:border-slate-600'
+                  "
+                />
+              </button>
+            </div>
           </div>
         </section>
 
         <!-- Models & Providers (Host Node-synced) -->
-        <section class="space-y-4 border-t border-slate-800 pt-6">
+        <section class="space-y-4 border-t border-slate-200 pt-6 dark:border-slate-800">
           <div>
             <h2 class="text-base font-semibold">
               Models &amp; Providers
             </h2>
-            <p class="text-xs text-slate-400">
+            <p class="text-xs text-slate-500 dark:text-slate-400">
               Manage LLM provider API keys, active model, role overrides, and fallback chain.
             </p>
           </div>
 
           <div
             v-if="!pairedDevice"
-            class="rounded-lg border border-slate-800 p-4 text-sm text-slate-400"
+            class="rounded-lg border border-slate-200 p-4 text-sm text-slate-500 dark:border-slate-800 dark:text-slate-400"
           >
             Pair this device with a Host Node to configure LLM providers and models.
           </div>
@@ -364,19 +419,19 @@ watch(open, async (isOpen) => {
         </section>
 
         <!-- Memory (Host Node-synced) -->
-        <section class="space-y-4 border-t border-slate-800 pt-6">
+        <section class="space-y-4 border-t border-slate-200 pt-6 dark:border-slate-800">
           <div>
             <h2 class="text-base font-semibold">
               Memory
             </h2>
-            <p class="text-xs text-slate-400">
+            <p class="text-xs text-slate-500 dark:text-slate-400">
               Search, edit, or forget long-term Memory Entries and manage the Rolling Summary.
             </p>
           </div>
 
           <div
             v-if="!pairedDevice"
-            class="rounded-lg border border-slate-800 p-4 text-sm text-slate-400"
+            class="rounded-lg border border-slate-200 p-4 text-sm text-slate-500 dark:border-slate-800 dark:text-slate-400"
           >
             Pair this device with a Host Node to view and manage Memory.
           </div>
@@ -402,19 +457,19 @@ watch(open, async (isOpen) => {
         </section>
 
         <!-- Devices & Host (Host Node-synced) -->
-        <section class="space-y-4 border-t border-slate-800 pt-6">
+        <section class="space-y-4 border-t border-slate-200 pt-6 dark:border-slate-800">
           <div>
             <h2 class="text-base font-semibold">
               Devices &amp; Host
             </h2>
-            <p class="text-xs text-slate-400">
+            <p class="text-xs text-slate-500 dark:text-slate-400">
               Live Host Node diagnostics, Quick Tunnel URL updates, and Paired Devices.
             </p>
           </div>
 
           <div
             v-if="!pairedDevice"
-            class="space-y-3 rounded-lg border border-slate-800 p-4 text-sm text-slate-400"
+            class="space-y-3 rounded-lg border border-slate-200 p-4 text-sm text-slate-500 dark:border-slate-800 dark:text-slate-400"
           >
             <p>This browser is not paired with a Host Node yet.</p>
             <UButton

@@ -18,7 +18,7 @@ function renderInline(escaped: string): string {
 
   // Safe http/https links
   out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, label: string, url: string) => {
-    return `<a href="${url}" target="_blank" rel="noopener noreferrer" class="underline decoration-emerald-400/70 underline-offset-2 hover:text-emerald-300">${label}</a>`
+    return `<a href="${url}" target="_blank" rel="noopener noreferrer" class="underline decoration-current/70 underline-offset-2 hover:opacity-80">${label}</a>`
   })
 
   // Bold and italic
@@ -53,7 +53,7 @@ export function renderSafeMarkdown(markdown: string): string {
     const code = escapeHtml(match[2] ?? '')
     const langAttr = lang ? ` data-lang="${lang}"` : ''
     blocks.push(
-      `<pre class="my-2 overflow-x-auto rounded-lg bg-slate-950/80 p-3 text-xs font-mono text-emerald-100"><code${langAttr}>${code}</code></pre>`,
+      `<pre class="my-2 overflow-x-auto rounded-lg bg-slate-900 p-3 text-xs font-mono text-emerald-100 dark:bg-slate-950/80 [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-inherit"><code${langAttr}>${code}</code></pre>`,
     )
     lastIndex = fenceRegex.lastIndex
   }

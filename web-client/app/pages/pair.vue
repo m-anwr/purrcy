@@ -54,7 +54,10 @@ async function submitPair() {
 </script>
 
 <template>
-  <main class="min-h-dvh flex items-center justify-center p-6 bg-slate-950 text-slate-100">
+  <main class="relative flex min-h-dvh items-center justify-center bg-slate-50 p-6 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+    <div class="absolute right-4 top-4">
+      <ThemeToggleButton />
+    </div>
     <UCard class="w-full max-w-md">
       <template #header>
         <div class="flex items-center gap-4">
@@ -69,7 +72,7 @@ async function submitPair() {
             <h1 class="text-xl font-semibold">
               Pair with Purrcy Host Node
             </h1>
-            <p class="text-sm text-slate-400">
+            <p class="text-sm text-slate-500 dark:text-slate-400">
               {{ fromDeepLink ? 'Review the details below and confirm pairing.' : 'Enter your Host Node URL and single-use Pairing Code.' }}
             </p>
           </div>

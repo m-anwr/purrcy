@@ -51,13 +51,13 @@ const isAnimated = computed(
 const accentClasses = computed(() => {
   switch (props.mascotState) {
     case 'alert':
-      return 'border-amber-500/50 bg-amber-950/40'
+      return 'border-amber-400/70 bg-amber-50/95 dark:border-amber-500/50 dark:bg-amber-950/40'
     case 'embarrassed':
-      return 'border-rose-500/50 bg-rose-950/40'
+      return 'border-rose-400/70 bg-rose-50/95 dark:border-rose-500/50 dark:bg-rose-950/40'
     case 'completed':
-      return 'border-emerald-500/50 bg-emerald-950/40'
+      return 'border-emerald-400/70 bg-emerald-50/95 dark:border-emerald-500/50 dark:bg-emerald-950/40'
     default:
-      return 'border-slate-700/80 bg-slate-900/95'
+      return 'border-slate-200 bg-white/95 dark:border-slate-700/80 dark:bg-slate-900/95'
   }
 })
 </script>
@@ -112,25 +112,25 @@ const accentClasses = computed(() => {
 
             <div class="min-w-0 flex-1">
               <div class="flex flex-wrap items-center gap-1.5">
-                <p class="m-0 text-xs font-semibold text-slate-100">
+                <p class="m-0 text-xs font-semibold text-slate-900 dark:text-slate-100">
                   {{ stageText }}
                 </p>
                 <span
                   v-if="pendingApproval?.tool_name"
-                  class="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-200 ring-1 ring-amber-400/40"
+                  class="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-800 ring-1 ring-amber-500/40 dark:bg-amber-500/20 dark:text-amber-200 dark:ring-amber-400/40"
                 >
                   {{ pendingApproval.tool_name }}
                 </span>
                 <span
                   v-if="activeTurnId && elapsedLabel"
-                  class="ml-auto shrink-0 font-mono text-[11px] text-amber-200/80"
+                  class="ml-auto shrink-0 font-mono text-[11px] text-amber-700/80 dark:text-amber-200/80"
                 >
                   {{ elapsedLabel }}
                 </span>
               </div>
               <p
                 v-if="pendingApproval"
-                class="m-0 mt-0.5 truncate text-xs text-amber-100/90"
+                class="m-0 mt-0.5 truncate text-xs text-amber-800/90 dark:text-amber-100/90"
               >
                 {{ pendingApproval.action_summary }}
               </p>
@@ -139,7 +139,7 @@ const accentClasses = computed(() => {
             <button
               v-if="!hasApproval && retryAvailable"
               type="button"
-              class="shrink-0 rounded-lg bg-rose-500/20 px-3 py-1.5 text-xs font-semibold text-rose-100 ring-1 ring-rose-400/40 hover:bg-rose-500/30"
+              class="shrink-0 rounded-lg bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-700 ring-1 ring-rose-500/40 hover:bg-rose-500/25 dark:bg-rose-500/20 dark:text-rose-100 dark:ring-rose-400/40 dark:hover:bg-rose-500/30"
               @click="emit('retry')"
             >
               Retry
@@ -147,7 +147,7 @@ const accentClasses = computed(() => {
             <button
               v-else-if="!hasApproval && actionLabel"
               type="button"
-              class="shrink-0 rounded-lg bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-amber-100 ring-1 ring-amber-400/50 hover:bg-amber-500/30"
+              class="shrink-0 rounded-lg bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-800 ring-1 ring-amber-500/50 hover:bg-amber-500/25 dark:bg-amber-500/20 dark:text-amber-100 dark:ring-amber-400/50 dark:hover:bg-amber-500/30"
               @click="emit('action')"
             >
               {{ actionLabel }}
@@ -160,24 +160,24 @@ const accentClasses = computed(() => {
               <span
                 class="h-2 w-2 shrink-0 rounded-full"
                 :class="{
-                  'bg-amber-400': mascotState === 'alert',
-                  'bg-rose-400': mascotState === 'embarrassed',
-                  'bg-emerald-400': mascotState !== 'alert' && mascotState !== 'embarrassed',
+                  'bg-amber-500 dark:bg-amber-400': mascotState === 'alert',
+                  'bg-rose-500 dark:bg-rose-400': mascotState === 'embarrassed',
+                  'bg-emerald-500 dark:bg-emerald-400': mascotState !== 'alert' && mascotState !== 'embarrassed',
                 }"
               />
-              <p class="m-0 text-sm font-semibold text-slate-100">
+              <p class="m-0 text-sm font-semibold text-slate-900 dark:text-slate-100">
                 {{ stageText }}
               </p>
               <span
                 v-if="pendingApproval?.tool_name"
                 data-testid="approval-tool-name"
-                class="rounded-full bg-amber-500/20 px-2 py-0.5 font-mono text-[11px] font-semibold text-amber-200 ring-1 ring-amber-400/40"
+                class="rounded-full bg-amber-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-amber-800 ring-1 ring-amber-500/40 dark:bg-amber-500/20 dark:text-amber-200 dark:ring-amber-400/40"
               >
                 {{ pendingApproval.tool_name }}
               </span>
               <span
                 v-if="activeTurnId && elapsedLabel"
-                class="font-mono text-[11px] text-amber-200/80"
+                class="font-mono text-[11px] text-amber-700/80 dark:text-amber-200/80"
               >
                 {{ elapsedLabel }}
               </span>
@@ -186,7 +186,7 @@ const accentClasses = computed(() => {
             <p
               v-if="pendingApproval"
               data-testid="approval-summary"
-              class="m-0 mt-1 text-xs text-amber-100/90"
+              class="m-0 mt-1 text-xs text-amber-800/90 dark:text-amber-100/90"
             >
               {{ pendingApproval.action_summary }}
             </p>
@@ -199,7 +199,7 @@ const accentClasses = computed(() => {
                 v-if="retryAvailable"
                 type="button"
                 data-testid="stage-retry-btn"
-                class="rounded-lg bg-rose-500/20 px-3.5 py-1.5 text-xs font-semibold text-rose-100 ring-1 ring-rose-400/40 hover:bg-rose-500/30"
+                class="rounded-lg bg-rose-500/15 px-3.5 py-1.5 text-xs font-semibold text-rose-700 ring-1 ring-rose-500/40 hover:bg-rose-500/25 dark:bg-rose-500/20 dark:text-rose-100 dark:ring-rose-400/40 dark:hover:bg-rose-500/30"
                 @click="emit('retry')"
               >
                 Retry
@@ -208,7 +208,7 @@ const accentClasses = computed(() => {
                 v-else-if="actionLabel"
                 type="button"
                 data-testid="stage-action-btn"
-                class="rounded-lg bg-amber-500/20 px-3.5 py-1.5 text-xs font-semibold text-amber-100 ring-1 ring-amber-400/50 hover:bg-amber-500/30"
+                class="rounded-lg bg-amber-500/15 px-3.5 py-1.5 text-xs font-semibold text-amber-800 ring-1 ring-amber-500/50 hover:bg-amber-500/25 dark:bg-amber-500/20 dark:text-amber-100 dark:ring-amber-400/50 dark:hover:bg-amber-500/30"
                 @click="emit('action')"
               >
                 {{ actionLabel }}
@@ -238,28 +238,28 @@ const accentClasses = computed(() => {
         </div>
 
         <div
-          class="inline-flex max-w-full items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold text-slate-100 shadow-lg backdrop-blur-md"
+          class="inline-flex max-w-full items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold text-slate-900 shadow-lg backdrop-blur-md dark:text-slate-100"
           :class="accentClasses"
         >
           <span
             class="h-2 w-2 shrink-0 rounded-full"
             :class="{
-              'bg-emerald-400': mascotState !== 'alert' && mascotState !== 'embarrassed',
-              'bg-amber-400': mascotState === 'alert',
-              'bg-rose-400': mascotState === 'embarrassed',
+              'bg-emerald-500 dark:bg-emerald-400': mascotState !== 'alert' && mascotState !== 'embarrassed',
+              'bg-amber-500 dark:bg-amber-400': mascotState === 'alert',
+              'bg-rose-500 dark:bg-rose-400': mascotState === 'embarrassed',
             }"
           />
           <span class="truncate">{{ stageText }}</span>
           <span
             v-if="activeTurnId && elapsedLabel"
-            class="shrink-0 font-mono text-[11px] text-emerald-300"
+            class="shrink-0 font-mono text-[11px] text-emerald-700 dark:text-emerald-300"
           >
             {{ elapsedLabel }}
           </span>
           <button
             v-if="activeTurnId"
             type="button"
-            class="ml-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-700/80 text-xs text-slate-100 hover:bg-slate-600"
+            class="ml-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-200 text-xs text-slate-700 hover:bg-slate-300 dark:bg-slate-700/80 dark:text-slate-100 dark:hover:bg-slate-600"
             aria-label="Cancel turn"
             @click="emit('cancel')"
           >
@@ -279,7 +279,7 @@ const accentClasses = computed(() => {
       role="status"
       aria-live="polite"
     >
-      <div class="flex h-20 w-20 shrink-0 items-start justify-center rounded-2xl border border-slate-700/60 bg-slate-950/50 p-1">
+      <div class="flex h-20 w-20 shrink-0 items-start justify-center rounded-2xl border border-slate-200 bg-slate-100/80 p-1 dark:border-slate-700/60 dark:bg-slate-950/50">
         <img
           :src="spriteUrl"
           :alt="`Purrcy ${mascotState}`"
@@ -292,26 +292,26 @@ const accentClasses = computed(() => {
 
       <div class="flex min-w-0 flex-1 flex-col gap-1.5">
         <div class="flex items-center gap-2">
-          <span class="rounded-md bg-slate-800 px-2 py-0.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
+          <span class="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-emerald-700 dark:bg-slate-800 dark:text-emerald-300">
             {{ mascotState }}
           </span>
           <span
             v-if="pendingApproval?.tool_name"
             data-testid="approval-tool-name"
-            class="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber-200 ring-1 ring-amber-400/40"
+            class="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber-800 ring-1 ring-amber-500/40 dark:bg-amber-500/20 dark:text-amber-200 dark:ring-amber-400/40"
           >
             {{ pendingApproval.tool_name }}
           </span>
           <span
             v-if="activeTurnId && elapsedLabel"
-            class="font-mono text-xs text-slate-400"
+            class="font-mono text-xs text-slate-500 dark:text-slate-400"
           >
             {{ elapsedLabel }}
           </span>
           <button
             v-if="activeTurnId && !hasApproval"
             type="button"
-            class="ml-auto rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+            class="ml-auto rounded-lg bg-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             @click="emit('cancel')"
           >
             Stop
@@ -320,7 +320,7 @@ const accentClasses = computed(() => {
             v-else-if="!hasApproval && retryAvailable"
             type="button"
             data-testid="stage-retry-btn"
-            class="ml-auto rounded-lg bg-rose-500/20 px-2.5 py-1 text-xs font-semibold text-rose-100 ring-1 ring-rose-400/40 hover:bg-rose-500/30"
+            class="ml-auto rounded-lg bg-rose-500/15 px-2.5 py-1 text-xs font-semibold text-rose-700 ring-1 ring-rose-500/40 hover:bg-rose-500/25 dark:bg-rose-500/20 dark:text-rose-100 dark:ring-rose-400/40 dark:hover:bg-rose-500/30"
             @click="emit('retry')"
           >
             Retry
@@ -329,14 +329,14 @@ const accentClasses = computed(() => {
             v-else-if="!hasApproval && actionLabel"
             type="button"
             data-testid="stage-action-btn"
-            class="ml-auto rounded-lg bg-amber-500/20 px-2.5 py-1 text-xs font-semibold text-amber-100 ring-1 ring-amber-400/50 hover:bg-amber-500/30"
+            class="ml-auto rounded-lg bg-amber-500/15 px-2.5 py-1 text-xs font-semibold text-amber-800 ring-1 ring-amber-500/50 hover:bg-amber-500/25 dark:bg-amber-500/20 dark:text-amber-100 dark:ring-amber-400/50 dark:hover:bg-amber-500/30"
             @click="emit('action')"
           >
             {{ actionLabel }}
           </button>
         </div>
 
-        <p class="m-0 text-sm font-medium text-slate-100">
+        <p class="m-0 text-sm font-medium text-slate-900 dark:text-slate-100">
           {{ stageText }}
         </p>
 
@@ -375,19 +375,19 @@ const accentClasses = computed(() => {
 
         <div class="min-w-0 flex-1">
           <div class="flex flex-wrap items-center gap-2">
-            <span class="truncate text-sm font-semibold text-slate-100">
+            <span class="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
               {{ stageText }}
             </span>
             <span
               v-if="pendingApproval?.tool_name"
               data-testid="approval-tool-name"
-              class="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-200 ring-1 ring-amber-400/40"
+              class="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-800 ring-1 ring-amber-500/40 dark:bg-amber-500/20 dark:text-amber-200 dark:ring-amber-400/40"
             >
               {{ pendingApproval.tool_name }}
             </span>
             <span
               v-if="activeTurnId && elapsedLabel"
-              class="shrink-0 rounded-full bg-emerald-950 px-2 py-0.5 font-mono text-[11px] text-emerald-300"
+              class="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 font-mono text-[11px] text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
             >
               {{ elapsedLabel }}
             </span>
@@ -395,7 +395,7 @@ const accentClasses = computed(() => {
           <p
             v-if="pendingApproval"
             data-testid="approval-summary"
-            class="m-0 mt-0.5 truncate text-xs text-amber-100/90"
+            class="m-0 mt-0.5 truncate text-xs text-amber-800/90 dark:text-amber-100/90"
           >
             {{ pendingApproval.action_summary }}
           </p>
@@ -404,7 +404,7 @@ const accentClasses = computed(() => {
         <button
           v-if="activeTurnId && !hasApproval"
           type="button"
-          class="shrink-0 rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+          class="shrink-0 rounded-lg bg-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
           @click="emit('cancel')"
         >
           Stop
@@ -413,7 +413,7 @@ const accentClasses = computed(() => {
           v-else-if="!hasApproval && retryAvailable"
           type="button"
           data-testid="stage-retry-btn"
-          class="shrink-0 rounded-lg bg-rose-500/20 px-2.5 py-1 text-xs font-semibold text-rose-100 ring-1 ring-rose-400/40 hover:bg-rose-500/30"
+          class="shrink-0 rounded-lg bg-rose-500/15 px-2.5 py-1 text-xs font-semibold text-rose-700 ring-1 ring-rose-500/40 hover:bg-rose-500/25 dark:bg-rose-500/20 dark:text-rose-100 dark:ring-rose-400/40 dark:hover:bg-rose-500/30"
           @click="emit('retry')"
         >
           Retry
@@ -422,7 +422,7 @@ const accentClasses = computed(() => {
           v-else-if="!hasApproval && actionLabel"
           type="button"
           data-testid="stage-action-btn"
-          class="shrink-0 rounded-lg bg-amber-500/20 px-2.5 py-1 text-xs font-semibold text-amber-100 ring-1 ring-amber-400/50 hover:bg-amber-500/30"
+          class="shrink-0 rounded-lg bg-amber-500/15 px-2.5 py-1 text-xs font-semibold text-amber-800 ring-1 ring-amber-500/50 hover:bg-amber-500/25 dark:bg-amber-500/20 dark:text-amber-100 dark:ring-amber-400/50 dark:hover:bg-amber-500/30"
           @click="emit('action')"
         >
           {{ actionLabel }}

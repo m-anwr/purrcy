@@ -162,22 +162,22 @@ async function handleSubmit(): Promise<void> {
     role="dialog"
     aria-modal="true"
     data-testid="provider-config-modal"
-    class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+    class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm dark:bg-slate-950/80"
     @keydown.esc.stop.prevent="close"
   >
-    <div class="w-full max-w-md space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl">
+    <div class="w-full max-w-md space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
       <div class="flex items-start justify-between gap-3">
         <div>
-          <h3 class="text-base font-semibold text-slate-100">
+          <h3 class="text-base font-semibold text-slate-900 dark:text-slate-100">
             {{ editingProvider ? 'Edit provider' : 'Configure provider' }}
           </h3>
-          <p class="mt-0.5 text-xs text-slate-400">
+          <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
             API keys are write-only and stored securely in the Host Node's SecretStore.
           </p>
         </div>
         <button
           type="button"
-          class="rounded-lg px-2 py-1 text-sm text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+          class="rounded-lg px-2 py-1 text-sm text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
           @click="close"
         >
           ×
@@ -189,14 +189,14 @@ async function handleSubmit(): Promise<void> {
         @submit.prevent="handleSubmit"
       >
         <div class="space-y-1">
-          <label class="block text-xs font-medium text-slate-300">
+          <label class="block text-xs font-medium text-slate-700 dark:text-slate-300">
             Provider
           </label>
           <select
             :value="selectedType"
             :disabled="Boolean(editingProvider)"
             data-testid="modal-provider-type-select"
-            class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none disabled:opacity-60"
+            class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             @change="handleTypeChange"
           >
             <option
@@ -210,7 +210,7 @@ async function handleSubmit(): Promise<void> {
         </div>
 
         <div class="space-y-1">
-          <label class="block text-xs font-medium text-slate-300">
+          <label class="block text-xs font-medium text-slate-700 dark:text-slate-300">
             Instance name
           </label>
           <input
@@ -218,7 +218,7 @@ async function handleSubmit(): Promise<void> {
             data-testid="modal-provider-name-input"
             type="text"
             placeholder="e.g. OpenRouter 1, Google Dev, Anthropic Local Use"
-            class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+            class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
             @input="nameTouched = true"
           >
         </div>
@@ -228,12 +228,12 @@ async function handleSubmit(): Promise<void> {
           class="space-y-1"
         >
           <div class="flex items-center justify-between">
-            <label class="block text-xs font-medium text-slate-300">
+            <label class="block text-xs font-medium text-slate-700 dark:text-slate-300">
               API key
             </label>
             <span
               v-if="editingProvider?.masked_suffix"
-              class="font-mono text-[11px] text-slate-400"
+              class="font-mono text-[11px] text-slate-500 dark:text-slate-400"
             >
               Current: {{ editingProvider.masked_suffix }}
             </span>
@@ -244,7 +244,7 @@ async function handleSubmit(): Promise<void> {
             type="password"
             autocomplete="off"
             :placeholder="editingProvider ? 'Leave blank to keep existing key…' : 'Paste API key…'"
-            class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+            class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
           >
         </div>
 
@@ -252,7 +252,7 @@ async function handleSubmit(): Promise<void> {
           v-else
           class="space-y-1"
         >
-          <label class="block text-xs font-medium text-slate-300">
+          <label class="block text-xs font-medium text-slate-700 dark:text-slate-300">
             Ollama Base URL
           </label>
           <input
@@ -260,7 +260,7 @@ async function handleSubmit(): Promise<void> {
             data-testid="modal-provider-url-input"
             type="url"
             placeholder="http://127.0.0.1:11434"
-            class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+            class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
           >
         </div>
 
@@ -270,8 +270,8 @@ async function handleSubmit(): Promise<void> {
           class="rounded-lg border px-3 py-2 text-xs"
           :class="
             feedback.ok
-              ? 'border-emerald-800/60 bg-emerald-950/40 text-emerald-300'
-              : 'border-rose-800/60 bg-rose-950/40 text-rose-300'
+              ? 'border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-300'
+              : 'border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-800/60 dark:bg-rose-950/40 dark:text-rose-300'
           "
         >
           {{ feedback.message }}
@@ -282,7 +282,7 @@ async function handleSubmit(): Promise<void> {
             type="button"
             data-testid="modal-provider-verify-btn"
             :disabled="verifying || busy"
-            class="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+            class="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             @click="handleVerify"
           >
             {{ verifying ? 'Verifying…' : 'Verify' }}
@@ -291,7 +291,7 @@ async function handleSubmit(): Promise<void> {
           <div class="flex items-center gap-2">
             <button
               type="button"
-              class="rounded-lg px-3 py-1.5 text-xs font-medium text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+              class="rounded-lg px-3 py-1.5 text-xs font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
               @click="close"
             >
               Cancel

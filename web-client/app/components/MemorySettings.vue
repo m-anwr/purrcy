@@ -197,12 +197,12 @@ async function handleConfirmReset(): Promise<void> {
     <div
       v-if="onSearchMemories"
       data-testid="long-term-memory-card"
-      class="space-y-3 rounded-xl border border-slate-800 bg-slate-900/60 p-4"
+      class="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-900/60"
     >
       <div class="flex items-start justify-between gap-3">
         <div class="space-y-0.5">
           <div class="flex flex-wrap items-center gap-2">
-            <h3 class="text-sm font-semibold text-slate-100">
+            <h3 class="text-sm font-semibold text-slate-900 dark:text-slate-100">
               Memory Entries
             </h3>
             <UBadge
@@ -213,7 +213,7 @@ async function handleConfirmReset(): Promise<void> {
               {{ memories.length }}
             </UBadge>
           </div>
-          <p class="text-xs text-slate-400">
+          <p class="text-xs text-slate-500 dark:text-slate-400">
             Atomic personal facts, preferences, projects, people, and rules recalled automatically.
           </p>
         </div>
@@ -246,7 +246,7 @@ async function handleConfirmReset(): Promise<void> {
           type="search"
           data-testid="memory-search-input"
           placeholder="Search memories..."
-          class="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+          class="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 placeholder-slate-400 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder-slate-500"
         >
         <UButton
           type="submit"
@@ -274,8 +274,8 @@ async function handleConfirmReset(): Promise<void> {
           class="rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors"
           :class="
             localCategory === pill.id
-              ? 'border-emerald-500/70 bg-emerald-950/50 text-emerald-200'
-              : 'border-slate-700 bg-slate-950/60 text-slate-400 hover:border-slate-600 hover:text-slate-200'
+              ? 'border-emerald-500/70 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200'
+              : 'border-slate-300 bg-white text-slate-600 hover:border-slate-400 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-950/60 dark:text-slate-400 dark:hover:border-slate-600 dark:hover:text-slate-200'
           "
           @click="selectCategory(pill.id)"
         >
@@ -284,12 +284,12 @@ async function handleConfirmReset(): Promise<void> {
       </div>
 
       <!-- Show invalidated toggle -->
-      <label class="flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+      <label class="flex cursor-pointer items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
         <input
           type="checkbox"
           data-testid="memory-show-invalidated"
           :checked="localIncludeInvalidated"
-          class="h-3.5 w-3.5 rounded border-slate-700 bg-slate-950 accent-emerald-500"
+          class="h-3.5 w-3.5 rounded border-slate-300 bg-white accent-emerald-600 dark:border-slate-700 dark:bg-slate-950 dark:accent-emerald-500"
           @change="toggleIncludeInvalidated"
         >
         <span>Show invalidated</span>
@@ -299,7 +299,7 @@ async function handleConfirmReset(): Promise<void> {
       <div
         v-if="memories.length === 0"
         data-testid="memory-entries-empty"
-        class="rounded-lg border border-dashed border-slate-800 bg-slate-950/40 p-3 text-xs text-slate-400"
+        class="rounded-lg border border-dashed border-slate-300 bg-white/70 p-3 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-950/40 dark:text-slate-400"
       >
         No matching Memory Entries. Purrcy extracts durable memories automatically as you chat.
       </div>
@@ -315,8 +315,8 @@ async function handleConfirmReset(): Promise<void> {
           class="space-y-2 rounded-lg border p-3 text-xs"
           :class="
             entry.active === false
-              ? 'border-slate-800/70 bg-slate-950/40 opacity-75'
-              : 'border-slate-800 bg-slate-950/70'
+              ? 'border-slate-200 bg-slate-100/70 opacity-75 dark:border-slate-800/70 dark:bg-slate-950/40'
+              : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950/70'
           "
         >
           <div class="flex flex-wrap items-center justify-between gap-2">
@@ -377,13 +377,13 @@ async function handleConfirmReset(): Promise<void> {
               v-model="editText"
               data-testid="memory-edit-input"
               rows="2"
-              class="w-full rounded-lg border border-slate-700 bg-slate-900 p-2 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+              class="w-full rounded-lg border border-slate-300 bg-white p-2 text-xs text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
             />
             <div class="flex flex-wrap items-center justify-between gap-2">
               <select
                 v-model="editCategory"
                 data-testid="memory-edit-category"
-                class="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-200"
+                class="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
               >
                 <option value="fact">fact</option>
                 <option value="preference">preference</option>
@@ -420,7 +420,7 @@ async function handleConfirmReset(): Promise<void> {
           <p
             v-else
             class="leading-relaxed"
-            :class="entry.active === false ? 'text-slate-400 line-through' : 'text-slate-200'"
+            :class="entry.active === false ? 'text-slate-500 line-through dark:text-slate-400' : 'text-slate-800 dark:text-slate-200'"
           >
             {{ entry.text }}
           </p>
@@ -429,7 +429,7 @@ async function handleConfirmReset(): Promise<void> {
           <div
             v-if="entry.active === false"
             data-testid="memory-invalidated-meta"
-            class="rounded-md border border-slate-800/80 bg-slate-900/60 px-2.5 py-1.5 text-[11px] text-slate-400"
+            class="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-500 dark:border-slate-800/80 dark:bg-slate-900/60 dark:text-slate-400"
           >
             <span v-if="entry.invalidated_reason">
               Reason: {{ entry.invalidated_reason }}
@@ -443,9 +443,9 @@ async function handleConfirmReset(): Promise<void> {
           <div
             v-if="confirmingForgetId === entry.id"
             data-testid="memory-forget-confirm"
-            class="space-y-2 rounded-lg border border-amber-500/40 bg-amber-950/20 p-2.5"
+            class="space-y-2 rounded-lg border border-amber-400/60 bg-amber-50 p-2.5 dark:border-amber-500/40 dark:bg-amber-950/20"
           >
-            <p class="text-[11px] text-amber-200">
+            <p class="text-[11px] text-amber-800 dark:text-amber-200">
               Forget this Memory Entry? It will be soft-invalidated and excluded from future recall.
             </p>
             <div class="flex items-center gap-2">
@@ -483,12 +483,12 @@ async function handleConfirmReset(): Promise<void> {
 
     <div
       data-testid="rolling-summary-card"
-      class="space-y-3 rounded-xl border border-slate-800 bg-slate-900/60 p-4"
+      class="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-900/60"
     >
       <div class="flex items-start justify-between gap-3">
         <div class="space-y-0.5">
           <div class="flex flex-wrap items-center gap-2">
-            <h3 class="text-sm font-semibold text-slate-100">
+            <h3 class="text-sm font-semibold text-slate-900 dark:text-slate-100">
               Rolling Summary
             </h3>
             <UBadge
@@ -500,7 +500,7 @@ async function handleConfirmReset(): Promise<void> {
               {{ chunkLabel }}
             </UBadge>
           </div>
-          <p class="text-xs text-slate-400">
+          <p class="text-xs text-slate-500 dark:text-slate-400">
             Updated automatically in the background every 10 completed Turns.
           </p>
         </div>
@@ -519,14 +519,14 @@ async function handleConfirmReset(): Promise<void> {
       <div
         v-if="hasSummary"
         data-testid="rolling-summary-text"
-        class="max-h-56 overflow-y-auto whitespace-pre-wrap rounded-lg border border-slate-800/80 bg-slate-950/70 p-3 text-xs leading-relaxed text-slate-200"
+        class="max-h-56 overflow-y-auto whitespace-pre-wrap rounded-lg border border-slate-200 bg-white p-3 text-xs leading-relaxed text-slate-800 dark:border-slate-800/80 dark:bg-slate-950/70 dark:text-slate-200"
       >
         {{ summaryText }}
       </div>
       <p
         v-else
         data-testid="rolling-summary-empty"
-        class="rounded-lg border border-dashed border-slate-800 bg-slate-950/40 p-3 text-xs text-slate-400"
+        class="rounded-lg border border-dashed border-slate-300 bg-white/70 p-3 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-950/40 dark:text-slate-400"
       >
         No Rolling Summary yet. Purrcy will condense older Turns automatically once 10 Turns complete.
       </p>
@@ -541,9 +541,9 @@ async function handleConfirmReset(): Promise<void> {
       <div
         v-if="confirmingReset"
         data-testid="rolling-summary-reset-confirm"
-        class="space-y-2 rounded-lg border border-amber-500/40 bg-amber-950/20 p-3"
+        class="space-y-2 rounded-lg border border-amber-400/60 bg-amber-50 p-3 dark:border-amber-500/40 dark:bg-amber-950/20"
       >
-        <p class="text-xs text-amber-200">
+        <p class="text-xs text-amber-800 dark:text-amber-200">
           Reset the Rolling Summary? Purrcy will start fresh on the next 10 completed Turns.
         </p>
         <div class="flex items-center gap-2">

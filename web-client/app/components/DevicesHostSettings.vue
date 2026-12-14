@@ -79,10 +79,10 @@ function formatUptime(seconds: number): string {
 <template>
   <div class="space-y-5">
     <!-- Live Host Node Diagnostics -->
-    <div class="space-y-3 rounded-xl border border-slate-800 bg-slate-900/50 p-3.5">
+    <div class="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-900/50">
       <div class="flex items-center justify-between gap-2">
         <div class="flex items-center gap-2">
-          <h3 class="text-sm font-semibold text-slate-100">
+          <h3 class="text-sm font-semibold text-slate-900 dark:text-slate-100">
             Host Diagnostics
           </h3>
           <UBadge
@@ -116,17 +116,17 @@ function formatUptime(seconds: number): string {
         v-else-if="diagnostics"
         class="space-y-2.5 text-xs"
       >
-        <div class="flex flex-wrap items-center justify-between gap-2 text-slate-400">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-slate-500 dark:text-slate-400">
           <span>Host Node v{{ diagnostics.version }}</span>
           <span>Uptime {{ formatUptime(diagnostics.uptime_seconds) }}</span>
         </div>
 
         <dl class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <div class="rounded-lg border border-slate-800/80 bg-slate-950/60 p-2.5">
-            <dt class="text-slate-400">
+          <div class="rounded-lg border border-slate-200 bg-white p-2.5 dark:border-slate-800/80 dark:bg-slate-950/60">
+            <dt class="text-slate-500 dark:text-slate-400">
               Tunnel
             </dt>
-            <dd class="mt-1 flex flex-wrap items-center gap-1.5 font-medium text-slate-200">
+            <dd class="mt-1 flex flex-wrap items-center gap-1.5 font-medium text-slate-800 dark:text-slate-200">
               <span>{{ diagnostics.tunnel.provider }}</span>
               <UBadge
                 :color="diagnostics.tunnel.ready ? 'success' : 'warning'"
@@ -138,7 +138,7 @@ function formatUptime(seconds: number): string {
             </dd>
             <p
               v-if="diagnostics.tunnel.public_url"
-              class="mt-1 truncate font-mono text-[11px] text-slate-400"
+              class="mt-1 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400"
             >
               {{ diagnostics.tunnel.public_url }}
             </p>
@@ -150,14 +150,14 @@ function formatUptime(seconds: number): string {
             </p>
             <p
               v-if="diagnostics.tunnel.error"
-              class="mt-1 text-[11px] text-amber-400"
+              class="mt-1 text-[11px] text-amber-600 dark:text-amber-400"
             >
               {{ diagnostics.tunnel.error }}
             </p>
           </div>
 
-          <div class="rounded-lg border border-slate-800/80 bg-slate-950/60 p-2.5">
-            <dt class="text-slate-400">
+          <div class="rounded-lg border border-slate-200 bg-white p-2.5 dark:border-slate-800/80 dark:bg-slate-950/60">
+            <dt class="text-slate-500 dark:text-slate-400">
               Storage &amp; Embeddings
             </dt>
             <dd class="mt-1 flex flex-wrap gap-1.5">
@@ -183,16 +183,16 @@ function formatUptime(seconds: number): string {
                 {{ diagnostics.embedder.provider }}
               </UBadge>
             </dd>
-            <p class="mt-1 truncate font-mono text-[11px] text-slate-400">
+            <p class="mt-1 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
               {{ diagnostics.embedder.model_name }}
             </p>
           </div>
 
-          <div class="rounded-lg border border-slate-800/80 bg-slate-950/60 p-2.5">
-            <dt class="text-slate-400">
+          <div class="rounded-lg border border-slate-200 bg-white p-2.5 dark:border-slate-800/80 dark:bg-slate-950/60">
+            <dt class="text-slate-500 dark:text-slate-400">
               Active Model
             </dt>
-            <dd class="mt-1 truncate font-medium text-slate-200">
+            <dd class="mt-1 truncate font-medium text-slate-800 dark:text-slate-200">
               {{ diagnostics.model.active_model || 'Not configured' }}
             </dd>
             <p class="mt-0.5 text-[11px] text-slate-500">
@@ -200,8 +200,8 @@ function formatUptime(seconds: number): string {
             </p>
           </div>
 
-          <div class="rounded-lg border border-slate-800/80 bg-slate-950/60 p-2.5">
-            <dt class="text-slate-400">
+          <div class="rounded-lg border border-slate-200 bg-white p-2.5 dark:border-slate-800/80 dark:bg-slate-950/60">
+            <dt class="text-slate-500 dark:text-slate-400">
               SecretStore &amp; Queue
             </dt>
             <dd class="mt-1 flex flex-wrap items-center gap-1.5">
@@ -212,13 +212,13 @@ function formatUptime(seconds: number): string {
               >
                 {{ diagnostics.secret_store.backend }}
               </UBadge>
-              <span class="text-slate-300">
+              <span class="text-slate-700 dark:text-slate-300">
                 Queue: {{ diagnostics.memory_queue.extraction_queue_depth }}
               </span>
             </dd>
             <p
               v-if="diagnostics.secret_store.error"
-              class="mt-1 text-[11px] text-rose-400"
+              class="mt-1 text-[11px] text-rose-600 dark:text-rose-400"
             >
               {{ diagnostics.secret_store.error }}
             </p>
@@ -228,20 +228,20 @@ function formatUptime(seconds: number): string {
 
       <p
         v-else-if="loadingDiagnostics"
-        class="text-xs text-slate-400"
+        class="text-xs text-slate-500 dark:text-slate-400"
       >
         Loading Host Node diagnostics…
       </p>
     </div>
 
     <!-- Host URL management (Quick Tunnel rotation & Disconnect / Switch) -->
-    <div class="space-y-3 rounded-xl border border-slate-800 bg-slate-900/50 p-3.5">
+    <div class="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-900/50">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="min-w-0">
-          <h3 class="text-sm font-semibold text-slate-100">
+          <h3 class="text-sm font-semibold text-slate-900 dark:text-slate-100">
             Host Node Connection
           </h3>
-          <p class="truncate font-mono text-xs text-slate-400">
+          <p class="truncate font-mono text-xs text-slate-500 dark:text-slate-400">
             {{ activeHostUrl }}
           </p>
         </div>
@@ -268,7 +268,7 @@ function formatUptime(seconds: number): string {
         class="space-y-2.5"
         @submit.prevent="submitUpdateUrl"
       >
-        <p class="text-xs text-slate-400">
+        <p class="text-xs text-slate-500 dark:text-slate-400">
           Update the URL after a Quick Tunnel restart without re-pairing. We verify
           <code>/api/health</code> and authenticated <code>/api/diagnostics</code> first.
         </p>
@@ -307,7 +307,7 @@ function formatUptime(seconds: number): string {
         </div>
       </form>
 
-      <div class="border-t border-slate-800/80 pt-3">
+      <div class="border-t border-slate-200 pt-3 dark:border-slate-800/80">
         <UButton
           size="xs"
           color="error"
@@ -321,7 +321,7 @@ function formatUptime(seconds: number): string {
 
     <!-- Paired Devices -->
     <div class="space-y-2.5">
-      <h3 class="text-sm font-semibold text-slate-100">
+      <h3 class="text-sm font-semibold text-slate-900 dark:text-slate-100">
         Paired Devices
       </h3>
 
@@ -336,7 +336,7 @@ function formatUptime(seconds: number): string {
         <li
           v-for="device in devices"
           :key="device.device_id"
-          class="flex items-center justify-between gap-3 rounded-lg border border-slate-800 p-3"
+          class="flex items-center justify-between gap-3 rounded-lg border border-slate-200 p-3 dark:border-slate-800"
         >
           <div class="min-w-0">
             <div class="flex items-center gap-2">
@@ -360,7 +360,7 @@ function formatUptime(seconds: number): string {
                 Revoked
               </UBadge>
             </div>
-            <p class="truncate font-mono text-xs text-slate-400">
+            <p class="truncate font-mono text-xs text-slate-500 dark:text-slate-400">
               {{ device.device_id }}
             </p>
           </div>
