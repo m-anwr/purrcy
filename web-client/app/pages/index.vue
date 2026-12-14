@@ -4,6 +4,7 @@ import {
   loadComposerDraft,
   saveComposerDraft,
 } from '~/utils/composerDraft'
+import { MASCOT_POOLS } from '~/utils/mascot'
 
 const { activeHostUrl, pairedDevice } = useAuth()
 const { layout: stageLayout } = useStageLayout()
@@ -32,7 +33,6 @@ const {
   elapsedLabel,
   sendPrompt,
   cancelTurn,
-  retryStalledTurn,
   manualRetry,
   loadOlder,
 } = useTimeline({
@@ -96,7 +96,7 @@ const connectionBadgeLabel = computed(() => {
   return 'Disconnected'
 })
 
-const showConnectionBanner = computed(
+const isDisconnected = computed(
   () =>
     Boolean(pairedDevice.value)
     && (isOffline.value
@@ -104,7 +104,7 @@ const showConnectionBanner = computed(
       || connectionStatus.value === 'reconnecting'),
 )
 
-const connectionBannerText = computed(() => {
+const disconnectStageText = computed(() => {
   if (isOffline.value) {
     return 'You are offline. Unsent drafts are saved locally.'
   }
@@ -113,6 +113,28 @@ const connectionBannerText = computed(() => {
   }
   return 'Disconnected from Host Node.'
 })
+
+const effectiveStageVisible = computed(() =>
+  isDisconnected.value ? true : stageVisible.value,
+)
+
+const effectiveMascotState = computed(() =>
+  isDisconnected.value && !retryAvailable.value ? 'embarrassed' : mascotState.value,
+)
+
+const effectiveStageText = computed(() =>
+  isDisconnected.value && !retryAvailable.value ? disconnectStageText.value : stageText.value,
+)
+
+const effectiveSpriteUrl = computed(() =>
+  isDisconnected.value && !retryAvailable.value
+    ? (MASCOT_POOLS.embarrassed[0] ?? activeSpriteUrl.value)
+    : activeSpriteUrl.value,
+)
+
+const effectiveRetryAvailable = computed(() =>
+  retryAvailable.value || isDisconnected.value,
+)
 </script>
 
 <template>
@@ -168,26 +190,6 @@ const connectionBannerText = computed(() => {
         </UButton>
       </div>
     </header>
-
-    <!-- Offline / Host Node unreachable status banner -->
-    <div
-      v-if="showConnectionBanner"
-      data-testid="connection-status-banner"
-      role="status"
-      aria-live="polite"
-      class="flex shrink-0 items-center justify-between gap-3 border-b border-amber-500/30 bg-amber-950/60 px-4 py-2 text-xs text-amber-100"
-    >
-      <span class="truncate">{{ connectionBannerText }}</span>
-      <UButton
-        size="xs"
-        color="warning"
-        variant="soft"
-        data-testid="banner-retry-btn"
-        @click="manualRetry"
-      >
-        Retry
-      </UButton>
-    </div>
 
     <!-- Single-thread Timeline -->
     <section
@@ -257,15 +259,15 @@ const connectionBannerText = computed(() => {
     <div class="shrink-0">
       <FloatingStatusStage
         :layout="stageLayout"
-        :visible="stageVisible"
-        :mascot-state="mascotState"
-        :stage-text="stageText"
-        :sprite-url="activeSpriteUrl"
+        :visible="effectiveStageVisible"
+        :mascot-state="effectiveMascotState"
+        :stage-text="effectiveStageText"
+        :sprite-url="effectiveSpriteUrl"
         :active-turn-id="activeTurnId"
         :elapsed-label="elapsedLabel"
-        :retry-available="retryAvailable"
+        :retry-available="effectiveRetryAvailable"
         @cancel="cancelTurn"
-        @retry="retryStalledTurn"
+        @retry="manualRetry"
       />
     </div>
 
