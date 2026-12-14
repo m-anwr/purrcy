@@ -192,7 +192,7 @@ class TestStreamingTurnsAndTimeline:
                     ws,
                     lambda e: e["type"] == "timeline.message" and e["role"] == "assistant",
                 )
-                assert len(fake_llm.calls) == 1
+                assert len([c for c in fake_llm.calls if c[0] == "chat"]) == 1
 
                 # Re-send the exact same client_msg_id
                 ws.send_json(
@@ -203,7 +203,7 @@ class TestStreamingTurnsAndTimeline:
                     lambda e: e["type"] == "timeline.message" and e["role"] == "assistant",
                 )
                 assert [m["seq"] for m in replayed if m["type"] == "timeline.message"] == [1, 2]
-                assert len(fake_llm.calls) == 1
+                assert len([c for c in fake_llm.calls if c[0] == "chat"]) == 1
 
             resp = client.get("/api/timeline", headers={"Authorization": f"Bearer {token}"})
             assert resp.json()["latest_seq"] == 2

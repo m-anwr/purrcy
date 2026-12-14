@@ -40,6 +40,8 @@ class _CapturingLLMRouter:
 
     async def complete(self, role: str, messages: list[dict[str, Any]]) -> str:
         self.complete_calls.append((role, list(messages)))
+        if role == "memory_extraction":
+            return '{"operations": []}'
         if self._summary_replies:
             return self._summary_replies.pop(0)
         return "Condensed rolling summary of the conversation."
@@ -362,14 +364,15 @@ def test_rolling_summary_triggers_every_10_completed_turns_archives_chunks_and_s
 
             # Drain any pending background checks
             client.portal.call(app.state.rolling_summary.drain)
-            assert len(router.complete_calls) == 0
+            assert [c for c in router.complete_calls if c[0] == "summarization"] == []
 
             # Complete the 10th turn -> triggers background summarization using `summarization` role
             turn10_msg = _send_turn(ws, "cid_t_10", "Turn 10 user prompt")
             client.portal.call(app.state.rolling_summary.drain)
 
-            assert len(router.complete_calls) == 1
-            role, summary_messages = router.complete_calls[0]
+            summary_calls = [c for c in router.complete_calls if c[0] == "summarization"]
+            assert len(summary_calls) == 1
+            role, summary_messages = summary_calls[0]
             assert role == "summarization"
             joined_prompt = "\n".join(str(m.get("content", "")) for m in summary_messages)
             assert "Turn 1 user prompt" in joined_prompt
@@ -401,8 +404,9 @@ def test_rolling_summary_triggers_every_10_completed_turns_archives_chunks_and_s
                 turn20_msg = _send_turn(ws, f"cid_t_{i}", f"Turn {i} user prompt")
             client.portal.call(app.state.rolling_summary.drain)
 
-            assert len(router.complete_calls) == 2
-            role_2, summary_messages_2 = router.complete_calls[1]
+            summary_calls = [c for c in router.complete_calls if c[0] == "summarization"]
+            assert len(summary_calls) == 2
+            role_2, summary_messages_2 = summary_calls[1]
             assert role_2 == "summarization"
             joined_prompt_2 = "\n".join(str(m.get("content", "")) for m in summary_messages_2)
             expected_prev = "Summary after turns 1-10: discussed Linux setup and Rust projects."
@@ -434,7 +438,8 @@ def test_rolling_summary_triggers_every_10_completed_turns_archives_chunks_and_s
 
             _send_turn(ws, "cid_t_21", "Fresh start after reset")
             client.portal.call(app.state.rolling_summary.drain)
-            assert len(router.complete_calls) == 2  # Did not re-summarize old turns
+            summary_calls = [c for c in router.complete_calls if c[0] == "summarization"]
+            assert len(summary_calls) == 2  # Did not re-summarize old turns
             last_chat_prompt = "\n".join(str(m.get("content", "")) for m in router.chat_calls[-1])
             assert "Summary after turns 1-20" not in last_chat_prompt
 

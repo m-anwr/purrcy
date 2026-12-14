@@ -11,9 +11,10 @@ from typing import Any, cast
 from uuid import uuid4
 
 from purrcy.config import HostConfig
-from purrcy.contracts import RollingSummaryResponse
+from purrcy.contracts import MemoryEntryItem, RollingSummaryResponse
 from purrcy.db import Database
 from purrcy.deps import LLMRouter
+from purrcy.tier2_memory import format_memory_for_prompt
 from purrcy.traces import StructuredTraceLogger, sanitize_text
 
 DEFAULT_MAX_INPUT_TOKENS = 32_000
@@ -231,6 +232,7 @@ class Tier1ContextAssembler:
         system_prompt: str,
         tool_schemas: list[dict[str, Any]],
         tier2_memories: list[str] | None = None,
+        retrieved_entries: list[MemoryEntryItem] | None = None,
     ) -> ContextAssemblyResult:
         """Assemble cache-friendly messages and Tier 1 memory trace for the active Turn."""
         model_id = await self._resolve_active_chat_model()
@@ -249,7 +251,11 @@ class Tier1ContextAssembler:
             )
             prefix_messages.append({"role": "system", "content": summary_block})
 
-        cleaned_tier2 = [m.strip() for m in (tier2_memories or []) if m.strip()]
+        formatted_entries = [format_memory_for_prompt(entry) for entry in (retrieved_entries or [])]
+        cleaned_tier2 = [
+            *formatted_entries,
+            *(m.strip() for m in (tier2_memories or []) if m.strip()),
+        ]
         tier2_block = ""
         if cleaned_tier2:
             tier2_block = "Relevant long-term memory:\n" + "\n".join(cleaned_tier2)
@@ -318,13 +324,27 @@ class Tier1ContextAssembler:
         if active_user_content:
             messages.append({"role": "user", "content": active_user_content})
 
+        retrieved_trace: list[Any]
+        if retrieved_entries is not None:
+            retrieved_trace = [
+                {
+                    "id": entry.id,
+                    "text": entry.text,
+                    "category": entry.category,
+                    "score": round(entry.score, 4) if entry.score is not None else None,
+                }
+                for entry in retrieved_entries
+            ]
+        else:
+            retrieved_trace = cleaned_tier2
+
         memory_trace: dict[str, Any] = {
             "rolling_summary_included": bool(rolling_summary),
             "tier1_turn_count": len(selected_desc),
             "tier1_tokens": used_tier1_tokens,
             "tier1_budget_tokens": tier1_budget,
             "model_max_input_tokens": max_input_tokens,
-            "retrieved_memories": cleaned_tier2,
+            "retrieved_memories": retrieved_trace,
         }
         return ContextAssemblyResult(messages=messages, memory_trace=memory_trace)
 

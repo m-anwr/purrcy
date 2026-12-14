@@ -1,17 +1,70 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { RollingSummaryResponse } from '../types/generated/types.gen'
+import type {
+  MemoryEntryItem,
+  MemoryUpdateRequest,
+  RollingSummaryResponse,
+} from '../types/generated/types.gen'
+import type { MemoryCategory } from '../utils/memoryClient'
 
-const props = defineProps<{
-  summary: RollingSummaryResponse | null
-  loading: boolean
-  resetting: boolean
-  errorMessage: string | null
-  onRefresh: () => Promise<void>
-  onReset: () => Promise<void>
-}>()
+export interface MemoryFilterState {
+  q: string
+  category: MemoryCategory | 'all'
+  includeInvalidated: boolean
+}
+
+const CATEGORY_PILLS: Array<{ id: MemoryCategory | 'all'; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'fact', label: 'Fact' },
+  { id: 'preference', label: 'Preference' },
+  { id: 'project', label: 'Project' },
+  { id: 'person', label: 'Person' },
+  { id: 'rule', label: 'Rule' },
+]
+
+const props = withDefaults(
+  defineProps<{
+    summary: RollingSummaryResponse | null
+    loading: boolean
+    resetting: boolean
+    errorMessage: string | null
+    onRefresh: () => Promise<void>
+    onReset: () => Promise<void>
+    memories?: MemoryEntryItem[]
+    loadingMemories?: boolean
+    memoriesError?: string | null
+    searchQuery?: string
+    selectedCategory?: MemoryCategory | 'all'
+    includeInvalidated?: boolean
+    onSearchMemories?: (filters: MemoryFilterState) => Promise<void>
+    onUpdateMemory?: (memoryId: string, body: MemoryUpdateRequest) => Promise<void>
+    onForgetMemory?: (memoryId: string) => Promise<void>
+  }>(),
+  {
+    memories: () => [],
+    loadingMemories: false,
+    memoriesError: null,
+    searchQuery: '',
+    selectedCategory: 'all',
+    includeInvalidated: false,
+    onSearchMemories: undefined,
+    onUpdateMemory: undefined,
+    onForgetMemory: undefined,
+  },
+)
 
 const confirmingReset = ref(false)
+const localQuery = ref(props.searchQuery)
+const localCategory = ref<MemoryCategory | 'all'>(props.selectedCategory)
+const localIncludeInvalidated = ref(props.includeInvalidated)
+
+const editingId = ref<string | null>(null)
+const editText = ref('')
+const editCategory = ref<MemoryCategory>('fact')
+const savingEdit = ref(false)
+
+const confirmingForgetId = ref<string | null>(null)
+const forgettingId = ref<string | null>(null)
 
 const summaryText = computed(() => props.summary?.summary_text.trim() ?? '')
 const hasSummary = computed(() => summaryText.value.length > 0)
@@ -24,8 +77,7 @@ const chunkLabel = computed(() => {
   return count === 1 ? '1 chunk' : `${count} chunks`
 })
 
-const formattedUpdatedAt = computed(() => {
-  const raw = props.summary?.updated_at
+function formatTimestamp(raw: string | null | undefined): string | null {
   if (!raw) {
     return null
   }
@@ -34,7 +86,91 @@ const formattedUpdatedAt = computed(() => {
     return raw
   }
   return parsed.toLocaleString()
-})
+}
+
+const formattedUpdatedAt = computed(() => formatTimestamp(props.summary?.updated_at))
+
+function categoryBadgeColor(category: MemoryCategory) {
+  switch (category) {
+    case 'preference':
+      return 'primary'
+    case 'project':
+      return 'info'
+    case 'person':
+      return 'success'
+    case 'rule':
+      return 'warning'
+    default:
+      return 'neutral'
+  }
+}
+
+async function triggerSearch(): Promise<void> {
+  if (!props.onSearchMemories) {
+    return
+  }
+  await props.onSearchMemories({
+    q: localQuery.value,
+    category: localCategory.value,
+    includeInvalidated: localIncludeInvalidated.value,
+  })
+}
+
+async function selectCategory(category: MemoryCategory | 'all'): Promise<void> {
+  localCategory.value = category
+  await triggerSearch()
+}
+
+async function toggleIncludeInvalidated(event: Event): Promise<void> {
+  const target = event.target as HTMLInputElement
+  localIncludeInvalidated.value = target.checked
+  await triggerSearch()
+}
+
+function startEdit(entry: MemoryEntryItem): void {
+  confirmingForgetId.value = null
+  editingId.value = entry.id
+  editText.value = entry.text
+  editCategory.value = entry.category
+}
+
+function cancelEdit(): void {
+  editingId.value = null
+  editText.value = ''
+}
+
+async function handleSaveEdit(entryId: string): Promise<void> {
+  if (!props.onUpdateMemory || !editText.value.trim()) {
+    return
+  }
+  savingEdit.value = true
+  try {
+    await props.onUpdateMemory(entryId, {
+      text: editText.value.trim(),
+      category: editCategory.value,
+    })
+    editingId.value = null
+  } catch {
+    // Error is surfaced via props.memoriesError
+  } finally {
+    savingEdit.value = false
+  }
+}
+
+async function handleConfirmForget(entryId: string): Promise<void> {
+  if (!props.onForgetMemory) {
+    return
+  }
+  forgettingId.value = entryId
+  try {
+    await props.onForgetMemory(entryId)
+    confirmingForgetId.value = null
+  } catch {
+    // Error is surfaced via props.memoriesError
+  } finally {
+    forgettingId.value = null
+  }
+}
 
 async function handleConfirmReset(): Promise<void> {
   try {
@@ -47,7 +183,288 @@ async function handleConfirmReset(): Promise<void> {
 </script>
 
 <template>
-  <div class="space-y-3">
+  <div class="space-y-4">
+    <!-- Tier 2 Long-Term Memory Entries -->
+    <div
+      v-if="onSearchMemories"
+      data-testid="long-term-memory-card"
+      class="space-y-3 rounded-xl border border-slate-800 bg-slate-900/60 p-4"
+    >
+      <div class="flex items-start justify-between gap-3">
+        <div class="space-y-0.5">
+          <div class="flex flex-wrap items-center gap-2">
+            <h3 class="text-sm font-semibold text-slate-100">
+              Memory Entries
+            </h3>
+            <UBadge
+              color="neutral"
+              variant="subtle"
+              size="xs"
+            >
+              {{ memories.length }}
+            </UBadge>
+          </div>
+          <p class="text-xs text-slate-400">
+            Atomic personal facts, preferences, projects, people, and rules recalled automatically.
+          </p>
+        </div>
+
+        <UButton
+          size="xs"
+          color="neutral"
+          variant="soft"
+          :loading="loadingMemories"
+          @click="triggerSearch()"
+        >
+          Refresh
+        </UButton>
+      </div>
+
+      <UAlert
+        v-if="memoriesError"
+        color="error"
+        variant="subtle"
+        :description="memoriesError"
+      />
+
+      <!-- Search input -->
+      <form
+        class="flex items-center gap-2"
+        @submit.prevent="triggerSearch()"
+      >
+        <input
+          v-model="localQuery"
+          type="search"
+          data-testid="memory-search-input"
+          placeholder="Search memories..."
+          class="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+        >
+        <UButton
+          type="submit"
+          size="xs"
+          color="neutral"
+          variant="soft"
+          :loading="loadingMemories"
+        >
+          Search
+        </UButton>
+      </form>
+
+      <!-- Category filter pills -->
+      <div
+        class="flex flex-wrap gap-1.5"
+        role="group"
+        aria-label="Filter memories by category"
+      >
+        <button
+          v-for="pill in CATEGORY_PILLS"
+          :key="pill.id"
+          type="button"
+          :data-testid="`memory-category-pill-${pill.id}`"
+          :aria-pressed="localCategory === pill.id"
+          class="rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors"
+          :class="
+            localCategory === pill.id
+              ? 'border-emerald-500/70 bg-emerald-950/50 text-emerald-200'
+              : 'border-slate-700 bg-slate-950/60 text-slate-400 hover:border-slate-600 hover:text-slate-200'
+          "
+          @click="selectCategory(pill.id)"
+        >
+          {{ pill.label }}
+        </button>
+      </div>
+
+      <!-- Show invalidated toggle -->
+      <label class="flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+        <input
+          type="checkbox"
+          data-testid="memory-show-invalidated"
+          :checked="localIncludeInvalidated"
+          class="h-3.5 w-3.5 rounded border-slate-700 bg-slate-950 accent-emerald-500"
+          @change="toggleIncludeInvalidated"
+        >
+        <span>Show invalidated</span>
+      </label>
+
+      <!-- Entries list -->
+      <div
+        v-if="memories.length === 0"
+        data-testid="memory-entries-empty"
+        class="rounded-lg border border-dashed border-slate-800 bg-slate-950/40 p-3 text-xs text-slate-400"
+      >
+        No matching Memory Entries. Purrcy extracts durable memories automatically as you chat.
+      </div>
+
+      <ul
+        v-else
+        class="max-h-80 space-y-2 overflow-y-auto pr-0.5"
+      >
+        <li
+          v-for="entry in memories"
+          :key="entry.id"
+          data-testid="memory-entry-item"
+          class="space-y-2 rounded-lg border p-3 text-xs"
+          :class="
+            entry.active === false
+              ? 'border-slate-800/70 bg-slate-950/40 opacity-75'
+              : 'border-slate-800 bg-slate-950/70'
+          "
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <UBadge
+                :color="categoryBadgeColor(entry.category)"
+                variant="subtle"
+                size="xs"
+              >
+                {{ entry.category }}
+              </UBadge>
+              <UBadge
+                v-if="entry.active === false"
+                color="warning"
+                variant="subtle"
+                size="xs"
+              >
+                Invalidated
+              </UBadge>
+              <span
+                v-if="typeof entry.score === 'number'"
+                class="font-mono text-[10px] text-slate-500"
+              >
+                {{ entry.score.toFixed(2) }}
+              </span>
+            </div>
+
+            <div
+              v-if="entry.active !== false && editingId !== entry.id"
+              class="flex items-center gap-1.5"
+            >
+              <UButton
+                size="xs"
+                color="neutral"
+                variant="ghost"
+                @click="startEdit(entry)"
+              >
+                Edit
+              </UButton>
+              <UButton
+                size="xs"
+                color="error"
+                variant="ghost"
+                @click="confirmingForgetId = entry.id"
+              >
+                Forget
+              </UButton>
+            </div>
+          </div>
+
+          <!-- Inline edit form -->
+          <div
+            v-if="editingId === entry.id"
+            data-testid="memory-edit-form"
+            class="space-y-2"
+          >
+            <textarea
+              v-model="editText"
+              data-testid="memory-edit-input"
+              rows="2"
+              class="w-full rounded-lg border border-slate-700 bg-slate-900 p-2 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+            />
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <select
+                v-model="editCategory"
+                data-testid="memory-edit-category"
+                class="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-200"
+              >
+                <option value="fact">fact</option>
+                <option value="preference">preference</option>
+                <option value="project">project</option>
+                <option value="person">person</option>
+                <option value="rule">rule</option>
+              </select>
+              <div class="flex items-center gap-1.5">
+                <UButton
+                  size="xs"
+                  color="primary"
+                  variant="solid"
+                  data-testid="memory-edit-save"
+                  :loading="savingEdit"
+                  :disabled="!editText.trim()"
+                  @click="handleSaveEdit(entry.id)"
+                >
+                  Save
+                </UButton>
+                <UButton
+                  size="xs"
+                  color="neutral"
+                  variant="ghost"
+                  :disabled="savingEdit"
+                  @click="cancelEdit"
+                >
+                  Cancel
+                </UButton>
+              </div>
+            </div>
+          </div>
+
+          <!-- Display text -->
+          <p
+            v-else
+            class="leading-relaxed"
+            :class="entry.active === false ? 'text-slate-400 line-through' : 'text-slate-200'"
+          >
+            {{ entry.text }}
+          </p>
+
+          <!-- Invalidated metadata -->
+          <div
+            v-if="entry.active === false"
+            data-testid="memory-invalidated-meta"
+            class="rounded-md border border-slate-800/80 bg-slate-900/60 px-2.5 py-1.5 text-[11px] text-slate-400"
+          >
+            <span v-if="entry.invalidated_reason">
+              Reason: {{ entry.invalidated_reason }}
+            </span>
+            <span v-if="entry.invalidated_at">
+              · {{ formatTimestamp(entry.invalidated_at) }}
+            </span>
+          </div>
+
+          <!-- Confirmed Forget prompt -->
+          <div
+            v-if="confirmingForgetId === entry.id"
+            data-testid="memory-forget-confirm"
+            class="space-y-2 rounded-lg border border-amber-500/40 bg-amber-950/20 p-2.5"
+          >
+            <p class="text-[11px] text-amber-200">
+              Forget this Memory Entry? It will be soft-invalidated and excluded from future recall.
+            </p>
+            <div class="flex items-center gap-2">
+              <UButton
+                size="xs"
+                color="error"
+                variant="solid"
+                :loading="forgettingId === entry.id"
+                @click="handleConfirmForget(entry.id)"
+              >
+                Confirm forget
+              </UButton>
+              <UButton
+                size="xs"
+                color="neutral"
+                variant="ghost"
+                :disabled="forgettingId === entry.id"
+                @click="confirmingForgetId = null"
+              >
+                Cancel
+              </UButton>
+            </div>
+          </div>
+        </li>
+      </ul>
+    </div>
+
+    <!-- Rolling Summary -->
     <UAlert
       v-if="errorMessage"
       color="error"

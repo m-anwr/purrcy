@@ -124,6 +124,32 @@ class TurnTraceResponse(BaseModel):
 # --- Memory & Rolling Summary REST contracts ---
 
 
+MemoryCategory = Literal["fact", "preference", "project", "person", "rule"]
+
+
+class MemoryEntryItem(BaseModel):
+    id: str
+    text: str
+    category: MemoryCategory
+    source_turn_id: str | None = None
+    created_at: str
+    updated_at: str
+    active: bool = True
+    invalidated_at: str | None = None
+    invalidated_reason: str | None = None
+    score: float | None = None
+
+
+class MemoryListResponse(BaseModel):
+    entries: list[MemoryEntryItem]
+    total: int
+
+
+class MemoryUpdateRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+    category: MemoryCategory | None = None
+
+
 class RollingSummaryResponse(BaseModel):
     summary_text: str
     last_summarized_turn_seq: int

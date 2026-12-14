@@ -37,6 +37,8 @@ fallback_models = []
 
 [memory]
 embedding_model = "BAAI/bge-small-en-v1.5"
+# Optional override: "fastembed" (local CPU) or "litellm" (provider aembedding API)
+# embedding_provider = "fastembed"
 trace_retention_days = 90
 
 [tools]
@@ -76,6 +78,7 @@ class LLMConfig(BaseModel):
 
 class MemoryConfig(BaseModel):
     embedding_model: str = "BAAI/bge-small-en-v1.5"
+    embedding_provider: Literal["fastembed", "litellm"] | None = None
     trace_retention_days: int = 90
 
 
@@ -108,6 +111,7 @@ _ENV_MAP: dict[str, tuple[str, str, type[Any]]] = {
     "PURRCY_LLM_DEFAULT_CHAT_MODEL": ("llm", "default_chat_model", str),
     "PURRCY_LLM_FALLBACK_MODELS": ("llm", "fallback_models", list),
     "PURRCY_MEMORY_EMBEDDING_MODEL": ("memory", "embedding_model", str),
+    "PURRCY_MEMORY_EMBEDDING_PROVIDER": ("memory", "embedding_provider", str),
     "PURRCY_MEMORY_TRACE_RETENTION_DAYS": ("memory", "trace_retention_days", int),
     "PURRCY_TOOLS_DEFAULT_WORKING_DIR": ("tools", "default_working_dir", str),
     "PURRCY_TOOLS_SHELL_ALLOWLIST_PREFIXES": ("tools", "shell_allowlist_prefixes", list),

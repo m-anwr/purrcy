@@ -59,6 +59,76 @@ function approvalBadgeColor(status: ToolRunTraceItem['approval_status']) {
   return 'neutral'
 }
 
+interface RetrievedMemoryTraceItem {
+  id?: string
+  text: string
+  category?: string
+  score?: number | null
+}
+
+interface ExtractionOperationTrace {
+  op: string
+  target_id?: string | null
+  text?: string | null
+  category?: string | null
+  reason?: string | null
+  skipped_secret?: boolean
+}
+
+interface ExtractionTraceBlock {
+  status?: 'pending' | 'completed' | 'skipped' | 'error' | string
+  reason?: string | null
+  candidate_count?: number
+  operations?: ExtractionOperationTrace[]
+  model?: string | null
+  latency_ms?: number | null
+  scrubber_redactions?: number
+  error?: string | null
+}
+
+const memoryTrace = computed(() => {
+  const raw = trace.value?.memory_trace
+  if (!raw || typeof raw !== 'object') {
+    return null
+  }
+  return raw as Record<string, unknown>
+})
+
+const retrievedMemories = computed<RetrievedMemoryTraceItem[]>(() => {
+  const raw = memoryTrace.value?.retrieved_memories
+  if (!Array.isArray(raw)) {
+    return []
+  }
+  return raw.map((item) => {
+    if (typeof item === 'string') {
+      return { text: item }
+    }
+    const rec = item as Record<string, unknown>
+    return {
+      id: typeof rec.id === 'string' ? rec.id : undefined,
+      text: typeof rec.text === 'string' ? rec.text : JSON.stringify(rec),
+      category: typeof rec.category === 'string' ? rec.category : undefined,
+      score: typeof rec.score === 'number' ? rec.score : null,
+    }
+  })
+})
+
+const extractionTrace = computed<ExtractionTraceBlock | null>(() => {
+  const raw = memoryTrace.value?.extraction
+  if (!raw || typeof raw !== 'object') {
+    return null
+  }
+  return raw as ExtractionTraceBlock
+})
+
+function operationBadgeColor(op: string) {
+  const normalized = op.toUpperCase()
+  if (normalized === 'ADD') return 'success'
+  if (normalized === 'UPDATE') return 'info'
+  if (normalized === 'INVALIDATE') return 'warning'
+  return 'neutral'
+}
+
 function isExpanded(toolRunId: string): boolean {
   return expandedToolRunIds.value.has(toolRunId)
 }
@@ -346,13 +416,225 @@ watch(
 
           <!-- Memory Trace (if populated) -->
           <section
-            v-if="trace.memory_trace"
-            class="space-y-2 border-t border-slate-800 pt-4"
+            v-if="memoryTrace"
+            data-testid="memory-trace-section"
+            class="space-y-3 border-t border-slate-800 pt-4"
           >
-            <h3 class="text-sm font-semibold text-slate-100">
-              Memory Trace
-            </h3>
-            <pre class="max-h-56 overflow-auto rounded-lg border border-slate-800/80 bg-slate-950 p-3 font-mono text-[11px] text-slate-200">{{ JSON.stringify(trace.memory_trace, null, 2) }}</pre>
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="text-sm font-semibold text-slate-100">
+                Memory Trace
+              </h3>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <UBadge
+                  :color="memoryTrace.rolling_summary_included ? 'primary' : 'neutral'"
+                  variant="subtle"
+                  size="xs"
+                >
+                  {{ memoryTrace.rolling_summary_included ? 'Rolling Summary included' : 'No Rolling Summary' }}
+                </UBadge>
+                <UBadge
+                  v-if="memoryTrace.drain_timed_out"
+                  color="warning"
+                  variant="subtle"
+                  size="xs"
+                >
+                  Drain capped (1.5s)
+                </UBadge>
+              </div>
+            </div>
+
+            <!-- Tier 1 context counts -->
+            <div class="grid grid-cols-2 gap-2 rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-xs">
+              <div>
+                <p class="text-[11px] text-slate-400">
+                  Tier 1 Turns
+                </p>
+                <p class="font-mono text-slate-200">
+                  {{ memoryTrace.tier1_turn_count ?? '—' }}
+                </p>
+              </div>
+              <div>
+                <p class="text-[11px] text-slate-400">
+                  Tier 1 Tokens
+                </p>
+                <p class="font-mono text-slate-200">
+                  {{ memoryTrace.tier1_tokens ?? '—' }} / {{ memoryTrace.tier1_budget_tokens ?? '—' }}
+                </p>
+              </div>
+            </div>
+
+            <!-- Retrieved Memory Entries -->
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between">
+                <h4 class="text-xs font-medium text-slate-300">
+                  Retrieved Memory Entries
+                </h4>
+                <span class="font-mono text-[11px] text-slate-400">
+                  {{ retrievedMemories.length }}
+                </span>
+              </div>
+
+              <p
+                v-if="retrievedMemories.length === 0"
+                class="rounded-lg border border-slate-800/80 bg-slate-900/40 p-2.5 text-xs text-slate-400"
+              >
+                No long-term Memory Entries retrieved for this Turn.
+              </p>
+
+              <ul
+                v-else
+                class="space-y-1.5"
+              >
+                <li
+                  v-for="(item, idx) in retrievedMemories"
+                  :key="item.id ?? idx"
+                  data-testid="retrieved-memory-item"
+                  class="space-y-1 rounded-lg border border-slate-800 bg-slate-900/60 p-2.5 text-xs"
+                >
+                  <div class="flex items-center justify-between gap-2">
+                    <UBadge
+                      v-if="item.category"
+                      color="neutral"
+                      variant="subtle"
+                      size="xs"
+                    >
+                      {{ item.category }}
+                    </UBadge>
+                    <span
+                      v-if="typeof item.score === 'number'"
+                      class="font-mono text-[11px] text-emerald-300"
+                    >
+                      score {{ item.score.toFixed(2) }}
+                    </span>
+                  </div>
+                  <p class="text-slate-200">
+                    {{ item.text }}
+                  </p>
+                </li>
+              </ul>
+            </div>
+
+            <!-- Background Extraction -->
+            <div
+              v-if="extractionTrace"
+              class="space-y-2"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <h4 class="text-xs font-medium text-slate-300">
+                  Memory Extraction
+                </h4>
+                <div class="flex items-center gap-2 font-mono text-[11px] text-slate-400">
+                  <span v-if="extractionTrace.model">
+                    {{ extractionTrace.model }}
+                  </span>
+                  <span v-if="typeof extractionTrace.latency_ms === 'number'">
+                    {{ formatLatencyMs(extractionTrace.latency_ms) }}
+                  </span>
+                </div>
+              </div>
+
+              <div
+                v-if="extractionTrace.status === 'pending'"
+                data-testid="memory-extraction-pending"
+                class="flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-900/60 p-3 text-xs text-slate-300"
+              >
+                <span>Extraction in progress…</span>
+                <UButton
+                  size="xs"
+                  color="neutral"
+                  variant="soft"
+                  data-testid="memory-extraction-refresh"
+                  :loading="loading"
+                  @click="loadTrace"
+                >
+                  Refresh
+                </UButton>
+              </div>
+
+              <div
+                v-else-if="extractionTrace.status === 'skipped'"
+                class="rounded-lg border border-slate-800/80 bg-slate-900/40 p-2.5 text-xs text-slate-400"
+              >
+                Extraction skipped ({{ extractionTrace.reason ?? 'trivial turn' }}).
+              </div>
+
+              <UAlert
+                v-else-if="extractionTrace.status === 'error'"
+                color="error"
+                variant="subtle"
+                title="Extraction error"
+                :description="extractionTrace.error ?? 'Background extraction failed.'"
+              />
+
+              <div
+                v-else
+                class="space-y-2"
+              >
+                <UBadge
+                  v-if="(extractionTrace.scrubber_redactions ?? 0) > 0"
+                  color="warning"
+                  variant="subtle"
+                  size="xs"
+                >
+                  {{ extractionTrace.scrubber_redactions }} secret redaction{{ extractionTrace.scrubber_redactions === 1 ? '' : 's' }}
+                </UBadge>
+
+                <p
+                  v-if="!extractionTrace.operations || extractionTrace.operations.length === 0"
+                  class="rounded-lg border border-slate-800/80 bg-slate-900/40 p-2.5 text-xs text-slate-400"
+                >
+                  No memory changes recorded.
+                </p>
+
+                <ul
+                  v-else
+                  class="space-y-1.5"
+                >
+                  <li
+                    v-for="(op, idx) in extractionTrace.operations"
+                    :key="`${op.op}-${op.target_id ?? idx}`"
+                    data-testid="extraction-op-item"
+                    class="space-y-1 rounded-lg border border-slate-800 bg-slate-900/60 p-2.5 text-xs"
+                  >
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <UBadge
+                        :color="operationBadgeColor(op.op)"
+                        variant="subtle"
+                        size="xs"
+                      >
+                        {{ op.op }}
+                      </UBadge>
+                      <UBadge
+                        v-if="op.category"
+                        color="neutral"
+                        variant="subtle"
+                        size="xs"
+                      >
+                        {{ op.category }}
+                      </UBadge>
+                      <span
+                        v-if="op.target_id"
+                        class="truncate font-mono text-[10px] text-slate-500"
+                      >
+                        {{ op.target_id }}
+                      </span>
+                    </div>
+                    <p
+                      v-if="op.text"
+                      class="text-slate-200"
+                    >
+                      {{ op.text }}
+                    </p>
+                    <p
+                      v-if="op.reason"
+                      class="text-[11px] text-slate-400"
+                    >
+                      {{ op.reason }}
+                    </p>
+                  </li>
+                </ul>
+              </div>
+            </div>
           </section>
         </template>
       </div>

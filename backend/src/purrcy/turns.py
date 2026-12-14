@@ -18,6 +18,7 @@ from purrcy.contracts import (
     ApprovalRequestEvent,
     ApprovalResolvedEvent,
     MascotState,
+    MemoryEntryItem,
     PendingApprovalSnapshot,
     SessionSnapshotEvent,
     StatusUpdateEvent,
@@ -31,6 +32,13 @@ from purrcy.db import Database
 from purrcy.deps import LLMRouter, ToolCapableLLMRouter
 from purrcy.llm import LLMStepMetadata, LLMTextDelta, LLMToolCall
 from purrcy.memory import RollingSummaryService, Tier1ContextAssembler
+from purrcy.tier2_memory import (
+    DEFAULT_RETRIEVAL_TOP_K,
+    DEFAULT_SCORE_THRESHOLD,
+    Tier2MemoryExtractor,
+    Tier2MemoryStore,
+    is_trivial_turn,
+)
 from purrcy.tools import (
     APPROVAL_TIMEOUT_SECONDS,
     MAX_TOOL_ITERATIONS,
@@ -149,6 +157,8 @@ class TurnOrchestrator:
         approval_timeout_seconds: float = APPROVAL_TIMEOUT_SECONDS,
         trace_logger: StructuredTraceLogger | None = None,
         rolling_summary: RollingSummaryService | None = None,
+        tier2_store: Tier2MemoryStore | None = None,
+        tier2_extractor: Tier2MemoryExtractor | None = None,
     ) -> None:
         self._db = db
         self._llm_router = llm_router
@@ -157,6 +167,8 @@ class TurnOrchestrator:
         self._approval_timeout_seconds = approval_timeout_seconds
         self._trace_logger = trace_logger
         self._rolling_summary = rolling_summary
+        self._tier2_store = tier2_store
+        self._tier2_extractor = tier2_extractor
         self._tool_runner = LocalToolRunner(db=db, config=self._config.tools)
         self._context_assembler = Tier1ContextAssembler(db=db, config=self._config)
         self._admission_lock = asyncio.Lock()
@@ -297,10 +309,13 @@ class TurnOrchestrator:
             )
             await self._db.connection.commit()
 
+            initial_stage_text = (
+                "Searching context..." if self._tier2_store is not None else "Thinking..."
+            )
             active = _ActiveTurn(
                 turn_id=turn_id,
                 mascot_state=MascotState.THINKING,
-                stage_text="Thinking...",
+                stage_text=initial_stage_text,
                 started_at=started_at,
             )
             self._active = active
@@ -319,13 +334,17 @@ class TurnOrchestrator:
                 type="status.update",
                 turn_id=turn_id,
                 mascot_state=MascotState.THINKING,
-                stage_text="Thinking...",
+                stage_text=initial_stage_text,
                 started_at=started_at,
             )
             await self._ws_manager.broadcast_json(status_ev.model_dump(mode="json"))
 
             active.task = asyncio.create_task(
-                self._run_turn(active=active, started_monotonic=started_monotonic)
+                self._run_turn(
+                    active=active,
+                    user_text=cleaned_text,
+                    started_monotonic=started_monotonic,
+                )
             )
 
     async def respond_approval(
@@ -539,18 +558,66 @@ class TurnOrchestrator:
                 truncated=truncated,
             )
 
-    async def _run_turn(self, *, active: _ActiveTurn, started_monotonic: float) -> None:
+    async def _run_turn(
+        self,
+        *,
+        active: _ActiveTurn,
+        user_text: str,
+        started_monotonic: float,
+    ) -> None:
         turn_id = active.turn_id
         metrics = _TurnMetrics()
         memory_trace_json: str | None = None
         try:
+            drain_waited_ms = 0
+            drain_timed_out = False
+            retrieved_entries: list[MemoryEntryItem] | None = None
+
+            if self._tier2_extractor is not None:
+                drain_waited_ms, drain_timed_out = await self._tier2_extractor.drain()
+
+            if self._tier2_store is not None:
+                try:
+                    retrieved_entries = await self._tier2_store.search(
+                        user_text,
+                        limit=DEFAULT_RETRIEVAL_TOP_K,
+                        score_threshold=DEFAULT_SCORE_THRESHOLD,
+                        include_invalidated=False,
+                    )
+                except Exception as exc:
+                    retrieved_entries = []
+                    if self._trace_logger is not None:
+                        self._trace_logger.emit(
+                            "tier2_memory.retrieval_error",
+                            turn_id=turn_id,
+                            error=str(exc) or type(exc).__name__,
+                        )
+
             assembled = await self._context_assembler.assemble(
                 active_turn_id=turn_id,
                 system_prompt=_SYSTEM_PROMPT,
                 tool_schemas=TOOL_SCHEMAS,
+                retrieved_entries=retrieved_entries,
             )
             messages = assembled.messages
-            memory_trace_json = json.dumps(assembled.memory_trace, sort_keys=True)
+            trace_payload = dict(assembled.memory_trace)
+            if self._tier2_extractor is not None:
+                trace_payload["drain_waited_ms"] = drain_waited_ms
+                trace_payload["drain_timed_out"] = drain_timed_out
+                if is_trivial_turn(user_text):
+                    trace_payload["extraction"] = {
+                        "status": "skipped",
+                        "reason": "trivial_turn",
+                        "candidate_count": 0,
+                        "operations": [],
+                        "model": None,
+                        "latency_ms": 0,
+                        "scrubber_redactions": 0,
+                        "error": None,
+                    }
+                else:
+                    trace_payload["extraction"] = {"status": "pending"}
+            memory_trace_json = json.dumps(trace_payload, sort_keys=True)
             tool_ordinal = 0
             hit_iteration_cap = False
 
@@ -732,6 +799,12 @@ class TurnOrchestrator:
             await self._ws_manager.broadcast_json(
                 _item_to_ws_event(assistant_item).model_dump(mode="json")
             )
+            if self._tier2_extractor is not None:
+                self._tier2_extractor.enqueue(
+                    turn_id=turn_id,
+                    user_text=user_text,
+                    assistant_text=active.buffered_text,
+                )
             if self._rolling_summary is not None:
                 self._rolling_summary.schedule_check()
         except asyncio.CancelledError:

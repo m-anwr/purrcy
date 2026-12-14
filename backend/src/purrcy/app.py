@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, suppress
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -28,6 +28,10 @@ from purrcy.contracts import (
     DeviceListResponse,
     DeviceRevokeResponse,
     HealthResponse,
+    MemoryCategory,
+    MemoryEntryItem,
+    MemoryListResponse,
+    MemoryUpdateRequest,
     ModelSettingsResponse,
     ModelSettingsUpdateRequest,
     PairRequest,
@@ -53,6 +57,7 @@ from purrcy.memory import RollingSummaryService
 from purrcy.paths import HostPaths, resolve_paths
 from purrcy.providers import ProviderSettingsService
 from purrcy.secrets import SecretStoreError
+from purrcy.tier2_memory import QdrantTier2MemoryStore, Tier2MemoryExtractor, Tier2MemoryStore
 from purrcy.traces import StructuredTraceLogger, TurnTraceService
 from purrcy.turns import TurnOrchestrator
 from purrcy.ws import ConnectionManager, handle_agent_websocket
@@ -101,6 +106,9 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
         admin_server: AdminSocketServer | None = None
         turns: TurnOrchestrator | None = None
         rolling_summary: RollingSummaryService | None = None
+        tier2_store: QdrantTier2MemoryStore | None = None
+        tier2_extractor: Tier2MemoryExtractor | None = None
+        warmup_task: asyncio.Task[None] | None = None
         trace_logger: StructuredTraceLogger | None = None
         retention_task: asyncio.Task[None] | None = None
         ws_manager = ConnectionManager()
@@ -136,6 +144,33 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 trace_logger=trace_logger,
             )
             rolling_summary.start()
+
+            tier2_store = QdrantTier2MemoryStore(
+                qdrant_dir=paths.qdrant_dir,
+                embedder=resolved_deps.embedder,
+                embedding_model_name=config.memory.embedding_model,
+                trace_logger=trace_logger,
+            )
+            await tier2_store.open()
+
+            tier2_extractor = Tier2MemoryExtractor(
+                db=db,
+                store=tier2_store,
+                llm_router=resolved_deps.llm_router,
+                trace_logger=trace_logger,
+            )
+            tier2_extractor.start()
+
+            async def _warmup_embedder() -> None:
+                warmup_fn: Any = getattr(resolved_deps.embedder, "warmup", None)
+                if callable(warmup_fn):
+                    with suppress(Exception):
+                        await cast(Any, warmup_fn)()
+                        await tier2_store.ensure_embedding_index()
+
+            if callable(getattr(resolved_deps.embedder, "warmup", None)):
+                warmup_task = asyncio.create_task(_warmup_embedder())
+
             turns = TurnOrchestrator(
                 db=db,
                 llm_router=resolved_deps.llm_router,
@@ -144,6 +179,8 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 approval_timeout_seconds=resolved_deps.approval_timeout_seconds,
                 trace_logger=trace_logger,
                 rolling_summary=rolling_summary,
+                tier2_store=tier2_store,
+                tier2_extractor=tier2_extractor,
             )
 
             async def _broadcast_settings_update(event: SettingsUpdatedEvent) -> None:
@@ -176,6 +213,8 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             app.state.auth = auth
             app.state.turns = turns
             app.state.rolling_summary = rolling_summary
+            app.state.tier2_store = tier2_store
+            app.state.tier2_extractor = tier2_extractor
             app.state.traces = traces
             app.state.trace_logger = trace_logger
             app.state.providers = providers
@@ -184,6 +223,10 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             app.state.rate_limiter = rate_limiter
             yield
         finally:
+            if warmup_task is not None and not warmup_task.done():
+                warmup_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await warmup_task
             if retention_task is not None and not retention_task.done():
                 retention_task.cancel()
                 with suppress(asyncio.CancelledError):
@@ -192,6 +235,8 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 if turns is not None:
                     await turns.shutdown()
             finally:
+                if tier2_extractor is not None:
+                    await tier2_extractor.shutdown(drain_timeout=5.0)
                 if rolling_summary is not None:
                     await rolling_summary.shutdown()
                 try:
@@ -205,11 +250,15 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                             await resolved_deps.tunnel_provider.stop()
                         finally:
                             try:
-                                await db.close()
+                                if tier2_store is not None:
+                                    await tier2_store.close()
                             finally:
-                                if trace_logger is not None:
-                                    trace_logger.close()
-                                lock.release()
+                                try:
+                                    await db.close()
+                                finally:
+                                    if trace_logger is not None:
+                                        trace_logger.close()
+                                    lock.release()
 
     app = FastAPI(
         title="Purrcy Host Node API",
@@ -362,6 +411,29 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
         return trace
 
     @app.get(
+        "/api/memories",
+        response_model=MemoryListResponse,
+        operation_id="listMemories",
+        tags=["memory"],
+    )
+    async def list_memories(
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+        q: Annotated[str | None, Query()] = None,
+        category: Annotated[MemoryCategory | None, Query()] = None,
+        include_invalidated: Annotated[bool, Query()] = False,
+        limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    ) -> MemoryListResponse:
+        store: Tier2MemoryStore = request.app.state.tier2_store
+        entries = await store.list_entries(
+            query=q,
+            category=category,
+            include_invalidated=include_invalidated,
+            limit=limit,
+        )
+        return MemoryListResponse(entries=entries, total=len(entries))
+
+    @app.get(
         "/api/memories/summary",
         response_model=RollingSummaryResponse,
         operation_id="getRollingSummary",
@@ -386,6 +458,61 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
     ) -> RollingSummaryResponse:
         rolling_summary: RollingSummaryService = request.app.state.rolling_summary
         return await rolling_summary.reset_summary()
+
+    @app.patch(
+        "/api/memories/{memory_id}",
+        response_model=MemoryEntryItem,
+        operation_id="updateMemory",
+        tags=["memory"],
+    )
+    async def update_memory(
+        memory_id: str,
+        body: MemoryUpdateRequest,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> MemoryEntryItem:
+        store: Tier2MemoryStore = request.app.state.tier2_store
+        existing = await store.get_entry(memory_id)
+        if existing is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Memory Entry not found.",
+            )
+        updated, _redactions = await store.update_entry(
+            memory_id,
+            text=body.text,
+            category=body.category,
+        )
+        if updated is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Memory Entry cannot be empty or contain only secrets.",
+            )
+        return updated
+
+    @app.delete(
+        "/api/memories/{memory_id}",
+        response_model=MemoryEntryItem,
+        operation_id="deleteMemory",
+        tags=["memory"],
+    )
+    async def delete_memory(
+        memory_id: str,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+        reason: Annotated[str | None, Query()] = None,
+    ) -> MemoryEntryItem:
+        store: Tier2MemoryStore = request.app.state.tier2_store
+        invalidated = await store.invalidate_entry(
+            memory_id,
+            reason=(reason or "").strip() or "Forgotten by user",
+        )
+        if invalidated is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Memory Entry not found.",
+            )
+        return invalidated
 
     @app.get(
         "/api/providers",

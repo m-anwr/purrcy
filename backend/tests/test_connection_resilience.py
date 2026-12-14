@@ -241,7 +241,8 @@ class TestConnectionResilienceAndReplay:
                     lambda e: e["type"] == "timeline.message" and e["role"] == "assistant",
                 )
                 assert [m["seq"] for m in replayed if m["type"] == "timeline.message"] == [1, 2]
-                assert len(fake_llm.calls) == 1
+                chat_calls = [call for call in fake_llm.calls if call[0] == "chat"]
+                assert len(chat_calls) == 1
 
             timeline = client.get("/api/timeline", headers=headers).json()
             assert timeline["latest_seq"] == 2

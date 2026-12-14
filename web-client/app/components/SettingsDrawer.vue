@@ -1,6 +1,19 @@
 <script setup lang="ts">
-import type { PairedDeviceInfo, RollingSummaryResponse } from '~/types/generated/types.gen'
-import { fetchRollingSummary, resetRollingSummary } from '~/utils/memoryClient'
+import type {
+  MemoryEntryItem,
+  MemoryUpdateRequest,
+  PairedDeviceInfo,
+  RollingSummaryResponse,
+} from '~/types/generated/types.gen'
+import type { MemoryFilterState } from './MemorySettings.vue'
+import {
+  deleteMemory,
+  fetchMemories,
+  fetchRollingSummary,
+  resetRollingSummary,
+  updateMemory,
+  type MemoryCategory,
+} from '~/utils/memoryClient'
 
 const open = defineModel<boolean>('open', { default: false })
 
@@ -32,6 +45,83 @@ const rollingSummary = ref<RollingSummaryResponse | null>(null)
 const loadingSummary = ref(false)
 const resettingSummary = ref(false)
 const summaryErrorMessage = ref<string | null>(null)
+
+const memories = ref<MemoryEntryItem[]>([])
+const loadingMemories = ref(false)
+const memoriesErrorMessage = ref<string | null>(null)
+const memorySearchQuery = ref('')
+const memoryCategory = ref<MemoryCategory | 'all'>('all')
+const showInvalidatedMemories = ref(false)
+
+async function loadMemories(filters?: MemoryFilterState) {
+  if (!pairedDevice.value) {
+    memories.value = []
+    return
+  }
+  if (filters) {
+    memorySearchQuery.value = filters.q
+    memoryCategory.value = filters.category
+    showInvalidatedMemories.value = filters.includeInvalidated
+  }
+  loadingMemories.value = true
+  memoriesErrorMessage.value = null
+  try {
+    const response = await fetchMemories(
+      (hostUrl, path, init) => client.authorizedFetch(hostUrl, path, init),
+      activeHostUrl.value,
+      {
+        q: memorySearchQuery.value,
+        category: memoryCategory.value,
+        includeInvalidated: showInvalidatedMemories.value,
+      },
+    )
+    memories.value = response.entries
+  } catch (err) {
+    memoriesErrorMessage.value =
+      err instanceof Error ? err.message : 'Unable to load Memory Entries'
+  } finally {
+    loadingMemories.value = false
+  }
+}
+
+async function handleUpdateMemory(memoryId: string, body: MemoryUpdateRequest) {
+  if (!pairedDevice.value) {
+    return
+  }
+  memoriesErrorMessage.value = null
+  try {
+    await updateMemory(
+      (hostUrl, path, init) => client.authorizedFetch(hostUrl, path, init),
+      activeHostUrl.value,
+      memoryId,
+      body,
+    )
+    await loadMemories()
+  } catch (err) {
+    memoriesErrorMessage.value =
+      err instanceof Error ? err.message : 'Unable to update Memory Entry'
+    throw err
+  }
+}
+
+async function handleForgetMemory(memoryId: string) {
+  if (!pairedDevice.value) {
+    return
+  }
+  memoriesErrorMessage.value = null
+  try {
+    await deleteMemory(
+      (hostUrl, path, init) => client.authorizedFetch(hostUrl, path, init),
+      activeHostUrl.value,
+      memoryId,
+    )
+    await loadMemories()
+  } catch (err) {
+    memoriesErrorMessage.value =
+      err instanceof Error ? err.message : 'Unable to forget Memory Entry'
+    throw err
+  }
+}
 
 async function loadRollingSummary() {
   if (!pairedDevice.value) {
@@ -107,6 +197,7 @@ watch(open, async (isOpen) => {
     void loadDevices()
     if (pairedDevice.value) {
       void loadRollingSummary()
+      void loadMemories()
       await refreshProvidersAndModels()
       void loadAllConfiguredModels(false)
     }
@@ -225,7 +316,7 @@ watch(open, async (isOpen) => {
               Memory
             </h2>
             <p class="text-xs text-slate-400">
-              Inspect or reset Purrcy's conversational Rolling Summary.
+              Search, edit, or forget long-term Memory Entries and manage the Rolling Summary.
             </p>
           </div>
 
@@ -244,6 +335,15 @@ watch(open, async (isOpen) => {
             :error-message="summaryErrorMessage"
             :on-refresh="loadRollingSummary"
             :on-reset="handleResetRollingSummary"
+            :memories="memories"
+            :loading-memories="loadingMemories"
+            :memories-error="memoriesErrorMessage"
+            :search-query="memorySearchQuery"
+            :selected-category="memoryCategory"
+            :include-invalidated="showInvalidatedMemories"
+            :on-search-memories="loadMemories"
+            :on-update-memory="handleUpdateMemory"
+            :on-forget-memory="handleForgetMemory"
           />
         </section>
 

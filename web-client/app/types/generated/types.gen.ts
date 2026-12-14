@@ -150,6 +150,80 @@ export type HealthResponse = {
 export type MascotState = 'greeting' | 'thinking' | 'executing' | 'alert' | 'completed' | 'dozing' | 'embarrassed';
 
 /**
+ * MemoryEntryItem
+ */
+export type MemoryEntryItem = {
+    /**
+     * Active
+     */
+    active?: boolean;
+    /**
+     * Category
+     */
+    category: 'fact' | 'preference' | 'project' | 'person' | 'rule';
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Invalidated At
+     */
+    invalidated_at?: string | null;
+    /**
+     * Invalidated Reason
+     */
+    invalidated_reason?: string | null;
+    /**
+     * Score
+     */
+    score?: number | null;
+    /**
+     * Source Turn Id
+     */
+    source_turn_id?: string | null;
+    /**
+     * Text
+     */
+    text: string;
+    /**
+     * Updated At
+     */
+    updated_at: string;
+};
+
+/**
+ * MemoryListResponse
+ */
+export type MemoryListResponse = {
+    /**
+     * Entries
+     */
+    entries: Array<MemoryEntryItem>;
+    /**
+     * Total
+     */
+    total: number;
+};
+
+/**
+ * MemoryUpdateRequest
+ */
+export type MemoryUpdateRequest = {
+    /**
+     * Category
+     */
+    category?: ('fact' | 'preference' | 'project' | 'person' | 'rule') | null;
+    /**
+     * Text
+     */
+    text: string;
+};
+
+/**
  * ModelOption
  */
 export type ModelOption = {
@@ -1091,6 +1165,48 @@ export type GetHealthResponses = {
 
 export type GetHealthResponse = GetHealthResponses[keyof GetHealthResponses];
 
+export type ListMemoriesData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Q
+         */
+        q?: string | null;
+        /**
+         * Category
+         */
+        category?: ('fact' | 'preference' | 'project' | 'person' | 'rule') | null;
+        /**
+         * Include Invalidated
+         */
+        include_invalidated?: boolean;
+        /**
+         * Limit
+         */
+        limit?: number;
+    };
+    url: '/api/memories';
+};
+
+export type ListMemoriesErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ListMemoriesError = ListMemoriesErrors[keyof ListMemoriesErrors];
+
+export type ListMemoriesResponses = {
+    /**
+     * Successful Response
+     */
+    200: MemoryListResponse;
+};
+
+export type ListMemoriesResponse = ListMemoriesResponses[keyof ListMemoriesResponses];
+
 export type ResetRollingSummaryData = {
     body?: never;
     path?: never;
@@ -1122,6 +1238,71 @@ export type GetRollingSummaryResponses = {
 };
 
 export type GetRollingSummaryResponse = GetRollingSummaryResponses[keyof GetRollingSummaryResponses];
+
+export type DeleteMemoryData = {
+    body?: never;
+    path: {
+        /**
+         * Memory Id
+         */
+        memory_id: string;
+    };
+    query?: {
+        /**
+         * Reason
+         */
+        reason?: string | null;
+    };
+    url: '/api/memories/{memory_id}';
+};
+
+export type DeleteMemoryErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DeleteMemoryError = DeleteMemoryErrors[keyof DeleteMemoryErrors];
+
+export type DeleteMemoryResponses = {
+    /**
+     * Successful Response
+     */
+    200: MemoryEntryItem;
+};
+
+export type DeleteMemoryResponse = DeleteMemoryResponses[keyof DeleteMemoryResponses];
+
+export type UpdateMemoryData = {
+    body: MemoryUpdateRequest;
+    path: {
+        /**
+         * Memory Id
+         */
+        memory_id: string;
+    };
+    query?: never;
+    url: '/api/memories/{memory_id}';
+};
+
+export type UpdateMemoryErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type UpdateMemoryError = UpdateMemoryErrors[keyof UpdateMemoryErrors];
+
+export type UpdateMemoryResponses = {
+    /**
+     * Successful Response
+     */
+    200: MemoryEntryItem;
+};
+
+export type UpdateMemoryResponse = UpdateMemoryResponses[keyof UpdateMemoryResponses];
 
 export type ListProvidersData = {
     body?: never;

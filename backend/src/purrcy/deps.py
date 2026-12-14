@@ -58,10 +58,57 @@ class ProductionLLMRouter(LiteLLMRouter):
 
 
 class ProductionEmbedder:
-    """Production local embedder seam (wired to fastembed in Issue 18)."""
+    """Production embedder delegating to local CPU fastembed or pinned LiteLLM aembedding."""
+
+    def __init__(self, env: Mapping[str, str] | None = None) -> None:
+        self._env = os.environ if env is None else env
+        self._delegate: Any = None
+
+    def _resolve(self) -> Any:
+        if self._delegate is not None:
+            return self._delegate
+        from purrcy.config import load_config_readonly
+        from purrcy.paths import resolve_paths
+        from purrcy.tier2_memory import (
+            FastEmbedEmbedder,
+            LiteLLMEmbedder,
+            resolve_embedding_provider,
+        )
+
+        paths = resolve_paths(self._env)
+        config = load_config_readonly(paths.config_file, env=self._env)
+        provider = resolve_embedding_provider(
+            config.memory.embedding_model,
+            config.memory.embedding_provider,
+        )
+        if provider == "litellm":
+            self._delegate = LiteLLMEmbedder(model_name=config.memory.embedding_model)
+        else:
+            self._delegate = FastEmbedEmbedder(
+                model_name=config.memory.embedding_model,
+                cache_dir=paths.fastembed_cache_dir,
+            )
+        return self._delegate
+
+    @property
+    def model_name(self) -> str:
+        return str(self._resolve().model_name)
+
+    @property
+    def dimension(self) -> int | None:
+        raw = getattr(self._resolve(), "dimension", None)
+        return int(raw) if isinstance(raw, int) else None
+
+    @property
+    def ready(self) -> bool:
+        return bool(getattr(self._resolve(), "ready", False))
+
+    async def warmup(self) -> None:
+        await self._resolve().warmup()
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
-        raise NotImplementedError("Local fastembed embedder is not yet initialized")
+        result: list[list[float]] = await self._resolve().embed(texts)
+        return result
 
 
 class ProductionSecretStore:
@@ -130,7 +177,7 @@ def build_production_deps(env: Mapping[str, str] | None = None) -> HostNodeDeps:
     resolved_env = os.environ if env is None else env
     return HostNodeDeps(
         llm_router=ProductionLLMRouter(env=resolved_env),
-        embedder=ProductionEmbedder(),
+        embedder=ProductionEmbedder(env=resolved_env),
         secret_store=ProductionSecretStore(env=resolved_env),
         tunnel_provider=ProductionTunnelProvider(),
         env=resolved_env,
