@@ -50,21 +50,8 @@ _RECENT_HISTORY_LIMIT = 24
 
 @dataclass(slots=True)
 class _PendingApproval:
-    approval_id: str
-    turn_id: str
-    tool_name: str
-    action_summary: str
-    detail: str
+    snapshot: PendingApprovalSnapshot
     future: asyncio.Future[Literal["approve", "reject"]]
-
-    def to_snapshot(self) -> PendingApprovalSnapshot:
-        return PendingApprovalSnapshot(
-            approval_id=self.approval_id,
-            turn_id=self.turn_id,
-            tool_name=self.tool_name,
-            action_summary=self.action_summary,
-            detail=self.detail,
-        )
 
 
 @dataclass(slots=True)
@@ -159,7 +146,7 @@ class TurnOrchestrator:
             stage_text=active.stage_text,
             buffered_text=active.buffered_text,
             pending_approval=(
-                None if active.pending_approval is None else active.pending_approval.to_snapshot()
+                None if active.pending_approval is None else active.pending_approval.snapshot
             ),
         )
 
@@ -308,7 +295,7 @@ class TurnOrchestrator:
         if active is None or active.pending_approval is None:
             return False
         pending = active.pending_approval
-        if pending.approval_id != approval_id or pending.future.done():
+        if pending.snapshot.approval_id != approval_id or pending.future.done():
             return False
         pending.future.set_result(decision)
         return True
@@ -349,6 +336,15 @@ class TurnOrchestrator:
         )
         await self._ws_manager.broadcast_json(status_ev.model_dump(mode="json"))
 
+    async def _emit_delta(self, active: _ActiveTurn, delta: str) -> None:
+        active.buffered_text += delta
+        delta_ev = TokenDeltaEvent(
+            type="token.delta",
+            turn_id=active.turn_id,
+            delta=delta,
+        )
+        await self._ws_manager.broadcast_json(delta_ev.model_dump(mode="json"))
+
     async def _stream_step(
         self,
         *,
@@ -366,13 +362,7 @@ class TurnOrchestrator:
                     if not item.delta:
                         continue
                     step_text += item.delta
-                    active.buffered_text += item.delta
-                    delta_ev = TokenDeltaEvent(
-                        type="token.delta",
-                        turn_id=active.turn_id,
-                        delta=item.delta,
-                    )
-                    await self._ws_manager.broadcast_json(delta_ev.model_dump(mode="json"))
+                    await self._emit_delta(active, item.delta)
                 else:
                     tool_calls.append(item)
         else:
@@ -380,13 +370,7 @@ class TurnOrchestrator:
                 if not delta:
                     continue
                 step_text += delta
-                active.buffered_text += delta
-                delta_ev = TokenDeltaEvent(
-                    type="token.delta",
-                    turn_id=active.turn_id,
-                    delta=delta,
-                )
-                await self._ws_manager.broadcast_json(delta_ev.model_dump(mode="json"))
+                await self._emit_delta(active, delta)
 
         return step_text, tool_calls
 
@@ -403,24 +387,24 @@ class TurnOrchestrator:
         loop = asyncio.get_running_loop()
         future: asyncio.Future[Literal["approve", "reject"]] = loop.create_future()
 
-        pending = _PendingApproval(
+        snapshot = PendingApprovalSnapshot(
             approval_id=approval_id,
             turn_id=active.turn_id,
             tool_name=tool_name,
             action_summary=action_summary,
             detail=detail,
-            future=future,
         )
+        pending = _PendingApproval(snapshot=snapshot, future=future)
         active.pending_approval = pending
         await self._set_stage(active, MascotState.ALERT, "Needs your approval")
 
         req_ev = ApprovalRequestEvent(
             type="approval.request",
-            approval_id=approval_id,
-            turn_id=active.turn_id,
-            tool_name=tool_name,
-            action_summary=action_summary,
-            detail=detail,
+            approval_id=snapshot.approval_id,
+            turn_id=snapshot.turn_id,
+            tool_name=snapshot.tool_name,
+            action_summary=snapshot.action_summary,
+            detail=snapshot.detail,
         )
         await self._ws_manager.broadcast_json(req_ev.model_dump(mode="json"))
 
@@ -429,6 +413,18 @@ class TurnOrchestrator:
             decision = await asyncio.wait_for(future, timeout=self._approval_timeout_seconds)
         except TimeoutError:
             decision = "expired"
+        except asyncio.CancelledError:
+            if active.pending_approval is pending:
+                active.pending_approval = None
+            with contextlib.suppress(Exception):
+                await self._ws_manager.broadcast_json(
+                    ApprovalResolvedEvent(
+                        type="approval.resolved",
+                        approval_id=approval_id,
+                        decision="reject",
+                    ).model_dump(mode="json")
+                )
+            raise
         finally:
             if active.pending_approval is pending:
                 active.pending_approval = None
@@ -654,17 +650,6 @@ class TurnOrchestrator:
                 _item_to_ws_event(assistant_item).model_dump(mode="json")
             )
         except asyncio.CancelledError:
-            if active.pending_approval is not None:
-                stale_id = active.pending_approval.approval_id
-                active.pending_approval = None
-                with contextlib.suppress(Exception):
-                    await self._ws_manager.broadcast_json(
-                        ApprovalResolvedEvent(
-                            type="approval.resolved",
-                            approval_id=stale_id,
-                            decision="reject",
-                        ).model_dump(mode="json")
-                    )
             await self._finish_turn_failure(
                 turn_id=turn_id,
                 started_monotonic=started_monotonic,

@@ -299,16 +299,10 @@ def build_approval_preview(tool_name: str, args: dict[str, Any]) -> tuple[str, s
     return summary, detail
 
 
-def _terminate_process_group(pid: int) -> None:
-    """Send SIGTERM to the subprocess group; ignore if already gone."""
+def _signal_process_group(pid: int, sig: signal.Signals) -> None:
+    """Send a signal to the subprocess group; ignore if already gone."""
     with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
-        os.killpg(pid, signal.SIGTERM)
-
-
-def _kill_process_group(pid: int) -> None:
-    """Send SIGKILL to the subprocess group; ignore if already gone."""
-    with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
-        os.killpg(pid, signal.SIGKILL)
+        os.killpg(pid, sig)
 
 
 class LocalToolRunner:
@@ -467,7 +461,7 @@ class LocalToolRunner:
                 """
                 SELECT turn_id, status, started_at, completed_at, model_provider, model_id,
                        fallback_used, prompt_tokens, completion_tokens, latency_ms,
-                       error_code, error_message
+                       error_code, error_message, memory_trace_json
                 FROM turns
                 WHERE turn_id = ?
                 """,
@@ -478,7 +472,7 @@ class LocalToolRunner:
                 """
                 SELECT turn_id, status, started_at, completed_at, model_provider, model_id,
                        fallback_used, prompt_tokens, completion_tokens, latency_ms,
-                       error_code, error_message
+                       error_code, error_message, memory_trace_json
                 FROM turns
                 ORDER BY started_at DESC
                 LIMIT ?
@@ -519,6 +513,15 @@ class LocalToolRunner:
                 for tr in tool_rows
             ]
 
+            raw_memory_trace = row["memory_trace_json"]
+            memory_trace: Any = None
+            if isinstance(raw_memory_trace, str) and raw_memory_trace.strip():
+                sanitized_mt = sanitize_text(raw_memory_trace)
+                try:
+                    memory_trace = json.loads(sanitized_mt)
+                except json.JSONDecodeError:
+                    memory_trace = sanitized_mt
+
             traces.append(
                 {
                     "turn_id": tid,
@@ -537,6 +540,7 @@ class LocalToolRunner:
                         if row["error_message"] is None
                         else sanitize_text(str(row["error_message"]))
                     ),
+                    "memory_trace": memory_trace,
                     "tool_runs": tool_runs,
                 }
             )
@@ -612,10 +616,10 @@ class LocalToolRunner:
 
         async def _cleanup_group() -> None:
             pgid = proc.pid
-            _terminate_process_group(pgid)
+            _signal_process_group(pgid, signal.SIGTERM)
             with contextlib.suppress(TimeoutError, Exception):
                 await asyncio.wait_for(proc.wait(), timeout=0.5)
-            _kill_process_group(pgid)
+            _signal_process_group(pgid, signal.SIGKILL)
             with contextlib.suppress(TimeoutError, Exception):
                 await asyncio.wait_for(proc.wait(), timeout=0.5)
 

@@ -191,6 +191,7 @@ export class TimelineController {
 
       case 'status.update': {
         this.clearCompletedTimer()
+        this.completedTriggeredForTurn = null
         this.clearDozingTimer()
         this.lastError = null
         this.clearWatchdogFlags(true)
@@ -269,6 +270,7 @@ export class TimelineController {
 
       case 'approval.request': {
         this.clearCompletedTimer()
+        this.completedTriggeredForTurn = null
         this.clearDozingTimer()
         this.clearWatchdogFlags(false)
         this.activeTurnId = event.turn_id

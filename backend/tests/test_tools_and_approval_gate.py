@@ -169,13 +169,17 @@ class TestReadOnlyToolsAutonomous:
             client: Any = cast(Any, raw_client)
             token = _pair_device(client, app, "Workstation")
 
-            # Seed an error turn containing a secret-like token to verify turn_trace_read scrubs it
+            # Seed an error turn containing a secret-like token and memory_trace to verify
+            # turn_trace_read returns memory_trace and scrubs secrets
             async def _seed_secret_turn() -> None:
                 await app.state.db.connection.execute(
                     """
-                    INSERT INTO turns (turn_id, status, started_at, error_code, error_message)
+                    INSERT INTO turns (
+                        turn_id, status, started_at, error_code, error_message, memory_trace_json
+                    )
                     VALUES ('turn_prev', 'error', '2026-01-01T00:00:00+00:00', 'llm_error',
-                            'Auth failed for sk-supersecretkey1234567890')
+                            'Auth failed for sk-supersecretkey1234567890',
+                            '{"retrieved": [{"id": "mem_1", "score": 0.82}]}')
                     """
                 )
                 await app.state.db.connection.commit()
@@ -224,6 +228,9 @@ class TestReadOnlyToolsAutonomous:
             )
             assert "sk-supersecretkey1234567890" not in trace_result
             assert "[REDACTED]" in trace_result
+            parsed_traces = json.loads(trace_result)["traces"]
+            prev_trace = next(t for t in parsed_traces if t["turn_id"] == "turn_prev")
+            assert prev_trace["memory_trace"] == {"retrieved": [{"id": "mem_1", "score": 0.82}]}
 
 
 class TestApprovalGateAndAllowlist:
@@ -501,6 +508,46 @@ class TestApprovalGateAndAllowlist:
                     lambda e: e["type"] == "timeline.message" and e["role"] == "assistant",
                 )
                 assert events2[-1]["content"] == "Next turn works!"
+
+    def test_turn_cancel_during_approval_gate_broadcasts_approval_resolved(
+        self, tmp_path: Path
+    ) -> None:
+        workdir = tmp_path / "workspace"
+        workdir.mkdir()
+
+        llm = _ScriptedToolLLMRouter(
+            steps=[
+                [
+                    LLMToolCall(
+                        call_id="call_wait",
+                        name="shell_run",
+                        arguments=json.dumps({"command": "echo never"}),
+                    )
+                ],
+                [LLMTextDelta(delta="Unreachable")],
+            ]
+        )
+        app = create_app(deps=_deps(tmp_path / "home", llm, working_dir=workdir))
+
+        with TestClient(app) as raw_client:
+            client: Any = cast(Any, raw_client)
+            token = _pair_device(client, app, "Desktop")
+
+            with client.websocket_connect("/ws/agent") as ws:
+                ws.send_json({"type": "auth.hello", "token": token})
+                ws.receive_json()
+
+                ws.send_json({"type": "prompt.send", "client_msg_id": "ca-1", "text": "Gate"})
+                req = _recv_until(ws, lambda e: e["type"] == "approval.request")[-1]
+                ws.send_json({"type": "turn.cancel", "turn_id": req["turn_id"]})
+                rest = _recv_until(ws, lambda e: e["type"] == "turn.error")
+                assert any(
+                    e["type"] == "approval.resolved"
+                    and e["approval_id"] == req["approval_id"]
+                    and e["decision"] == "reject"
+                    for e in rest
+                )
+                assert rest[-1]["code"] == "turn_cancelled"
 
 
 class TestExecutionGuardrails:

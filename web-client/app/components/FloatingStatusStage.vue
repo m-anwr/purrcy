@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import type { MascotState, PendingApprovalSnapshot } from '../types/generated/types.gen'
 import type { StageLayout } from '../utils/stageLayout'
+import ApprovalGateCard from './ApprovalGateCard.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -152,34 +153,12 @@ const accentClasses = computed(() => {
           </button>
         </div>
 
-        <div
+        <ApprovalGateCard
           v-if="pendingApproval"
-          data-testid="approval-gate-card"
-          class="flex w-full flex-col gap-2"
-        >
-          <pre
-            data-testid="approval-detail"
-            class="m-0 max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-amber-500/30 bg-slate-950/80 p-2 font-mono text-[11px] leading-relaxed text-slate-200"
-          >{{ pendingApproval.detail }}</pre>
-          <div class="flex items-center justify-end gap-2">
-            <button
-              type="button"
-              data-testid="approval-reject-btn"
-              class="rounded-lg bg-slate-800/90 px-3 py-1.5 text-xs font-semibold text-slate-200 ring-1 ring-slate-600/70 hover:bg-slate-700"
-              @click="emit('reject', pendingApproval.approval_id)"
-            >
-              Reject
-            </button>
-            <button
-              type="button"
-              data-testid="approval-approve-btn"
-              class="rounded-lg bg-emerald-500/25 px-3 py-1.5 text-xs font-semibold text-emerald-100 ring-1 ring-emerald-400/50 hover:bg-emerald-500/35"
-              @click="emit('approve', pendingApproval.approval_id)"
-            >
-              Approve
-            </button>
-          </div>
-        </div>
+          :approval="pendingApproval"
+          @approve="emit('approve', $event)"
+          @reject="emit('reject', $event)"
+        />
       </template>
 
       <template v-else>
@@ -297,40 +276,14 @@ const accentClasses = computed(() => {
           {{ stageText }}
         </p>
 
-        <div
+        <ApprovalGateCard
           v-if="pendingApproval"
-          data-testid="approval-gate-card"
-          class="flex flex-col gap-2 pt-0.5"
-        >
-          <p
-            data-testid="approval-summary"
-            class="m-0 text-xs text-amber-100/90"
-          >
-            {{ pendingApproval.action_summary }}
-          </p>
-          <pre
-            data-testid="approval-detail"
-            class="m-0 max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-amber-500/30 bg-slate-950/80 p-2 font-mono text-[11px] leading-relaxed text-slate-200"
-          >{{ pendingApproval.detail }}</pre>
-          <div class="flex items-center justify-end gap-2">
-            <button
-              type="button"
-              data-testid="approval-reject-btn"
-              class="rounded-lg bg-slate-800/90 px-3 py-1.5 text-xs font-semibold text-slate-200 ring-1 ring-slate-600/70 hover:bg-slate-700"
-              @click="emit('reject', pendingApproval.approval_id)"
-            >
-              Reject
-            </button>
-            <button
-              type="button"
-              data-testid="approval-approve-btn"
-              class="rounded-lg bg-emerald-500/25 px-3 py-1.5 text-xs font-semibold text-emerald-100 ring-1 ring-emerald-400/50 hover:bg-emerald-500/35"
-              @click="emit('approve', pendingApproval.approval_id)"
-            >
-              Approve
-            </button>
-          </div>
-        </div>
+          :approval="pendingApproval"
+          show-summary
+          class="pt-0.5"
+          @approve="emit('approve', $event)"
+          @reject="emit('reject', $event)"
+        />
       </div>
     </section>
 
@@ -412,34 +365,13 @@ const accentClasses = computed(() => {
         </button>
       </div>
 
-      <div
+      <ApprovalGateCard
         v-if="pendingApproval"
-        data-testid="approval-gate-card"
-        class="flex w-full flex-col gap-2 pb-1"
-      >
-        <pre
-          data-testid="approval-detail"
-          class="m-0 max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-amber-500/30 bg-slate-950/80 p-2 font-mono text-[11px] leading-relaxed text-slate-200"
-        >{{ pendingApproval.detail }}</pre>
-        <div class="flex items-center justify-end gap-2">
-          <button
-            type="button"
-            data-testid="approval-reject-btn"
-            class="rounded-lg bg-slate-800/90 px-3 py-1.5 text-xs font-semibold text-slate-200 ring-1 ring-slate-600/70 hover:bg-slate-700"
-            @click="emit('reject', pendingApproval.approval_id)"
-          >
-            Reject
-          </button>
-          <button
-            type="button"
-            data-testid="approval-approve-btn"
-            class="rounded-lg bg-emerald-500/25 px-3 py-1.5 text-xs font-semibold text-emerald-100 ring-1 ring-emerald-400/50 hover:bg-emerald-500/35"
-            @click="emit('approve', pendingApproval.approval_id)"
-          >
-            Approve
-          </button>
-        </div>
-      </div>
+        :approval="pendingApproval"
+        class="pb-1"
+        @approve="emit('approve', $event)"
+        @reject="emit('reject', $event)"
+      />
     </div>
   </div>
 </template>
