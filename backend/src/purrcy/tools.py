@@ -17,6 +17,7 @@ from typing import Any
 
 from purrcy.config import ToolsConfig
 from purrcy.db import Database
+from purrcy.traces import TurnTraceService
 
 LLM_OUTPUT_MAX_BYTES = 16 * 1024  # 16 KB head+tail returned to LLM
 DB_OUTPUT_MAX_BYTES = 64 * 1024  # 64 KB retained in tool_runs table
@@ -30,19 +31,6 @@ SIDE_EFFECT_TOOLS: frozenset[str] = frozenset({"file_write", "shell_run"})
 ALL_TOOL_NAMES: frozenset[str] = READ_ONLY_TOOLS | SIDE_EFFECT_TOOLS
 
 _SHELL_METACHAR_RE = re.compile(r"[;&|`$><\n\r]")
-
-_SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._\-+/=]{8,}"), r"\1[REDACTED]"),
-    (re.compile(r"\bsk-[A-Za-z0-9_\-]{12,}\b"), "[REDACTED]"),
-    (re.compile(r"\bAIza[0-9A-Za-z\-_]{20,}\b"), "[REDACTED]"),
-    (
-        re.compile(
-            r"(?i)((?:api[_-]?key|token|secret|password|passwd|authorization)\s*[:=]\s*['\"]?)"
-            r"[^\s'\",;}{]{6,}"
-        ),
-        r"\1[REDACTED]",
-    ),
-)
 
 TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
@@ -120,7 +108,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                         "type": "integer",
                         "minimum": 1,
                         "maximum": 20,
-                        "description": "Number of recent Turns to return (default 5, max 20).",
+                        "description": "Number of recent Turns to return (default 3, max 20).",
                     },
                     "turn_id": {
                         "type": "string",
@@ -203,14 +191,6 @@ class ToolExecutionResult:
     truncated: bool
     exit_code: int | None
     duration_ms: int
-
-
-def sanitize_text(text: str) -> str:
-    """Scrub secret-like tokens/keys from text before returning in Turn Traces."""
-    cleaned = text
-    for pattern, replacement in _SECRET_PATTERNS:
-        cleaned = pattern.sub(replacement, cleaned)
-    return cleaned
 
 
 def truncate_head_tail(text: str, max_bytes: int) -> tuple[str, bool]:
@@ -452,95 +432,47 @@ class LocalToolRunner:
         return self._package_output(combined, ok=True, exit_code=0, started=started)
 
     async def _turn_trace_read(self, args: dict[str, Any], started: float) -> ToolExecutionResult:
-        raw_limit = args.get("limit", 5)
-        limit = max(1, min(20, int(raw_limit) if isinstance(raw_limit, int) else 5))
-        turn_id = args.get("turn_id")
+        raw_limit = args.get("limit", 3)
+        limit = max(1, min(20, int(raw_limit) if isinstance(raw_limit, int) else 3))
+        raw_turn_id = args.get("turn_id")
+        turn_id = (
+            raw_turn_id.strip() if isinstance(raw_turn_id, str) and raw_turn_id.strip() else None
+        )
 
-        if isinstance(turn_id, str) and turn_id.strip():
-            cursor = await self._db.connection.execute(
-                """
-                SELECT turn_id, status, started_at, completed_at, model_provider, model_id,
-                       fallback_used, prompt_tokens, completion_tokens, latency_ms,
-                       error_code, error_message, memory_trace_json
-                FROM turns
-                WHERE turn_id = ?
-                """,
-                (turn_id.strip(),),
-            )
-        else:
-            cursor = await self._db.connection.execute(
-                """
-                SELECT turn_id, status, started_at, completed_at, model_provider, model_id,
-                       fallback_used, prompt_tokens, completion_tokens, latency_ms,
-                       error_code, error_message, memory_trace_json
-                FROM turns
-                ORDER BY started_at DESC
-                LIMIT ?
-                """,
-                (limit,),
-            )
-        turn_rows = list(await cursor.fetchall())
-        await cursor.close()
+        service = TurnTraceService(self._db)
+        trace_models = await service.list_recent_traces(limit=limit, turn_id=turn_id)
 
         traces: list[dict[str, Any]] = []
-        for row in turn_rows:
-            tid = str(row["turn_id"])
-            tr_cursor = await self._db.connection.execute(
-                """
-                SELECT ordinal, tool_name, args_json, approval_status, exit_code,
-                       duration_ms, output_text, truncated, created_at
-                FROM tool_runs
-                WHERE turn_id = ?
-                ORDER BY ordinal ASC
-                """,
-                (tid,),
-            )
-            tool_rows = list(await tr_cursor.fetchall())
-            await tr_cursor.close()
-
+        for trace in trace_models:
             tool_runs = [
                 {
-                    "ordinal": int(tr["ordinal"]),
-                    "tool_name": str(tr["tool_name"]),
-                    "args": sanitize_text(str(tr["args_json"])),
-                    "approval_status": str(tr["approval_status"]),
-                    "exit_code": tr["exit_code"],
-                    "duration_ms": tr["duration_ms"],
-                    "output_preview": sanitize_text(str(tr["output_text"] or "")[:512]),
-                    "truncated": bool(tr["truncated"]),
-                    "created_at": str(tr["created_at"]),
+                    "ordinal": tr.ordinal,
+                    "tool_name": tr.tool_name,
+                    "args": tr.args_json,
+                    "approval_status": tr.approval_status,
+                    "exit_code": tr.exit_code,
+                    "duration_ms": tr.duration_ms,
+                    "output_preview": (tr.output_text or "")[:512],
+                    "truncated": tr.truncated,
+                    "created_at": tr.created_at,
                 }
-                for tr in tool_rows
+                for tr in trace.tool_runs
             ]
-
-            raw_memory_trace = row["memory_trace_json"]
-            memory_trace: Any = None
-            if isinstance(raw_memory_trace, str) and raw_memory_trace.strip():
-                sanitized_mt = sanitize_text(raw_memory_trace)
-                try:
-                    memory_trace = json.loads(sanitized_mt)
-                except json.JSONDecodeError:
-                    memory_trace = sanitized_mt
-
             traces.append(
                 {
-                    "turn_id": tid,
-                    "status": str(row["status"]),
-                    "started_at": str(row["started_at"]),
-                    "completed_at": row["completed_at"],
-                    "model_provider": row["model_provider"],
-                    "model_id": row["model_id"],
-                    "fallback_used": bool(row["fallback_used"]),
-                    "prompt_tokens": row["prompt_tokens"],
-                    "completion_tokens": row["completion_tokens"],
-                    "latency_ms": row["latency_ms"],
-                    "error_code": row["error_code"],
-                    "error_message": (
-                        None
-                        if row["error_message"] is None
-                        else sanitize_text(str(row["error_message"]))
-                    ),
-                    "memory_trace": memory_trace,
+                    "turn_id": trace.turn_id,
+                    "status": trace.status,
+                    "started_at": trace.started_at,
+                    "completed_at": trace.completed_at,
+                    "model_provider": trace.model_provider,
+                    "model_id": trace.model_id,
+                    "fallback_used": trace.fallback_used,
+                    "prompt_tokens": trace.prompt_tokens,
+                    "completion_tokens": trace.completion_tokens,
+                    "latency_ms": trace.latency_ms,
+                    "error_code": trace.error_code,
+                    "error_message": trace.error_message,
+                    "memory_trace": trace.memory_trace,
                     "tool_runs": tool_runs,
                 }
             )

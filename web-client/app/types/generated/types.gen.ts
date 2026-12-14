@@ -666,6 +666,10 @@ export type TimelineMessageEvent = {
      */
     seq: number;
     /**
+     * Turn Id
+     */
+    turn_id?: string | null;
+    /**
      * Type
      */
     type: 'timeline.message';
@@ -772,6 +776,56 @@ export type TokenResponse = {
 };
 
 /**
+ * ToolRunTraceItem
+ */
+export type ToolRunTraceItem = {
+    /**
+     * Approval Id
+     */
+    approval_id?: string | null;
+    /**
+     * Approval Status
+     */
+    approval_status: 'auto' | 'approved' | 'rejected' | 'expired';
+    /**
+     * Args Json
+     */
+    args_json: string;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Duration Ms
+     */
+    duration_ms?: number | null;
+    /**
+     * Exit Code
+     */
+    exit_code?: number | null;
+    /**
+     * Ordinal
+     */
+    ordinal: number;
+    /**
+     * Output Text
+     */
+    output_text?: string | null;
+    /**
+     * Tool Name
+     */
+    tool_name: string;
+    /**
+     * Tool Run Id
+     */
+    tool_run_id: string;
+    /**
+     * Truncated
+     */
+    truncated?: boolean;
+};
+
+/**
  * TurnCancelEvent
  */
 export type TurnCancelEvent = {
@@ -809,6 +863,70 @@ export type TurnErrorEvent = {
      * Type
      */
     type: 'turn.error';
+};
+
+/**
+ * TurnTraceResponse
+ */
+export type TurnTraceResponse = {
+    /**
+     * Completed At
+     */
+    completed_at?: string | null;
+    /**
+     * Completion Tokens
+     */
+    completion_tokens?: number | null;
+    /**
+     * Error Code
+     */
+    error_code?: string | null;
+    /**
+     * Error Message
+     */
+    error_message?: string | null;
+    /**
+     * Fallback Used
+     */
+    fallback_used?: boolean;
+    /**
+     * Latency Ms
+     */
+    latency_ms?: number | null;
+    /**
+     * Memory Trace
+     */
+    memory_trace?: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * Model Id
+     */
+    model_id?: string | null;
+    /**
+     * Model Provider
+     */
+    model_provider?: string | null;
+    /**
+     * Prompt Tokens
+     */
+    prompt_tokens?: number | null;
+    /**
+     * Started At
+     */
+    started_at: string;
+    /**
+     * Status
+     */
+    status: 'running' | 'completed' | 'cancelled' | 'error';
+    /**
+     * Tool Runs
+     */
+    tool_runs?: Array<ToolRunTraceItem>;
+    /**
+     * Turn Id
+     */
+    turn_id: string;
 };
 
 /**
@@ -1223,6 +1341,36 @@ export type GetTimelineResponses = {
 };
 
 export type GetTimelineResponse = GetTimelineResponses[keyof GetTimelineResponses];
+
+export type GetTurnTraceData = {
+    body?: never;
+    path: {
+        /**
+         * Turn Id
+         */
+        turn_id: string;
+    };
+    query?: never;
+    url: '/api/turns/{turn_id}/trace';
+};
+
+export type GetTurnTraceErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetTurnTraceError = GetTurnTraceErrors[keyof GetTurnTraceErrors];
+
+export type GetTurnTraceResponses = {
+    /**
+     * Successful Response
+     */
+    200: TurnTraceResponse;
+};
+
+export type GetTurnTraceResponse = GetTurnTraceResponses[keyof GetTurnTraceResponses];
 
 export type ClientOptions = {
     baseUrl: `${string}://${string}` | (string & {});

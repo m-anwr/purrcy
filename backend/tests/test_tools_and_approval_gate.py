@@ -822,6 +822,7 @@ class TestLiteLLMStreamWithTools:
                 tools=[],
             )
         ]
-        assert items == [
+        tool_calls = [item for item in items if isinstance(item, LLMToolCall)]
+        assert tool_calls == [
             LLMToolCall(call_id="call_abc", name="file_read", arguments='{"path": "README.md"}')
         ]

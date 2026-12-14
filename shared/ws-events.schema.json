@@ -394,6 +394,18 @@
           "title": "Seq",
           "type": "integer"
         },
+        "turn_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Turn Id"
+        },
         "type": {
           "const": "timeline.message",
           "title": "Type",

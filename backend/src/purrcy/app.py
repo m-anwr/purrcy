@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, status
@@ -41,6 +42,7 @@ from purrcy.contracts import (
     SettingsUpdatedEvent,
     TimelineResponse,
     TokenResponse,
+    TurnTraceResponse,
     attach_ws_schemas_to_openapi,
 )
 from purrcy.db import Database
@@ -49,6 +51,7 @@ from purrcy.lock import InstanceLock
 from purrcy.paths import HostPaths, resolve_paths
 from purrcy.providers import ProviderSettingsService
 from purrcy.secrets import SecretStoreError
+from purrcy.traces import StructuredTraceLogger, TurnTraceService
 from purrcy.turns import TurnOrchestrator
 from purrcy.ws import ConnectionManager, handle_agent_websocket
 
@@ -95,10 +98,27 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
         db = Database(paths.db_file)
         admin_server: AdminSocketServer | None = None
         turns: TurnOrchestrator | None = None
+        retention_task: asyncio.Task[None] | None = None
         ws_manager = ConnectionManager()
         try:
             config: HostConfig = load_or_create_config(paths.config_file, env=resolved_deps.env)
             await db.open()
+            trace_logger = StructuredTraceLogger(
+                log_file=paths.logs_dir / "host-node.jsonl",
+                to_file=config.logging.to_file,
+            )
+            traces = TurnTraceService(db=db, trace_logger=trace_logger)
+            await traces.prune_expired_traces(config.memory.trace_retention_days)
+
+            async def _retention_loop() -> None:
+                while True:
+                    await asyncio.sleep(24 * 60 * 60)
+                    with suppress(Exception):
+                        await traces.prune_expired_traces(config.memory.trace_retention_days)
+
+            if config.memory.trace_retention_days > 0:
+                retention_task = asyncio.create_task(_retention_loop())
+
             auth = AuthService(
                 db=db,
                 secret_store=resolved_deps.secret_store,
@@ -111,6 +131,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 ws_manager=ws_manager,
                 config=config,
                 approval_timeout_seconds=resolved_deps.approval_timeout_seconds,
+                trace_logger=trace_logger,
             )
 
             async def _broadcast_settings_update(event: SettingsUpdatedEvent) -> None:
@@ -142,12 +163,18 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             app.state.db = db
             app.state.auth = auth
             app.state.turns = turns
+            app.state.traces = traces
+            app.state.trace_logger = trace_logger
             app.state.providers = providers
             app.state.ws_manager = ws_manager
             app.state.admin_server = admin_server
             app.state.rate_limiter = rate_limiter
             yield
         finally:
+            if retention_task is not None and not retention_task.done():
+                retention_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await retention_task
             try:
                 if turns is not None:
                     await turns.shutdown()
@@ -296,6 +323,26 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             before_seq=before_seq,
             limit=limit,
         )
+
+    @app.get(
+        "/api/turns/{turn_id}/trace",
+        response_model=TurnTraceResponse,
+        operation_id="getTurnTrace",
+        tags=["traces"],
+    )
+    async def get_turn_trace(
+        turn_id: str,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> TurnTraceResponse:
+        traces: TurnTraceService = request.app.state.traces
+        trace = await traces.get_trace(turn_id)
+        if trace is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Turn Trace not found.",
+            )
+        return trace
 
     @app.get(
         "/api/providers",

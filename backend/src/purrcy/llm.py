@@ -30,7 +30,18 @@ class LLMToolCall:
     arguments: str
 
 
-LLMStreamItem = LLMTextDelta | LLMToolCall
+@dataclass(frozen=True, slots=True)
+class LLMStepMetadata:
+    """Diagnostic model, fallback, and token usage metadata for a single LLM step."""
+
+    model_provider: str | None = None
+    model_id: str | None = None
+    fallback_used: bool = False
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+
+
+LLMStreamItem = LLMTextDelta | LLMToolCall | LLMStepMetadata
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,6 +115,29 @@ def infer_provider_from_model(model_id: str) -> str | None:
     if lowered.startswith("gemini-"):
         return "gemini"
     return None
+
+
+def _strip_provider_prefix(model_id: str) -> str:
+    cleaned = model_id.strip().lower()
+    if "/" in cleaned:
+        return cleaned.split("/", 1)[1]
+    return cleaned
+
+
+def _is_fallback_model(primary_model: str, observed_model: str | None) -> bool:
+    """Return True when the observed completion model differs from the primary configured model."""
+    if not primary_model or not observed_model:
+        return False
+    primary_norm = primary_model.strip().lower()
+    observed_norm = observed_model.strip().lower()
+    if observed_norm == primary_norm:
+        return False
+    primary_bare = _strip_provider_prefix(primary_norm)
+    observed_bare = _strip_provider_prefix(observed_norm)
+    if observed_bare == primary_bare:
+        return False
+    # Dated snapshot of the same model (e.g. gpt-4o -> gpt-4o-2024-08-06) is not a fallback
+    return not observed_bare.startswith(f"{primary_bare}-20")
 
 
 def _default_router_factory(
@@ -303,17 +337,43 @@ class LiteLLMRouter:
     ) -> AsyncIterator[LLMStreamItem]:
         snapshot = self._acquire_snapshot()
         model_name = self._resolve_role_name(role, snapshot)
+        primary_model = snapshot.effective_roles.get(model_name, "")
         kwargs: dict[str, Any] = {
             "model": model_name,
             "messages": messages,
             "stream": True,
+            "stream_options": {"include_usage": True},
         }
         if tools:
             kwargs["tools"] = tools
         stream = await snapshot.router.acompletion(**kwargs)
 
         pending_calls: dict[int, dict[str, str]] = {}
+        observed_model: str | None = None
+        observed_provider: str | None = None
+        prompt_tokens: int | None = None
+        completion_tokens: int | None = None
+
         async for chunk in cast(AsyncIterator[Any], stream):
+            chunk_model = _field(chunk, "model")
+            if isinstance(chunk_model, str) and chunk_model.strip():
+                observed_model = chunk_model.strip()
+
+            hidden = _field(chunk, "_hidden_params")
+            if hidden is not None:
+                hidden_provider = _field(hidden, "custom_llm_provider")
+                if isinstance(hidden_provider, str) and hidden_provider.strip():
+                    observed_provider = hidden_provider.strip().lower()
+
+            usage = _field(chunk, "usage")
+            if usage is not None:
+                pt = _field(usage, "prompt_tokens")
+                ct = _field(usage, "completion_tokens")
+                if isinstance(pt, int):
+                    prompt_tokens = pt
+                if isinstance(ct, int):
+                    completion_tokens = ct
+
             delta_text = _extract_choice_content(chunk, "delta")
             if delta_text:
                 yield LLMTextDelta(delta=delta_text)
@@ -344,3 +404,16 @@ class LiteLLMRouter:
                 name=entry["name"],
                 arguments=entry["arguments"] or "{}",
             )
+
+        resolved_model = observed_model or primary_model or None
+        fallback_used = _is_fallback_model(primary_model, observed_model)
+        resolved_provider = observed_provider or (
+            infer_provider_from_model(resolved_model) if resolved_model else None
+        )
+        yield LLMStepMetadata(
+            model_provider=resolved_provider,
+            model_id=resolved_model,
+            fallback_used=fallback_used,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+        )

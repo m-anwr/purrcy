@@ -83,6 +83,44 @@ class TimelineResponse(BaseModel):
     has_more: bool
 
 
+# --- Turn Trace REST contracts ---
+
+
+class ToolRunTraceItem(BaseModel):
+    tool_run_id: str
+    ordinal: int
+    tool_name: str
+    args_json: str
+    approval_status: Literal["auto", "approved", "rejected", "expired"]
+    approval_id: str | None = None
+    exit_code: int | None = None
+    duration_ms: int | None = None
+    output_text: str | None = None
+    truncated: bool = False
+    created_at: str
+
+
+def _empty_tool_run_list() -> list[ToolRunTraceItem]:
+    return []
+
+
+class TurnTraceResponse(BaseModel):
+    turn_id: str
+    status: Literal["running", "completed", "cancelled", "error"]
+    started_at: str
+    completed_at: str | None = None
+    model_provider: str | None = None
+    model_id: str | None = None
+    fallback_used: bool = False
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    latency_ms: int | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+    memory_trace: dict[str, Any] | None = None
+    tool_runs: list[ToolRunTraceItem] = Field(default_factory=_empty_tool_run_list)
+
+
 # --- Provider & Model Routing REST contracts ---
 
 
@@ -259,6 +297,7 @@ class TimelineMessageEvent(BaseModel):
     type: Literal["timeline.message"]
     seq: int
     message_id: str
+    turn_id: str | None = None
     role: Literal["user", "assistant"]
     content: str
     created_at: str

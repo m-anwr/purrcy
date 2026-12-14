@@ -29,7 +29,7 @@ from purrcy.contracts import (
 )
 from purrcy.db import Database
 from purrcy.deps import LLMRouter, ToolCapableLLMRouter
-from purrcy.llm import LLMTextDelta, LLMToolCall
+from purrcy.llm import LLMStepMetadata, LLMTextDelta, LLMToolCall
 from purrcy.tools import (
     APPROVAL_TIMEOUT_SECONDS,
     MAX_TOOL_ITERATIONS,
@@ -37,6 +37,7 @@ from purrcy.tools import (
     LocalToolRunner,
     build_approval_preview,
 )
+from purrcy.traces import StructuredTraceLogger
 
 if TYPE_CHECKING:
     from purrcy.ws import ConnectionManager
@@ -52,6 +53,27 @@ _RECENT_HISTORY_LIMIT = 24
 class _PendingApproval:
     snapshot: PendingApprovalSnapshot
     future: asyncio.Future[Literal["approve", "reject"]]
+
+
+@dataclass(slots=True)
+class _TurnMetrics:
+    model_provider: str | None = None
+    model_id: str | None = None
+    fallback_used: bool = False
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+
+    def merge(self, meta: LLMStepMetadata) -> None:
+        if meta.model_provider is not None:
+            self.model_provider = meta.model_provider
+        if meta.model_id is not None:
+            self.model_id = meta.model_id
+        if meta.fallback_used:
+            self.fallback_used = True
+        if meta.prompt_tokens is not None:
+            self.prompt_tokens = (self.prompt_tokens or 0) + meta.prompt_tokens
+        if meta.completion_tokens is not None:
+            self.completion_tokens = (self.completion_tokens or 0) + meta.completion_tokens
 
 
 @dataclass(slots=True)
@@ -98,6 +120,7 @@ def _item_to_ws_event(item: TimelineMessageItem) -> TimelineMessageEvent:
         type="timeline.message",
         seq=item.seq,
         message_id=item.message_id,
+        turn_id=item.turn_id,
         role=item.role,
         content=item.content,
         created_at=item.created_at,
@@ -115,12 +138,14 @@ class TurnOrchestrator:
         ws_manager: ConnectionManager,
         config: HostConfig | None = None,
         approval_timeout_seconds: float = APPROVAL_TIMEOUT_SECONDS,
+        trace_logger: StructuredTraceLogger | None = None,
     ) -> None:
         self._db = db
         self._llm_router = llm_router
         self._ws_manager = ws_manager
         self._config = config or HostConfig()
         self._approval_timeout_seconds = approval_timeout_seconds
+        self._trace_logger = trace_logger
         self._tool_runner = LocalToolRunner(db=db, config=self._config.tools)
         self._admission_lock = asyncio.Lock()
         self._active: _ActiveTurn | None = None
@@ -268,6 +293,13 @@ class TurnOrchestrator:
             )
             self._active = active
 
+            if self._trace_logger is not None:
+                self._trace_logger.emit(
+                    "turn.started",
+                    turn_id=turn_id,
+                    client_msg_id=cleaned_id,
+                )
+
             await self._ws_manager.broadcast_json(
                 _item_to_ws_event(user_item).model_dump(mode="json")
             )
@@ -351,8 +383,9 @@ class TurnOrchestrator:
         active: _ActiveTurn,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
+        metrics: _TurnMetrics,
     ) -> tuple[str, list[LLMToolCall]]:
-        """Stream one LLM step, emitting token.delta frames and collecting any tool calls."""
+        """Stream one LLM step, emitting token.delta frames and collecting tool calls & metadata."""
         step_text = ""
         tool_calls: list[LLMToolCall] = []
 
@@ -363,6 +396,8 @@ class TurnOrchestrator:
                         continue
                     step_text += item.delta
                     await self._emit_delta(active, item.delta)
+                elif isinstance(item, LLMStepMetadata):
+                    metrics.merge(item)
                 else:
                     tool_calls.append(item)
         else:
@@ -477,9 +512,24 @@ class TurnOrchestrator:
             ),
         )
         await self._db.connection.commit()
+        if self._trace_logger is not None:
+            self._trace_logger.emit(
+                "tool_run.recorded",
+                turn_id=turn_id,
+                tool_run_id=tool_run_id,
+                ordinal=ordinal,
+                tool_name=tool_name,
+                args_json=args_json,
+                approval_status=approval_status,
+                approval_id=approval_id,
+                exit_code=exit_code,
+                duration_ms=duration_ms,
+                truncated=truncated,
+            )
 
     async def _run_turn(self, *, active: _ActiveTurn, started_monotonic: float) -> None:
         turn_id = active.turn_id
+        metrics = _TurnMetrics()
         try:
             messages = await self._build_prompt_messages()
             tool_ordinal = 0
@@ -490,6 +540,7 @@ class TurnOrchestrator:
                     active=active,
                     messages=messages,
                     tools=TOOL_SCHEMAS,
+                    metrics=metrics,
                 )
                 if not tool_calls:
                     break
@@ -623,7 +674,12 @@ class TurnOrchestrator:
                         ),
                     }
                 )
-                await self._stream_step(active=active, messages=messages, tools=[])
+                await self._stream_step(
+                    active=active,
+                    messages=messages,
+                    tools=[],
+                    metrics=metrics,
+                )
 
             completed_at = _utc_now_iso()
             latency_ms = int((time.monotonic() - started_monotonic) * 1000)
@@ -638,12 +694,41 @@ class TurnOrchestrator:
             await self._db.connection.execute(
                 """
                 UPDATE turns
-                SET status = 'completed', completed_at = ?, latency_ms = ?
+                SET status = 'completed',
+                    completed_at = ?,
+                    model_provider = ?,
+                    model_id = ?,
+                    fallback_used = ?,
+                    prompt_tokens = ?,
+                    completion_tokens = ?,
+                    latency_ms = ?
                 WHERE turn_id = ?
                 """,
-                (completed_at, latency_ms, turn_id),
+                (
+                    completed_at,
+                    metrics.model_provider,
+                    metrics.model_id,
+                    int(metrics.fallback_used),
+                    metrics.prompt_tokens,
+                    metrics.completion_tokens,
+                    latency_ms,
+                    turn_id,
+                ),
             )
             await self._db.connection.commit()
+
+            if self._trace_logger is not None:
+                self._trace_logger.emit(
+                    "turn.completed",
+                    turn_id=turn_id,
+                    model_provider=metrics.model_provider,
+                    model_id=metrics.model_id,
+                    fallback_used=metrics.fallback_used,
+                    prompt_tokens=metrics.prompt_tokens,
+                    completion_tokens=metrics.completion_tokens,
+                    latency_ms=latency_ms,
+                    tool_run_count=tool_ordinal,
+                )
 
             self._clear_active_state(turn_id)
             await self._ws_manager.broadcast_json(
@@ -653,6 +738,7 @@ class TurnOrchestrator:
             await self._finish_turn_failure(
                 turn_id=turn_id,
                 started_monotonic=started_monotonic,
+                metrics=metrics,
                 db_status="cancelled",
                 code="turn_cancelled",
                 message="Turn cancelled.",
@@ -663,6 +749,7 @@ class TurnOrchestrator:
             await self._finish_turn_failure(
                 turn_id=turn_id,
                 started_monotonic=started_monotonic,
+                metrics=metrics,
                 db_status="error",
                 code="llm_error",
                 message=str(exc) or "LLM request failed.",
@@ -675,6 +762,7 @@ class TurnOrchestrator:
         *,
         turn_id: str,
         started_monotonic: float,
+        metrics: _TurnMetrics,
         db_status: Literal["cancelled", "error"],
         code: str,
         message: str,
@@ -688,22 +776,73 @@ class TurnOrchestrator:
                 await self._db.connection.execute(
                     """
                     UPDATE turns
-                    SET status = ?, completed_at = ?, latency_ms = ?,
-                        error_code = ?, error_message = ?
+                    SET status = ?,
+                        completed_at = ?,
+                        model_provider = ?,
+                        model_id = ?,
+                        fallback_used = ?,
+                        prompt_tokens = ?,
+                        completion_tokens = ?,
+                        latency_ms = ?,
+                        error_code = ?,
+                        error_message = ?
                     WHERE turn_id = ?
                     """,
-                    (db_status, completed_at, latency_ms, code, message, turn_id),
+                    (
+                        db_status,
+                        completed_at,
+                        metrics.model_provider,
+                        metrics.model_id,
+                        int(metrics.fallback_used),
+                        metrics.prompt_tokens,
+                        metrics.completion_tokens,
+                        latency_ms,
+                        code,
+                        message,
+                        turn_id,
+                    ),
                 )
             else:
                 await self._db.connection.execute(
                     """
                     UPDATE turns
-                    SET status = ?, completed_at = ?, latency_ms = ?
+                    SET status = ?,
+                        completed_at = ?,
+                        model_provider = ?,
+                        model_id = ?,
+                        fallback_used = ?,
+                        prompt_tokens = ?,
+                        completion_tokens = ?,
+                        latency_ms = ?
                     WHERE turn_id = ?
                     """,
-                    (db_status, completed_at, latency_ms, turn_id),
+                    (
+                        db_status,
+                        completed_at,
+                        metrics.model_provider,
+                        metrics.model_id,
+                        int(metrics.fallback_used),
+                        metrics.prompt_tokens,
+                        metrics.completion_tokens,
+                        latency_ms,
+                        turn_id,
+                    ),
                 )
             await self._db.connection.commit()
+
+        if self._trace_logger is not None:
+            self._trace_logger.emit(
+                "turn.cancelled" if db_status == "cancelled" else "turn.error",
+                turn_id=turn_id,
+                model_provider=metrics.model_provider,
+                model_id=metrics.model_id,
+                fallback_used=metrics.fallback_used,
+                prompt_tokens=metrics.prompt_tokens,
+                completion_tokens=metrics.completion_tokens,
+                latency_ms=latency_ms,
+                error_code=code if record_error else None,
+                error_message=message if record_error else None,
+            )
 
         self._clear_active_state(turn_id)
         err_ev = TurnErrorEvent(

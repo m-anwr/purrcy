@@ -9,8 +9,9 @@ import {
   isComposerBlockedByProvider,
   shouldShowMissingProviderGuard,
 } from '~/utils/providersClient'
+import { fetchTurnTrace } from '~/utils/tracesClient'
 
-const { activeHostUrl, pairedDevice } = useAuth()
+const { client, activeHostUrl, pairedDevice } = useAuth()
 const { layout: stageLayout } = useStageLayout()
 const {
   hasConfiguredProvider,
@@ -21,8 +22,23 @@ const {
 } = useProviders()
 
 const settingsOpen = ref(false)
+const traceDrawerOpen = ref(false)
+const inspectedTurnId = ref<string | null>(null)
 const draft = ref(loadComposerDraft())
 const timelineScrollEl = ref<HTMLElement | null>(null)
+
+function openTurnTrace(turnId: string): void {
+  inspectedTurnId.value = turnId
+  traceDrawerOpen.value = true
+}
+
+function loadTurnTrace(turnId: string) {
+  return fetchTurnTrace(
+    (hostUrl, path, init) => client.authorizedFetch(hostUrl, path, init),
+    activeHostUrl.value,
+    turnId,
+  )
+}
 
 const showMissingProviderStage = computed(() =>
   shouldShowMissingProviderGuard({
@@ -327,6 +343,8 @@ const effectivePendingApproval = computed(() =>
           :role="msg.role"
           :content="msg.content"
           :created-at="msg.created_at"
+          :turn-id="msg.turn_id"
+          @inspect-trace="openTurnTrace"
         />
 
         <!-- Live streaming assistant bubble -->
@@ -417,7 +435,12 @@ const effectivePendingApproval = computed(() =>
       </form>
     </footer>
 
-    <!-- Overlay Settings drawer (keeps live Timeline & WebSocket mounted) -->
+    <!-- Overlay Settings & Turn Trace drawers (keep live Timeline & WebSocket mounted) -->
     <SettingsDrawer v-model:open="settingsOpen" />
+    <TurnTraceDrawer
+      v-model:open="traceDrawerOpen"
+      :turn-id="inspectedTurnId"
+      :fetch-trace="loadTurnTrace"
+    />
   </main>
 </template>

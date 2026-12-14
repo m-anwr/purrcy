@@ -225,6 +225,7 @@ export class TimelineController {
         this.messagesBySeq.set(event.seq, {
           seq: event.seq,
           message_id: event.message_id,
+          turn_id: event.turn_id ?? null,
           role: event.role,
           content: event.content,
           client_msg_id: event.client_msg_id ?? null,
