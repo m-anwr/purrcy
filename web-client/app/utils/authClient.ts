@@ -44,7 +44,8 @@ export class AuthClient {
   constructor(options: AuthClientOptions = {}) {
     this.storage =
       options.storage ?? (typeof localStorage !== 'undefined' ? localStorage : null)
-    this.fetchFn = options.fetchFn ?? fetch
+    this.fetchFn =
+      options.fetchFn ?? ((input, init) => globalThis.fetch(input, init))
     this.onUnrecoverableAuth = options.onUnrecoverableAuth
     this.onChange = options.onChange
   }
