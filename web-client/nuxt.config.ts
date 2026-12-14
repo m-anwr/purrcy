@@ -2,6 +2,10 @@ export default defineNuxtConfig({
   compatibilityDate: '2025-05-01',
   telemetry: false,
   ssr: false,
+  experimental: {
+    entryImportMap: false,
+    emitRouteChunkError: 'automatic-immediate',
+  },
   modules: ['@nuxt/ui', '@vite-pwa/nuxt', '@nuxt/eslint'],
   css: ['~/assets/css/main.css'],
 
