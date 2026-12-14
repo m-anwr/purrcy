@@ -552,6 +552,28 @@ export type RefreshRequest = {
     refresh_token: string;
 };
 
+/**
+ * RollingSummaryResponse
+ */
+export type RollingSummaryResponse = {
+    /**
+     * Chunk Count
+     */
+    chunk_count?: number;
+    /**
+     * Last Summarized Turn Seq
+     */
+    last_summarized_turn_seq: number;
+    /**
+     * Summary Text
+     */
+    summary_text: string;
+    /**
+     * Updated At
+     */
+    updated_at?: string | null;
+};
+
 export type ServerEvent = ({
     type: 'session.snapshot';
 } & SessionSnapshotEvent) | ({
@@ -1068,6 +1090,38 @@ export type GetHealthResponses = {
 };
 
 export type GetHealthResponse = GetHealthResponses[keyof GetHealthResponses];
+
+export type ResetRollingSummaryData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/memories/summary';
+};
+
+export type ResetRollingSummaryResponses = {
+    /**
+     * Successful Response
+     */
+    200: RollingSummaryResponse;
+};
+
+export type ResetRollingSummaryResponse = ResetRollingSummaryResponses[keyof ResetRollingSummaryResponses];
+
+export type GetRollingSummaryData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/memories/summary';
+};
+
+export type GetRollingSummaryResponses = {
+    /**
+     * Successful Response
+     */
+    200: RollingSummaryResponse;
+};
+
+export type GetRollingSummaryResponse = GetRollingSummaryResponses[keyof GetRollingSummaryResponses];
 
 export type ListProvidersData = {
     body?: never;

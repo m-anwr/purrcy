@@ -30,6 +30,7 @@ from purrcy.contracts import (
 from purrcy.db import Database
 from purrcy.deps import LLMRouter, ToolCapableLLMRouter
 from purrcy.llm import LLMStepMetadata, LLMTextDelta, LLMToolCall
+from purrcy.memory import RollingSummaryService, Tier1ContextAssembler
 from purrcy.tools import (
     APPROVAL_TIMEOUT_SECONDS,
     MAX_TOOL_ITERATIONS,
@@ -46,7 +47,6 @@ _SYSTEM_PROMPT = (
     "You are Purrcy, a calm, warm, and capable personal companion AI running on the user's "
     "Linux workstation. Respond clearly and concisely in markdown."
 )
-_RECENT_HISTORY_LIMIT = 24
 
 
 @dataclass(slots=True)
@@ -148,6 +148,7 @@ class TurnOrchestrator:
         config: HostConfig | None = None,
         approval_timeout_seconds: float = APPROVAL_TIMEOUT_SECONDS,
         trace_logger: StructuredTraceLogger | None = None,
+        rolling_summary: RollingSummaryService | None = None,
     ) -> None:
         self._db = db
         self._llm_router = llm_router
@@ -155,7 +156,9 @@ class TurnOrchestrator:
         self._config = config or HostConfig()
         self._approval_timeout_seconds = approval_timeout_seconds
         self._trace_logger = trace_logger
+        self._rolling_summary = rolling_summary
         self._tool_runner = LocalToolRunner(db=db, config=self._config.tools)
+        self._context_assembler = Tier1ContextAssembler(db=db, config=self._config)
         self._admission_lock = asyncio.Lock()
         self._active: _ActiveTurn | None = None
 
@@ -539,8 +542,15 @@ class TurnOrchestrator:
     async def _run_turn(self, *, active: _ActiveTurn, started_monotonic: float) -> None:
         turn_id = active.turn_id
         metrics = _TurnMetrics()
+        memory_trace_json: str | None = None
         try:
-            messages = await self._build_prompt_messages()
+            assembled = await self._context_assembler.assemble(
+                active_turn_id=turn_id,
+                system_prompt=_SYSTEM_PROMPT,
+                tool_schemas=TOOL_SCHEMAS,
+            )
+            messages = assembled.messages
+            memory_trace_json = json.dumps(assembled.memory_trace, sort_keys=True)
             tool_ordinal = 0
             hit_iteration_cap = False
 
@@ -706,6 +716,7 @@ class TurnOrchestrator:
                 completed_at=completed_at,
                 latency_ms=latency_ms,
                 metrics=metrics,
+                memory_trace_json=memory_trace_json,
             )
 
             if self._trace_logger is not None:
@@ -721,11 +732,14 @@ class TurnOrchestrator:
             await self._ws_manager.broadcast_json(
                 _item_to_ws_event(assistant_item).model_dump(mode="json")
             )
+            if self._rolling_summary is not None:
+                self._rolling_summary.schedule_check()
         except asyncio.CancelledError:
             await self._finish_turn_failure(
                 turn_id=turn_id,
                 started_monotonic=started_monotonic,
                 metrics=metrics,
+                memory_trace_json=memory_trace_json,
                 db_status="cancelled",
                 code="turn_cancelled",
                 message="Turn cancelled.",
@@ -737,6 +751,7 @@ class TurnOrchestrator:
                 turn_id=turn_id,
                 started_monotonic=started_monotonic,
                 metrics=metrics,
+                memory_trace_json=memory_trace_json,
                 db_status="error",
                 code="llm_error",
                 message=str(exc) or "LLM request failed.",
@@ -752,6 +767,7 @@ class TurnOrchestrator:
         completed_at: str,
         latency_ms: int,
         metrics: _TurnMetrics,
+        memory_trace_json: str | None = None,
         error_code: str | None = None,
         error_message: str | None = None,
     ) -> None:
@@ -767,7 +783,8 @@ class TurnOrchestrator:
                 completion_tokens = ?,
                 latency_ms = ?,
                 error_code = ?,
-                error_message = ?
+                error_message = ?,
+                memory_trace_json = ?
             WHERE turn_id = ?
             """,
             (
@@ -781,6 +798,7 @@ class TurnOrchestrator:
                 latency_ms,
                 error_code,
                 error_message,
+                memory_trace_json,
                 turn_id,
             ),
         )
@@ -797,6 +815,7 @@ class TurnOrchestrator:
         message: str,
         retryable: bool,
         record_error: bool,
+        memory_trace_json: str | None = None,
     ) -> None:
         completed_at = _utc_now_iso()
         latency_ms = int((time.monotonic() - started_monotonic) * 1000)
@@ -807,6 +826,7 @@ class TurnOrchestrator:
                 completed_at=completed_at,
                 latency_ms=latency_ms,
                 metrics=metrics,
+                memory_trace_json=memory_trace_json,
                 error_code=code if record_error else None,
                 error_message=message if record_error else None,
             )
@@ -835,21 +855,6 @@ class TurnOrchestrator:
     def _clear_active_state(self, turn_id: str) -> None:
         if self._active is not None and self._active.turn_id == turn_id:
             self._active = None
-
-    async def _build_prompt_messages(self) -> list[dict[str, Any]]:
-        cursor = await self._db.connection.execute(
-            """
-            SELECT role, content
-            FROM timeline_messages
-            ORDER BY seq DESC
-            LIMIT ?
-            """,
-            (_RECENT_HISTORY_LIMIT,),
-        )
-        rows = list(await cursor.fetchall())
-        await cursor.close()
-        history = [{"role": str(r["role"]), "content": str(r["content"])} for r in reversed(rows)]
-        return [{"role": "system", "content": _SYSTEM_PROMPT}, *history]
 
     async def _insert_message(
         self,

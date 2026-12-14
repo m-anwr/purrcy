@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import type { PairedDeviceInfo } from '~/types/generated/types.gen'
+import type { PairedDeviceInfo, RollingSummaryResponse } from '~/types/generated/types.gen'
+import { fetchRollingSummary, resetRollingSummary } from '~/utils/memoryClient'
 
 const open = defineModel<boolean>('open', { default: false })
 
@@ -26,6 +27,51 @@ const devices = ref<PairedDeviceInfo[]>([])
 const loading = ref(false)
 const revokingId = ref<string | null>(null)
 const errorMessage = ref<string | null>(null)
+
+const rollingSummary = ref<RollingSummaryResponse | null>(null)
+const loadingSummary = ref(false)
+const resettingSummary = ref(false)
+const summaryErrorMessage = ref<string | null>(null)
+
+async function loadRollingSummary() {
+  if (!pairedDevice.value) {
+    rollingSummary.value = null
+    return
+  }
+  loadingSummary.value = true
+  summaryErrorMessage.value = null
+  try {
+    rollingSummary.value = await fetchRollingSummary(
+      (hostUrl, path, init) => client.authorizedFetch(hostUrl, path, init),
+      activeHostUrl.value,
+    )
+  } catch (err) {
+    summaryErrorMessage.value =
+      err instanceof Error ? err.message : 'Unable to load Rolling Summary'
+  } finally {
+    loadingSummary.value = false
+  }
+}
+
+async function handleResetRollingSummary() {
+  if (!pairedDevice.value) {
+    return
+  }
+  resettingSummary.value = true
+  summaryErrorMessage.value = null
+  try {
+    rollingSummary.value = await resetRollingSummary(
+      (hostUrl, path, init) => client.authorizedFetch(hostUrl, path, init),
+      activeHostUrl.value,
+    )
+  } catch (err) {
+    summaryErrorMessage.value =
+      err instanceof Error ? err.message : 'Unable to reset Rolling Summary'
+    throw err
+  } finally {
+    resettingSummary.value = false
+  }
+}
 
 async function loadDevices() {
   if (!pairedDevice.value) {
@@ -60,6 +106,7 @@ watch(open, async (isOpen) => {
   if (isOpen) {
     void loadDevices()
     if (pairedDevice.value) {
+      void loadRollingSummary()
       await refreshProvidersAndModels()
       void loadAllConfiguredModels(false)
     }
@@ -168,6 +215,35 @@ watch(open, async (isOpen) => {
             :on-verify="verify"
             :on-load-models="loadModels"
             :on-save-model-settings="saveModelSettings"
+          />
+        </section>
+
+        <!-- Memory (Host Node-synced) -->
+        <section class="space-y-4 border-t border-slate-800 pt-6">
+          <div>
+            <h2 class="text-base font-semibold">
+              Memory
+            </h2>
+            <p class="text-xs text-slate-400">
+              Inspect or reset Purrcy's conversational Rolling Summary.
+            </p>
+          </div>
+
+          <div
+            v-if="!pairedDevice"
+            class="rounded-lg border border-slate-800 p-4 text-sm text-slate-400"
+          >
+            Pair this device with a Host Node to view and manage Memory.
+          </div>
+
+          <MemorySettings
+            v-else
+            :summary="rollingSummary"
+            :loading="loadingSummary"
+            :resetting="resettingSummary"
+            :error-message="summaryErrorMessage"
+            :on-refresh="loadRollingSummary"
+            :on-reset="handleResetRollingSummary"
           />
         </section>
 

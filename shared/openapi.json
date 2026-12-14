@@ -948,6 +948,40 @@
         "title": "RefreshRequest",
         "type": "object"
       },
+      "RollingSummaryResponse": {
+        "properties": {
+          "chunk_count": {
+            "default": 0,
+            "title": "Chunk Count",
+            "type": "integer"
+          },
+          "last_summarized_turn_seq": {
+            "title": "Last Summarized Turn Seq",
+            "type": "integer"
+          },
+          "summary_text": {
+            "title": "Summary Text",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "summary_text",
+          "last_summarized_turn_seq"
+        ],
+        "title": "RollingSummaryResponse",
+        "type": "object"
+      },
       "ServerEvent": {
         "discriminator": {
           "mapping": {
@@ -1862,6 +1896,56 @@
         "summary": "Get Health",
         "tags": [
           "system"
+        ]
+      }
+    },
+    "/api/memories/summary": {
+      "delete": {
+        "operationId": "resetRollingSummary",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RollingSummaryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reset Rolling Summary",
+        "tags": [
+          "memory"
+        ]
+      },
+      "get": {
+        "operationId": "getRollingSummary",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RollingSummaryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Rolling Summary",
+        "tags": [
+          "memory"
         ]
       }
     },

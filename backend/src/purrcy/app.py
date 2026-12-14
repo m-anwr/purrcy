@@ -39,6 +39,7 @@ from purrcy.contracts import (
     ProviderVerifyRequest,
     ProviderVerifyResponse,
     RefreshRequest,
+    RollingSummaryResponse,
     SettingsUpdatedEvent,
     TimelineResponse,
     TokenResponse,
@@ -48,6 +49,7 @@ from purrcy.contracts import (
 from purrcy.db import Database
 from purrcy.deps import HostNodeDeps, build_production_deps
 from purrcy.lock import InstanceLock
+from purrcy.memory import RollingSummaryService
 from purrcy.paths import HostPaths, resolve_paths
 from purrcy.providers import ProviderSettingsService
 from purrcy.secrets import SecretStoreError
@@ -98,6 +100,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
         db = Database(paths.db_file)
         admin_server: AdminSocketServer | None = None
         turns: TurnOrchestrator | None = None
+        rolling_summary: RollingSummaryService | None = None
         trace_logger: StructuredTraceLogger | None = None
         retention_task: asyncio.Task[None] | None = None
         ws_manager = ConnectionManager()
@@ -127,6 +130,12 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 on_device_revoked=ws_manager.disconnect_device,
             )
             auth.ensure_signing_key()
+            rolling_summary = RollingSummaryService(
+                db=db,
+                llm_router=resolved_deps.llm_router,
+                trace_logger=trace_logger,
+            )
+            rolling_summary.start()
             turns = TurnOrchestrator(
                 db=db,
                 llm_router=resolved_deps.llm_router,
@@ -134,6 +143,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 config=config,
                 approval_timeout_seconds=resolved_deps.approval_timeout_seconds,
                 trace_logger=trace_logger,
+                rolling_summary=rolling_summary,
             )
 
             async def _broadcast_settings_update(event: SettingsUpdatedEvent) -> None:
@@ -165,6 +175,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             app.state.db = db
             app.state.auth = auth
             app.state.turns = turns
+            app.state.rolling_summary = rolling_summary
             app.state.traces = traces
             app.state.trace_logger = trace_logger
             app.state.providers = providers
@@ -181,6 +192,8 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 if turns is not None:
                     await turns.shutdown()
             finally:
+                if rolling_summary is not None:
+                    await rolling_summary.shutdown()
                 try:
                     await ws_manager.close_all()
                 finally:
@@ -347,6 +360,32 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 detail="Turn Trace not found.",
             )
         return trace
+
+    @app.get(
+        "/api/memories/summary",
+        response_model=RollingSummaryResponse,
+        operation_id="getRollingSummary",
+        tags=["memory"],
+    )
+    async def get_rolling_summary(
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> RollingSummaryResponse:
+        rolling_summary: RollingSummaryService = request.app.state.rolling_summary
+        return await rolling_summary.get_summary()
+
+    @app.delete(
+        "/api/memories/summary",
+        response_model=RollingSummaryResponse,
+        operation_id="resetRollingSummary",
+        tags=["memory"],
+    )
+    async def reset_rolling_summary(
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> RollingSummaryResponse:
+        rolling_summary: RollingSummaryService = request.app.state.rolling_summary
+        return await rolling_summary.reset_summary()
 
     @app.get(
         "/api/providers",

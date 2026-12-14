@@ -238,9 +238,7 @@ class TurnTraceService:
             ),
             started_at=str(row["started_at"]),
             completed_at=None if row["completed_at"] is None else str(row["completed_at"]),
-            model_provider=(
-                None if row["model_provider"] is None else str(row["model_provider"])
-            ),
+            model_provider=(None if row["model_provider"] is None else str(row["model_provider"])),
             model_id=None if row["model_id"] is None else str(row["model_id"]),
             fallback_used=bool(row["fallback_used"]),
             prompt_tokens=None if row["prompt_tokens"] is None else int(row["prompt_tokens"]),
@@ -250,9 +248,7 @@ class TurnTraceService:
             latency_ms=None if row["latency_ms"] is None else int(row["latency_ms"]),
             error_code=None if row["error_code"] is None else str(row["error_code"]),
             error_message=(
-                None
-                if row["error_message"] is None
-                else sanitize_text(str(row["error_message"]))
+                None if row["error_message"] is None else sanitize_text(str(row["error_message"]))
             ),
             memory_trace=_parse_memory_trace(row["memory_trace_json"]),
             tool_runs=tool_runs,

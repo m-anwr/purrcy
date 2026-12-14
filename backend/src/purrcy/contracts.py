@@ -121,6 +121,16 @@ class TurnTraceResponse(BaseModel):
     tool_runs: list[ToolRunTraceItem] = Field(default_factory=_empty_tool_run_list)
 
 
+# --- Memory & Rolling Summary REST contracts ---
+
+
+class RollingSummaryResponse(BaseModel):
+    summary_text: str
+    last_summarized_turn_seq: int
+    updated_at: str | None = None
+    chunk_count: int = 0
+
+
 # --- Provider & Model Routing REST contracts ---
 
 
