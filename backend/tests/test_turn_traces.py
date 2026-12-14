@@ -521,3 +521,56 @@ async def test_litellm_router_emits_step_metadata_and_detects_fallback() -> None
             completion_tokens=11,
         )
     ]
+
+
+async def test_litellm_router_detects_cross_provider_fallback_with_same_bare_model() -> None:
+    chunks: list[dict[str, Any]] = [
+        {
+            "model": "gpt-4o",
+            "_hidden_params": {"custom_llm_provider": "openrouter"},
+            "choices": [{"delta": {"content": "Routed via OpenRouter"}}],
+        }
+    ]
+
+    class _FakeCrossProviderRouter:
+        async def acompletion(self, **kwargs: Any) -> AsyncIterator[dict[str, Any]]:
+            async def _gen() -> AsyncIterator[dict[str, Any]]:
+                for c in chunks:
+                    yield c
+
+            return _gen()
+
+    router = LiteLLMRouter(router_factory=lambda ml, fb: _FakeCrossProviderRouter())
+    router.configure(
+        RouterConfig(
+            roles={"chat": "openai/gpt-4o"},
+            fallback_models=("openrouter/openai/gpt-4o",),
+        )
+    )
+
+    items = [
+        item
+        async for item in router.stream_with_tools(
+            "chat",
+            [{"role": "user", "content": "hi"}],
+            tools=[],
+        )
+    ]
+    meta = next(item for item in items if isinstance(item, LLMStepMetadata))
+    assert meta.model_provider == "openrouter"
+    assert meta.fallback_used is True
+
+
+def test_structured_trace_logger_rotates_file_sink(tmp_path: Path) -> None:
+    from purrcy.traces import StructuredTraceLogger
+
+    log_file = tmp_path / "logs" / "host-node.jsonl"
+    logger = StructuredTraceLogger(log_file=log_file, to_file=True, max_bytes=200, backup_count=2)
+    try:
+        for i in range(6):
+            logger.emit("turn.completed", turn_id=f"turn_{i}", payload="x" * 60)
+    finally:
+        logger.close()
+
+    assert log_file.is_file()
+    assert (tmp_path / "logs" / "host-node.jsonl.1").is_file()

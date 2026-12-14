@@ -75,6 +75,15 @@ class _TurnMetrics:
         if meta.completion_tokens is not None:
             self.completion_tokens = (self.completion_tokens or 0) + meta.completion_tokens
 
+    def to_log_fields(self) -> dict[str, Any]:
+        return {
+            "model_provider": self.model_provider,
+            "model_id": self.model_id,
+            "fallback_used": self.fallback_used,
+            "prompt_tokens": self.prompt_tokens,
+            "completion_tokens": self.completion_tokens,
+        }
+
 
 @dataclass(slots=True)
 class _ActiveTurn:
@@ -691,43 +700,21 @@ class TurnOrchestrator:
                 client_msg_id=None,
                 created_at=completed_at,
             )
-            await self._db.connection.execute(
-                """
-                UPDATE turns
-                SET status = 'completed',
-                    completed_at = ?,
-                    model_provider = ?,
-                    model_id = ?,
-                    fallback_used = ?,
-                    prompt_tokens = ?,
-                    completion_tokens = ?,
-                    latency_ms = ?
-                WHERE turn_id = ?
-                """,
-                (
-                    completed_at,
-                    metrics.model_provider,
-                    metrics.model_id,
-                    int(metrics.fallback_used),
-                    metrics.prompt_tokens,
-                    metrics.completion_tokens,
-                    latency_ms,
-                    turn_id,
-                ),
+            await self._persist_turn_final_state(
+                turn_id=turn_id,
+                db_status="completed",
+                completed_at=completed_at,
+                latency_ms=latency_ms,
+                metrics=metrics,
             )
-            await self._db.connection.commit()
 
             if self._trace_logger is not None:
                 self._trace_logger.emit(
                     "turn.completed",
                     turn_id=turn_id,
-                    model_provider=metrics.model_provider,
-                    model_id=metrics.model_id,
-                    fallback_used=metrics.fallback_used,
-                    prompt_tokens=metrics.prompt_tokens,
-                    completion_tokens=metrics.completion_tokens,
                     latency_ms=latency_ms,
                     tool_run_count=tool_ordinal,
+                    **metrics.to_log_fields(),
                 )
 
             self._clear_active_state(turn_id)
@@ -757,6 +744,48 @@ class TurnOrchestrator:
                 record_error=True,
             )
 
+    async def _persist_turn_final_state(
+        self,
+        *,
+        turn_id: str,
+        db_status: Literal["completed", "cancelled", "error"],
+        completed_at: str,
+        latency_ms: int,
+        metrics: _TurnMetrics,
+        error_code: str | None = None,
+        error_message: str | None = None,
+    ) -> None:
+        await self._db.connection.execute(
+            """
+            UPDATE turns
+            SET status = ?,
+                completed_at = ?,
+                model_provider = ?,
+                model_id = ?,
+                fallback_used = ?,
+                prompt_tokens = ?,
+                completion_tokens = ?,
+                latency_ms = ?,
+                error_code = ?,
+                error_message = ?
+            WHERE turn_id = ?
+            """,
+            (
+                db_status,
+                completed_at,
+                metrics.model_provider,
+                metrics.model_id,
+                int(metrics.fallback_used),
+                metrics.prompt_tokens,
+                metrics.completion_tokens,
+                latency_ms,
+                error_code,
+                error_message,
+                turn_id,
+            ),
+        )
+        await self._db.connection.commit()
+
     async def _finish_turn_failure(
         self,
         *,
@@ -772,76 +801,24 @@ class TurnOrchestrator:
         completed_at = _utc_now_iso()
         latency_ms = int((time.monotonic() - started_monotonic) * 1000)
         with contextlib.suppress(Exception):
-            if record_error:
-                await self._db.connection.execute(
-                    """
-                    UPDATE turns
-                    SET status = ?,
-                        completed_at = ?,
-                        model_provider = ?,
-                        model_id = ?,
-                        fallback_used = ?,
-                        prompt_tokens = ?,
-                        completion_tokens = ?,
-                        latency_ms = ?,
-                        error_code = ?,
-                        error_message = ?
-                    WHERE turn_id = ?
-                    """,
-                    (
-                        db_status,
-                        completed_at,
-                        metrics.model_provider,
-                        metrics.model_id,
-                        int(metrics.fallback_used),
-                        metrics.prompt_tokens,
-                        metrics.completion_tokens,
-                        latency_ms,
-                        code,
-                        message,
-                        turn_id,
-                    ),
-                )
-            else:
-                await self._db.connection.execute(
-                    """
-                    UPDATE turns
-                    SET status = ?,
-                        completed_at = ?,
-                        model_provider = ?,
-                        model_id = ?,
-                        fallback_used = ?,
-                        prompt_tokens = ?,
-                        completion_tokens = ?,
-                        latency_ms = ?
-                    WHERE turn_id = ?
-                    """,
-                    (
-                        db_status,
-                        completed_at,
-                        metrics.model_provider,
-                        metrics.model_id,
-                        int(metrics.fallback_used),
-                        metrics.prompt_tokens,
-                        metrics.completion_tokens,
-                        latency_ms,
-                        turn_id,
-                    ),
-                )
-            await self._db.connection.commit()
+            await self._persist_turn_final_state(
+                turn_id=turn_id,
+                db_status=db_status,
+                completed_at=completed_at,
+                latency_ms=latency_ms,
+                metrics=metrics,
+                error_code=code if record_error else None,
+                error_message=message if record_error else None,
+            )
 
         if self._trace_logger is not None:
             self._trace_logger.emit(
                 "turn.cancelled" if db_status == "cancelled" else "turn.error",
                 turn_id=turn_id,
-                model_provider=metrics.model_provider,
-                model_id=metrics.model_id,
-                fallback_used=metrics.fallback_used,
-                prompt_tokens=metrics.prompt_tokens,
-                completion_tokens=metrics.completion_tokens,
                 latency_ms=latency_ms,
                 error_code=code if record_error else None,
                 error_message=message if record_error else None,
+                **metrics.to_log_fields(),
             )
 
         self._clear_active_state(turn_id)

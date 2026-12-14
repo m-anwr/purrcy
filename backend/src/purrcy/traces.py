@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import logging
 import re
+import sys
 from datetime import UTC, datetime, timedelta
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -13,6 +15,15 @@ from purrcy.contracts import ToolRunTraceItem, TurnTraceResponse
 from purrcy.db import Database
 
 _TRACE_LOGGER = logging.getLogger("purrcy.traces")
+_TRACE_LOG_MAX_BYTES = 10 * 1024 * 1024  # 10 MB per rotated file
+_TRACE_LOG_BACKUP_COUNT = 5
+_PRUNE_BATCH_SIZE = 500
+
+_TURN_TRACE_COLUMNS = (
+    "turn_id, status, started_at, completed_at, model_provider, model_id, "
+    "fallback_used, prompt_tokens, completion_tokens, latency_ms, "
+    "error_code, error_message, memory_trace_json"
+)
 
 _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._\-+/=]{8,}"), r"\1[REDACTED]"),
@@ -53,14 +64,47 @@ def sanitize_value(value: Any) -> Any:
 
 
 class StructuredTraceLogger:
-    """Mirrors sanitized Turn Trace lifecycle events to structured JSON logs on the Host Node."""
+    """Mirrors sanitized Turn Trace lifecycle events to stdout and an optional rotating file."""
 
-    def __init__(self, log_file: Path | None = None, *, to_file: bool = True) -> None:
+    def __init__(
+        self,
+        log_file: Path | None = None,
+        *,
+        to_file: bool = True,
+        level: str = "INFO",
+        max_bytes: int = _TRACE_LOG_MAX_BYTES,
+        backup_count: int = _TRACE_LOG_BACKUP_COUNT,
+    ) -> None:
         self._log_file = log_file if to_file else None
+        self._file_handler: RotatingFileHandler | None = None
+        resolved_level = getattr(logging, level.upper(), logging.INFO)
+        _TRACE_LOGGER.setLevel(resolved_level)
+        if not any(h.get_name() == "purrcy_trace_stdout" for h in _TRACE_LOGGER.handlers):
+            stdout_handler = logging.StreamHandler(sys.stdout)
+            stdout_handler.set_name("purrcy_trace_stdout")
+            stdout_handler.setFormatter(logging.Formatter("%(message)s"))
+            _TRACE_LOGGER.addHandler(stdout_handler)
+            _TRACE_LOGGER.propagate = False
+
+        if self._log_file is not None:
+            self._log_file.parent.mkdir(parents=True, exist_ok=True)
+            handler = RotatingFileHandler(
+                self._log_file,
+                maxBytes=max_bytes,
+                backupCount=backup_count,
+                encoding="utf-8",
+            )
+            handler.setFormatter(logging.Formatter("%(message)s"))
+            self._file_handler = handler
 
     @property
     def log_file(self) -> Path | None:
         return self._log_file
+
+    def close(self) -> None:
+        if self._file_handler is not None:
+            self._file_handler.close()
+            self._file_handler = None
 
     def emit(self, event_type: str, **fields: Any) -> dict[str, Any]:
         """Sanitize and emit a single structured JSON trace event."""
@@ -74,10 +118,17 @@ class StructuredTraceLogger:
         line = json.dumps(record, sort_keys=True, separators=(",", ":"))
         _TRACE_LOGGER.info(line)
 
-        if self._log_file is not None:
-            self._log_file.parent.mkdir(parents=True, exist_ok=True)
-            with self._log_file.open("a", encoding="utf-8") as fh:
-                fh.write(line + "\n")
+        if self._file_handler is not None:
+            log_record = _TRACE_LOGGER.makeRecord(
+                _TRACE_LOGGER.name,
+                logging.INFO,
+                __file__,
+                0,
+                line,
+                (),
+                None,
+            )
+            self._file_handler.emit(log_record)
 
         return record
 
@@ -109,13 +160,7 @@ class TurnTraceService:
     async def get_trace(self, turn_id: str) -> TurnTraceResponse | None:
         """Fetch a single sanitized Turn Trace with its ordered Tool Runs."""
         cursor = await self._db.connection.execute(
-            """
-            SELECT turn_id, status, started_at, completed_at, model_provider, model_id,
-                   fallback_used, prompt_tokens, completion_tokens, latency_ms,
-                   error_code, error_message, memory_trace_json
-            FROM turns
-            WHERE turn_id = ?
-            """,
+            f"SELECT {_TURN_TRACE_COLUMNS} FROM turns WHERE turn_id = ?",
             (turn_id,),
         )
         row = await cursor.fetchone()
@@ -137,14 +182,7 @@ class TurnTraceService:
 
         bounded_limit = max(1, min(20, limit))
         cursor = await self._db.connection.execute(
-            """
-            SELECT turn_id, status, started_at, completed_at, model_provider, model_id,
-                   fallback_used, prompt_tokens, completion_tokens, latency_ms,
-                   error_code, error_message, memory_trace_json
-            FROM turns
-            ORDER BY started_at DESC
-            LIMIT ?
-            """,
+            f"SELECT {_TURN_TRACE_COLUMNS} FROM turns ORDER BY started_at DESC LIMIT ?",
             (bounded_limit,),
         )
         rows = list(await cursor.fetchall())
@@ -264,27 +302,29 @@ class TurnTraceService:
         if not expired_ids:
             return 0
 
-        placeholders = ",".join("?" for _ in expired_ids)
-        await self._db.connection.execute(
-            f"DELETE FROM tool_runs WHERE turn_id IN ({placeholders})",
-            expired_ids,
-        )
-        await self._db.connection.execute(
-            f"""
-            UPDATE turns
-            SET model_provider = NULL,
-                model_id = NULL,
-                fallback_used = 0,
-                prompt_tokens = NULL,
-                completion_tokens = NULL,
-                latency_ms = NULL,
-                error_code = NULL,
-                error_message = NULL,
-                memory_trace_json = NULL
-            WHERE turn_id IN ({placeholders})
-            """,
-            expired_ids,
-        )
+        for start in range(0, len(expired_ids), _PRUNE_BATCH_SIZE):
+            batch = expired_ids[start : start + _PRUNE_BATCH_SIZE]
+            placeholders = ",".join("?" for _ in batch)
+            await self._db.connection.execute(
+                f"DELETE FROM tool_runs WHERE turn_id IN ({placeholders})",
+                batch,
+            )
+            await self._db.connection.execute(
+                f"""
+                UPDATE turns
+                SET model_provider = NULL,
+                    model_id = NULL,
+                    fallback_used = 0,
+                    prompt_tokens = NULL,
+                    completion_tokens = NULL,
+                    latency_ms = NULL,
+                    error_code = NULL,
+                    error_message = NULL,
+                    memory_trace_json = NULL
+                WHERE turn_id IN ({placeholders})
+                """,
+                batch,
+            )
         await self._db.connection.commit()
 
         if self._logger is not None:

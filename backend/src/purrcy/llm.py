@@ -124,9 +124,28 @@ def _strip_provider_prefix(model_id: str) -> str:
     return cleaned
 
 
-def _is_fallback_model(primary_model: str, observed_model: str | None) -> bool:
-    """Return True when the observed completion model differs from the primary configured model."""
-    if not primary_model or not observed_model:
+def _is_fallback_model(
+    primary_model: str,
+    observed_model: str | None,
+    *,
+    observed_provider: str | None = None,
+) -> bool:
+    """Return True when the observed completion model/provider differs from the primary config."""
+    if not primary_model:
+        return False
+    primary_provider = infer_provider_from_model(primary_model)
+    effective_observed_provider = observed_provider or (
+        infer_provider_from_model(observed_model)
+        if observed_model and "/" in observed_model
+        else None
+    )
+    if (
+        primary_provider is not None
+        and effective_observed_provider is not None
+        and primary_provider != effective_observed_provider
+    ):
+        return True
+    if not observed_model:
         return False
     primary_norm = primary_model.strip().lower()
     observed_norm = observed_model.strip().lower()
@@ -406,7 +425,11 @@ class LiteLLMRouter:
             )
 
         resolved_model = observed_model or primary_model or None
-        fallback_used = _is_fallback_model(primary_model, observed_model)
+        fallback_used = _is_fallback_model(
+            primary_model,
+            observed_model,
+            observed_provider=observed_provider,
+        )
         resolved_provider = observed_provider or (
             infer_provider_from_model(resolved_model) if resolved_model else None
         )

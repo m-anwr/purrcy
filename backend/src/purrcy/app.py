@@ -98,6 +98,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
         db = Database(paths.db_file)
         admin_server: AdminSocketServer | None = None
         turns: TurnOrchestrator | None = None
+        trace_logger: StructuredTraceLogger | None = None
         retention_task: asyncio.Task[None] | None = None
         ws_manager = ConnectionManager()
         try:
@@ -106,6 +107,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             trace_logger = StructuredTraceLogger(
                 log_file=paths.logs_dir / "host-node.jsonl",
                 to_file=config.logging.to_file,
+                level=config.logging.level,
             )
             traces = TurnTraceService(db=db, trace_logger=trace_logger)
             await traces.prune_expired_traces(config.memory.trace_retention_days)
@@ -192,6 +194,8 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                             try:
                                 await db.close()
                             finally:
+                                if trace_logger is not None:
+                                    trace_logger.close()
                                 lock.release()
 
     app = FastAPI(
