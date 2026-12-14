@@ -1,10 +1,25 @@
 <script setup lang="ts">
 import type { PairedDeviceInfo } from '~/types/generated/types.gen'
+import { inferProviderFromModelId } from '~/utils/providersClient'
 
 const open = defineModel<boolean>('open', { default: false })
 
 const { client, activeHostUrl, pairedDevice } = useAuth()
 const { layout: stageLayout, options: stageLayoutOptions, setStageLayout } = useStageLayout()
+const {
+  providers,
+  modelSettings,
+  modelsByProvider,
+  modelSourceByProvider,
+  modelWarningByProvider,
+  loadingModels,
+  refreshAll: refreshProvidersAndModels,
+  loadModels,
+  saveKey,
+  deleteKey,
+  verify,
+  saveModelSettings,
+} = useProviders()
 
 const devices = ref<PairedDeviceInfo[]>([])
 const loading = ref(false)
@@ -40,9 +55,17 @@ async function handleRevoke(deviceId: string) {
   }
 }
 
-watch(open, (isOpen) => {
+watch(open, async (isOpen) => {
   if (isOpen) {
     void loadDevices()
+    if (pairedDevice.value) {
+      await refreshProvidersAndModels()
+      const activeProvider =
+        inferProviderFromModelId(modelSettings.value?.roles.chat)
+        ?? providers.value.find((p) => p.configured)?.id
+        ?? 'openai'
+      void loadModels(activeProvider, false)
+    }
   }
 })
 </script>
@@ -114,6 +137,40 @@ watch(open, (isOpen) => {
               />
             </button>
           </div>
+        </section>
+
+        <!-- Models & Providers (Host Node-synced) -->
+        <section class="space-y-4 border-t border-slate-800 pt-6">
+          <div>
+            <h2 class="text-base font-semibold">
+              Models &amp; Providers
+            </h2>
+            <p class="text-xs text-slate-400">
+              Manage LLM provider API keys, active model, role overrides, and fallback chain.
+            </p>
+          </div>
+
+          <div
+            v-if="!pairedDevice"
+            class="rounded-lg border border-slate-800 p-4 text-sm text-slate-400"
+          >
+            Pair this device with a Host Node to configure LLM providers and models.
+          </div>
+
+          <ModelsProvidersSettings
+            v-else
+            :providers="providers"
+            :model-settings="modelSettings"
+            :models-by-provider="modelsByProvider"
+            :model-source-by-provider="modelSourceByProvider"
+            :model-warning-by-provider="modelWarningByProvider"
+            :loading-models="loadingModels"
+            :on-save-key="saveKey"
+            :on-delete-key="deleteKey"
+            :on-verify="verify"
+            :on-load-models="loadModels"
+            :on-save-model-settings="saveModelSettings"
+          />
         </section>
 
         <!-- Devices & Host (Host Node-synced) -->

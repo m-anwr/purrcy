@@ -27,8 +27,17 @@ from purrcy.contracts import (
     DeviceListResponse,
     DeviceRevokeResponse,
     HealthResponse,
+    ModelSettingsResponse,
+    ModelSettingsUpdateRequest,
     PairRequest,
+    ProviderInfo,
+    ProviderKeyUpdateRequest,
+    ProviderListResponse,
+    ProviderModelsResponse,
+    ProviderVerifyRequest,
+    ProviderVerifyResponse,
     RefreshRequest,
+    SettingsUpdatedEvent,
     TimelineResponse,
     TokenResponse,
     attach_ws_schemas_to_openapi,
@@ -37,6 +46,8 @@ from purrcy.db import Database
 from purrcy.deps import HostNodeDeps, build_production_deps
 from purrcy.lock import InstanceLock
 from purrcy.paths import HostPaths, resolve_paths
+from purrcy.providers import ProviderSettingsService
+from purrcy.secrets import SecretStoreError
 from purrcy.turns import TurnOrchestrator
 from purrcy.ws import ConnectionManager, handle_agent_websocket
 
@@ -98,6 +109,19 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 llm_router=resolved_deps.llm_router,
                 ws_manager=ws_manager,
             )
+
+            async def _broadcast_settings_update(event: SettingsUpdatedEvent) -> None:
+                await ws_manager.broadcast_json(event.model_dump(mode="json"))
+
+            providers = ProviderSettingsService(
+                db=db,
+                secret_store=resolved_deps.secret_store,
+                llm_router=resolved_deps.llm_router,
+                config=config,
+                discovery=resolved_deps.provider_discovery,
+                on_settings_updated=_broadcast_settings_update,
+            )
+            await providers.initialize()
             rate_limiter = SlidingWindowRateLimiter()
             await resolved_deps.tunnel_provider.start()
 
@@ -115,6 +139,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             app.state.db = db
             app.state.auth = auth
             app.state.turns = turns
+            app.state.providers = providers
             app.state.ws_manager = ws_manager
             app.state.admin_server = admin_server
             app.state.rate_limiter = rate_limiter
@@ -144,6 +169,16 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
         version=__version__,
         lifespan=lifespan,
     )
+
+    @app.exception_handler(SecretStoreError)
+    async def handle_secret_store_error(
+        _request: Request,
+        exc: SecretStoreError,
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={"code": exc.code, "detail": exc.message},
+        )
 
     boot_paths = resolve_paths(resolved_deps.env)
     boot_config = load_config_readonly(boot_paths.config_file, env=resolved_deps.env)
@@ -258,6 +293,105 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             before_seq=before_seq,
             limit=limit,
         )
+
+    @app.get(
+        "/api/providers",
+        response_model=ProviderListResponse,
+        operation_id="listProviders",
+        tags=["providers"],
+    )
+    async def list_providers(
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> ProviderListResponse:
+        providers: ProviderSettingsService = request.app.state.providers
+        return await providers.list_providers()
+
+    @app.put(
+        "/api/providers/{provider_id}/key",
+        response_model=ProviderInfo,
+        operation_id="setProviderKey",
+        tags=["providers"],
+    )
+    async def set_provider_key(
+        provider_id: str,
+        body: ProviderKeyUpdateRequest,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> ProviderInfo:
+        providers: ProviderSettingsService = request.app.state.providers
+        return await providers.set_provider_key(provider_id, body)
+
+    @app.delete(
+        "/api/providers/{provider_id}/key",
+        response_model=ProviderInfo,
+        operation_id="deleteProviderKey",
+        tags=["providers"],
+    )
+    async def delete_provider_key(
+        provider_id: str,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> ProviderInfo:
+        providers: ProviderSettingsService = request.app.state.providers
+        return await providers.delete_provider_key(provider_id)
+
+    @app.post(
+        "/api/providers/{provider_id}/verify",
+        response_model=ProviderVerifyResponse,
+        operation_id="verifyProvider",
+        tags=["providers"],
+    )
+    async def verify_provider(
+        provider_id: str,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+        body: ProviderVerifyRequest | None = None,
+    ) -> ProviderVerifyResponse:
+        providers: ProviderSettingsService = request.app.state.providers
+        return await providers.verify_provider(provider_id, body or ProviderVerifyRequest())
+
+    @app.get(
+        "/api/providers/{provider_id}/models",
+        response_model=ProviderModelsResponse,
+        operation_id="listProviderModels",
+        tags=["providers"],
+    )
+    async def list_provider_models(
+        provider_id: str,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+        refresh: Annotated[bool, Query()] = False,
+    ) -> ProviderModelsResponse:
+        providers: ProviderSettingsService = request.app.state.providers
+        return await providers.list_provider_models(provider_id, refresh=refresh)
+
+    @app.get(
+        "/api/settings/model",
+        response_model=ModelSettingsResponse,
+        operation_id="getModelSettings",
+        tags=["settings"],
+    )
+    async def get_model_settings(
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> ModelSettingsResponse:
+        providers: ProviderSettingsService = request.app.state.providers
+        return await providers.get_model_settings()
+
+    @app.put(
+        "/api/settings/model",
+        response_model=ModelSettingsResponse,
+        operation_id="updateModelSettings",
+        tags=["settings"],
+    )
+    async def update_model_settings(
+        body: ModelSettingsUpdateRequest,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> ModelSettingsResponse:
+        providers: ProviderSettingsService = request.app.state.providers
+        return await providers.update_model_settings(body)
 
     @app.websocket("/ws/agent")
     async def ws_agent(websocket: WebSocket) -> None:

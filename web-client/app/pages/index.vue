@@ -5,13 +5,46 @@ import {
   saveComposerDraft,
 } from '~/utils/composerDraft'
 import { MASCOT_POOLS } from '~/utils/mascot'
+import { shouldShowMissingProviderGuard } from '~/utils/providersClient'
 
 const { activeHostUrl, pairedDevice } = useAuth()
 const { layout: stageLayout } = useStageLayout()
+const {
+  hasConfiguredProvider,
+  providersLoaded,
+  refreshProviders,
+  refreshModelSettings,
+  refreshAll: refreshProvidersAndModels,
+} = useProviders()
 
 const settingsOpen = ref(false)
 const draft = ref(loadComposerDraft())
 const timelineScrollEl = ref<HTMLElement | null>(null)
+
+const showMissingProviderBanner = computed(() =>
+  shouldShowMissingProviderGuard({
+    isPaired: Boolean(pairedDevice.value),
+    providersLoaded: providersLoaded.value,
+    hasConfiguredProvider: hasConfiguredProvider.value,
+  }),
+)
+
+const composerBlockedByMissingProvider = computed(() => showMissingProviderBanner.value)
+
+onMounted(() => {
+  if (pairedDevice.value) {
+    void refreshProvidersAndModels()
+  }
+})
+
+watch(
+  () => [activeHostUrl.value, pairedDevice.value?.deviceId ?? null] as const,
+  ([, deviceId]) => {
+    if (deviceId) {
+      void refreshProvidersAndModels()
+    }
+  },
+)
 
 watch(draft, (value) => {
   saveComposerDraft(value)
@@ -47,6 +80,13 @@ const {
       clearComposerDraft()
     }
   },
+  onSettingsUpdated: (scope) => {
+    if (scope === 'providers') {
+      void refreshProviders()
+    } else {
+      void refreshModelSettings()
+    }
+  },
 })
 
 function scrollToBottom(): void {
@@ -66,7 +106,12 @@ watch(
 )
 
 function handleSubmit(): void {
-  if (!pairedDevice.value || activeTurnId.value || connectionStatus.value !== 'connected') {
+  if (
+    !pairedDevice.value
+    || composerBlockedByMissingProvider.value
+    || activeTurnId.value
+    || connectionStatus.value !== 'connected'
+  ) {
     return
   }
   const text = draft.value.trim()
@@ -198,6 +243,11 @@ const effectiveRetryAvailable = computed(() =>
       aria-label="Timeline"
     >
       <div class="mx-auto flex w-full max-w-3xl flex-col gap-3">
+        <MissingProviderBanner
+          v-if="showMissingProviderBanner"
+          @open-settings="settingsOpen = true"
+        />
+
         <div
           v-if="hasMoreHistory"
           class="flex justify-center pb-2"
@@ -288,15 +338,17 @@ const effectiveRetryAvailable = computed(() =>
           v-model="draft"
           class="flex-1"
           size="lg"
-          :disabled="!pairedDevice || Boolean(activeTurnId)"
+          :disabled="!pairedDevice || composerBlockedByMissingProvider || Boolean(activeTurnId)"
           :placeholder="
             !pairedDevice
               ? 'Pair this device to send a prompt…'
-              : activeTurnId
-                ? 'Purrcy is working on your Turn…'
-                : connectionStatus !== 'connected'
-                  ? 'Draft saved locally while offline…'
-                  : 'Message Purrcy…'
+              : composerBlockedByMissingProvider
+                ? 'Configure an LLM provider in Settings to start chatting…'
+                : activeTurnId
+                  ? 'Purrcy is working on your Turn…'
+                  : connectionStatus !== 'connected'
+                    ? 'Draft saved locally while offline…'
+                    : 'Message Purrcy…'
           "
         />
         <UButton
@@ -314,7 +366,12 @@ const effectiveRetryAvailable = computed(() =>
           type="submit"
           color="primary"
           size="lg"
-          :disabled="!pairedDevice || connectionStatus !== 'connected' || !draft.trim()"
+          :disabled="
+            !pairedDevice
+              || composerBlockedByMissingProvider
+              || connectionStatus !== 'connected'
+              || !draft.trim()
+          "
         >
           Send
         </UButton>

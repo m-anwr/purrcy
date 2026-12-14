@@ -290,6 +290,29 @@
       "title": "SessionSnapshotEvent",
       "type": "object"
     },
+    "SettingsUpdatedEvent": {
+      "properties": {
+        "scope": {
+          "enum": [
+            "providers",
+            "model"
+          ],
+          "title": "Scope",
+          "type": "string"
+        },
+        "type": {
+          "const": "settings.updated",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "scope"
+      ],
+      "title": "SettingsUpdatedEvent",
+      "type": "object"
+    },
     "StatusUpdateEvent": {
       "properties": {
         "mascot_state": {
@@ -503,6 +526,7 @@
           "approval.resolved": "#/$defs/ApprovalResolvedEvent",
           "pong": "#/$defs/PongEvent",
           "session.snapshot": "#/$defs/SessionSnapshotEvent",
+          "settings.updated": "#/$defs/SettingsUpdatedEvent",
           "status.update": "#/$defs/StatusUpdateEvent",
           "timeline.message": "#/$defs/TimelineMessageEvent",
           "token.delta": "#/$defs/TokenDeltaEvent",
@@ -534,6 +558,9 @@
         },
         {
           "$ref": "#/$defs/PongEvent"
+        },
+        {
+          "$ref": "#/$defs/SettingsUpdatedEvent"
         }
       ],
       "title": "Server Event"

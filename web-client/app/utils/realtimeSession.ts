@@ -40,6 +40,7 @@ export interface RealtimeSessionOptions {
   onStateChange?: (snapshot: RealtimeSessionSnapshot) => void
   onRestoreComposerDraft?: (text: string) => void
   onClearRestoredDraft?: (expectedText: string) => void
+  onSettingsUpdated?: (scope: 'providers' | 'model') => void
   random?: () => number
   generateId?: () => string
   timers?: {
@@ -473,6 +474,11 @@ export class RealtimeSession {
           this.pendingPrompt = null
           this.disarmWatchdog()
         }
+        return
+      }
+
+      case 'settings.updated': {
+        this.options.onSettingsUpdated?.(event.scope)
         return
       }
     }

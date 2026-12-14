@@ -83,6 +83,75 @@ class TimelineResponse(BaseModel):
     has_more: bool
 
 
+# --- Provider & Model Routing REST contracts ---
+
+
+ProviderId = Literal["openai", "anthropic", "gemini", "openrouter", "ollama"]
+
+
+class ProviderInfo(BaseModel):
+    id: ProviderId
+    name: str
+    requires_api_key: bool
+    configured: bool
+    masked_suffix: str | None = None
+    base_url: str | None = None
+
+
+class ProviderListResponse(BaseModel):
+    providers: list[ProviderInfo]
+    has_configured_provider: bool
+
+
+class ProviderKeyUpdateRequest(BaseModel):
+    api_key: str | None = None
+    base_url: str | None = None
+
+
+class ProviderVerifyRequest(BaseModel):
+    api_key: str | None = None
+    base_url: str | None = None
+
+
+class ProviderVerifyResponse(BaseModel):
+    provider_id: ProviderId
+    ok: bool
+    message: str
+    model_count: int | None = None
+
+
+class ModelOption(BaseModel):
+    id: str
+    label: str
+
+
+class ProviderModelsResponse(BaseModel):
+    provider_id: ProviderId
+    source: Literal["live", "registry", "cache"]
+    models: list[ModelOption]
+    allows_custom: bool = True
+    warning: str | None = None
+
+
+class ModelRoleRouting(BaseModel):
+    chat: str = ""
+    utility: str | None = None
+    summarization: str | None = None
+    memory_extraction: str | None = None
+
+
+class ModelSettingsResponse(BaseModel):
+    roles: ModelRoleRouting
+    effective_roles: dict[str, str]
+    fallback_models: list[str]
+    updated_at: str | None = None
+
+
+class ModelSettingsUpdateRequest(BaseModel):
+    roles: ModelRoleRouting
+    fallback_models: list[str] = Field(default_factory=list)
+
+
 # --- Client -> Host WebSocket events ---
 
 
@@ -186,6 +255,11 @@ class PongEvent(BaseModel):
     ts: int
 
 
+class SettingsUpdatedEvent(BaseModel):
+    type: Literal["settings.updated"]
+    scope: Literal["providers", "model"]
+
+
 ServerEvent = Annotated[
     SessionSnapshotEvent
     | StatusUpdateEvent
@@ -194,7 +268,8 @@ ServerEvent = Annotated[
     | ApprovalRequestEvent
     | ApprovalResolvedEvent
     | TurnErrorEvent
-    | PongEvent,
+    | PongEvent
+    | SettingsUpdatedEvent,
     Field(discriminator="type"),
 ]
 

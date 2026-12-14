@@ -146,6 +146,74 @@ export type HealthResponse = {
 export type MascotState = 'greeting' | 'thinking' | 'executing' | 'alert' | 'completed' | 'dozing' | 'embarrassed';
 
 /**
+ * ModelOption
+ */
+export type ModelOption = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Label
+     */
+    label: string;
+};
+
+/**
+ * ModelRoleRouting
+ */
+export type ModelRoleRouting = {
+    /**
+     * Chat
+     */
+    chat?: string;
+    /**
+     * Memory Extraction
+     */
+    memory_extraction?: string | null;
+    /**
+     * Summarization
+     */
+    summarization?: string | null;
+    /**
+     * Utility
+     */
+    utility?: string | null;
+};
+
+/**
+ * ModelSettingsResponse
+ */
+export type ModelSettingsResponse = {
+    /**
+     * Effective Roles
+     */
+    effective_roles: {
+        [key: string]: string;
+    };
+    /**
+     * Fallback Models
+     */
+    fallback_models: Array<string>;
+    roles: ModelRoleRouting;
+    /**
+     * Updated At
+     */
+    updated_at?: string | null;
+};
+
+/**
+ * ModelSettingsUpdateRequest
+ */
+export type ModelSettingsUpdateRequest = {
+    /**
+     * Fallback Models
+     */
+    fallback_models?: Array<string>;
+    roles: ModelRoleRouting;
+};
+
+/**
  * PairRequest
  */
 export type PairRequest = {
@@ -254,6 +322,126 @@ export type PromptSendEvent = {
 };
 
 /**
+ * ProviderInfo
+ */
+export type ProviderInfo = {
+    /**
+     * Base Url
+     */
+    base_url?: string | null;
+    /**
+     * Configured
+     */
+    configured: boolean;
+    /**
+     * Id
+     */
+    id: 'openai' | 'anthropic' | 'gemini' | 'openrouter' | 'ollama';
+    /**
+     * Masked Suffix
+     */
+    masked_suffix?: string | null;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Requires Api Key
+     */
+    requires_api_key: boolean;
+};
+
+/**
+ * ProviderKeyUpdateRequest
+ */
+export type ProviderKeyUpdateRequest = {
+    /**
+     * Api Key
+     */
+    api_key?: string | null;
+    /**
+     * Base Url
+     */
+    base_url?: string | null;
+};
+
+/**
+ * ProviderListResponse
+ */
+export type ProviderListResponse = {
+    /**
+     * Has Configured Provider
+     */
+    has_configured_provider: boolean;
+    /**
+     * Providers
+     */
+    providers: Array<ProviderInfo>;
+};
+
+/**
+ * ProviderModelsResponse
+ */
+export type ProviderModelsResponse = {
+    /**
+     * Allows Custom
+     */
+    allows_custom?: boolean;
+    /**
+     * Models
+     */
+    models: Array<ModelOption>;
+    /**
+     * Provider Id
+     */
+    provider_id: 'openai' | 'anthropic' | 'gemini' | 'openrouter' | 'ollama';
+    /**
+     * Source
+     */
+    source: 'live' | 'registry' | 'cache';
+    /**
+     * Warning
+     */
+    warning?: string | null;
+};
+
+/**
+ * ProviderVerifyRequest
+ */
+export type ProviderVerifyRequest = {
+    /**
+     * Api Key
+     */
+    api_key?: string | null;
+    /**
+     * Base Url
+     */
+    base_url?: string | null;
+};
+
+/**
+ * ProviderVerifyResponse
+ */
+export type ProviderVerifyResponse = {
+    /**
+     * Message
+     */
+    message: string;
+    /**
+     * Model Count
+     */
+    model_count?: number | null;
+    /**
+     * Ok
+     */
+    ok: boolean;
+    /**
+     * Provider Id
+     */
+    provider_id: 'openai' | 'anthropic' | 'gemini' | 'openrouter' | 'ollama';
+};
+
+/**
  * RefreshRequest
  */
 export type RefreshRequest = {
@@ -279,7 +467,9 @@ export type ServerEvent = ({
     type: 'turn.error';
 } & TurnErrorEvent) | ({
     type: 'pong';
-} & PongEvent);
+} & PongEvent) | ({
+    type: 'settings.updated';
+} & SettingsUpdatedEvent);
 
 /**
  * SessionSnapshotEvent
@@ -307,6 +497,20 @@ export type SessionSnapshotEvent = {
      * Type
      */
     type: 'session.snapshot';
+};
+
+/**
+ * SettingsUpdatedEvent
+ */
+export type SettingsUpdatedEvent = {
+    /**
+     * Scope
+     */
+    scope: 'providers' | 'model';
+    /**
+     * Type
+     */
+    type: 'settings.updated';
 };
 
 /**
@@ -645,6 +849,191 @@ export type GetHealthResponses = {
 };
 
 export type GetHealthResponse = GetHealthResponses[keyof GetHealthResponses];
+
+export type ListProvidersData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/providers';
+};
+
+export type ListProvidersResponses = {
+    /**
+     * Successful Response
+     */
+    200: ProviderListResponse;
+};
+
+export type ListProvidersResponse = ListProvidersResponses[keyof ListProvidersResponses];
+
+export type DeleteProviderKeyData = {
+    body?: never;
+    path: {
+        /**
+         * Provider Id
+         */
+        provider_id: string;
+    };
+    query?: never;
+    url: '/api/providers/{provider_id}/key';
+};
+
+export type DeleteProviderKeyErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DeleteProviderKeyError = DeleteProviderKeyErrors[keyof DeleteProviderKeyErrors];
+
+export type DeleteProviderKeyResponses = {
+    /**
+     * Successful Response
+     */
+    200: ProviderInfo;
+};
+
+export type DeleteProviderKeyResponse = DeleteProviderKeyResponses[keyof DeleteProviderKeyResponses];
+
+export type SetProviderKeyData = {
+    body: ProviderKeyUpdateRequest;
+    path: {
+        /**
+         * Provider Id
+         */
+        provider_id: string;
+    };
+    query?: never;
+    url: '/api/providers/{provider_id}/key';
+};
+
+export type SetProviderKeyErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type SetProviderKeyError = SetProviderKeyErrors[keyof SetProviderKeyErrors];
+
+export type SetProviderKeyResponses = {
+    /**
+     * Successful Response
+     */
+    200: ProviderInfo;
+};
+
+export type SetProviderKeyResponse = SetProviderKeyResponses[keyof SetProviderKeyResponses];
+
+export type ListProviderModelsData = {
+    body?: never;
+    path: {
+        /**
+         * Provider Id
+         */
+        provider_id: string;
+    };
+    query?: {
+        /**
+         * Refresh
+         */
+        refresh?: boolean;
+    };
+    url: '/api/providers/{provider_id}/models';
+};
+
+export type ListProviderModelsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ListProviderModelsError = ListProviderModelsErrors[keyof ListProviderModelsErrors];
+
+export type ListProviderModelsResponses = {
+    /**
+     * Successful Response
+     */
+    200: ProviderModelsResponse;
+};
+
+export type ListProviderModelsResponse = ListProviderModelsResponses[keyof ListProviderModelsResponses];
+
+export type VerifyProviderData = {
+    /**
+     * Body
+     */
+    body?: ProviderVerifyRequest | null;
+    path: {
+        /**
+         * Provider Id
+         */
+        provider_id: string;
+    };
+    query?: never;
+    url: '/api/providers/{provider_id}/verify';
+};
+
+export type VerifyProviderErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type VerifyProviderError = VerifyProviderErrors[keyof VerifyProviderErrors];
+
+export type VerifyProviderResponses = {
+    /**
+     * Successful Response
+     */
+    200: ProviderVerifyResponse;
+};
+
+export type VerifyProviderResponse = VerifyProviderResponses[keyof VerifyProviderResponses];
+
+export type GetModelSettingsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/settings/model';
+};
+
+export type GetModelSettingsResponses = {
+    /**
+     * Successful Response
+     */
+    200: ModelSettingsResponse;
+};
+
+export type GetModelSettingsResponse = GetModelSettingsResponses[keyof GetModelSettingsResponses];
+
+export type UpdateModelSettingsData = {
+    body: ModelSettingsUpdateRequest;
+    path?: never;
+    query?: never;
+    url: '/api/settings/model';
+};
+
+export type UpdateModelSettingsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type UpdateModelSettingsError = UpdateModelSettingsErrors[keyof UpdateModelSettingsErrors];
+
+export type UpdateModelSettingsResponses = {
+    /**
+     * Successful Response
+     */
+    200: ModelSettingsResponse;
+};
+
+export type UpdateModelSettingsResponse = UpdateModelSettingsResponses[keyof UpdateModelSettingsResponses];
 
 export type GetTimelineData = {
     body?: never;

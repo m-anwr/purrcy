@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
 from purrcy.llm import LiteLLMRouter
+from purrcy.providers import HttpProviderDiscoveryClient, ProviderDiscoveryClient
 
 
 @runtime_checkable
@@ -110,6 +111,7 @@ class HostNodeDeps:
     secret_store: SecretStore
     tunnel_provider: TunnelProvider
     env: Mapping[str, str] | None = None
+    provider_discovery: ProviderDiscoveryClient | None = None
 
 
 def build_production_deps(env: Mapping[str, str] | None = None) -> HostNodeDeps:
@@ -121,4 +123,5 @@ def build_production_deps(env: Mapping[str, str] | None = None) -> HostNodeDeps:
         secret_store=ProductionSecretStore(env=resolved_env),
         tunnel_provider=ProductionTunnelProvider(),
         env=resolved_env,
+        provider_discovery=HttpProviderDiscoveryClient(),
     )

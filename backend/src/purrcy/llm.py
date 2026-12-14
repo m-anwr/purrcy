@@ -2,11 +2,37 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
+from dataclasses import dataclass, field
 from typing import Any, cast
 
 from purrcy.config import HostConfig, load_config_readonly
 from purrcy.paths import resolve_paths
+
+MODEL_ROLES: tuple[str, ...] = ("chat", "utility", "summarization", "memory_extraction")
+
+RouterFactory = Callable[[list[dict[str, Any]], list[dict[str, list[str]]]], Any]
+
+
+def _empty_str_dict() -> dict[str, str]:
+    return {}
+
+
+@dataclass(frozen=True, slots=True)
+class RouterConfig:
+    """Immutable routing & credential snapshot used to build a LiteLLM Router."""
+
+    roles: Mapping[str, str]
+    fallback_models: tuple[str, ...] = ()
+    api_keys: Mapping[str, str] = field(default_factory=_empty_str_dict)
+    base_urls: Mapping[str, str] = field(default_factory=_empty_str_dict)
+
+
+@dataclass(frozen=True, slots=True)
+class _RouterSnapshot:
+    config: RouterConfig
+    router: Any
+    effective_roles: dict[str, str]
 
 
 def _field(obj: Any, name: str) -> Any:
@@ -29,72 +55,157 @@ def _extract_choice_content(payload: Any, container_field: str) -> str:
     return content if isinstance(content, str) else ""
 
 
+def infer_provider_from_model(model_id: str) -> str | None:
+    """Extract the canonical provider prefix from a LiteLLM model ID (e.g. 'openai/gpt-4o')."""
+    cleaned = model_id.strip()
+    if "/" in cleaned:
+        prefix = cleaned.split("/", 1)[0].strip().lower()
+        if prefix in {"openai", "anthropic", "gemini", "openrouter", "ollama"}:
+            return prefix
+        if prefix == "ollama_chat":
+            return "ollama"
+    lowered = cleaned.lower()
+    if lowered.startswith(("gpt-", "o1", "o3", "o4", "chatgpt-")):
+        return "openai"
+    if lowered.startswith("claude-"):
+        return "anthropic"
+    if lowered.startswith("gemini-"):
+        return "gemini"
+    return None
+
+
+def _default_router_factory(
+    model_list: list[dict[str, Any]],
+    fallbacks: list[dict[str, list[str]]],
+) -> Any:
+    from litellm.router import Router
+
+    return Router(model_list=model_list, fallbacks=fallbacks)
+
+
+def _build_litellm_params(
+    model_id: str,
+    api_keys: Mapping[str, str],
+    base_urls: Mapping[str, str],
+) -> dict[str, Any]:
+    params: dict[str, Any] = {"model": model_id}
+    provider = infer_provider_from_model(model_id)
+    if provider is not None:
+        api_key = api_keys.get(provider)
+        if api_key:
+            params["api_key"] = api_key
+        base_url = base_urls.get(provider)
+        if base_url:
+            params["api_base"] = base_url
+    return params
+
+
 class LiteLLMRouter:
-    """In-process LiteLLM Router implementing the Host Node LLMRouter protocol."""
+    """In-process LiteLLM Router implementing the Host Node LLMRouter protocol.
+
+    Supports atomic hot-rebuilding via ``configure(...)``. Active ``complete`` and
+    ``stream_complete`` calls pin the snapshot captured at Turn start so changes
+    always take effect on the next Turn and never mid-Turn.
+    """
 
     def __init__(
         self,
         env: Mapping[str, str] | None = None,
         config: HostConfig | None = None,
+        router_factory: RouterFactory | None = None,
     ) -> None:
         self._env = env
         self._config = config
-        self._router: Any | None = None
-        self._configured_signature: tuple[str, tuple[str, ...]] | None = None
+        self._router_factory: RouterFactory = router_factory or _default_router_factory
+        self._configured: RouterConfig | None = None
+        self._snapshot: _RouterSnapshot | None = None
 
-    def _resolve_config(self) -> HostConfig:
+    def _resolve_boot_config(self) -> HostConfig:
         if self._config is not None:
             return self._config
         paths = resolve_paths(self._env)
         return load_config_readonly(paths.config_file, env=self._env)
 
-    def _ensure_router(self, role: str) -> tuple[Any, str]:
-        cfg = self._resolve_config()
-        primary = cfg.llm.default_chat_model.strip()
-        fallbacks = tuple(m.strip() for m in cfg.llm.fallback_models if m.strip())
+    def configure(self, router_config: RouterConfig) -> None:
+        """Atomically rebuild and swap the active router snapshot for subsequent Turns."""
+        self._configured = router_config
+        chat_model = router_config.roles.get("chat", "").strip()
+        if not chat_model:
+            self._snapshot = None
+            return
+        self._snapshot = self._build_snapshot(router_config)
+
+    def _build_snapshot(self, cfg: RouterConfig) -> _RouterSnapshot:
+        primary = cfg.roles.get("chat", "").strip()
         if not primary:
             raise RuntimeError(
                 "No LLM model is configured. Configure a provider and default chat model "
                 "in Settings."
             )
 
-        signature = (primary, fallbacks)
-        if self._router is None or self._configured_signature != signature:
-            from litellm.router import Router
-
-            model_list: list[dict[str, Any]] = [
+        effective_roles: dict[str, str] = {}
+        model_list: list[dict[str, Any]] = []
+        for role in MODEL_ROLES:
+            override = cfg.roles.get(role, "").strip()
+            resolved = override or primary
+            effective_roles[role] = resolved
+            model_list.append(
                 {
-                    "model_name": "chat",
-                    "litellm_params": {"model": primary},
+                    "model_name": role,
+                    "litellm_params": _build_litellm_params(resolved, cfg.api_keys, cfg.base_urls),
                 }
-            ]
-            fallback_specs: list[dict[str, list[str]]] = []
-            fallback_names: list[str] = []
-            for idx, fb_model in enumerate(fallbacks):
-                fb_name = f"fallback_{idx}"
-                model_list.append(
-                    {
-                        "model_name": fb_name,
-                        "litellm_params": {"model": fb_model},
-                    }
-                )
-                fallback_names.append(fb_name)
-            if fallback_names:
-                fallback_specs.append({"chat": fallback_names})
-
-            self._router = Router(
-                model_list=model_list,
-                fallbacks=fallback_specs,
             )
-            self._configured_signature = signature
 
-        # Per-role overrides are configured in Issue 14; unset roles inherit "chat" per ADR 0003.
-        role_routes = {"chat": "chat"}
-        return self._router, role_routes.get(role, "chat")
+        fallback_names: list[str] = []
+        for idx, fb_model in enumerate(cfg.fallback_models):
+            cleaned_fb = fb_model.strip()
+            if not cleaned_fb:
+                continue
+            fb_name = f"fallback_{idx}"
+            model_list.append(
+                {
+                    "model_name": fb_name,
+                    "litellm_params": _build_litellm_params(
+                        cleaned_fb, cfg.api_keys, cfg.base_urls
+                    ),
+                }
+            )
+            fallback_names.append(fb_name)
+
+        fallback_specs: list[dict[str, list[str]]] = []
+        if fallback_names:
+            for role in MODEL_ROLES:
+                fallback_specs.append({role: list(fallback_names)})
+
+        router = self._router_factory(model_list, fallback_specs)
+        return _RouterSnapshot(
+            config=cfg,
+            router=router,
+            effective_roles=effective_roles,
+        )
+
+    def _acquire_snapshot(self) -> _RouterSnapshot:
+        if self._snapshot is not None:
+            return self._snapshot
+        if self._configured is not None:
+            return self._build_snapshot(self._configured)
+
+        boot = self._resolve_boot_config()
+        fallback_cfg = RouterConfig(
+            roles={"chat": boot.llm.default_chat_model.strip()},
+            fallback_models=tuple(m.strip() for m in boot.llm.fallback_models if m.strip()),
+        )
+        snapshot = self._build_snapshot(fallback_cfg)
+        self._snapshot = snapshot
+        return snapshot
+
+    def _resolve_role_name(self, role: str) -> str:
+        return role if role in MODEL_ROLES else "chat"
 
     async def complete(self, role: str, messages: list[dict[str, Any]]) -> str:
-        router, model_name = self._ensure_router(role)
-        response = await router.acompletion(
+        snapshot = self._acquire_snapshot()
+        model_name = self._resolve_role_name(role)
+        response = await snapshot.router.acompletion(
             model=model_name,
             messages=messages,
             stream=False,
@@ -104,8 +215,9 @@ class LiteLLMRouter:
     async def stream_complete(
         self, role: str, messages: list[dict[str, Any]]
     ) -> AsyncIterator[str]:
-        router, model_name = self._ensure_router(role)
-        stream = await router.acompletion(
+        snapshot = self._acquire_snapshot()
+        model_name = self._resolve_role_name(role)
+        stream = await snapshot.router.acompletion(
             model=model_name,
             messages=messages,
             stream=True,
