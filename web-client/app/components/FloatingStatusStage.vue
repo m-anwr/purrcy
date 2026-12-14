@@ -76,21 +76,21 @@ const accentClasses = computed(() => {
       v-if="layout === 'center'"
       data-stage-layout="center"
       :data-stage-compact="isCompactCenter ? 'true' : 'false'"
-      class="stage-transition pointer-events-auto mx-auto flex w-full flex-col items-center"
-      :class="hasApproval ? 'max-w-lg' : 'max-w-md gap-1.5'"
+      class="stage-transition pointer-events-auto mx-auto flex w-full flex-col items-center gap-1.5"
+      :class="hasApproval ? 'max-w-lg' : 'max-w-md'"
       :hidden="!visible"
       role="status"
       aria-live="polite"
     >
       <template v-if="isCompactCenter">
-        <!-- Desktop/tablet: signature centered peeking mascot resting above the card -->
-        <div class="hidden h-[78px] w-[92px] items-end justify-center drop-shadow-md sm:flex">
+        <!-- Desktop/tablet: signature centered peeking mascot resting cleanly above the card -->
+        <div class="hidden h-[84px] w-[92px] items-end justify-center drop-shadow-md sm:flex">
           <img
             :src="spriteUrl"
             :alt="`Purrcy ${mascotState}`"
-            width="88"
-            height="88"
-            class="h-[88px] w-[88px] translate-y-2 object-contain"
+            width="92"
+            height="92"
+            class="h-[92px] w-[92px] object-contain"
           >
         </div>
 
