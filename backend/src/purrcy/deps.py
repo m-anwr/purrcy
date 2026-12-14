@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
@@ -11,6 +11,8 @@ from typing import Any, Protocol, runtime_checkable
 @runtime_checkable
 class LLMRouter(Protocol):
     async def complete(self, role: str, messages: list[dict[str, Any]]) -> str: ...
+
+    def stream_complete(self, role: str, messages: list[dict[str, Any]]) -> AsyncIterator[str]: ...
 
 
 @runtime_checkable
@@ -39,10 +41,18 @@ class TunnelProvider(Protocol):
 
 
 class ProductionLLMRouter:
-    """Production LLM router seam (wired to LiteLLM in Issue 14)."""
+    """Production in-process LiteLLM router seam."""
+
+    def __init__(self, env: Mapping[str, str] | None = None) -> None:
+        from purrcy.llm import LiteLLMRouter
+
+        self._delegate = LiteLLMRouter(env=env)
 
     async def complete(self, role: str, messages: list[dict[str, Any]]) -> str:
-        raise NotImplementedError("LLM provider routing is not yet configured")
+        return await self._delegate.complete(role, messages)
+
+    def stream_complete(self, role: str, messages: list[dict[str, Any]]) -> AsyncIterator[str]:
+        return self._delegate.stream_complete(role, messages)
 
 
 class ProductionEmbedder:
@@ -115,7 +125,7 @@ def build_production_deps(env: Mapping[str, str] | None = None) -> HostNodeDeps:
     """Wire real production implementations; never accepts a fake-LLM env toggle."""
     resolved_env = os.environ if env is None else env
     return HostNodeDeps(
-        llm_router=ProductionLLMRouter(),
+        llm_router=ProductionLLMRouter(env=resolved_env),
         embedder=ProductionEmbedder(),
         secret_store=ProductionSecretStore(env=resolved_env),
         tunnel_provider=ProductionTunnelProvider(),

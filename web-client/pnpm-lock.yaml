@@ -30,6 +30,9 @@ importers:
       '@nuxt/test-utils':
         specifier: ^3.19.0
         version: 3.23.0(@vue/test-utils@2.6.0(@vue/compiler-dom@3.5.47)(@vue/server-renderer@3.5.47)(vue@3.5.47(typescript@5.9.3)))(crossws@0.4.17(srvx@1.0.10))(happy-dom@17.6.3)(magicast@0.5.5)(typescript@5.9.3)(vitest@3.2.7(happy-dom@17.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@10.2.2)(terser@5.51.4)(yaml@2.9.1))
+      '@vitejs/plugin-vue':
+        specifier: ^6.1.1
+        version: 6.1.1(vite@8.4.2(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.5.47(typescript@5.9.3))
       '@vue/test-utils':
         specifier: ^2.4.6
         version: 2.6.0(@vue/compiler-dom@3.5.47)(@vue/server-renderer@3.5.47)(vue@3.5.47(typescript@5.9.3))
@@ -45,6 +48,9 @@ importers:
       vitest:
         specifier: ^3.1.0
         version: 3.2.7(happy-dom@17.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@10.2.2)(terser@5.51.4)(yaml@2.9.1)
+      vue:
+        specifier: ^3.5.47
+        version: 3.5.47(typescript@5.9.3)
       vue-tsc:
         specifier: ^2.2.8
         version: 2.2.12(typescript@5.9.3)

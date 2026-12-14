@@ -1,0 +1,205 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import type { MascotState } from '../types/generated/types.gen'
+import type { StageLayout } from '../utils/stageLayout'
+
+const props = withDefaults(
+  defineProps<{
+    layout: StageLayout
+    visible: boolean
+    mascotState: MascotState
+    stageText: string
+    spriteUrl: string
+    activeTurnId: string | null
+    elapsedLabel?: string
+    compact?: boolean
+  }>(),
+  {
+    elapsedLabel: '',
+    compact: false,
+  },
+)
+
+const emit = defineEmits<{
+  cancel: []
+}>()
+
+const isAnimated = computed(
+  () => props.mascotState === 'thinking' || props.mascotState === 'executing',
+)
+
+const accentClasses = computed(() => {
+  switch (props.mascotState) {
+    case 'alert':
+      return 'border-amber-500/50 bg-amber-950/40'
+    case 'embarrassed':
+      return 'border-rose-500/50 bg-rose-950/40'
+    case 'completed':
+      return 'border-emerald-500/50 bg-emerald-950/40'
+    default:
+      return 'border-slate-700/80 bg-slate-900/95'
+  }
+})
+</script>
+
+<template>
+  <div
+    class="pointer-events-none w-full px-3"
+    :class="layout === 'dock' ? 'pb-0' : 'pb-2'"
+  >
+    <!-- Peeking Center Stage (default) -->
+    <div
+      v-if="layout === 'center'"
+      data-stage-layout="center"
+      class="stage-transition pointer-events-auto mx-auto flex w-full max-w-md flex-col items-center gap-1.5"
+      :hidden="!visible"
+      role="status"
+      aria-live="polite"
+    >
+      <div
+        v-if="!compact"
+        class="flex h-[84px] w-[92px] items-end justify-center drop-shadow-md"
+      >
+        <img
+          :src="spriteUrl"
+          :alt="`Purrcy ${mascotState}`"
+          width="92"
+          height="92"
+          class="h-[92px] w-[92px] object-contain"
+          :class="{ 'mascot-animated': isAnimated }"
+        >
+      </div>
+
+      <div
+        class="inline-flex max-w-full items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold text-slate-100 shadow-lg backdrop-blur-md"
+        :class="accentClasses"
+      >
+        <img
+          v-if="compact"
+          :src="spriteUrl"
+          :alt="`Purrcy ${mascotState}`"
+          width="28"
+          height="28"
+          class="h-7 w-7 shrink-0 object-contain"
+        >
+        <span
+          class="h-2 w-2 shrink-0 rounded-full"
+          :class="{
+            'bg-emerald-400': mascotState !== 'alert' && mascotState !== 'embarrassed',
+            'bg-amber-400': mascotState === 'alert',
+            'bg-rose-400': mascotState === 'embarrassed',
+          }"
+        />
+        <span class="truncate">{{ stageText }}</span>
+        <span
+          v-if="activeTurnId && elapsedLabel"
+          class="shrink-0 font-mono text-[11px] text-emerald-300"
+        >
+          {{ elapsedLabel }}
+        </span>
+        <button
+          v-if="activeTurnId"
+          type="button"
+          class="ml-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-700/80 text-xs text-slate-100 hover:bg-slate-600"
+          aria-label="Cancel turn"
+          @click="emit('cancel')"
+        >
+          ×
+        </button>
+      </div>
+    </div>
+
+    <!-- Companion Shelf Dock (top-aligned mascot) -->
+    <section
+      v-else-if="layout === 'dock'"
+      data-stage-layout="dock"
+      class="stage-transition pointer-events-auto mx-auto flex w-full max-w-2xl items-start gap-3.5 rounded-t-2xl border border-b-0 px-4 py-3 shadow-lg backdrop-blur-md"
+      :class="accentClasses"
+      :hidden="!visible"
+      role="status"
+      aria-live="polite"
+    >
+      <div class="flex h-20 w-20 shrink-0 items-start justify-center rounded-2xl border border-slate-700/60 bg-slate-950/50 p-1">
+        <img
+          :src="spriteUrl"
+          :alt="`Purrcy ${mascotState}`"
+          width="76"
+          height="76"
+          class="h-[76px] w-[76px] object-contain"
+          :class="{ 'mascot-animated': isAnimated }"
+        >
+      </div>
+
+      <div class="flex min-w-0 flex-1 flex-col gap-1">
+        <div class="flex items-center gap-2">
+          <span class="rounded-md bg-slate-800 px-2 py-0.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
+            {{ mascotState }}
+          </span>
+          <span
+            v-if="activeTurnId && elapsedLabel"
+            class="font-mono text-xs text-slate-400"
+          >
+            {{ elapsedLabel }}
+          </span>
+          <button
+            v-if="activeTurnId"
+            type="button"
+            class="ml-auto rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+            @click="emit('cancel')"
+          >
+            Stop
+          </button>
+        </div>
+
+        <p class="m-0 text-sm font-medium text-slate-100">
+          {{ stageText }}
+        </p>
+      </div>
+    </section>
+
+    <!-- Anchored Floating Pill (80-84px peeking mascot) -->
+    <div
+      v-else
+      data-stage-layout="pill"
+      class="stage-transition pointer-events-auto mx-auto flex w-full max-w-xl items-center gap-3 rounded-2xl border px-3.5 py-2 shadow-lg backdrop-blur-md"
+      :class="accentClasses"
+      :hidden="!visible"
+      role="status"
+      aria-live="polite"
+    >
+      <div class="relative h-[56px] w-[82px] shrink-0">
+        <img
+          :src="spriteUrl"
+          :alt="`Purrcy ${mascotState}`"
+          width="82"
+          height="82"
+          class="pointer-events-none absolute -bottom-1 left-0 h-[82px] w-[82px] object-contain"
+          :class="{ 'mascot-animated': isAnimated }"
+        >
+      </div>
+
+      <div class="min-w-0 flex-1">
+        <div class="flex items-center gap-2">
+          <span class="truncate text-sm font-semibold text-slate-100">
+            {{ stageText }}
+          </span>
+          <span
+            v-if="activeTurnId && elapsedLabel"
+            class="shrink-0 rounded-full bg-emerald-950 px-2 py-0.5 font-mono text-[11px] text-emerald-300"
+          >
+            {{ elapsedLabel }}
+          </span>
+        </div>
+      </div>
+
+      <button
+        v-if="activeTurnId"
+        type="button"
+        class="shrink-0 rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+        @click="emit('cancel')"
+      >
+        Stop
+      </button>
+    </div>
+  </div>
+</template>

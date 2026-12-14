@@ -6,7 +6,7 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
@@ -29,6 +29,7 @@ from purrcy.contracts import (
     HealthResponse,
     PairRequest,
     RefreshRequest,
+    TimelineResponse,
     TokenResponse,
     attach_ws_schemas_to_openapi,
 )
@@ -36,6 +37,7 @@ from purrcy.db import Database
 from purrcy.deps import HostNodeDeps, build_production_deps
 from purrcy.lock import InstanceLock
 from purrcy.paths import HostPaths, resolve_paths
+from purrcy.turns import TurnOrchestrator
 from purrcy.ws import ConnectionManager, handle_agent_websocket
 
 _bearer_scheme = HTTPBearer(auto_error=False)
@@ -80,6 +82,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
         lock.acquire()
         db = Database(paths.db_file)
         admin_server: AdminSocketServer | None = None
+        turns: TurnOrchestrator | None = None
         ws_manager = ConnectionManager()
         try:
             config: HostConfig = load_or_create_config(paths.config_file, env=resolved_deps.env)
@@ -90,6 +93,11 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 on_device_revoked=ws_manager.disconnect_device,
             )
             auth.ensure_signing_key()
+            turns = TurnOrchestrator(
+                db=db,
+                llm_router=resolved_deps.llm_router,
+                ws_manager=ws_manager,
+            )
             rate_limiter = SlidingWindowRateLimiter()
             await resolved_deps.tunnel_provider.start()
 
@@ -106,25 +114,30 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             app.state.config = config
             app.state.db = db
             app.state.auth = auth
+            app.state.turns = turns
             app.state.ws_manager = ws_manager
             app.state.admin_server = admin_server
             app.state.rate_limiter = rate_limiter
             yield
         finally:
             try:
-                await ws_manager.close_all()
+                if turns is not None:
+                    await turns.shutdown()
             finally:
                 try:
-                    if admin_server is not None:
-                        await admin_server.stop()
+                    await ws_manager.close_all()
                 finally:
                     try:
-                        await resolved_deps.tunnel_provider.stop()
+                        if admin_server is not None:
+                            await admin_server.stop()
                     finally:
                         try:
-                            await db.close()
+                            await resolved_deps.tunnel_provider.stop()
                         finally:
-                            lock.release()
+                            try:
+                                await db.close()
+                            finally:
+                                lock.release()
 
     app = FastAPI(
         title="Purrcy Host Node API",
@@ -225,6 +238,26 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 detail="Paired Device not found.",
             )
         return DeviceRevokeResponse(device_id=device_id, revoked=True)
+
+    @app.get(
+        "/api/timeline",
+        response_model=TimelineResponse,
+        operation_id="getTimeline",
+        tags=["timeline"],
+    )
+    async def get_timeline(
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+        after_seq: Annotated[int | None, Query(ge=0)] = None,
+        before_seq: Annotated[int | None, Query(ge=1)] = None,
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    ) -> TimelineResponse:
+        turns: TurnOrchestrator = request.app.state.turns
+        return await turns.list_timeline(
+            after_seq=after_seq,
+            before_seq=before_seq,
+            limit=limit,
+        )
 
     @app.websocket("/ws/agent")
     async def ws_agent(websocket: WebSocket) -> None:

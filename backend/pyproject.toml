@@ -8,6 +8,7 @@ dependencies = [
     "cryptography>=51.0.1",
     "fastapi>=0.115.0",
     "keyring>=25.7.0",
+    "litellm>=1.113.4",
     "platformdirs>=4.3.0",
     "pydantic>=2.10.0",
     "pyjwt>=2.15.1",

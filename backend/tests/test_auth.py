@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,11 @@ from purrcy.secrets import InMemorySecretStore
 class _FakeLLMRouter:
     async def complete(self, role: str, messages: list[dict[str, Any]]) -> str:
         return "ok"
+
+    async def stream_complete(
+        self, role: str, messages: list[dict[str, Any]]
+    ) -> AsyncIterator[str]:
+        yield "ok"
 
 
 class _FakeEmbedder:

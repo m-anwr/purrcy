@@ -367,6 +367,58 @@ export type TimelineMessageEvent = {
 };
 
 /**
+ * TimelineMessageItem
+ */
+export type TimelineMessageItem = {
+    /**
+     * Client Msg Id
+     */
+    client_msg_id?: string | null;
+    /**
+     * Content
+     */
+    content: string;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Message Id
+     */
+    message_id: string;
+    /**
+     * Role
+     */
+    role: 'user' | 'assistant';
+    /**
+     * Seq
+     */
+    seq: number;
+    /**
+     * Turn Id
+     */
+    turn_id?: string | null;
+};
+
+/**
+ * TimelineResponse
+ */
+export type TimelineResponse = {
+    /**
+     * Has More
+     */
+    has_more: boolean;
+    /**
+     * Latest Seq
+     */
+    latest_seq: number;
+    /**
+     * Messages
+     */
+    messages: Array<TimelineMessageItem>;
+};
+
+/**
  * TokenDeltaEvent
  */
 export type TokenDeltaEvent = {
@@ -593,6 +645,44 @@ export type GetHealthResponses = {
 };
 
 export type GetHealthResponse = GetHealthResponses[keyof GetHealthResponses];
+
+export type GetTimelineData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * After Seq
+         */
+        after_seq?: number | null;
+        /**
+         * Before Seq
+         */
+        before_seq?: number | null;
+        /**
+         * Limit
+         */
+        limit?: number;
+    };
+    url: '/api/timeline';
+};
+
+export type GetTimelineErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetTimelineError = GetTimelineErrors[keyof GetTimelineErrors];
+
+export type GetTimelineResponses = {
+    /**
+     * Successful Response
+     */
+    200: TimelineResponse;
+};
+
+export type GetTimelineResponse = GetTimelineResponses[keyof GetTimelineResponses];
 
 export type ClientOptions = {
     baseUrl: `${string}://${string}` | (string & {});

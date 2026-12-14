@@ -64,6 +64,25 @@ class DeviceRevokeResponse(BaseModel):
     revoked: bool
 
 
+# --- Timeline REST contracts ---
+
+
+class TimelineMessageItem(BaseModel):
+    seq: int
+    message_id: str
+    turn_id: str | None = None
+    role: Literal["user", "assistant"]
+    content: str
+    client_msg_id: str | None = None
+    created_at: str
+
+
+class TimelineResponse(BaseModel):
+    messages: list[TimelineMessageItem]
+    latest_seq: int
+    has_more: bool
+
+
 # --- Client -> Host WebSocket events ---
 
 

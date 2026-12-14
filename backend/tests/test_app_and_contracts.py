@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,11 @@ from purrcy.lock import InstanceLockError
 class FakeLLMRouter:
     async def complete(self, role: str, messages: list[dict[str, Any]]) -> str:
         return f"fake:{role}:{len(messages)}"
+
+    async def stream_complete(
+        self, role: str, messages: list[dict[str, Any]]
+    ) -> AsyncIterator[str]:
+        yield f"fake:{role}:{len(messages)}"
 
 
 class FakeEmbedder:

@@ -16,9 +16,10 @@ from purrcy.contracts import (
     ClientEvent,
     PingEvent,
     PongEvent,
-    SessionSnapshotEvent,
+    PromptSendEvent,
+    TurnCancelEvent,
 )
-from purrcy.db import Database
+from purrcy.turns import TurnOrchestrator
 
 WS_AUTH_TIMEOUT_SECONDS = 5.0
 WS_CLOSE_UNAUTHORIZED = 4401
@@ -50,6 +51,13 @@ class ConnectionManager:
             with contextlib.suppress(Exception):
                 await ws.close(code=WS_CLOSE_UNAUTHORIZED, reason="Paired Device revoked")
 
+    async def broadcast_json(self, payload: dict[str, Any]) -> None:
+        """Broadcast a JSON event to all currently connected Paired Devices."""
+        all_sockets = [ws for sockets in list(self._connections.values()) for ws in list(sockets)]
+        for ws in all_sockets:
+            with contextlib.suppress(Exception):
+                await ws.send_json(payload)
+
     async def close_all(self) -> None:
         """Gracefully close all connected WebSockets on Host Node shutdown."""
         all_sockets = [ws for sockets in list(self._connections.values()) for ws in list(sockets)]
@@ -57,15 +65,6 @@ class ConnectionManager:
         for ws in all_sockets:
             with contextlib.suppress(Exception):
                 await ws.close(code=1001, reason="Host Node shutting down")
-
-
-async def _latest_timeline_seq(db: Database) -> int:
-    cursor = await db.connection.execute(
-        "SELECT COALESCE(MAX(seq), 0) AS latest_seq FROM timeline_messages"
-    )
-    row = await cursor.fetchone()
-    await cursor.close()
-    return 0 if row is None else int(row["latest_seq"])
 
 
 async def handle_agent_websocket(websocket: WebSocket) -> None:
@@ -88,7 +87,7 @@ async def handle_agent_websocket(websocket: WebSocket) -> None:
 
     auth: AuthService = websocket.app.state.auth
     ws_manager: ConnectionManager = websocket.app.state.ws_manager
-    db: Database = websocket.app.state.db
+    turns: TurnOrchestrator = websocket.app.state.turns
     timeout: float = float(getattr(websocket.app.state, "ws_auth_timeout", WS_AUTH_TIMEOUT_SECONDS))
 
     try:
@@ -116,8 +115,7 @@ async def handle_agent_websocket(websocket: WebSocket) -> None:
 
     ws_manager.register(device_id, websocket)
     try:
-        latest_seq = await _latest_timeline_seq(db)
-        snapshot = SessionSnapshotEvent(type="session.snapshot", latest_seq=latest_seq)
+        snapshot = await turns.build_snapshot()
         await websocket.send_json(snapshot.model_dump(mode="json"))
 
         while True:
@@ -129,6 +127,14 @@ async def handle_agent_websocket(websocket: WebSocket) -> None:
             if isinstance(event, PingEvent):
                 pong = PongEvent(type="pong", ts=event.ts)
                 await websocket.send_json(pong.model_dump(mode="json"))
+            elif isinstance(event, PromptSendEvent):
+                await turns.submit_prompt(
+                    client_msg_id=event.client_msg_id,
+                    text=event.text,
+                    sender=websocket,
+                )
+            elif isinstance(event, TurnCancelEvent):
+                await turns.cancel_turn(event.turn_id)
     except WebSocketDisconnect:
         pass
     finally:

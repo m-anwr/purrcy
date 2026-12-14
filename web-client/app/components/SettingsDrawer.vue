@@ -4,6 +4,8 @@ import type { PairedDeviceInfo } from '~/types/generated/types.gen'
 const open = defineModel<boolean>('open', { default: false })
 
 const { client, activeHostUrl, pairedDevice } = useAuth()
+const { layout: stageLayout, options: stageLayoutOptions, setStageLayout } = useStageLayout()
+
 const devices = ref<PairedDeviceInfo[]>([])
 const loading = ref(false)
 const revokingId = ref<string | null>(null)
@@ -49,99 +51,163 @@ watch(open, (isOpen) => {
   <USlideover
     v-model:open="open"
     title="Settings"
-    description="Manage your Host Node connection and Paired Devices."
+    description="Customize this device's Floating Status Stage and manage Paired Devices."
+    :ui="{ content: 'w-full max-w-none sm:max-w-md' }"
   >
     <template #body>
-      <section class="space-y-4">
-        <div class="flex items-center justify-between">
+      <div class="space-y-8">
+        <!-- Appearance & Stage (per-device localStorage) -->
+        <section class="space-y-3">
           <div>
             <h2 class="text-base font-semibold">
-              Devices &amp; Host
+              Appearance &amp; Stage
             </h2>
             <p class="text-xs text-slate-400">
-              {{ activeHostUrl }}
+              Saved on this device only. Switches the Floating Status Stage immediately.
             </p>
           </div>
-          <UButton
-            size="xs"
-            color="neutral"
-            variant="soft"
-            :loading="loading"
-            @click="loadDevices"
-          >
-            Refresh
-          </UButton>
-        </div>
 
-        <UAlert
-          v-if="errorMessage"
-          color="error"
-          variant="subtle"
-          :description="errorMessage"
-        />
-
-        <div
-          v-if="!pairedDevice"
-          class="rounded-lg border border-slate-800 p-4 text-sm text-slate-400 space-y-3"
-        >
-          <p>This browser is not paired with a Host Node yet.</p>
-          <UButton
-            to="/pair"
-            size="sm"
+          <div
+            class="space-y-2"
+            role="radiogroup"
+            aria-label="Floating Status Stage layout"
           >
-            Pair this device
-          </UButton>
-        </div>
-
-        <ul
-          v-else
-          class="space-y-2"
-        >
-          <li
-            v-for="device in devices"
-            :key="device.device_id"
-            class="flex items-center justify-between gap-3 rounded-lg border border-slate-800 p-3"
-          >
-            <div class="min-w-0">
-              <div class="flex items-center gap-2">
-                <span class="truncate text-sm font-medium">
-                  {{ device.device_name }}
-                </span>
-                <UBadge
-                  v-if="device.device_id === pairedDevice.deviceId"
-                  color="primary"
-                  variant="subtle"
-                  size="xs"
-                >
-                  This device
-                </UBadge>
-                <UBadge
-                  v-if="device.revoked_at"
-                  color="neutral"
-                  variant="subtle"
-                  size="xs"
-                >
-                  Revoked
-                </UBadge>
+            <button
+              v-for="option in stageLayoutOptions"
+              :key="option.id"
+              type="button"
+              role="radio"
+              :aria-checked="stageLayout === option.id"
+              class="flex w-full items-start justify-between gap-3 rounded-xl border p-3 text-left transition-colors"
+              :class="
+                stageLayout === option.id
+                  ? 'border-emerald-500/70 bg-emerald-950/30 text-slate-100'
+                  : 'border-slate-800 bg-slate-900/60 text-slate-300 hover:border-slate-700'
+              "
+              @click="setStageLayout(option.id)"
+            >
+              <div class="space-y-0.5">
+                <div class="flex items-center gap-2">
+                  <span class="text-sm font-semibold">
+                    {{ option.label }}
+                  </span>
+                  <UBadge
+                    v-if="option.id === 'center'"
+                    color="neutral"
+                    variant="subtle"
+                    size="xs"
+                  >
+                    Default
+                  </UBadge>
+                </div>
+                <p class="text-xs text-slate-400">
+                  {{ option.description }}
+                </p>
               </div>
-              <p class="truncate text-xs text-slate-400 font-mono">
-                {{ device.device_id }}
+              <span
+                class="mt-1 h-4 w-4 shrink-0 rounded-full border-2"
+                :class="
+                  stageLayout === option.id
+                    ? 'border-emerald-400 bg-emerald-400'
+                    : 'border-slate-600'
+                "
+              />
+            </button>
+          </div>
+        </section>
+
+        <!-- Devices & Host (Host Node-synced) -->
+        <section class="space-y-4 border-t border-slate-800 pt-6">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-base font-semibold">
+                Devices &amp; Host
+              </h2>
+              <p class="text-xs text-slate-400">
+                {{ activeHostUrl }}
               </p>
             </div>
-
             <UButton
-              v-if="!device.revoked_at"
               size="xs"
-              color="error"
+              color="neutral"
               variant="soft"
-              :loading="revokingId === device.device_id"
-              @click="handleRevoke(device.device_id)"
+              :loading="loading"
+              @click="loadDevices"
             >
-              Revoke
+              Refresh
             </UButton>
-          </li>
-        </ul>
-      </section>
+          </div>
+
+          <UAlert
+            v-if="errorMessage"
+            color="error"
+            variant="subtle"
+            :description="errorMessage"
+          />
+
+          <div
+            v-if="!pairedDevice"
+            class="space-y-3 rounded-lg border border-slate-800 p-4 text-sm text-slate-400"
+          >
+            <p>This browser is not paired with a Host Node yet.</p>
+            <UButton
+              to="/pair"
+              size="sm"
+            >
+              Pair this device
+            </UButton>
+          </div>
+
+          <ul
+            v-else
+            class="space-y-2"
+          >
+            <li
+              v-for="device in devices"
+              :key="device.device_id"
+              class="flex items-center justify-between gap-3 rounded-lg border border-slate-800 p-3"
+            >
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <span class="truncate text-sm font-medium">
+                    {{ device.device_name }}
+                  </span>
+                  <UBadge
+                    v-if="device.device_id === pairedDevice.deviceId"
+                    color="primary"
+                    variant="subtle"
+                    size="xs"
+                  >
+                    This device
+                  </UBadge>
+                  <UBadge
+                    v-if="device.revoked_at"
+                    color="neutral"
+                    variant="subtle"
+                    size="xs"
+                  >
+                    Revoked
+                  </UBadge>
+                </div>
+                <p class="truncate font-mono text-xs text-slate-400">
+                  {{ device.device_id }}
+                </p>
+              </div>
+
+              <UButton
+                v-if="!device.revoked_at"
+                size="xs"
+                color="error"
+                variant="soft"
+                :loading="revokingId === device.device_id"
+                @click="handleRevoke(device.device_id)"
+              >
+                Revoke
+              </UButton>
+            </li>
+          </ul>
+        </section>
+      </div>
     </template>
   </USlideover>
 </template>
