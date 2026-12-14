@@ -24,7 +24,7 @@ const settingsOpen = ref(false)
 const draft = ref(loadComposerDraft())
 const timelineScrollEl = ref<HTMLElement | null>(null)
 
-const showMissingProviderBanner = computed(() =>
+const showMissingProviderStage = computed(() =>
   shouldShowMissingProviderGuard({
     isPaired: Boolean(pairedDevice.value),
     providersLoaded: providersLoaded.value,
@@ -167,26 +167,43 @@ const disconnectStageText = computed(() => {
   return 'Disconnected from Host Node.'
 })
 
-const effectiveStageVisible = computed(() =>
-  isDisconnected.value ? true : stageVisible.value,
-)
+const effectiveStageVisible = computed(() => {
+  if (isDisconnected.value) return true
+  if (showMissingProviderStage.value) return true
+  if (composerBlockedByMissingProvider.value) return false
+  return stageVisible.value
+})
 
-const effectiveMascotState = computed(() =>
-  isDisconnected.value && !retryAvailable.value ? 'embarrassed' : mascotState.value,
-)
+const effectiveMascotState = computed(() => {
+  if (isDisconnected.value && !retryAvailable.value) return 'embarrassed'
+  if (showMissingProviderStage.value) return 'alert'
+  return mascotState.value
+})
 
-const effectiveStageText = computed(() =>
-  isDisconnected.value && !retryAvailable.value ? disconnectStageText.value : stageText.value,
-)
+const effectiveStageText = computed(() => {
+  if (isDisconnected.value && !retryAvailable.value) return disconnectStageText.value
+  if (showMissingProviderStage.value) {
+    return 'Add an LLM provider in Settings to start chatting.'
+  }
+  return stageText.value
+})
 
-const effectiveSpriteUrl = computed(() =>
-  isDisconnected.value && !retryAvailable.value
-    ? (MASCOT_POOLS.embarrassed[0] ?? activeSpriteUrl.value)
-    : activeSpriteUrl.value,
-)
+const effectiveSpriteUrl = computed(() => {
+  if (isDisconnected.value && !retryAvailable.value) {
+    return MASCOT_POOLS.embarrassed[0] ?? activeSpriteUrl.value
+  }
+  if (showMissingProviderStage.value) {
+    return MASCOT_POOLS.alert[0] ?? activeSpriteUrl.value
+  }
+  return activeSpriteUrl.value
+})
 
 const effectiveRetryAvailable = computed(() =>
   retryAvailable.value || isDisconnected.value,
+)
+
+const effectiveStageActionLabel = computed(() =>
+  !isDisconnected.value && showMissingProviderStage.value ? 'Configure provider' : '',
 )
 </script>
 
@@ -251,11 +268,6 @@ const effectiveRetryAvailable = computed(() =>
       aria-label="Timeline"
     >
       <div class="mx-auto flex w-full max-w-3xl flex-col gap-3">
-        <MissingProviderBanner
-          v-if="showMissingProviderBanner"
-          @open-settings="settingsOpen = true"
-        />
-
         <div
           v-if="hasMoreHistory"
           class="flex justify-center pb-2"
@@ -276,13 +288,21 @@ const effectiveRetryAvailable = computed(() =>
           class="my-auto flex flex-col items-center justify-center py-16 text-center text-slate-400"
         >
           <p class="text-sm font-medium text-slate-200">
-            {{ pairedDevice ? 'Your single continuous Timeline is ready.' : 'Connect this browser to your Host Node.' }}
+            {{
+              !pairedDevice
+                ? 'Connect this browser to your Host Node.'
+                : composerBlockedByMissingProvider
+                  ? 'Add an LLM provider to get started.'
+                  : 'Your single continuous Timeline is ready.'
+            }}
           </p>
           <p class="mt-1 max-w-sm text-xs text-slate-400">
             {{
-              pairedDevice
-                ? 'Send a prompt below to start a Turn. Completed replies stay clean and clutter-free.'
-                : 'Run `purrcy pair` on your workstation and scan the QR code or enter the Pairing Code.'
+              !pairedDevice
+                ? 'Run `purrcy pair` on your workstation and scan the QR code or enter the Pairing Code.'
+                : composerBlockedByMissingProvider
+                  ? 'Open Settings → Models & Providers to add an API key or enable local Ollama.'
+                  : 'Send a prompt below to start a Turn. Completed replies stay clean and clutter-free.'
             }}
           </p>
           <UButton
@@ -324,8 +344,10 @@ const effectiveRetryAvailable = computed(() =>
         :active-turn-id="activeTurnId"
         :elapsed-label="elapsedLabel"
         :retry-available="effectiveRetryAvailable"
+        :action-label="effectiveStageActionLabel"
         @cancel="cancelTurn"
         @retry="manualRetry"
+        @action="settingsOpen = true"
       />
     </div>
 

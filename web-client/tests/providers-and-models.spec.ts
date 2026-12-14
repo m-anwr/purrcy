@@ -1,6 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
-import MissingProviderBanner from '../app/components/MissingProviderBanner.vue'
+import FloatingStatusStage from '../app/components/FloatingStatusStage.vue'
 import ModelsProvidersSettings from '../app/components/ModelsProvidersSettings.vue'
 import type {
   ModelSettingsResponse,
@@ -371,9 +371,20 @@ describe('First-run missing-provider guard', () => {
       isComposerBlockedByProvider({ isPaired: false, hasConfiguredProvider: false }),
     ).toBe(false)
 
-    const wrapper = mount(MissingProviderBanner)
-    expect(wrapper.text()).toContain('Models & Providers')
-    await wrapper.get('[data-testid="open-models-settings-btn"]').trigger('click')
-    expect(wrapper.emitted('openSettings')).toHaveLength(1)
+    const wrapper = mount(FloatingStatusStage, {
+      props: {
+        layout: 'center',
+        visible: true,
+        mascotState: 'alert',
+        stageText: 'Add an LLM provider in Settings to start chatting.',
+        spriteUrl: '/mascot/alert.webp',
+        activeTurnId: null,
+        actionLabel: 'Configure provider',
+      },
+    })
+    expect(wrapper.text()).toContain('Add an LLM provider in Settings to start chatting.')
+    expect(wrapper.get('[data-stage-layout="center"]').attributes('data-stage-compact')).toBe('true')
+    await wrapper.get('[data-testid="stage-action-btn"]').trigger('click')
+    expect(wrapper.emitted('action')).toHaveLength(1)
   })
 })

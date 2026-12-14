@@ -13,20 +13,25 @@ const props = withDefaults(
     activeTurnId: string | null
     elapsedLabel?: string
     retryAvailable?: boolean
+    actionLabel?: string
   }>(),
   {
     elapsedLabel: '',
     retryAvailable: false,
+    actionLabel: '',
   },
 )
 
 const emit = defineEmits<{
   cancel: []
   retry: []
+  action: []
 }>()
 
 const isCompactCenter = computed(
-  () => props.layout === 'center' && (props.retryAvailable || props.mascotState === 'alert'),
+  () =>
+    props.layout === 'center'
+    && (props.retryAvailable || Boolean(props.actionLabel) || props.mascotState === 'alert'),
 )
 
 const isAnimated = computed(
@@ -96,6 +101,15 @@ const accentClasses = computed(() => {
           @click="emit('retry')"
         >
           Retry
+        </button>
+        <button
+          v-else-if="actionLabel"
+          type="button"
+          data-testid="stage-action-btn"
+          class="shrink-0 rounded-lg bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-amber-100 ring-1 ring-amber-400/50 hover:bg-amber-500/30"
+          @click="emit('action')"
+        >
+          {{ actionLabel }}
         </button>
       </template>
 
@@ -192,6 +206,15 @@ const accentClasses = computed(() => {
           >
             Retry
           </button>
+          <button
+            v-else-if="actionLabel"
+            type="button"
+            data-testid="stage-action-btn"
+            class="ml-auto rounded-lg bg-amber-500/20 px-2.5 py-1 text-xs font-semibold text-amber-100 ring-1 ring-amber-400/50 hover:bg-amber-500/30"
+            @click="emit('action')"
+          >
+            {{ actionLabel }}
+          </button>
         </div>
 
         <p class="m-0 text-sm font-medium text-slate-100">
@@ -251,6 +274,15 @@ const accentClasses = computed(() => {
         @click="emit('retry')"
       >
         Retry
+      </button>
+      <button
+        v-else-if="actionLabel"
+        type="button"
+        data-testid="stage-action-btn"
+        class="shrink-0 rounded-lg bg-amber-500/20 px-2.5 py-1 text-xs font-semibold text-amber-100 ring-1 ring-amber-400/50 hover:bg-amber-500/30"
+        @click="emit('action')"
+      >
+        {{ actionLabel }}
       </button>
     </div>
   </div>
