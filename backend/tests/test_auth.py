@@ -317,3 +317,40 @@ class TestOriginAndRateLimiting:
                 # Device is now revoked
                 devices = await app.state.auth.list_devices()
                 assert devices[0].revoked_at is not None
+
+    async def test_prune_revoked_devices_deletes_only_revoked_entries(
+        self, tmp_path: Path
+    ) -> None:
+        app = create_app(deps=_deps(tmp_path / "home"))
+        async with LifespanManager(app):
+            c1 = app.state.auth.create_pairing_code().code
+            c2 = app.state.auth.create_pairing_code().code
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                active = (
+                    await client.post("/api/auth/pair", json={"code": c1, "device_name": "Active"})
+                ).json()
+                old = (
+                    await client.post("/api/auth/pair", json={"code": c2, "device_name": "Old"})
+                ).json()
+
+                headers = {"Authorization": f"Bearer {active['access_token']}"}
+                revoke_resp = await client.delete(
+                    f"/api/auth/devices/{old['device_id']}", headers=headers
+                )
+                assert revoke_resp.status_code == 200
+
+                prune_resp = await client.delete("/api/auth/devices/revoked", headers=headers)
+                assert prune_resp.status_code == 200
+                assert prune_resp.json() == {"deleted_count": 1}
+
+                # Active device remains; revoked device is gone
+                remaining = (await client.get("/api/auth/devices", headers=headers)).json()[
+                    "devices"
+                ]
+                assert [d["device_id"] for d in remaining] == [active["device_id"]]
+
+                # Second prune is a no-op returning 0
+                prune_again = await client.delete("/api/auth/devices/revoked", headers=headers)
+                assert prune_again.status_code == 200
+                assert prune_again.json() == {"deleted_count": 0}

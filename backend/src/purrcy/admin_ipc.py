@@ -144,6 +144,13 @@ class AdminSocketServer:
                 "revoked": revoked,
             }
 
+        if action == "devices.prune":
+            deleted_count = await self._auth.prune_revoked_devices()
+            return {
+                "ok": True,
+                "deleted_count": deleted_count,
+            }
+
         if action == "diagnostics":
             if self._get_diagnostics is None:
                 return {"ok": False, "error": "Diagnostics collector is not configured"}

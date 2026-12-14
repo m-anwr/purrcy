@@ -213,3 +213,10 @@ class TestAdminSocketAndCli:
             # Verify device is now revoked
             devices = await app.state.auth.list_devices()
             assert devices[0].revoked_at is not None
+
+            # CLI `purrcy devices prune` deletes revoked devices
+            prune_exit = await asyncio.to_thread(cli_main, ["devices", "prune"])
+            assert prune_exit == 0
+            prune_out = capsys.readouterr().out
+            assert "Deleted 1 revoked Paired Device." in prune_out
+            assert await app.state.auth.list_devices() == []

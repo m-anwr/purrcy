@@ -103,6 +103,7 @@ def main(argv: list[str] | None = None) -> int:
     devices_sub.add_parser("list", help="List Paired Devices")
     revoke_parser = devices_sub.add_parser("revoke", help="Revoke a Paired Device by ID")
     revoke_parser.add_argument("device_id", type=str, help="Paired Device ID to revoke")
+    devices_sub.add_parser("prune", help="Delete all revoked Paired Devices")
 
     export_parser = subparsers.add_parser(
         "export-contracts",
@@ -202,6 +203,19 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 return 1
             print(f"Revoked Paired Device {args.device_id}")
+            return 0
+
+        if args.devices_command == "prune":
+            resp = _call_admin_socket(
+                paths.admin_sock,
+                {"action": "devices.prune"},
+                "Failed to prune revoked Paired Devices",
+            )
+            if resp is None:
+                return 1
+            deleted_count = int(resp.get("deleted_count", 0))
+            label = "Paired Device" if deleted_count == 1 else "Paired Devices"
+            print(f"Deleted {deleted_count} revoked {label}.")
             return 0
 
     if args.command == "status":

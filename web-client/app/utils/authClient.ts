@@ -1,5 +1,6 @@
 import type {
   DeviceListResponse,
+  DevicePruneResponse,
   DeviceRevokeResponse,
   PairedDeviceInfo,
   TokenResponse,
@@ -310,5 +311,17 @@ export class AuthClient {
       this.onUnrecoverableAuth?.(normalizeHostUrl(hostUrl))
     }
     return result
+  }
+
+  async pruneRevokedDevices(hostUrl: string): Promise<DevicePruneResponse> {
+    const response = await this.authorizedFetch(
+      hostUrl,
+      '/api/auth/devices/revoked',
+      { method: 'DELETE' },
+    )
+    if (!response.ok) {
+      throw new Error(`Failed to clear revoked devices (HTTP ${response.status})`)
+    }
+    return (await response.json()) as DevicePruneResponse
   }
 }

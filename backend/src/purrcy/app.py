@@ -27,6 +27,7 @@ from purrcy.auth import (
 from purrcy.config import HostConfig, load_config_readonly, load_or_create_config
 from purrcy.contracts import (
     DeviceListResponse,
+    DevicePruneResponse,
     DeviceRevokeResponse,
     DiagnosticsResponse,
     HealthResponse,
@@ -407,6 +408,20 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
         auth: AuthService = request.app.state.auth
         devices = await auth.list_devices()
         return DeviceListResponse(devices=devices)
+
+    @app.delete(
+        "/api/auth/devices/revoked",
+        response_model=DevicePruneResponse,
+        operation_id="pruneRevokedDevices",
+        tags=["auth"],
+    )
+    async def prune_revoked_devices(
+        request: Request,
+        _caller_device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> DevicePruneResponse:
+        auth: AuthService = request.app.state.auth
+        deleted_count = await auth.prune_revoked_devices()
+        return DevicePruneResponse(deleted_count=deleted_count)
 
     @app.delete(
         "/api/auth/devices/{device_id}",

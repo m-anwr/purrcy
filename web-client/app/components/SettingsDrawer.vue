@@ -50,6 +50,7 @@ const {
 const devices = ref<PairedDeviceInfo[]>([])
 const loading = ref(false)
 const revokingId = ref<string | null>(null)
+const pruningRevoked = ref(false)
 const errorMessage = ref<string | null>(null)
 
 const diagnostics = ref<DiagnosticsResponse | null>(null)
@@ -204,6 +205,19 @@ async function handleRevoke(deviceId: string) {
     errorMessage.value = err instanceof Error ? err.message : 'Unable to revoke Paired Device'
   } finally {
     revokingId.value = null
+  }
+}
+
+async function handlePruneRevoked() {
+  pruningRevoked.value = true
+  errorMessage.value = null
+  try {
+    await client.pruneRevokedDevices(activeHostUrl.value)
+    await loadDevices()
+  } catch (err) {
+    errorMessage.value = err instanceof Error ? err.message : 'Unable to clear revoked devices'
+  } finally {
+    pruningRevoked.value = false
   }
 }
 
@@ -490,9 +504,11 @@ watch(open, async (isOpen) => {
             :devices="devices"
             :loading-devices="loading"
             :revoking-id="revokingId"
+            :pruning-revoked="pruningRevoked"
             :devices-error="errorMessage"
             :on-refresh="refreshDevicesAndDiagnostics"
             :on-revoke-device="handleRevoke"
+            :on-prune-revoked="handlePruneRevoked"
             :on-update-host-url="handleUpdateHostUrl"
             :on-disconnect-host="handleDisconnectHost"
           />

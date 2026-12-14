@@ -121,6 +121,16 @@ export type DeviceListResponse = {
 };
 
 /**
+ * DevicePruneResponse
+ */
+export type DevicePruneResponse = {
+    /**
+     * Deleted Count
+     */
+    deleted_count: number;
+};
+
+/**
  * DeviceRevokeResponse
  */
 export type DeviceRevokeResponse = {
@@ -1239,6 +1249,22 @@ export type ListPairedDevicesResponses = {
 };
 
 export type ListPairedDevicesResponse = ListPairedDevicesResponses[keyof ListPairedDevicesResponses];
+
+export type PruneRevokedDevicesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/auth/devices/revoked';
+};
+
+export type PruneRevokedDevicesResponses = {
+    /**
+     * Successful Response
+     */
+    200: DevicePruneResponse;
+};
+
+export type PruneRevokedDevicesResponse = PruneRevokedDevicesResponses[keyof PruneRevokedDevicesResponses];
 
 export type RevokePairedDeviceData = {
     body?: never;

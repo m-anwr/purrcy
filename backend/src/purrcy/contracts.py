@@ -124,6 +124,10 @@ class DeviceRevokeResponse(BaseModel):
     revoked: bool
 
 
+class DevicePruneResponse(BaseModel):
+    deleted_count: int
+
+
 # --- Timeline REST contracts ---
 
 

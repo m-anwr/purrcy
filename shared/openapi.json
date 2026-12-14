@@ -190,6 +190,19 @@
         "title": "DeviceListResponse",
         "type": "object"
       },
+      "DevicePruneResponse": {
+        "properties": {
+          "deleted_count": {
+            "title": "Deleted Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted_count"
+        ],
+        "title": "DevicePruneResponse",
+        "type": "object"
+      },
       "DeviceRevokeResponse": {
         "properties": {
           "device_id": {
@@ -2195,6 +2208,32 @@
           }
         ],
         "summary": "List Devices",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/devices/revoked": {
+      "delete": {
+        "operationId": "pruneRevokedDevices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevicePruneResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Prune Revoked Devices",
         "tags": [
           "auth"
         ]

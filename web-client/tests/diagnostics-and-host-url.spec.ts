@@ -276,4 +276,70 @@ describe('DevicesHostSettings component', () => {
     await disconnectBtn!.trigger('click')
     expect(onDisconnectHost).toHaveBeenCalledTimes(1)
   })
+
+  it('tucks revoked devices into a collapsed disclosure and triggers Clear revoked', async () => {
+    const onPruneRevoked = vi.fn().mockResolvedValue(undefined)
+    const wrapper = mount(DevicesHostSettings, {
+      props: {
+        activeHostUrl: 'https://old-cat.trycloudflare.com',
+        currentDeviceId: 'dev-active',
+        diagnostics: SAMPLE_DIAGNOSTICS,
+        loadingDiagnostics: false,
+        diagnosticsError: null,
+        devices: [
+          {
+            device_id: 'dev-active',
+            device_name: 'Linux Laptop',
+            created_at: '2026-12-14T10:00:00Z',
+            last_seen_at: '2026-12-14T18:00:00Z',
+            revoked_at: null,
+          },
+          {
+            device_id: 'dev-old-1',
+            device_name: 'Old Phone',
+            created_at: '2026-12-10T10:00:00Z',
+            last_seen_at: '2026-12-11T10:00:00Z',
+            revoked_at: '2026-12-12T10:00:00Z',
+          },
+          {
+            device_id: 'dev-old-2',
+            device_name: 'Old Tablet',
+            created_at: '2026-12-09T10:00:00Z',
+            last_seen_at: '2026-12-10T10:00:00Z',
+            revoked_at: '2026-12-12T11:00:00Z',
+          },
+        ],
+        loadingDevices: false,
+        revokingId: null,
+        pruningRevoked: false,
+        devicesError: null,
+        onRefresh: vi.fn(),
+        onRevokeDevice: vi.fn(),
+        onPruneRevoked,
+        onUpdateHostUrl: vi.fn().mockResolvedValue({ ok: true }),
+        onDisconnectHost: vi.fn(),
+      },
+      global: {
+        stubs: {
+          UButton: UButtonStub,
+          UBadge: UBadgeStub,
+          UAlert: UAlertStub,
+          UInput: UInputStub,
+        },
+      },
+    })
+
+    // Main active list only has the active device
+    const disclosure = wrapper.find('[data-testid="revoked-devices-disclosure"]')
+    expect(disclosure.exists()).toBe(true)
+    expect(disclosure.attributes('open')).toBeUndefined()
+    expect(disclosure.find('summary').text()).toContain('Revoked devices (2)')
+
+    const clearBtn = disclosure
+      .findAll('button')
+      .find((b) => b.text().includes('Clear revoked'))
+    expect(clearBtn).toBeDefined()
+    await clearBtn!.trigger('click')
+    expect(onPruneRevoked).toHaveBeenCalledTimes(1)
+  })
 })

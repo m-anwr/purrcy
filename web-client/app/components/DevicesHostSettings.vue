@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type {
   DiagnosticsResponse,
   PairedDeviceInfo,
@@ -14,12 +14,17 @@ const props = defineProps<{
   devices: PairedDeviceInfo[]
   loadingDevices: boolean
   revokingId: string | null
+  pruningRevoked?: boolean
   devicesError: string | null
   onRefresh: () => Promise<void> | void
   onRevokeDevice: (deviceId: string) => Promise<void>
+  onPruneRevoked?: () => Promise<void>
   onUpdateHostUrl: (nextUrl: string) => Promise<{ ok: boolean; error?: string }>
   onDisconnectHost: () => void
 }>()
+
+const activeDevices = computed(() => props.devices.filter((d) => !d.revoked_at))
+const revokedDevices = computed(() => props.devices.filter((d) => Boolean(d.revoked_at)))
 
 const editingUrl = ref(false)
 const candidateUrl = ref(props.activeHostUrl)
@@ -334,7 +339,7 @@ function formatUptime(seconds: number): string {
 
       <ul class="space-y-2">
         <li
-          v-for="device in devices"
+          v-for="device in activeDevices"
           :key="device.device_id"
           class="flex items-center justify-between gap-3 rounded-lg border border-default p-3"
         >
@@ -351,14 +356,6 @@ function formatUptime(seconds: number): string {
               >
                 This device
               </UBadge>
-              <UBadge
-                v-if="device.revoked_at"
-                color="neutral"
-                variant="subtle"
-                size="xs"
-              >
-                Revoked
-              </UBadge>
             </div>
             <p class="truncate font-mono text-xs text-muted">
               {{ device.device_id }}
@@ -366,7 +363,6 @@ function formatUptime(seconds: number): string {
           </div>
 
           <UButton
-            v-if="!device.revoked_at"
             size="xs"
             color="error"
             variant="soft"
@@ -377,6 +373,64 @@ function formatUptime(seconds: number): string {
           </UButton>
         </li>
       </ul>
+
+      <details
+        v-if="revokedDevices.length > 0"
+        class="group rounded-lg border border-default bg-muted/40"
+        data-testid="revoked-devices-disclosure"
+      >
+        <summary
+          class="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-muted select-none hover:text-default [&::-webkit-details-marker]:hidden"
+        >
+          <span>Revoked devices ({{ revokedDevices.length }})</span>
+          <span
+            aria-hidden="true"
+            class="text-[11px] transition-transform group-open:rotate-180"
+          >▾</span>
+        </summary>
+        <div class="space-y-2.5 border-t border-default p-3">
+          <div class="flex items-center justify-between gap-2">
+            <p class="text-xs text-muted">
+              Kept for debugging. Clearing removes them permanently.
+            </p>
+            <UButton
+              v-if="onPruneRevoked"
+              size="xs"
+              color="neutral"
+              variant="soft"
+              :loading="pruningRevoked"
+              @click="onPruneRevoked()"
+            >
+              Clear revoked
+            </UButton>
+          </div>
+          <ul class="space-y-2">
+            <li
+              v-for="device in revokedDevices"
+              :key="device.device_id"
+              class="flex items-center justify-between gap-3 rounded-lg border border-default bg-default p-2.5 opacity-80"
+            >
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <span class="truncate text-sm font-medium">
+                    {{ device.device_name }}
+                  </span>
+                  <UBadge
+                    color="neutral"
+                    variant="subtle"
+                    size="xs"
+                  >
+                    Revoked
+                  </UBadge>
+                </div>
+                <p class="truncate font-mono text-xs text-muted">
+                  {{ device.device_id }}
+                </p>
+              </div>
+            </li>
+          </ul>
+        </div>
+      </details>
     </div>
   </div>
 </template>

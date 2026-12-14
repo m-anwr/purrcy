@@ -410,3 +410,12 @@ class AuthService:
         if found and self._on_device_revoked is not None:
             await self._on_device_revoked(device_id)
         return found
+
+    async def prune_revoked_devices(self) -> int:
+        cursor = await self._db.connection.execute(
+            "DELETE FROM paired_devices WHERE revoked_at IS NOT NULL"
+        )
+        await self._db.connection.commit()
+        deleted = cursor.rowcount
+        await cursor.close()
+        return max(0, deleted)
