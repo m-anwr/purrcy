@@ -37,6 +37,7 @@ from purrcy.tier2_memory import (
     DEFAULT_SCORE_THRESHOLD,
     Tier2MemoryExtractor,
     Tier2MemoryStore,
+    build_skipped_extraction_trace,
     is_trivial_turn,
 )
 from purrcy.tools import (
@@ -604,19 +605,6 @@ class TurnOrchestrator:
             if self._tier2_extractor is not None:
                 trace_payload["drain_waited_ms"] = drain_waited_ms
                 trace_payload["drain_timed_out"] = drain_timed_out
-                if is_trivial_turn(user_text):
-                    trace_payload["extraction"] = {
-                        "status": "skipped",
-                        "reason": "trivial_turn",
-                        "candidate_count": 0,
-                        "operations": [],
-                        "model": None,
-                        "latency_ms": 0,
-                        "scrubber_redactions": 0,
-                        "error": None,
-                    }
-                else:
-                    trace_payload["extraction"] = {"status": "pending"}
             memory_trace_json = json.dumps(trace_payload, sort_keys=True)
             tool_ordinal = 0
             hit_iteration_cap = False
@@ -766,6 +754,14 @@ class TurnOrchestrator:
                     tools=[],
                     metrics=metrics,
                 )
+
+            if self._tier2_extractor is not None:
+                trace_payload["extraction"] = (
+                    build_skipped_extraction_trace("trivial_turn")
+                    if is_trivial_turn(user_text)
+                    else {"status": "pending"}
+                )
+                memory_trace_json = json.dumps(trace_payload, sort_keys=True)
 
             completed_at = _utc_now_iso()
             latency_ms = int((time.monotonic() - started_monotonic) * 1000)

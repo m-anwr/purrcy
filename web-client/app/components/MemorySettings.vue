@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type {
   MemoryEntryItem,
   MemoryUpdateRequest,
@@ -57,6 +57,15 @@ const confirmingReset = ref(false)
 const localQuery = ref(props.searchQuery)
 const localCategory = ref<MemoryCategory | 'all'>(props.selectedCategory)
 const localIncludeInvalidated = ref(props.includeInvalidated)
+
+watch(
+  () => [props.searchQuery, props.selectedCategory, props.includeInvalidated] as const,
+  ([nextQuery, nextCategory, nextInvalidated]) => {
+    localQuery.value = nextQuery
+    localCategory.value = nextCategory
+    localIncludeInvalidated.value = nextInvalidated
+  },
+)
 
 const editingId = ref<string | null>(null)
 const editText = ref('')

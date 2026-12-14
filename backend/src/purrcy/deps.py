@@ -60,14 +60,20 @@ class ProductionLLMRouter(LiteLLMRouter):
 class ProductionEmbedder:
     """Production embedder delegating to local CPU fastembed or pinned LiteLLM aembedding."""
 
-    def __init__(self, env: Mapping[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        env: Mapping[str, str] | None = None,
+        secret_store: SecretStore | None = None,
+    ) -> None:
         self._env = os.environ if env is None else env
+        self._secret_store = secret_store
         self._delegate: Any = None
 
     def _resolve(self) -> Any:
         if self._delegate is not None:
             return self._delegate
         from purrcy.config import load_config_readonly
+        from purrcy.llm import infer_provider_from_model
         from purrcy.paths import resolve_paths
         from purrcy.tier2_memory import (
             FastEmbedEmbedder,
@@ -82,7 +88,15 @@ class ProductionEmbedder:
             config.memory.embedding_provider,
         )
         if provider == "litellm":
-            self._delegate = LiteLLMEmbedder(model_name=config.memory.embedding_model)
+            api_key: str | None = None
+            if self._secret_store is not None:
+                inferred = infer_provider_from_model(config.memory.embedding_model)
+                if inferred is not None:
+                    api_key = self._secret_store.get(f"provider:{inferred}:api_key")
+            self._delegate = LiteLLMEmbedder(
+                model_name=config.memory.embedding_model,
+                api_key=api_key,
+            )
         else:
             self._delegate = FastEmbedEmbedder(
                 model_name=config.memory.embedding_model,
@@ -175,10 +189,11 @@ class HostNodeDeps:
 def build_production_deps(env: Mapping[str, str] | None = None) -> HostNodeDeps:
     """Wire real production implementations; never accepts a fake-LLM env toggle."""
     resolved_env = os.environ if env is None else env
+    secret_store = ProductionSecretStore(env=resolved_env)
     return HostNodeDeps(
         llm_router=ProductionLLMRouter(env=resolved_env),
-        embedder=ProductionEmbedder(env=resolved_env),
-        secret_store=ProductionSecretStore(env=resolved_env),
+        embedder=ProductionEmbedder(env=resolved_env, secret_store=secret_store),
+        secret_store=secret_store,
         tunnel_provider=ProductionTunnelProvider(),
         env=resolved_env,
         provider_discovery=HttpProviderDiscoveryClient(),

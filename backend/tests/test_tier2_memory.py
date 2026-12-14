@@ -571,3 +571,88 @@ def test_real_fastembed_semantic_recall_lifecycle_and_drain_cap(tmp_path: Path) 
             ).json()
             assert trace_cap2["memory_trace"]["drain_timed_out"] is True
             assert trace_cap2["memory_trace"]["drain_waited_ms"] >= 1400
+
+
+@pytest.mark.asyncio
+async def test_reindex_failure_preserves_existing_entries(tmp_path: Path) -> None:
+    qdrant_dir = tmp_path / "qdrant_safe"
+    embedder_v1 = DeterministicHashEmbedder(model_name="fake/model-v1", dim=16)
+    store_v1 = QdrantTier2MemoryStore(qdrant_dir=qdrant_dir, embedder=embedder_v1)
+    await store_v1.open()
+    try:
+        e1, _ = await store_v1.add_entry(
+            text="User keeps backups on Borg.",
+            category="fact",
+            source_turn_id="turn_safe",
+        )
+        assert e1 is not None
+    finally:
+        await store_v1.close()
+
+    class _FailingEmbedder:
+        model_name = "openai/text-embedding-3-small"
+        dimension = 64
+
+        async def embed(self, texts: list[str]) -> list[list[float]]:
+            raise RuntimeError("embedding provider unavailable")
+
+    store_v2 = QdrantTier2MemoryStore(qdrant_dir=qdrant_dir, embedder=_FailingEmbedder())
+    await store_v2.open()
+    try:
+        with pytest.raises(RuntimeError, match="embedding provider unavailable"):
+            await store_v2.ensure_embedding_index()
+    finally:
+        await store_v2.close()
+
+    # Re-open with original embedder -> entry must still be intact
+    store_verify = QdrantTier2MemoryStore(qdrant_dir=qdrant_dir, embedder=embedder_v1)
+    await store_verify.open()
+    try:
+        entries = await store_verify.list_entries(include_invalidated=True)
+        assert len(entries) == 1
+        assert entries[0].id == e1.id
+        assert entries[0].text == "User keeps backups on Borg."
+    finally:
+        await store_verify.close()
+
+
+def test_failed_turn_does_not_leave_extraction_pending(tmp_path: Path) -> None:
+    class _FailingChatRouter:
+        async def complete(self, role: str, messages: list[dict[str, Any]]) -> str:
+            return '{"operations": []}'
+
+        async def stream_complete(
+            self, role: str, messages: list[dict[str, Any]]
+        ) -> AsyncIterator[str]:
+            raise RuntimeError("upstream LLM failure")
+            yield ""  # pragma: no cover
+
+    app = create_app(
+        deps=_build_deps(
+            tmp_path / "home_err",
+            _FailingChatRouter(),
+            DeterministicHashEmbedder(),
+        )
+    )
+    with TestClient(app) as raw_client:
+        client: Any = cast(Any, raw_client)
+        token = _pair_device(client, app)
+        headers = {"Authorization": f"Bearer {token}"}
+
+        with client.websocket_connect("/ws/agent") as ws:
+            ws.send_json({"type": "auth.hello", "token": token})
+            _recv_until(ws, lambda ev: ev.get("type") == "session.snapshot")
+            ws.send_json(
+                {
+                    "type": "prompt.send",
+                    "client_msg_id": "cid_err_1",
+                    "text": "Trigger a chat failure please.",
+                }
+            )
+            events = _recv_until(ws, lambda ev: ev.get("type") == "turn.error")
+            turn_id = events[-1]["turn_id"]
+
+        trace = client.get(f"/api/turns/{turn_id}/trace", headers=headers).json()
+        assert trace["status"] == "error"
+        assert trace["memory_trace"] is not None
+        assert "extraction" not in trace["memory_trace"]

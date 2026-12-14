@@ -554,8 +554,17 @@ class QdrantTier2MemoryStore:
                 self._index_ready = True
                 return False
 
-            # Re-index: preserve all active + invalidated payloads with original IDs
+            # Re-index safely: compute all new vectors BEFORE deleting the old collection
+            # so a transient embedder/network error never wipes existing Memory Entries.
             existing_points = await self._scroll_all_points()
+            new_vectors: list[list[float]] = []
+            if existing_points:
+                texts = [
+                    str(cast(dict[str, Any], pt.payload or {}).get("text", ""))
+                    for pt in existing_points
+                ]
+                new_vectors = await self._embedder.embed(texts)
+
             await client.delete_collection(self._collection_name)
             await client.create_collection(
                 collection_name=self._collection_name,
@@ -566,11 +575,6 @@ class QdrantTier2MemoryStore:
             )
 
             if existing_points:
-                texts = [
-                    str(cast(dict[str, Any], pt.payload or {}).get("text", ""))
-                    for pt in existing_points
-                ]
-                new_vectors = await self._embedder.embed(texts)
                 points_to_upsert = [
                     models.PointStruct(
                         id=str(pt.id),
@@ -844,6 +848,20 @@ class ExtractionJob:
     assistant_text: str
 
 
+def build_skipped_extraction_trace(reason: str = "trivial_turn") -> dict[str, Any]:
+    """Build a canonical skipped-extraction trace block shared by TurnOrchestrator and extractor."""
+    return {
+        "status": "skipped",
+        "reason": reason,
+        "candidate_count": 0,
+        "operations": [],
+        "model": None,
+        "latency_ms": 0,
+        "scrubber_redactions": 0,
+        "error": None,
+    }
+
+
 def _parse_extraction_payload(raw: str) -> list[dict[str, Any]]:
     """Parse structured JSON operations from LLM output (tolerating markdown code fences)."""
     cleaned = raw.strip()
@@ -917,16 +935,7 @@ class Tier2MemoryExtractor:
             task = asyncio.create_task(
                 self._append_extraction_trace(
                     turn_id,
-                    {
-                        "status": "skipped",
-                        "reason": "trivial_turn",
-                        "candidate_count": 0,
-                        "operations": [],
-                        "model": None,
-                        "latency_ms": 0,
-                        "scrubber_redactions": 0,
-                        "error": None,
-                    },
+                    build_skipped_extraction_trace("trivial_turn"),
                 )
             )
             self._background_tasks.add(task)
