@@ -1,0 +1,57 @@
+# Purrcy
+
+Personal companion AI running continuously on the user's primary Linux workstation and accessed from thin clients over encrypted tunnels.
+
+## Language
+
+**Host Node**:
+The local Python service running directly on the user's primary workstation that owns model orchestration, memory, and local tool execution.
+_Avoid_: Backend server, cloud server, daemon
+
+**Timeline**:
+The single, continuous conversation history shared across all clients, with no multi-thread branching.
+_Avoid_: Chat threads, rooms, conversations, sessions
+
+**Floating Status Stage**:
+The transient UI surface anchored above the message composer bar that displays active task progress, **Mascot State** animations, and **Approval Gate** prompts, then dismisses once the response streams into the **Timeline**.
+_Avoid_: Activity bar, spinner bubble, toast, status banner
+
+**Mascot State**:
+One of the canonical agent lifecycle states (Greeting, Thinking, Executing, Alert, Completed, Dozing, Embarrassed) rendered by the feline mascot on the **Floating Status Stage**.
+_Avoid_: Avatar mood, status icon, spinner state
+
+**Approval Gate**:
+An explicit pause before a potentially destructive or external local action where the **Host Node** transitions to the Alert **Mascot State** and waits for user confirmation in the **Floating Status Stage**.
+_Avoid_: Confirmation modal, permission dialog, safety prompt
+
+**Turn**:
+A single interactive execution cycle on the **Timeline**, from an incoming user prompt through any tool work or **Approval Gate** pauses to the final assistant response.
+_Avoid_: Request, job, thread, exchange
+
+**Status Event**:
+A lightweight real-time message emitted by the **Host Node** carrying the current **Mascot State** and short progress label so connected clients can update the **Floating Status Stage** using their local mascot assets.
+_Avoid_: Status frame, sprite frame, activity packet
+
+**Paired Device**:
+An enrolled client instance (Web/PWA browser or mobile app) authorized to connect to a **Host Node** and revocable independently.
+_Avoid_: Session, client account, user device
+
+**Pairing Code**:
+A short-lived, single-use credential generated on the **Host Node** (and optionally encoded in a QR deep link) to enroll a new **Paired Device**.
+_Avoid_: Invite code, API key, join token
+
+**Tool Run**:
+A single invocation of a local tool executed by the **Host Node** during a **Turn**, capturing its inputs, **Approval Gate** decision, outcome, and output separately from **Timeline** messages.
+_Avoid_: Tool call log, action event, command history
+
+**Turn Trace**:
+The diagnostic record associated with a **Turn**—capturing the active model, any fallback or error, its ordered **Tool Runs**, and memory retrieval/extraction decisions—stored outside **Timeline** bubbles for user and agent troubleshooting.
+_Avoid_: Audit log, debug dump, chat metadata
+
+**Memory Entry**:
+A single atomic user fact, preference, project detail, person, or standing rule retained in long-term memory with explicit active or invalidated lifecycle state.
+_Avoid_: Fact node, vector record, memory chunk
+
+**Rolling Summary**:
+The bounded narrative digest of older **Timeline** **Turns** maintained asynchronously in the background to preserve high-level conversational continuity beyond the verbatim short-term window.
+_Avoid_: Chat recap, context compression, history log
