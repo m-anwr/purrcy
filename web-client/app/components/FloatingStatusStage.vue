@@ -12,15 +12,22 @@ const props = withDefaults(
     spriteUrl: string
     activeTurnId: string | null
     elapsedLabel?: string
+    retryAvailable?: boolean
   }>(),
   {
     elapsedLabel: '',
+    retryAvailable: false,
   },
 )
 
 const emit = defineEmits<{
   cancel: []
+  retry: []
 }>()
+
+const isCompactCenter = computed(
+  () => props.layout === 'center' && (props.retryAvailable || props.mascotState === 'alert'),
+)
 
 const isAnimated = computed(
   () => props.mascotState === 'thinking' || props.mascotState === 'executing',
@@ -49,55 +56,91 @@ const accentClasses = computed(() => {
       padding-right: max(0.75rem, env(safe-area-inset-right));
     "
   >
-    <!-- Peeking Center Stage (default) -->
+    <!-- Peeking Center Stage (default, collapses into compact horizontal header on Approval Gate or retry) -->
     <div
       v-if="layout === 'center'"
       data-stage-layout="center"
-      class="stage-transition pointer-events-auto mx-auto flex w-full max-w-md flex-col items-center gap-1.5"
+      :data-stage-compact="isCompactCenter ? 'true' : 'false'"
+      class="stage-transition pointer-events-auto mx-auto flex w-full max-w-md"
+      :class="
+        isCompactCenter
+          ? ['flex-row items-center gap-3 rounded-2xl border px-3.5 py-2.5 shadow-lg backdrop-blur-md', accentClasses]
+          : 'flex-col items-center gap-1.5'
+      "
       :hidden="!visible"
       role="status"
       aria-live="polite"
     >
-      <div class="flex h-[84px] w-[92px] items-end justify-center drop-shadow-md">
-        <img
-          :src="spriteUrl"
-          :alt="`Purrcy ${mascotState}`"
-          width="92"
-          height="92"
-          class="h-[92px] w-[92px] object-contain"
-          :class="{ 'mascot-animated': isAnimated }"
-        >
-      </div>
+      <template v-if="isCompactCenter">
+        <div class="flex h-12 w-12 shrink-0 items-center justify-center">
+          <img
+            :src="spriteUrl"
+            :alt="`Purrcy ${mascotState}`"
+            width="48"
+            height="48"
+            class="h-12 w-12 object-contain"
+          >
+        </div>
 
-      <div
-        class="inline-flex max-w-full items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold text-slate-100 shadow-lg backdrop-blur-md"
-        :class="accentClasses"
-      >
-        <span
-          class="h-2 w-2 shrink-0 rounded-full"
-          :class="{
-            'bg-emerald-400': mascotState !== 'alert' && mascotState !== 'embarrassed',
-            'bg-amber-400': mascotState === 'alert',
-            'bg-rose-400': mascotState === 'embarrassed',
-          }"
-        />
-        <span class="truncate">{{ stageText }}</span>
-        <span
-          v-if="activeTurnId && elapsedLabel"
-          class="shrink-0 font-mono text-[11px] text-emerald-300"
-        >
-          {{ elapsedLabel }}
-        </span>
+        <div class="min-w-0 flex-1">
+          <p class="m-0 text-xs font-semibold text-slate-100">
+            {{ stageText }}
+          </p>
+        </div>
+
         <button
-          v-if="activeTurnId"
+          v-if="retryAvailable"
           type="button"
-          class="ml-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-700/80 text-xs text-slate-100 hover:bg-slate-600"
-          aria-label="Cancel turn"
-          @click="emit('cancel')"
+          data-testid="stage-retry-btn"
+          class="shrink-0 rounded-lg bg-rose-500/20 px-3 py-1.5 text-xs font-semibold text-rose-100 ring-1 ring-rose-400/40 hover:bg-rose-500/30"
+          @click="emit('retry')"
         >
-          ×
+          Retry
         </button>
-      </div>
+      </template>
+
+      <template v-else>
+        <div class="flex h-[84px] w-[92px] items-end justify-center drop-shadow-md">
+          <img
+            :src="spriteUrl"
+            :alt="`Purrcy ${mascotState}`"
+            width="92"
+            height="92"
+            class="h-[92px] w-[92px] object-contain"
+            :class="{ 'mascot-animated': isAnimated }"
+          >
+        </div>
+
+        <div
+          class="inline-flex max-w-full items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold text-slate-100 shadow-lg backdrop-blur-md"
+          :class="accentClasses"
+        >
+          <span
+            class="h-2 w-2 shrink-0 rounded-full"
+            :class="{
+              'bg-emerald-400': mascotState !== 'alert' && mascotState !== 'embarrassed',
+              'bg-amber-400': mascotState === 'alert',
+              'bg-rose-400': mascotState === 'embarrassed',
+            }"
+          />
+          <span class="truncate">{{ stageText }}</span>
+          <span
+            v-if="activeTurnId && elapsedLabel"
+            class="shrink-0 font-mono text-[11px] text-emerald-300"
+          >
+            {{ elapsedLabel }}
+          </span>
+          <button
+            v-if="activeTurnId"
+            type="button"
+            class="ml-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-700/80 text-xs text-slate-100 hover:bg-slate-600"
+            aria-label="Cancel turn"
+            @click="emit('cancel')"
+          >
+            ×
+          </button>
+        </div>
+      </template>
     </div>
 
     <!-- Companion Shelf Dock (top-aligned mascot) -->
@@ -139,6 +182,15 @@ const accentClasses = computed(() => {
             @click="emit('cancel')"
           >
             Stop
+          </button>
+          <button
+            v-else-if="retryAvailable"
+            type="button"
+            data-testid="stage-retry-btn"
+            class="ml-auto rounded-lg bg-rose-500/20 px-2.5 py-1 text-xs font-semibold text-rose-100 ring-1 ring-rose-400/40 hover:bg-rose-500/30"
+            @click="emit('retry')"
+          >
+            Retry
           </button>
         </div>
 
@@ -190,6 +242,15 @@ const accentClasses = computed(() => {
         @click="emit('cancel')"
       >
         Stop
+      </button>
+      <button
+        v-else-if="retryAvailable"
+        type="button"
+        data-testid="stage-retry-btn"
+        class="shrink-0 rounded-lg bg-rose-500/20 px-2.5 py-1 text-xs font-semibold text-rose-100 ring-1 ring-rose-400/40 hover:bg-rose-500/30"
+        @click="emit('retry')"
+      >
+        Retry
       </button>
     </div>
   </div>

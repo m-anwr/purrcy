@@ -1,6 +1,21 @@
 <script setup lang="ts">
+import {
+  clearComposerDraft,
+  loadComposerDraft,
+  saveComposerDraft,
+} from '~/utils/composerDraft'
+
 const { activeHostUrl, pairedDevice } = useAuth()
 const { layout: stageLayout } = useStageLayout()
+
+const settingsOpen = ref(false)
+const draft = ref(loadComposerDraft())
+const timelineScrollEl = ref<HTMLElement | null>(null)
+
+watch(draft, (value) => {
+  saveComposerDraft(value)
+})
+
 const {
   messages,
   activeTurnId,
@@ -9,18 +24,30 @@ const {
   stageText,
   stageVisible,
   activeSpriteUrl,
+  retryAvailable,
   connectionStatus,
+  isOffline,
   loadingHistory,
   hasMoreHistory,
   elapsedLabel,
   sendPrompt,
   cancelTurn,
+  retryStalledTurn,
+  manualRetry,
   loadOlder,
-} = useTimeline()
-
-const settingsOpen = ref(false)
-const draft = ref('')
-const timelineScrollEl = ref<HTMLElement | null>(null)
+} = useTimeline({
+  onRestoreComposerDraft: (text) => {
+    if (!draft.value.trim()) {
+      draft.value = text
+    }
+  },
+  onClearRestoredDraft: (expectedText) => {
+    if (draft.value.trim() === expectedText.trim()) {
+      draft.value = ''
+      clearComposerDraft()
+    }
+  },
+})
 
 function scrollToBottom(): void {
   nextTick(() => {
@@ -48,20 +75,43 @@ function handleSubmit(): void {
   }
   if (sendPrompt(text)) {
     draft.value = ''
+    clearComposerDraft()
   }
 }
 
 const connectionBadgeColor = computed(() => {
   if (connectionStatus.value === 'connected') return 'success'
-  if (connectionStatus.value === 'connecting') return 'warning'
+  if (connectionStatus.value === 'connecting' || connectionStatus.value === 'reconnecting') {
+    return 'warning'
+  }
   return 'neutral'
 })
 
 const connectionBadgeLabel = computed(() => {
   if (!pairedDevice.value) return 'Not paired'
+  if (isOffline.value) return 'Offline'
   if (connectionStatus.value === 'connected') return 'Connected'
+  if (connectionStatus.value === 'reconnecting') return 'Reconnecting…'
   if (connectionStatus.value === 'connecting') return 'Connecting…'
-  return 'Offline'
+  return 'Disconnected'
+})
+
+const showConnectionBanner = computed(
+  () =>
+    Boolean(pairedDevice.value)
+    && (isOffline.value
+      || connectionStatus.value === 'disconnected'
+      || connectionStatus.value === 'reconnecting'),
+)
+
+const connectionBannerText = computed(() => {
+  if (isOffline.value) {
+    return 'You are offline. Unsent drafts are saved locally.'
+  }
+  if (connectionStatus.value === 'reconnecting') {
+    return 'Host Node unreachable — reconnecting automatically…'
+  }
+  return 'Disconnected from Host Node.'
 })
 </script>
 
@@ -118,6 +168,26 @@ const connectionBadgeLabel = computed(() => {
         </UButton>
       </div>
     </header>
+
+    <!-- Offline / Host Node unreachable status banner -->
+    <div
+      v-if="showConnectionBanner"
+      data-testid="connection-status-banner"
+      role="status"
+      aria-live="polite"
+      class="flex shrink-0 items-center justify-between gap-3 border-b border-amber-500/30 bg-amber-950/60 px-4 py-2 text-xs text-amber-100"
+    >
+      <span class="truncate">{{ connectionBannerText }}</span>
+      <UButton
+        size="xs"
+        color="warning"
+        variant="soft"
+        data-testid="banner-retry-btn"
+        @click="manualRetry"
+      >
+        Retry
+      </UButton>
+    </div>
 
     <!-- Single-thread Timeline -->
     <section
@@ -193,7 +263,9 @@ const connectionBadgeLabel = computed(() => {
         :sprite-url="activeSpriteUrl"
         :active-turn-id="activeTurnId"
         :elapsed-label="elapsedLabel"
+        :retry-available="retryAvailable"
         @cancel="cancelTurn"
+        @retry="retryStalledTurn"
       />
     </div>
 
@@ -214,13 +286,15 @@ const connectionBadgeLabel = computed(() => {
           v-model="draft"
           class="flex-1"
           size="lg"
-          :disabled="!pairedDevice || connectionStatus !== 'connected' || Boolean(activeTurnId)"
+          :disabled="!pairedDevice || Boolean(activeTurnId)"
           :placeholder="
             !pairedDevice
               ? 'Pair this device to send a prompt…'
               : activeTurnId
                 ? 'Purrcy is working on your Turn…'
-                : 'Message Purrcy…'
+                : connectionStatus !== 'connected'
+                  ? 'Draft saved locally while offline…'
+                  : 'Message Purrcy…'
           "
         />
         <UButton

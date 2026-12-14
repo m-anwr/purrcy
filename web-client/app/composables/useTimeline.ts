@@ -1,47 +1,50 @@
-import type {
-  ClientEvent,
-  ServerEvent,
-  TimelineResponse,
-} from '~/types/generated/types.gen'
 import { preloadMascotAssets } from '~/utils/mascot'
-import { TimelineController, type TimelineStateSnapshot } from '~/utils/timeline'
+import {
+  RealtimeSession,
+  type RealtimeSessionSnapshot,
+} from '~/utils/realtimeSession'
 
-export type WsConnectionStatus = 'disconnected' | 'connecting' | 'connected'
-
-function buildWsUrl(hostUrl: string): string {
-  const normalized = hostUrl.trim().replace(/\/+$/, '')
-  const wsBase = normalized.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://')
-  return `${wsBase}/ws/agent`
+export interface UseTimelineOptions {
+  onRestoreComposerDraft?: (text: string) => void
+  onClearRestoredDraft?: (expectedText: string) => void
 }
 
-function generateClientMsgId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID()
+interface PurrcyWindowOverrides extends Window {
+  __PURRCY_WATCHDOG_MS__?: {
+    pingIntervalMs?: number
+    watchdogSoftMs?: number
+    watchdogHardMs?: number
   }
-  return `msg_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
 }
 
-export function useTimeline() {
+export function useTimeline(options: UseTimelineOptions = {}) {
   const { client, activeHostUrl, pairedDevice } = useAuth()
 
-  const connectionStatus = ref<WsConnectionStatus>('disconnected')
-  const loadingHistory = ref(false)
-  const hasMoreHistory = ref(false)
   const elapsedSeconds = ref(0)
-
-  const controller = new TimelineController({
-    onChange: (next) => {
-      state.value = next
-    },
-  })
-  const state = ref<TimelineStateSnapshot>(controller.getState())
-
-  let socket: WebSocket | null = null
   let elapsedTimer: ReturnType<typeof setInterval> | null = null
-  let pingTimer: ReturnType<typeof setInterval> | null = null
+
+  const testTimers =
+    typeof window !== 'undefined'
+      ? (window as PurrcyWindowOverrides).__PURRCY_WATCHDOG_MS__
+      : undefined
+
+  const session = new RealtimeSession({
+    getHostUrl: () => activeHostUrl.value,
+    getAccessToken: () => client.getTokens(activeHostUrl.value)?.accessToken ?? null,
+    refreshAccessToken: async () => Boolean(await client.refreshSingleFlight(activeHostUrl.value)),
+    authorizedFetch: (hostUrl, path, init) => client.authorizedFetch(hostUrl, path, init),
+    onStateChange: (next) => {
+      snapshot.value = next
+    },
+    onRestoreComposerDraft: options.onRestoreComposerDraft,
+    onClearRestoredDraft: options.onClearRestoredDraft,
+    timers: testTimers,
+  })
+
+  const snapshot = ref<RealtimeSessionSnapshot>(session.getState())
 
   const elapsedLabel = computed(() => {
-    if (!state.value.activeTurnId) {
+    if (!snapshot.value.timeline.activeTurnId) {
       return ''
     }
     const secs = elapsedSeconds.value
@@ -75,218 +78,86 @@ export function useTimeline() {
   }
 
   watch(
-    () => [state.value.startedAt, state.value.activeTurnId] as const,
+    () => [snapshot.value.timeline.startedAt, snapshot.value.timeline.activeTurnId] as const,
     ([startedAt, turnId]) => {
       syncElapsedTicker(startedAt, turnId)
     },
   )
 
-  function clearPingTimer(): void {
-    if (pingTimer !== null) {
-      clearInterval(pingTimer)
-      pingTimer = null
+  const onWindowOnline = () => session.handleOnline()
+  const onWindowOffline = () => session.handleOffline()
+  const onVisibilityChange = () => {
+    if (typeof document !== 'undefined') {
+      session.handleVisibilityChange(document.visibilityState === 'visible')
     }
-  }
-
-  function disconnect(): void {
-    clearPingTimer()
-    if (socket !== null) {
-      socket.onopen = null
-      socket.onmessage = null
-      socket.onclose = null
-      socket.onerror = null
-      socket.close()
-      socket = null
-    }
-    connectionStatus.value = 'disconnected'
-  }
-
-  async function fetchTimeline(params: { afterSeq?: number; beforeSeq?: number; limit?: number } = {}): Promise<void> {
-    if (!pairedDevice.value) {
-      return
-    }
-    loadingHistory.value = true
-    try {
-      const search = new URLSearchParams()
-      if (params.afterSeq !== undefined) {
-        search.set('after_seq', String(params.afterSeq))
-      }
-      if (params.beforeSeq !== undefined) {
-        search.set('before_seq', String(params.beforeSeq))
-      }
-      search.set('limit', String(params.limit ?? 50))
-      const query = search.toString()
-      const resp = await client.authorizedFetch(
-        activeHostUrl.value,
-        `/api/timeline${query ? `?${query}` : ''}`,
-        { method: 'GET' },
-      )
-      if (!resp.ok) {
-        return
-      }
-      const data = (await resp.json()) as TimelineResponse
-      controller.mergeHistory(data.messages)
-      if (params.afterSeq === undefined) {
-        hasMoreHistory.value = data.has_more
-      }
-    } finally {
-      loadingHistory.value = false
-    }
-  }
-
-  async function loadOlder(): Promise<void> {
-    const first = state.value.messages[0]
-    if (!first || !hasMoreHistory.value || loadingHistory.value) {
-      return
-    }
-    await fetchTimeline({ beforeSeq: first.seq, limit: 50 })
-  }
-
-  function sendWsEvent(event: ClientEvent): boolean {
-    if (!socket || socket.readyState !== WebSocket.OPEN) {
-      return false
-    }
-    socket.send(JSON.stringify(event))
-    return true
-  }
-
-  async function connect(): Promise<void> {
-    disconnect()
-    preloadMascotAssets()
-
-    const tokens = client.getTokens(activeHostUrl.value)
-    if (!tokens) {
-      return
-    }
-
-    connectionStatus.value = 'connecting'
-    const wsUrl = buildWsUrl(activeHostUrl.value)
-    const ws = new WebSocket(wsUrl)
-    socket = ws
-
-    ws.onopen = () => {
-      if (socket !== ws) return
-      const freshTokens = client.getTokens(activeHostUrl.value)
-      if (!freshTokens) {
-        disconnect()
-        return
-      }
-      const hello: ClientEvent = { type: 'auth.hello', token: freshTokens.accessToken }
-      ws.send(JSON.stringify(hello))
-    }
-
-    ws.onmessage = (event: MessageEvent) => {
-      if (socket !== ws) return
-      try {
-        const parsed = JSON.parse(String(event.data)) as ServerEvent
-        if (parsed.type === 'session.snapshot') {
-          connectionStatus.value = 'connected'
-          clearPingTimer()
-          pingTimer = setInterval(() => {
-            sendWsEvent({ type: 'ping', ts: Date.now() })
-          }, 5000)
-          const localLatest = state.value.latestSeq
-          if (parsed.latest_seq > localLatest) {
-            void fetchTimeline(localLatest > 0 ? { afterSeq: localLatest } : {})
-          }
-        }
-        controller.applyServerEvent(parsed)
-      } catch {
-        // Ignore malformed frames
-      }
-    }
-
-    ws.onclose = (ev: CloseEvent) => {
-      if (socket !== ws) return
-      clearPingTimer()
-      socket = null
-      connectionStatus.value = 'disconnected'
-      if (ev.code === 4401) {
-        void client.refreshSingleFlight(activeHostUrl.value).then((refreshed) => {
-          if (refreshed) {
-            void connect()
-          }
-        })
-      }
-    }
-
-    ws.onerror = () => {
-      if (socket !== ws) return
-      connectionStatus.value = 'disconnected'
-    }
-  }
-
-  function sendPrompt(text: string): boolean {
-    const trimmed = text.trim()
-    if (!trimmed) {
-      return false
-    }
-    return sendWsEvent({
-      type: 'prompt.send',
-      client_msg_id: generateClientMsgId(),
-      text: trimmed,
-    })
-  }
-
-  function cancelTurn(): boolean {
-    const turnId = state.value.activeTurnId
-    if (!turnId) {
-      return false
-    }
-    return sendWsEvent({
-      type: 'turn.cancel',
-      turn_id: turnId,
-    })
   }
 
   onMounted(() => {
     preloadMascotAssets()
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', onWindowOnline)
+      window.addEventListener('offline', onWindowOffline)
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange)
+    }
     if (pairedDevice.value) {
-      void fetchTimeline()
-      void connect()
+      void session.fetchTimeline()
+      session.connect()
     }
   })
 
   watch(
     () => [activeHostUrl.value, pairedDevice.value?.deviceId ?? null] as const,
     ([, deviceId]) => {
-      controller.reset()
+      session.reset()
       if (deviceId) {
-        void fetchTimeline()
-        void connect()
+        void session.fetchTimeline()
+        session.connect()
       } else {
-        disconnect()
+        session.disconnect()
       }
     },
   )
 
   onBeforeUnmount(() => {
-    disconnect()
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', onWindowOnline)
+      window.removeEventListener('offline', onWindowOffline)
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
     if (elapsedTimer !== null) {
       clearInterval(elapsedTimer)
       elapsedTimer = null
     }
-    controller.dispose()
+    session.dispose()
   })
 
   return {
-    messages: computed(() => state.value.messages),
-    latestSeq: computed(() => state.value.latestSeq),
-    activeTurnId: computed(() => state.value.activeTurnId),
-    streamingText: computed(() => state.value.streamingText),
-    mascotState: computed(() => state.value.mascotState),
-    stageText: computed(() => state.value.stageText),
-    stageVisible: computed(() => state.value.stageVisible),
-    activeSpriteUrl: computed(() => state.value.activeSpriteUrl),
-    lastError: computed(() => state.value.lastError),
-    connectionStatus,
-    loadingHistory,
-    hasMoreHistory,
+    messages: computed(() => snapshot.value.timeline.messages),
+    latestSeq: computed(() => snapshot.value.timeline.latestSeq),
+    activeTurnId: computed(() => snapshot.value.timeline.activeTurnId),
+    streamingText: computed(() => snapshot.value.timeline.streamingText),
+    mascotState: computed(() => snapshot.value.timeline.mascotState),
+    stageText: computed(() => snapshot.value.timeline.stageText),
+    stageVisible: computed(() => snapshot.value.timeline.stageVisible),
+    activeSpriteUrl: computed(() => snapshot.value.timeline.activeSpriteUrl),
+    lastError: computed(() => snapshot.value.timeline.lastError),
+    watchdogSlow: computed(() => snapshot.value.timeline.watchdogSlow),
+    retryAvailable: computed(() => snapshot.value.timeline.retryAvailable),
+    connectionStatus: computed(() => snapshot.value.connectionStatus),
+    isOffline: computed(() => snapshot.value.isOffline),
+    loadingHistory: computed(() => snapshot.value.loadingHistory),
+    hasMoreHistory: computed(() => snapshot.value.hasMoreHistory),
     elapsedLabel,
-    sendPrompt,
-    cancelTurn,
-    loadOlder,
-    connect,
-    disconnect,
+    sendPrompt: (text: string) => session.sendPrompt(text),
+    cancelTurn: () => session.cancelTurn(),
+    retryStalledTurn: () => session.retryStalledTurn(),
+    manualRetry: () => session.manualRetry(),
+    loadOlder: () => session.loadOlder(),
+    connect: () => session.connect(),
+    disconnect: () => session.disconnect(),
   }
 }

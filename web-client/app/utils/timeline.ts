@@ -7,6 +7,8 @@ import { MascotFramePicker } from './mascot'
 
 export const COMPLETED_DISMISS_MS = 1200
 export const DOZING_IDLE_MS = 5 * 60 * 1000
+export const WATCHDOG_SLOW_LABEL = 'Purrcy is taking longer than usual...'
+export const WATCHDOG_TIMEOUT_LABEL = 'Connection timed out. Purrcy lost track of the response.'
 
 export interface TimelineErrorState {
   code: string
@@ -25,6 +27,8 @@ export interface TimelineStateSnapshot {
   startedAt: string | null
   activeSpriteUrl: string
   lastError: TimelineErrorState | null
+  watchdogSlow: boolean
+  retryAvailable: boolean
 }
 
 export interface TimelineControllerOptions {
@@ -51,6 +55,9 @@ export class TimelineController {
   private startedAt: string | null = null
   private activeSpriteUrl: string
   private lastError: TimelineErrorState | null = null
+  private watchdogSlow = false
+  private preWatchdogStageText: string | null = null
+  private retryAvailable = false
 
   private completedTriggeredForTurn: string | null = null
   private completedTimer: ReturnType<typeof setTimeout> | null = null
@@ -75,7 +82,67 @@ export class TimelineController {
       startedAt: this.startedAt,
       activeSpriteUrl: this.activeSpriteUrl,
       lastError: this.lastError,
+      watchdogSlow: this.watchdogSlow,
+      retryAvailable: this.retryAvailable,
     }
+  }
+
+  hasMessageWithClientMsgId(clientMsgId: string): boolean {
+    for (const item of this.messagesBySeq.values()) {
+      if (item.client_msg_id === clientMsgId) {
+        return true
+      }
+    }
+    return false
+  }
+
+  markWatchdogSlow(): void {
+    if (this.watchdogSlow) {
+      return
+    }
+    this.preWatchdogStageText = this.stageText
+    this.watchdogSlow = true
+    this.stageText = WATCHDOG_SLOW_LABEL
+    this.stageVisible = true
+    this.emit()
+  }
+
+  clearWatchdogSlow(): void {
+    if (!this.watchdogSlow) {
+      return
+    }
+    this.watchdogSlow = false
+    if (this.preWatchdogStageText !== null) {
+      this.stageText = this.preWatchdogStageText
+      this.preWatchdogStageText = null
+    }
+    this.emit()
+  }
+
+  markWatchdogTimedOut(): void {
+    this.clearCompletedTimer()
+    this.clearDozingTimer()
+    this.clearActiveTurnState()
+    this.watchdogSlow = false
+    this.preWatchdogStageText = null
+    this.retryAvailable = true
+    this.mascotState = 'embarrassed'
+    this.stageText = WATCHDOG_TIMEOUT_LABEL
+    this.stageVisible = true
+    this.activeSpriteUrl = this.picker.pick('embarrassed')
+    this.emit()
+  }
+
+  clearRetryState(hideStage = false): void {
+    if (!this.retryAvailable && !hideStage) {
+      return
+    }
+    this.retryAvailable = false
+    if (hideStage && this.activeTurnId === null) {
+      this.stageVisible = false
+      this.scheduleDozingTimer()
+    }
+    this.emit()
   }
 
   mergeHistory(items: TimelineMessageItem[]): void {
@@ -96,6 +163,9 @@ export class TimelineController {
         if (event.turn_id) {
           this.clearCompletedTimer()
           this.clearDozingTimer()
+          this.watchdogSlow = false
+          this.preWatchdogStageText = null
+          this.retryAvailable = false
           this.activeTurnId = event.turn_id
           this.streamingText = event.buffered_text ?? ''
           this.mascotState = event.mascot_state ?? 'thinking'
@@ -106,8 +176,12 @@ export class TimelineController {
             this.triggerCompletedDismiss(event.turn_id)
           }
         } else {
+          this.watchdogSlow = false
+          this.preWatchdogStageText = null
           this.clearActiveTurnState()
-          this.scheduleDozingTimer()
+          if (!this.retryAvailable) {
+            this.scheduleDozingTimer()
+          }
         }
         this.emit()
         return
@@ -117,6 +191,9 @@ export class TimelineController {
         this.clearCompletedTimer()
         this.clearDozingTimer()
         this.lastError = null
+        this.watchdogSlow = false
+        this.preWatchdogStageText = null
+        this.retryAvailable = false
         this.activeTurnId = event.turn_id
         this.mascotState = event.mascot_state
         this.stageText = event.stage_text
@@ -129,6 +206,9 @@ export class TimelineController {
 
       case 'token.delta': {
         this.clearDozingTimer()
+        this.watchdogSlow = false
+        this.preWatchdogStageText = null
+        this.retryAvailable = false
         this.activeTurnId = event.turn_id
         this.streamingText += event.delta
         if (this.completedTriggeredForTurn !== event.turn_id) {
@@ -151,6 +231,9 @@ export class TimelineController {
           this.latestSeq = event.seq
         }
         if (event.role === 'assistant') {
+          this.watchdogSlow = false
+          this.preWatchdogStageText = null
+          this.retryAvailable = false
           this.clearActiveTurnState()
           this.scheduleDozingTimer()
         }
@@ -184,8 +267,21 @@ export class TimelineController {
         return
       }
 
+      case 'approval.request': {
+        this.clearCompletedTimer()
+        this.clearDozingTimer()
+        this.watchdogSlow = false
+        this.preWatchdogStageText = null
+        this.activeTurnId = event.turn_id
+        this.mascotState = 'alert'
+        this.stageText = 'Needs your approval'
+        this.stageVisible = true
+        this.activeSpriteUrl = this.picker.pick('alert')
+        this.emit()
+        return
+      }
+
       case 'pong':
-      case 'approval.request':
       case 'approval.resolved':
         return
     }
@@ -201,6 +297,9 @@ export class TimelineController {
     this.stageText = 'Ready when you are.'
     this.stageVisible = true
     this.lastError = null
+    this.watchdogSlow = false
+    this.preWatchdogStageText = null
+    this.retryAvailable = false
     this.activeSpriteUrl = this.picker.pick('greeting')
     this.emit()
   }
