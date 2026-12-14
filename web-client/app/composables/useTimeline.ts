@@ -149,6 +149,7 @@ export function useTimeline(options: UseTimelineOptions = {}) {
     lastError: computed(() => snapshot.value.timeline.lastError),
     watchdogSlow: computed(() => snapshot.value.timeline.watchdogSlow),
     retryAvailable: computed(() => snapshot.value.timeline.retryAvailable),
+    pendingApproval: computed(() => snapshot.value.timeline.pendingApproval),
     connectionStatus: computed(() => snapshot.value.connectionStatus),
     isOffline: computed(() => snapshot.value.isOffline),
     loadingHistory: computed(() => snapshot.value.loadingHistory),
@@ -156,6 +157,8 @@ export function useTimeline(options: UseTimelineOptions = {}) {
     elapsedLabel,
     sendPrompt: (text: string) => session.sendPrompt(text),
     cancelTurn: () => session.cancelTurn(),
+    respondApproval: (approvalId: string, decision: 'approve' | 'reject') =>
+      session.respondApproval(approvalId, decision),
     retryStalledTurn: () => session.retryStalledTurn(),
     manualRetry: () => session.manualRetry(),
     loadOlder: () => session.loadOlder(),

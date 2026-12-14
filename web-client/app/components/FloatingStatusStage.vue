@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { MascotState } from '../types/generated/types.gen'
+import type { MascotState, PendingApprovalSnapshot } from '../types/generated/types.gen'
 import type { StageLayout } from '../utils/stageLayout'
 
 const props = withDefaults(
@@ -14,11 +14,13 @@ const props = withDefaults(
     elapsedLabel?: string
     retryAvailable?: boolean
     actionLabel?: string
+    pendingApproval?: PendingApprovalSnapshot | null
   }>(),
   {
     elapsedLabel: '',
     retryAvailable: false,
     actionLabel: '',
+    pendingApproval: null,
   },
 )
 
@@ -26,12 +28,19 @@ const emit = defineEmits<{
   cancel: []
   retry: []
   action: []
+  approve: [approvalId: string]
+  reject: [approvalId: string]
 }>()
+
+const hasApproval = computed(() => Boolean(props.pendingApproval))
 
 const isCompactCenter = computed(
   () =>
     props.layout === 'center'
-    && (props.retryAvailable || Boolean(props.actionLabel) || props.mascotState === 'alert'),
+    && (props.retryAvailable
+      || Boolean(props.actionLabel)
+      || hasApproval.value
+      || props.mascotState === 'alert'),
 )
 
 const isAnimated = computed(
@@ -66,51 +75,111 @@ const accentClasses = computed(() => {
       v-if="layout === 'center'"
       data-stage-layout="center"
       :data-stage-compact="isCompactCenter ? 'true' : 'false'"
-      class="stage-transition pointer-events-auto mx-auto flex w-full max-w-md"
+      class="stage-transition pointer-events-auto mx-auto flex w-full"
       :class="
         isCompactCenter
-          ? ['flex-row items-center gap-3 rounded-2xl border px-3.5 py-2.5 shadow-lg backdrop-blur-md', accentClasses]
-          : 'flex-col items-center gap-1.5'
+          ? [
+              hasApproval ? 'max-w-lg flex-col gap-2.5' : 'max-w-md flex-row items-center gap-3',
+              'rounded-2xl border px-3.5 py-2.5 shadow-lg backdrop-blur-md',
+              accentClasses,
+            ]
+          : 'max-w-md flex-col items-center gap-1.5'
       "
       :hidden="!visible"
       role="status"
       aria-live="polite"
     >
       <template v-if="isCompactCenter">
-        <div class="flex h-12 w-12 shrink-0 items-center justify-center">
-          <img
-            :src="spriteUrl"
-            :alt="`Purrcy ${mascotState}`"
-            width="48"
-            height="48"
-            class="h-12 w-12 object-contain"
+        <div
+          class="flex items-center gap-3"
+          :class="hasApproval ? 'w-full' : 'min-w-0 flex-1'"
+        >
+          <div class="flex h-12 w-12 shrink-0 items-center justify-center">
+            <img
+              :src="spriteUrl"
+              :alt="`Purrcy ${mascotState}`"
+              width="48"
+              height="48"
+              class="h-12 w-12 object-contain"
+            >
+          </div>
+
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <p class="m-0 text-xs font-semibold text-slate-100">
+                {{ stageText }}
+              </p>
+              <span
+                v-if="pendingApproval?.tool_name"
+                data-testid="approval-tool-name"
+                class="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-200 ring-1 ring-amber-400/40"
+              >
+                {{ pendingApproval.tool_name }}
+              </span>
+              <span
+                v-if="activeTurnId && elapsedLabel"
+                class="ml-auto shrink-0 font-mono text-[11px] text-amber-200/80"
+              >
+                {{ elapsedLabel }}
+              </span>
+            </div>
+            <p
+              v-if="pendingApproval"
+              data-testid="approval-summary"
+              class="m-0 mt-0.5 truncate text-xs text-amber-100/90"
+            >
+              {{ pendingApproval.action_summary }}
+            </p>
+          </div>
+
+          <button
+            v-if="!hasApproval && retryAvailable"
+            type="button"
+            data-testid="stage-retry-btn"
+            class="shrink-0 rounded-lg bg-rose-500/20 px-3 py-1.5 text-xs font-semibold text-rose-100 ring-1 ring-rose-400/40 hover:bg-rose-500/30"
+            @click="emit('retry')"
           >
+            Retry
+          </button>
+          <button
+            v-else-if="!hasApproval && actionLabel"
+            type="button"
+            data-testid="stage-action-btn"
+            class="shrink-0 rounded-lg bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-amber-100 ring-1 ring-amber-400/50 hover:bg-amber-500/30"
+            @click="emit('action')"
+          >
+            {{ actionLabel }}
+          </button>
         </div>
 
-        <div class="min-w-0 flex-1">
-          <p class="m-0 text-xs font-semibold text-slate-100">
-            {{ stageText }}
-          </p>
+        <div
+          v-if="pendingApproval"
+          data-testid="approval-gate-card"
+          class="flex w-full flex-col gap-2"
+        >
+          <pre
+            data-testid="approval-detail"
+            class="m-0 max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-amber-500/30 bg-slate-950/80 p-2 font-mono text-[11px] leading-relaxed text-slate-200"
+          >{{ pendingApproval.detail }}</pre>
+          <div class="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              data-testid="approval-reject-btn"
+              class="rounded-lg bg-slate-800/90 px-3 py-1.5 text-xs font-semibold text-slate-200 ring-1 ring-slate-600/70 hover:bg-slate-700"
+              @click="emit('reject', pendingApproval.approval_id)"
+            >
+              Reject
+            </button>
+            <button
+              type="button"
+              data-testid="approval-approve-btn"
+              class="rounded-lg bg-emerald-500/25 px-3 py-1.5 text-xs font-semibold text-emerald-100 ring-1 ring-emerald-400/50 hover:bg-emerald-500/35"
+              @click="emit('approve', pendingApproval.approval_id)"
+            >
+              Approve
+            </button>
+          </div>
         </div>
-
-        <button
-          v-if="retryAvailable"
-          type="button"
-          data-testid="stage-retry-btn"
-          class="shrink-0 rounded-lg bg-rose-500/20 px-3 py-1.5 text-xs font-semibold text-rose-100 ring-1 ring-rose-400/40 hover:bg-rose-500/30"
-          @click="emit('retry')"
-        >
-          Retry
-        </button>
-        <button
-          v-else-if="actionLabel"
-          type="button"
-          data-testid="stage-action-btn"
-          class="shrink-0 rounded-lg bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-amber-100 ring-1 ring-amber-400/50 hover:bg-amber-500/30"
-          @click="emit('action')"
-        >
-          {{ actionLabel }}
-        </button>
       </template>
 
       <template v-else>
@@ -178,10 +247,17 @@ const accentClasses = computed(() => {
         >
       </div>
 
-      <div class="flex min-w-0 flex-1 flex-col gap-1">
+      <div class="flex min-w-0 flex-1 flex-col gap-1.5">
         <div class="flex items-center gap-2">
           <span class="rounded-md bg-slate-800 px-2 py-0.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
             {{ mascotState }}
+          </span>
+          <span
+            v-if="pendingApproval?.tool_name"
+            data-testid="approval-tool-name"
+            class="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber-200 ring-1 ring-amber-400/40"
+          >
+            {{ pendingApproval.tool_name }}
           </span>
           <span
             v-if="activeTurnId && elapsedLabel"
@@ -190,7 +266,7 @@ const accentClasses = computed(() => {
             {{ elapsedLabel }}
           </span>
           <button
-            v-if="activeTurnId"
+            v-if="activeTurnId && !hasApproval"
             type="button"
             class="ml-auto rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-700"
             @click="emit('cancel')"
@@ -198,7 +274,7 @@ const accentClasses = computed(() => {
             Stop
           </button>
           <button
-            v-else-if="retryAvailable"
+            v-else-if="!hasApproval && retryAvailable"
             type="button"
             data-testid="stage-retry-btn"
             class="ml-auto rounded-lg bg-rose-500/20 px-2.5 py-1 text-xs font-semibold text-rose-100 ring-1 ring-rose-400/40 hover:bg-rose-500/30"
@@ -207,7 +283,7 @@ const accentClasses = computed(() => {
             Retry
           </button>
           <button
-            v-else-if="actionLabel"
+            v-else-if="!hasApproval && actionLabel"
             type="button"
             data-testid="stage-action-btn"
             class="ml-auto rounded-lg bg-amber-500/20 px-2.5 py-1 text-xs font-semibold text-amber-100 ring-1 ring-amber-400/50 hover:bg-amber-500/30"
@@ -220,6 +296,41 @@ const accentClasses = computed(() => {
         <p class="m-0 text-sm font-medium text-slate-100">
           {{ stageText }}
         </p>
+
+        <div
+          v-if="pendingApproval"
+          data-testid="approval-gate-card"
+          class="flex flex-col gap-2 pt-0.5"
+        >
+          <p
+            data-testid="approval-summary"
+            class="m-0 text-xs text-amber-100/90"
+          >
+            {{ pendingApproval.action_summary }}
+          </p>
+          <pre
+            data-testid="approval-detail"
+            class="m-0 max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-amber-500/30 bg-slate-950/80 p-2 font-mono text-[11px] leading-relaxed text-slate-200"
+          >{{ pendingApproval.detail }}</pre>
+          <div class="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              data-testid="approval-reject-btn"
+              class="rounded-lg bg-slate-800/90 px-3 py-1.5 text-xs font-semibold text-slate-200 ring-1 ring-slate-600/70 hover:bg-slate-700"
+              @click="emit('reject', pendingApproval.approval_id)"
+            >
+              Reject
+            </button>
+            <button
+              type="button"
+              data-testid="approval-approve-btn"
+              class="rounded-lg bg-emerald-500/25 px-3 py-1.5 text-xs font-semibold text-emerald-100 ring-1 ring-emerald-400/50 hover:bg-emerald-500/35"
+              @click="emit('approve', pendingApproval.approval_id)"
+            >
+              Approve
+            </button>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -227,63 +338,108 @@ const accentClasses = computed(() => {
     <div
       v-else
       data-stage-layout="pill"
-      class="stage-transition pointer-events-auto mx-auto flex w-full max-w-xl items-center gap-3 rounded-2xl border px-3.5 py-2 shadow-lg backdrop-blur-md"
+      class="stage-transition pointer-events-auto mx-auto flex w-full max-w-xl flex-col gap-2.5 rounded-2xl border px-3.5 py-2 shadow-lg backdrop-blur-md"
       :class="accentClasses"
       :hidden="!visible"
       role="status"
       aria-live="polite"
     >
-      <div class="relative h-[56px] w-[82px] shrink-0">
-        <img
-          :src="spriteUrl"
-          :alt="`Purrcy ${mascotState}`"
-          width="82"
-          height="82"
-          class="pointer-events-none absolute -bottom-1 left-0 h-[82px] w-[82px] object-contain"
-          :class="{ 'mascot-animated': isAnimated }"
+      <div class="flex items-center gap-3">
+        <div class="relative h-[56px] w-[82px] shrink-0">
+          <img
+            :src="spriteUrl"
+            :alt="`Purrcy ${mascotState}`"
+            width="82"
+            height="82"
+            class="pointer-events-none absolute -bottom-1 left-0 h-[82px] w-[82px] object-contain"
+            :class="{ 'mascot-animated': isAnimated }"
+          >
+        </div>
+
+        <div class="min-w-0 flex-1">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="truncate text-sm font-semibold text-slate-100">
+              {{ stageText }}
+            </span>
+            <span
+              v-if="pendingApproval?.tool_name"
+              data-testid="approval-tool-name"
+              class="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-200 ring-1 ring-amber-400/40"
+            >
+              {{ pendingApproval.tool_name }}
+            </span>
+            <span
+              v-if="activeTurnId && elapsedLabel"
+              class="shrink-0 rounded-full bg-emerald-950 px-2 py-0.5 font-mono text-[11px] text-emerald-300"
+            >
+              {{ elapsedLabel }}
+            </span>
+          </div>
+          <p
+            v-if="pendingApproval"
+            data-testid="approval-summary"
+            class="m-0 mt-0.5 truncate text-xs text-amber-100/90"
+          >
+            {{ pendingApproval.action_summary }}
+          </p>
+        </div>
+
+        <button
+          v-if="activeTurnId && !hasApproval"
+          type="button"
+          class="shrink-0 rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+          @click="emit('cancel')"
         >
+          Stop
+        </button>
+        <button
+          v-else-if="!hasApproval && retryAvailable"
+          type="button"
+          data-testid="stage-retry-btn"
+          class="shrink-0 rounded-lg bg-rose-500/20 px-2.5 py-1 text-xs font-semibold text-rose-100 ring-1 ring-rose-400/40 hover:bg-rose-500/30"
+          @click="emit('retry')"
+        >
+          Retry
+        </button>
+        <button
+          v-else-if="!hasApproval && actionLabel"
+          type="button"
+          data-testid="stage-action-btn"
+          class="shrink-0 rounded-lg bg-amber-500/20 px-2.5 py-1 text-xs font-semibold text-amber-100 ring-1 ring-amber-400/50 hover:bg-amber-500/30"
+          @click="emit('action')"
+        >
+          {{ actionLabel }}
+        </button>
       </div>
 
-      <div class="min-w-0 flex-1">
-        <div class="flex items-center gap-2">
-          <span class="truncate text-sm font-semibold text-slate-100">
-            {{ stageText }}
-          </span>
-          <span
-            v-if="activeTurnId && elapsedLabel"
-            class="shrink-0 rounded-full bg-emerald-950 px-2 py-0.5 font-mono text-[11px] text-emerald-300"
+      <div
+        v-if="pendingApproval"
+        data-testid="approval-gate-card"
+        class="flex w-full flex-col gap-2 pb-1"
+      >
+        <pre
+          data-testid="approval-detail"
+          class="m-0 max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-amber-500/30 bg-slate-950/80 p-2 font-mono text-[11px] leading-relaxed text-slate-200"
+        >{{ pendingApproval.detail }}</pre>
+        <div class="flex items-center justify-end gap-2">
+          <button
+            type="button"
+            data-testid="approval-reject-btn"
+            class="rounded-lg bg-slate-800/90 px-3 py-1.5 text-xs font-semibold text-slate-200 ring-1 ring-slate-600/70 hover:bg-slate-700"
+            @click="emit('reject', pendingApproval.approval_id)"
           >
-            {{ elapsedLabel }}
-          </span>
+            Reject
+          </button>
+          <button
+            type="button"
+            data-testid="approval-approve-btn"
+            class="rounded-lg bg-emerald-500/25 px-3 py-1.5 text-xs font-semibold text-emerald-100 ring-1 ring-emerald-400/50 hover:bg-emerald-500/35"
+            @click="emit('approve', pendingApproval.approval_id)"
+          >
+            Approve
+          </button>
         </div>
       </div>
-
-      <button
-        v-if="activeTurnId"
-        type="button"
-        class="shrink-0 rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-700"
-        @click="emit('cancel')"
-      >
-        Stop
-      </button>
-      <button
-        v-else-if="retryAvailable"
-        type="button"
-        data-testid="stage-retry-btn"
-        class="shrink-0 rounded-lg bg-rose-500/20 px-2.5 py-1 text-xs font-semibold text-rose-100 ring-1 ring-rose-400/40 hover:bg-rose-500/30"
-        @click="emit('retry')"
-      >
-        Retry
-      </button>
-      <button
-        v-else-if="actionLabel"
-        type="button"
-        data-testid="stage-action-btn"
-        class="shrink-0 rounded-lg bg-amber-500/20 px-2.5 py-1 text-xs font-semibold text-amber-100 ring-1 ring-amber-400/50 hover:bg-amber-500/30"
-        @click="emit('action')"
-      >
-        {{ actionLabel }}
-      </button>
     </div>
   </div>
 </template>

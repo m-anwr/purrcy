@@ -109,6 +109,8 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 db=db,
                 llm_router=resolved_deps.llm_router,
                 ws_manager=ws_manager,
+                config=config,
+                approval_timeout_seconds=resolved_deps.approval_timeout_seconds,
             )
 
             async def _broadcast_settings_update(event: SettingsUpdatedEvent) -> None:

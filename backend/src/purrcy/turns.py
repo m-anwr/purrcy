@@ -1,9 +1,10 @@
-"""Serialized interactive Turn orchestration, Timeline persistence, and REST pagination."""
+"""Serialized Turn orchestration, local tool loop, Approval Gate, and Timeline persistence."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -12,8 +13,12 @@ from uuid import uuid4
 
 from fastapi import WebSocket
 
+from purrcy.config import HostConfig
 from purrcy.contracts import (
+    ApprovalRequestEvent,
+    ApprovalResolvedEvent,
     MascotState,
+    PendingApprovalSnapshot,
     SessionSnapshotEvent,
     StatusUpdateEvent,
     TimelineMessageEvent,
@@ -23,7 +28,15 @@ from purrcy.contracts import (
     TurnErrorEvent,
 )
 from purrcy.db import Database
-from purrcy.deps import LLMRouter
+from purrcy.deps import LLMRouter, ToolCapableLLMRouter
+from purrcy.llm import LLMTextDelta, LLMToolCall
+from purrcy.tools import (
+    APPROVAL_TIMEOUT_SECONDS,
+    MAX_TOOL_ITERATIONS,
+    TOOL_SCHEMAS,
+    LocalToolRunner,
+    build_approval_preview,
+)
 
 if TYPE_CHECKING:
     from purrcy.ws import ConnectionManager
@@ -36,17 +49,48 @@ _RECENT_HISTORY_LIMIT = 24
 
 
 @dataclass(slots=True)
+class _PendingApproval:
+    approval_id: str
+    turn_id: str
+    tool_name: str
+    action_summary: str
+    detail: str
+    future: asyncio.Future[Literal["approve", "reject"]]
+
+    def to_snapshot(self) -> PendingApprovalSnapshot:
+        return PendingApprovalSnapshot(
+            approval_id=self.approval_id,
+            turn_id=self.turn_id,
+            tool_name=self.tool_name,
+            action_summary=self.action_summary,
+            detail=self.detail,
+        )
+
+
+@dataclass(slots=True)
 class _ActiveTurn:
     turn_id: str
     mascot_state: MascotState
     stage_text: str
     started_at: str
     buffered_text: str = ""
+    pending_approval: _PendingApproval | None = None
     task: asyncio.Task[None] | None = None
 
 
 def _utc_now_iso() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def _tool_stage_label(tool_name: str) -> str:
+    labels = {
+        "file_read": "Reading file...",
+        "file_list": "Listing files...",
+        "turn_trace_read": "Inspecting recent traces...",
+        "file_write": "Writing file...",
+        "shell_run": "Running command...",
+    }
+    return labels.get(tool_name, f"Running {tool_name}...")
 
 
 def _row_to_timeline_item(row: Any) -> TimelineMessageItem:
@@ -75,17 +119,22 @@ def _item_to_ws_event(item: TimelineMessageItem) -> TimelineMessageEvent:
 
 
 class TurnOrchestrator:
-    """Executes serialized interactive Turns, persists Timeline messages, and broadcasts frames."""
+    """Executes serialized Turns, local tools, Approval Gates, and Timeline persistence."""
 
     def __init__(
         self,
         db: Database,
         llm_router: LLMRouter,
         ws_manager: ConnectionManager,
+        config: HostConfig | None = None,
+        approval_timeout_seconds: float = APPROVAL_TIMEOUT_SECONDS,
     ) -> None:
         self._db = db
         self._llm_router = llm_router
         self._ws_manager = ws_manager
+        self._config = config or HostConfig()
+        self._approval_timeout_seconds = approval_timeout_seconds
+        self._tool_runner = LocalToolRunner(db=db, config=self._config.tools)
         self._admission_lock = asyncio.Lock()
         self._active: _ActiveTurn | None = None
 
@@ -109,7 +158,9 @@ class TurnOrchestrator:
             mascot_state=active.mascot_state,
             stage_text=active.stage_text,
             buffered_text=active.buffered_text,
-            pending_approval=None,
+            pending_approval=(
+                None if active.pending_approval is None else active.pending_approval.to_snapshot()
+            ),
         )
 
     async def list_timeline(
@@ -246,6 +297,22 @@ class TurnOrchestrator:
                 self._run_turn(active=active, started_monotonic=started_monotonic)
             )
 
+    async def respond_approval(
+        self,
+        *,
+        approval_id: str,
+        decision: Literal["approve", "reject"],
+    ) -> bool:
+        """Resolve an active Approval Gate; the first connected Paired Device response wins."""
+        active = self._active
+        if active is None or active.pending_approval is None:
+            return False
+        pending = active.pending_approval
+        if pending.approval_id != approval_id or pending.future.done():
+            return False
+        pending.future.set_result(decision)
+        return True
+
     async def cancel_turn(self, turn_id: str) -> bool:
         active = self._active
         if (
@@ -265,20 +332,302 @@ class TurnOrchestrator:
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
 
+    async def _set_stage(
+        self,
+        active: _ActiveTurn,
+        mascot_state: MascotState,
+        stage_text: str,
+    ) -> None:
+        active.mascot_state = mascot_state
+        active.stage_text = stage_text
+        status_ev = StatusUpdateEvent(
+            type="status.update",
+            turn_id=active.turn_id,
+            mascot_state=mascot_state,
+            stage_text=stage_text,
+            started_at=active.started_at,
+        )
+        await self._ws_manager.broadcast_json(status_ev.model_dump(mode="json"))
+
+    async def _stream_step(
+        self,
+        *,
+        active: _ActiveTurn,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+    ) -> tuple[str, list[LLMToolCall]]:
+        """Stream one LLM step, emitting token.delta frames and collecting any tool calls."""
+        step_text = ""
+        tool_calls: list[LLMToolCall] = []
+
+        if isinstance(self._llm_router, ToolCapableLLMRouter):
+            async for item in self._llm_router.stream_with_tools("chat", messages, tools):
+                if isinstance(item, LLMTextDelta):
+                    if not item.delta:
+                        continue
+                    step_text += item.delta
+                    active.buffered_text += item.delta
+                    delta_ev = TokenDeltaEvent(
+                        type="token.delta",
+                        turn_id=active.turn_id,
+                        delta=item.delta,
+                    )
+                    await self._ws_manager.broadcast_json(delta_ev.model_dump(mode="json"))
+                else:
+                    tool_calls.append(item)
+        else:
+            async for delta in self._llm_router.stream_complete("chat", messages):
+                if not delta:
+                    continue
+                step_text += delta
+                active.buffered_text += delta
+                delta_ev = TokenDeltaEvent(
+                    type="token.delta",
+                    turn_id=active.turn_id,
+                    delta=delta,
+                )
+                await self._ws_manager.broadcast_json(delta_ev.model_dump(mode="json"))
+
+        return step_text, tool_calls
+
+    async def _await_approval(
+        self,
+        *,
+        active: _ActiveTurn,
+        tool_name: str,
+        args: dict[str, Any],
+    ) -> tuple[str, Literal["approve", "reject", "expired"]]:
+        """Pause Turn in Alert state, broadcast approval.request, and await decision or expiry."""
+        approval_id = f"apr_{uuid4().hex[:16]}"
+        action_summary, detail = build_approval_preview(tool_name, args)
+        loop = asyncio.get_running_loop()
+        future: asyncio.Future[Literal["approve", "reject"]] = loop.create_future()
+
+        pending = _PendingApproval(
+            approval_id=approval_id,
+            turn_id=active.turn_id,
+            tool_name=tool_name,
+            action_summary=action_summary,
+            detail=detail,
+            future=future,
+        )
+        active.pending_approval = pending
+        await self._set_stage(active, MascotState.ALERT, "Needs your approval")
+
+        req_ev = ApprovalRequestEvent(
+            type="approval.request",
+            approval_id=approval_id,
+            turn_id=active.turn_id,
+            tool_name=tool_name,
+            action_summary=action_summary,
+            detail=detail,
+        )
+        await self._ws_manager.broadcast_json(req_ev.model_dump(mode="json"))
+
+        decision: Literal["approve", "reject", "expired"]
+        try:
+            decision = await asyncio.wait_for(future, timeout=self._approval_timeout_seconds)
+        except TimeoutError:
+            decision = "expired"
+        finally:
+            if active.pending_approval is pending:
+                active.pending_approval = None
+
+        resolved_ev = ApprovalResolvedEvent(
+            type="approval.resolved",
+            approval_id=approval_id,
+            decision=decision,
+        )
+        await self._ws_manager.broadcast_json(resolved_ev.model_dump(mode="json"))
+        return approval_id, decision
+
+    async def _persist_tool_run(
+        self,
+        *,
+        turn_id: str,
+        ordinal: int,
+        tool_name: str,
+        args_json: str,
+        approval_status: Literal["auto", "approved", "rejected", "expired"],
+        approval_id: str | None,
+        exit_code: int | None,
+        duration_ms: int,
+        output_text: str,
+        truncated: bool,
+    ) -> None:
+        tool_run_id = f"tr_{uuid4().hex[:16]}"
+        await self._db.connection.execute(
+            """
+            INSERT INTO tool_runs (
+                tool_run_id, turn_id, ordinal, tool_name, args_json,
+                approval_status, approval_id, exit_code, duration_ms,
+                output_text, truncated, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                tool_run_id,
+                turn_id,
+                ordinal,
+                tool_name,
+                args_json,
+                approval_status,
+                approval_id,
+                exit_code,
+                duration_ms,
+                output_text,
+                int(truncated),
+                _utc_now_iso(),
+            ),
+        )
+        await self._db.connection.commit()
+
     async def _run_turn(self, *, active: _ActiveTurn, started_monotonic: float) -> None:
         turn_id = active.turn_id
         try:
             messages = await self._build_prompt_messages()
-            async for delta in self._llm_router.stream_complete("chat", messages):
-                if not delta:
-                    continue
-                active.buffered_text += delta
-                delta_ev = TokenDeltaEvent(
-                    type="token.delta",
-                    turn_id=turn_id,
-                    delta=delta,
+            tool_ordinal = 0
+            hit_iteration_cap = False
+
+            for iteration in range(MAX_TOOL_ITERATIONS):
+                step_text, tool_calls = await self._stream_step(
+                    active=active,
+                    messages=messages,
+                    tools=TOOL_SCHEMAS,
                 )
-                await self._ws_manager.broadcast_json(delta_ev.model_dump(mode="json"))
+                if not tool_calls:
+                    break
+
+                messages.append(
+                    {
+                        "role": "assistant",
+                        "content": step_text or None,
+                        "tool_calls": [
+                            {
+                                "id": tc.call_id,
+                                "type": "function",
+                                "function": {
+                                    "name": tc.name,
+                                    "arguments": tc.arguments,
+                                },
+                            }
+                            for tc in tool_calls
+                        ],
+                    }
+                )
+
+                for tc in tool_calls:
+                    tool_ordinal += 1
+                    try:
+                        parsed_raw: Any = json.loads(tc.arguments) if tc.arguments.strip() else {}
+                    except json.JSONDecodeError as exc:
+                        err_text = f"Error: Invalid JSON arguments for {tc.name}: {exc}"
+                        await self._persist_tool_run(
+                            turn_id=turn_id,
+                            ordinal=tool_ordinal,
+                            tool_name=tc.name,
+                            args_json=tc.arguments,
+                            approval_status="auto",
+                            approval_id=None,
+                            exit_code=None,
+                            duration_ms=0,
+                            output_text=err_text,
+                            truncated=False,
+                        )
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": tc.call_id,
+                                "content": err_text,
+                            }
+                        )
+                        continue
+
+                    parsed_args: dict[str, Any] = (
+                        cast(dict[str, Any], parsed_raw) if isinstance(parsed_raw, dict) else {}
+                    )
+                    canonical_args_json = json.dumps(parsed_args, sort_keys=True)
+
+                    needs_gate = self._tool_runner.needs_approval(tc.name, parsed_args)
+                    approval_id: str | None = None
+                    approval_status: Literal["auto", "approved", "rejected", "expired"] = "auto"
+
+                    if needs_gate:
+                        approval_id, decision = await self._await_approval(
+                            active=active,
+                            tool_name=tc.name,
+                            args=parsed_args,
+                        )
+                        if decision in ("reject", "expired"):
+                            approval_status = "rejected" if decision == "reject" else "expired"
+                            rejection_msg = (
+                                "User rejected this action"
+                                if decision == "reject"
+                                else "User rejected this action (approval request expired)"
+                            )
+                            structured = json.dumps(
+                                {"status": approval_status, "message": rejection_msg}
+                            )
+                            await self._persist_tool_run(
+                                turn_id=turn_id,
+                                ordinal=tool_ordinal,
+                                tool_name=tc.name,
+                                args_json=canonical_args_json,
+                                approval_status=approval_status,
+                                approval_id=approval_id,
+                                exit_code=None,
+                                duration_ms=0,
+                                output_text=rejection_msg,
+                                truncated=False,
+                            )
+                            messages.append(
+                                {
+                                    "role": "tool",
+                                    "tool_call_id": tc.call_id,
+                                    "content": structured,
+                                }
+                            )
+                            continue
+                        approval_status = "approved"
+
+                    await self._set_stage(active, MascotState.EXECUTING, _tool_stage_label(tc.name))
+                    result = await self._tool_runner.execute(tc.name, parsed_args)
+                    await self._persist_tool_run(
+                        turn_id=turn_id,
+                        ordinal=tool_ordinal,
+                        tool_name=tc.name,
+                        args_json=canonical_args_json,
+                        approval_status=approval_status,
+                        approval_id=approval_id,
+                        exit_code=result.exit_code,
+                        duration_ms=result.duration_ms,
+                        output_text=result.db_output,
+                        truncated=result.truncated,
+                    )
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc.call_id,
+                            "content": result.llm_output,
+                        }
+                    )
+
+                await self._set_stage(active, MascotState.THINKING, "Thinking...")
+                if iteration == MAX_TOOL_ITERATIONS - 1:
+                    hit_iteration_cap = True
+
+            if hit_iteration_cap:
+                messages.append(
+                    {
+                        "role": "system",
+                        "content": (
+                            f"You reached the maximum of {MAX_TOOL_ITERATIONS} tool-call "
+                            "iterations for this Turn. Provide your final response to the user "
+                            "without calling additional tools."
+                        ),
+                    }
+                )
+                await self._stream_step(active=active, messages=messages, tools=[])
 
             completed_at = _utc_now_iso()
             latency_ms = int((time.monotonic() - started_monotonic) * 1000)
@@ -305,6 +654,17 @@ class TurnOrchestrator:
                 _item_to_ws_event(assistant_item).model_dump(mode="json")
             )
         except asyncio.CancelledError:
+            if active.pending_approval is not None:
+                stale_id = active.pending_approval.approval_id
+                active.pending_approval = None
+                with contextlib.suppress(Exception):
+                    await self._ws_manager.broadcast_json(
+                        ApprovalResolvedEvent(
+                            type="approval.resolved",
+                            approval_id=stale_id,
+                            decision="reject",
+                        ).model_dump(mode="json")
+                    )
             await self._finish_turn_failure(
                 turn_id=turn_id,
                 started_monotonic=started_monotonic,

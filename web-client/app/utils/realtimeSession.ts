@@ -324,6 +324,17 @@ export class RealtimeSession {
     })
   }
 
+  respondApproval(approvalId: string, decision: 'approve' | 'reject'): boolean {
+    if (!approvalId) {
+      return false
+    }
+    return this.sendWsEvent({
+      type: 'approval.respond',
+      approval_id: approvalId,
+      decision,
+    })
+  }
+
   retryStalledTurn(): void {
     this.awaitingManualRetry = false
     this.reconcilingRetry = true

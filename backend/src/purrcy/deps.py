@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
-from purrcy.llm import LiteLLMRouter
+from purrcy.llm import LiteLLMRouter, LLMStreamItem
 from purrcy.providers import HttpProviderDiscoveryClient, ProviderDiscoveryClient
 
 
@@ -16,6 +16,16 @@ class LLMRouter(Protocol):
     async def complete(self, role: str, messages: list[dict[str, Any]]) -> str: ...
 
     def stream_complete(self, role: str, messages: list[dict[str, Any]]) -> AsyncIterator[str]: ...
+
+
+@runtime_checkable
+class ToolCapableLLMRouter(Protocol):
+    def stream_with_tools(
+        self,
+        role: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+    ) -> AsyncIterator[LLMStreamItem]: ...
 
 
 @runtime_checkable
@@ -112,6 +122,7 @@ class HostNodeDeps:
     tunnel_provider: TunnelProvider
     env: Mapping[str, str] | None = None
     provider_discovery: ProviderDiscoveryClient | None = None
+    approval_timeout_seconds: float = 300.0
 
 
 def build_production_deps(env: Mapping[str, str] | None = None) -> HostNodeDeps:

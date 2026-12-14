@@ -67,6 +67,7 @@ const {
   stageVisible,
   activeSpriteUrl,
   retryAvailable,
+  pendingApproval,
   connectionStatus,
   isOffline,
   loadingHistory,
@@ -74,6 +75,7 @@ const {
   elapsedLabel,
   sendPrompt,
   cancelTurn,
+  respondApproval,
   manualRetry,
   loadOlder,
 } = useTimeline({
@@ -204,6 +206,10 @@ const effectiveRetryAvailable = computed(() =>
 
 const effectiveStageActionLabel = computed(() =>
   !isDisconnected.value && showMissingProviderStage.value ? 'Configure provider' : '',
+)
+
+const effectivePendingApproval = computed(() =>
+  !isDisconnected.value && !showMissingProviderStage.value ? pendingApproval.value : null,
 )
 </script>
 
@@ -345,9 +351,12 @@ const effectiveStageActionLabel = computed(() =>
         :elapsed-label="elapsedLabel"
         :retry-available="effectiveRetryAvailable"
         :action-label="effectiveStageActionLabel"
+        :pending-approval="effectivePendingApproval"
         @cancel="cancelTurn"
         @retry="manualRetry"
         @action="settingsOpen = true"
+        @approve="(id) => respondApproval(id, 'approve')"
+        @reject="(id) => respondApproval(id, 'reject')"
       />
     </div>
 

@@ -12,6 +12,7 @@ from pydantic import TypeAdapter, ValidationError
 from purrcy.auth import AuthService, is_origin_allowed
 from purrcy.config import HostConfig
 from purrcy.contracts import (
+    ApprovalRespondEvent,
     AuthHelloEvent,
     ClientEvent,
     PingEvent,
@@ -135,6 +136,11 @@ async def handle_agent_websocket(websocket: WebSocket) -> None:
                 )
             elif isinstance(event, TurnCancelEvent):
                 await turns.cancel_turn(event.turn_id)
+            elif isinstance(event, ApprovalRespondEvent):
+                await turns.respond_approval(
+                    approval_id=event.approval_id,
+                    decision=event.decision,
+                )
     except WebSocketDisconnect:
         pass
     finally:

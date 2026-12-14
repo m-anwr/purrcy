@@ -15,6 +15,11 @@
             "title": "Detail",
             "type": "string"
           },
+          "tool_name": {
+            "default": "",
+            "title": "Tool Name",
+            "type": "string"
+          },
           "turn_id": {
             "title": "Turn Id",
             "type": "string"
@@ -485,6 +490,11 @@
           },
           "detail": {
             "title": "Detail",
+            "type": "string"
+          },
+          "tool_name": {
+            "default": "",
+            "title": "Tool Name",
             "type": "string"
           },
           "turn_id": {

@@ -1,5 +1,6 @@
 import type {
   MascotState,
+  PendingApprovalSnapshot,
   ServerEvent,
   TimelineMessageItem,
 } from '../types/generated/types.gen'
@@ -29,6 +30,7 @@ export interface TimelineStateSnapshot {
   lastError: TimelineErrorState | null
   watchdogSlow: boolean
   retryAvailable: boolean
+  pendingApproval: PendingApprovalSnapshot | null
 }
 
 export interface TimelineControllerOptions {
@@ -58,6 +60,7 @@ export class TimelineController {
   private watchdogSlow = false
   private preWatchdogStageText: string | null = null
   private retryAvailable = false
+  private pendingApproval: PendingApprovalSnapshot | null = null
 
   private completedTriggeredForTurn: string | null = null
   private completedTimer: ReturnType<typeof setTimeout> | null = null
@@ -84,6 +87,7 @@ export class TimelineController {
       lastError: this.lastError,
       watchdogSlow: this.watchdogSlow,
       retryAvailable: this.retryAvailable,
+      pendingApproval: this.pendingApproval,
     }
   }
 
@@ -169,6 +173,7 @@ export class TimelineController {
           this.mascotState = event.mascot_state ?? 'thinking'
           this.stageText = event.stage_text ?? 'Working...'
           this.stageVisible = true
+          this.pendingApproval = event.pending_approval ?? null
           this.activeSpriteUrl = this.picker.pick(this.mascotState)
           if (this.streamingText.length > 0) {
             this.triggerCompletedDismiss(event.turn_id)
@@ -194,6 +199,9 @@ export class TimelineController {
         this.stageText = event.stage_text
         this.startedAt = event.started_at
         this.stageVisible = true
+        if (event.mascot_state !== 'alert') {
+          this.pendingApproval = null
+        }
         this.activeSpriteUrl = this.picker.pick(event.mascot_state)
         this.emit()
         return
@@ -203,6 +211,7 @@ export class TimelineController {
         this.clearDozingTimer()
         this.clearWatchdogFlags(true)
         this.activeTurnId = event.turn_id
+        this.pendingApproval = null
         this.streamingText += event.delta
         if (this.completedTriggeredForTurn !== event.turn_id) {
           this.triggerCompletedDismiss(event.turn_id)
@@ -266,13 +275,27 @@ export class TimelineController {
         this.mascotState = 'alert'
         this.stageText = 'Needs your approval'
         this.stageVisible = true
+        this.pendingApproval = {
+          approval_id: event.approval_id,
+          turn_id: event.turn_id,
+          tool_name: event.tool_name,
+          action_summary: event.action_summary,
+          detail: event.detail,
+        }
         this.activeSpriteUrl = this.picker.pick('alert')
         this.emit()
         return
       }
 
+      case 'approval.resolved': {
+        if (this.pendingApproval?.approval_id === event.approval_id) {
+          this.pendingApproval = null
+          this.emit()
+        }
+        return
+      }
+
       case 'pong':
-      case 'approval.resolved':
         return
     }
   }
@@ -305,6 +328,7 @@ export class TimelineController {
     this.streamingText = ''
     this.startedAt = null
     this.completedTriggeredForTurn = null
+    this.pendingApproval = null
   }
 
   dispose(): void {

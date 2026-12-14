@@ -19,6 +19,21 @@ def _empty_str_dict() -> dict[str, str]:
 
 
 @dataclass(frozen=True, slots=True)
+class LLMTextDelta:
+    delta: str
+
+
+@dataclass(frozen=True, slots=True)
+class LLMToolCall:
+    call_id: str
+    name: str
+    arguments: str
+
+
+LLMStreamItem = LLMTextDelta | LLMToolCall
+
+
+@dataclass(frozen=True, slots=True)
 class RouterConfig:
     """Immutable routing & credential snapshot used to build a LiteLLM Router."""
 
@@ -57,6 +72,19 @@ def _extract_choice_content(payload: Any, container_field: str) -> str:
         return ""
     content = _field(container, "content")
     return content if isinstance(content, str) else ""
+
+
+def _extract_delta_tool_calls(payload: Any) -> list[Any]:
+    """Extract streamed tool_calls delta list from choices[0].delta.tool_calls."""
+    choices = _field(payload, "choices")
+    if not isinstance(choices, list) or not choices:
+        return []
+    typed_choices = cast(list[Any], choices)
+    delta = _field(typed_choices[0], "delta")
+    if delta is None:
+        return []
+    tool_calls = _field(delta, "tool_calls")
+    return cast(list[Any], tool_calls) if isinstance(tool_calls, list) else []
 
 
 def infer_provider_from_model(model_id: str) -> str | None:
@@ -266,3 +294,53 @@ class LiteLLMRouter:
             delta = _extract_choice_content(chunk, "delta")
             if delta:
                 yield delta
+
+    async def stream_with_tools(
+        self,
+        role: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+    ) -> AsyncIterator[LLMStreamItem]:
+        snapshot = self._acquire_snapshot()
+        model_name = self._resolve_role_name(role, snapshot)
+        kwargs: dict[str, Any] = {
+            "model": model_name,
+            "messages": messages,
+            "stream": True,
+        }
+        if tools:
+            kwargs["tools"] = tools
+        stream = await snapshot.router.acompletion(**kwargs)
+
+        pending_calls: dict[int, dict[str, str]] = {}
+        async for chunk in cast(AsyncIterator[Any], stream):
+            delta_text = _extract_choice_content(chunk, "delta")
+            if delta_text:
+                yield LLMTextDelta(delta=delta_text)
+
+            for tc in _extract_delta_tool_calls(chunk):
+                raw_index = _field(tc, "index")
+                idx = int(raw_index) if isinstance(raw_index, int) else len(pending_calls)
+                entry = pending_calls.setdefault(idx, {"id": "", "name": "", "arguments": ""})
+                tc_id = _field(tc, "id")
+                if isinstance(tc_id, str) and tc_id:
+                    entry["id"] = tc_id
+                fn = _field(tc, "function")
+                if fn is not None:
+                    fn_name = _field(fn, "name")
+                    if isinstance(fn_name, str) and fn_name:
+                        entry["name"] += fn_name
+                    fn_args = _field(fn, "arguments")
+                    if isinstance(fn_args, str) and fn_args:
+                        entry["arguments"] += fn_args
+
+        for idx in sorted(pending_calls):
+            entry = pending_calls[idx]
+            if not entry["name"]:
+                continue
+            call_id = entry["id"] or f"call_{idx}"
+            yield LLMToolCall(
+                call_id=call_id,
+                name=entry["name"],
+                arguments=entry["arguments"] or "{}",
+            )

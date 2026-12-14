@@ -226,6 +226,7 @@ ClientEvent = Annotated[
 class PendingApprovalSnapshot(BaseModel):
     approval_id: str
     turn_id: str
+    tool_name: str = ""
     action_summary: str
     detail: str
 

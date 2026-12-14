@@ -17,6 +17,10 @@ export type ApprovalRequestEvent = {
      */
     detail: string;
     /**
+     * Tool Name
+     */
+    tool_name?: string;
+    /**
      * Turn Id
      */
     turn_id: string;
@@ -298,6 +302,10 @@ export type PendingApprovalSnapshot = {
      * Detail
      */
     detail: string;
+    /**
+     * Tool Name
+     */
+    tool_name?: string;
     /**
      * Turn Id
      */
