@@ -1,0 +1,76 @@
+import { expect, type APIRequestContext, type Page } from '@playwright/test'
+
+export const HOST_PORT = Number(process.env.PURRCY_E2E_HOST_PORT || 18787)
+export const HOST_URL = `http://127.0.0.1:${HOST_PORT}`
+
+export async function requestPairingCode(request: APIRequestContext): Promise<string> {
+  const resp = await request.post(`${HOST_URL}/_e2e/pair-code`)
+  expect(resp.ok()).toBeTruthy()
+  const body = (await resp.json()) as { code: string }
+  expect(body.code).toBeTruthy()
+  return body.code
+}
+
+export async function setApprovalTimeout(
+  request: APIRequestContext,
+  seconds: number,
+): Promise<void> {
+  const resp = await request.post(`${HOST_URL}/_e2e/approval-timeout`, {
+    data: { seconds },
+  })
+  expect(resp.ok()).toBeTruthy()
+}
+
+export async function readWorkspaceFile(
+  request: APIRequestContext,
+  filePath: string,
+): Promise<{ exists: boolean; content: string | null }> {
+  const resp = await request.get(`${HOST_URL}/_e2e/workspace-file`, {
+    params: { path: filePath },
+  })
+  expect(resp.ok()).toBeTruthy()
+  return (await resp.json()) as { exists: boolean; content: string | null }
+}
+
+export async function pairViaDeepLink(
+  page: Page,
+  request: APIRequestContext,
+  deviceName = 'Playwright Chromium',
+): Promise<void> {
+  const code = await requestPairingCode(request)
+  const fragment = `#host=${encodeURIComponent(HOST_URL)}&code=${encodeURIComponent(code)}`
+  await page.goto(`/pair${fragment}`)
+
+  // Fragment must be stripped immediately from window.location.hash
+  await expect
+    .poll(async () => page.evaluate(() => window.location.hash))
+    .toBe('')
+
+  const hostInput = page.getByLabel('Host Node URL')
+  const codeInput = page.getByLabel('Pairing Code')
+  const deviceInput = page.getByLabel('Device Name')
+
+  await expect(hostInput).toHaveValue(HOST_URL)
+  await expect(codeInput).toHaveValue(code)
+
+  await deviceInput.fill(deviceName)
+  await page.getByRole('button', { name: 'Pair this device' }).click()
+
+  await expect(page).toHaveURL(/\/$/)
+  await expect(page.getByText('Connected', { exact: true })).toBeVisible()
+}
+
+export async function sendComposerPrompt(page: Page, prompt: string): Promise<void> {
+  const input = page.locator('footer input')
+  await expect(input).toBeEnabled()
+  await input.fill(prompt)
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+}
+
+export async function waitForAssistantReply(page: Page, expectedText: string): Promise<void> {
+  const assistantBubble = page
+    .locator('article[data-role="assistant"] [data-testid="timeline-bubble-card"]')
+    .filter({ hasText: expectedText })
+    .last()
+  await expect(assistantBubble).toBeVisible({ timeout: 15_000 })
+}

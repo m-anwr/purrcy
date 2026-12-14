@@ -1,0 +1,168 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - master
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend (lint, typecheck, pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "backend/uv.lock"
+
+      - name: Install backend dependencies
+        run: uv sync --directory backend --frozen --all-groups
+
+      - name: Ruff lint
+        run: uv run --directory backend ruff check
+
+      - name: Ruff format check
+        run: uv run --directory backend ruff format --check
+
+      - name: Pyright strict typecheck
+        run: uv run --directory backend pyright
+
+      - name: Fast test tier (offline)
+        run: uv run --directory backend pytest -m "not slow and not live"
+
+      - name: Cache fastembed model (BAAI/bge-small-en-v1.5)
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/purrcy/fastembed
+          key: fastembed-bge-small-en-v1.5-${{ runner.os }}
+
+      - name: Slow real-embedding integration tier
+        env:
+          FASTEMBED_CACHE_PATH: ${{ env.HOME }}/.cache/purrcy/fastembed
+        run: uv run --directory backend pytest -m slow
+
+  web-client:
+    name: Web Client (typecheck, lint, vitest, generate)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: web-client/pnpm-lock.yaml
+
+      - name: Install web-client dependencies
+        run: pnpm --dir web-client install --frozen-lockfile
+
+      - name: Nuxt typecheck
+        run: pnpm --dir web-client typecheck
+
+      - name: ESLint
+        run: pnpm --dir web-client lint
+
+      - name: Vitest unit & component tests
+        run: pnpm --dir web-client test
+
+      - name: Nuxt static SPA generate
+        run: pnpm --dir web-client generate
+
+  check-contracts:
+    name: Contract & Mascot Integrity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "backend/uv.lock"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: web-client/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: |
+          uv sync --directory backend --frozen --all-groups
+          pnpm --dir web-client install --frozen-lockfile
+
+      - name: Verify contracts, generated types, and mascot manifest
+        run: ./scripts/check-contracts.sh
+
+  e2e:
+    name: Playwright Chromium E2E
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "backend/uv.lock"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: web-client/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: |
+          uv sync --directory backend --frozen --all-groups
+          pnpm --dir web-client install --frozen-lockfile
+
+      - name: Build static Nuxt SPA
+        run: pnpm --dir web-client generate
+
+      - name: Install Playwright Chromium
+        run: pnpm --dir web-client exec playwright install --with-deps chromium
+
+      - name: Run full-stack Playwright Chromium E2E suite
+        run: pnpm --dir web-client test:e2e
+
+      - name: Upload Playwright failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-test-results
+          path: web-client/test-results/
+          retention-days: 7

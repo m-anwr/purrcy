@@ -35,6 +35,8 @@ coverage/
 npm-debug.log*
 pnpm-debug.log*
 yarn-error.log*
+playwright-report/
+test-results/
 
 # Local databases & runtime data
 *.db
