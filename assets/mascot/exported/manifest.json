@@ -169,6 +169,9 @@
       "app-icon-512.png",
       "app-icon-192.png",
       "app-icon-64.png",
+      "apple-touch-icon.png",
+      "app-icon-maskable-512.png",
+      "app-icon-maskable-192.png",
       "app-icon.webp"
     ]
   }

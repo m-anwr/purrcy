@@ -10,6 +10,7 @@ square canvas, and exports WebP + PNG assets.
 from __future__ import annotations
 
 import json
+import shutil
 from collections import deque
 from pathlib import Path
 from PIL import Image
@@ -17,6 +18,7 @@ from PIL import Image
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RAW_DIR = REPO_ROOT / "assets" / "mascot" / "raw"
 OUT_DIR = REPO_ROOT / "assets" / "mascot" / "exported"
+WEB_ICONS_DIR = REPO_ROOT / "web-client" / "public" / "icons"
 
 SHEETS = {
     "sheet1": RAW_DIR / "Gemini_Generated_Image (1).jpeg",
@@ -143,6 +145,87 @@ def slice_and_normalize(
     return canvas
 
 
+def remove_accent_dashes(img: Image.Image) -> Image.Image:
+    """Erase the 3 green accent dashes in the top-right corner via Coons-patch fill."""
+    rgb = img.convert("RGB").copy()
+    w, h = rgb.size
+    # Dash region in normalized coordinates relative to the 2048x2048 raw icon
+    x0 = int(round(1550 / 2048 * w))
+    y0 = int(round(236 / 2048 * h))
+    x1 = int(round(1868 / 2048 * w))
+    y1 = int(round(580 / 2048 * h))
+
+    px = rgb.load()
+    tl = px[x0, y0]
+    tr = px[x1, y0]
+    bl = px[x0, y1]
+    br = px[x1, y1]
+    dx = max(1, x1 - x0)
+    dy = max(1, y1 - y0)
+
+    for y in range(y0 + 1, y1):
+        v = (y - y0) / dy
+        left = px[x0, y]
+        right = px[x1, y]
+        for x in range(x0 + 1, x1):
+            u = (x - x0) / dx
+            top = px[x, y0]
+            bottom = px[x, y1]
+            c = []
+            for ch in range(3):
+                val = (
+                    (1.0 - u) * left[ch]
+                    + u * right[ch]
+                    + (1.0 - v) * top[ch]
+                    + v * bottom[ch]
+                    - (
+                        (1.0 - u) * (1.0 - v) * tl[ch]
+                        + u * (1.0 - v) * tr[ch]
+                        + (1.0 - u) * v * bl[ch]
+                        + u * v * br[ch]
+                    )
+                )
+                c.append(max(0, min(255, int(round(val)))))
+            px[x, y] = (c[0], c[1], c[2])
+
+    return rgb
+
+
+def crop_app_icon(img: Image.Image, target_fill: float, vertical_bias: float = 0.0) -> Image.Image:
+    """Crop tightly around the cat mascot so it fills `target_fill` of the square icon."""
+    rgb = img.convert("RGB")
+    w, h = rgb.size
+    px = rgb.load()
+
+    min_x, min_y = w, h
+    max_x, max_y = 0, 0
+    for y in range(0, h, 2):
+        for x in range(0, w, 2):
+            r, g, b = px[x, y]
+            if r < 80 and g < 80 and b < 90:
+                if x < min_x:
+                    min_x = x
+                if x > max_x:
+                    max_x = x
+                if y < min_y:
+                    min_y = y
+                if y > max_y:
+                    max_y = y
+
+    cat_size = max(max_x - min_x, max_y - min_y)
+    crop_size = min(w, h, int(round(cat_size / target_fill)))
+
+    cx = (min_x + max_x) / 2.0
+    cy = (min_y + max_y) / 2.0 + vertical_bias * crop_size
+
+    left = int(round(cx - crop_size / 2.0))
+    top = int(round(cy - crop_size / 2.0))
+    left = max(0, min(w - crop_size, left))
+    top = max(0, min(h - crop_size, top))
+
+    return rgb.crop((left, top, left + crop_size, top + crop_size)).convert("RGBA")
+
+
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     loaded = {k: Image.open(p) for k, p in SHEETS.items()}
@@ -167,21 +250,49 @@ def main() -> None:
             "png": png_path.name,
         }
 
-    # Export app icons
-    icon_img = Image.open(APP_ICON).convert("RGBA")
+    # Export app icons (remove top-right 3-dash accent and scale mascot prominently)
+    cleaned_icon = remove_accent_dashes(Image.open(APP_ICON))
+    standard_icon = crop_app_icon(cleaned_icon, target_fill=0.87)
+    maskable_icon = crop_app_icon(cleaned_icon, target_fill=0.74, vertical_bias=-0.008)
+
+    icon_files: list[str] = []
     for sz in (512, 192, 64):
-        resized = icon_img.resize((sz, sz), Image.Resampling.LANCZOS)
-        resized.save(OUT_DIR / f"app-icon-{sz}.png", format="PNG", optimize=True)
-    icon_img.resize((256, 256), Image.Resampling.LANCZOS).save(
-        OUT_DIR / "app-icon.webp", format="WEBP", quality=92, method=6
+        fname = f"app-icon-{sz}.png"
+        standard_icon.resize((sz, sz), Image.Resampling.LANCZOS).save(
+            OUT_DIR / fname, format="PNG", optimize=True
+        )
+        icon_files.append(fname)
+
+    apple_fname = "apple-touch-icon.png"
+    standard_icon.resize((180, 180), Image.Resampling.LANCZOS).save(
+        OUT_DIR / apple_fname, format="PNG", optimize=True
     )
+    icon_files.append(apple_fname)
+
+    for sz in (512, 192):
+        fname = f"app-icon-maskable-{sz}.png"
+        maskable_icon.resize((sz, sz), Image.Resampling.LANCZOS).save(
+            OUT_DIR / fname, format="PNG", optimize=True
+        )
+        icon_files.append(fname)
+
+    webp_fname = "app-icon.webp"
+    standard_icon.resize((256, 256), Image.Resampling.LANCZOS).save(
+        OUT_DIR / webp_fname, format="WEBP", quality=92, method=6
+    )
+    icon_files.append(webp_fname)
+
+    if WEB_ICONS_DIR.exists():
+        for fname in icon_files:
+            shutil.copy2(OUT_DIR / fname, WEB_ICONS_DIR / fname)
+
     manifest["icon"] = {
         "source": APP_ICON.name,
-        "files": ["app-icon-512.png", "app-icon-192.png", "app-icon-64.png", "app-icon.webp"],
+        "files": icon_files,
     }
 
     (OUT_DIR / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    print(f"Exported {len(SPRITE_MAP)} sprites + app icons to {OUT_DIR}")
+    print(f"Exported {len(SPRITE_MAP)} sprites + {len(icon_files)} app icons to {OUT_DIR}")
 
 
 if __name__ == "__main__":
