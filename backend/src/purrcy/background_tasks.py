@@ -12,9 +12,10 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import uuid4
 
+from purrcy.approvals import ApprovalCoordinator
 from purrcy.config import HostConfig
 from purrcy.contracts import (
     BackgroundTaskKind,
@@ -22,10 +23,27 @@ from purrcy.contracts import (
     BackgroundTaskStatus,
     BackgroundTaskTraceResponse,
     BackgroundUpdatedEvent,
+    MemoryEntryItem,
     ToolRunTraceItem,
 )
 from purrcy.db import Database
-from purrcy.tools import DB_OUTPUT_MAX_BYTES, truncate_head_tail
+from purrcy.deps import LLMRouter, ToolCapableLLMRouter
+from purrcy.llm import LLMStepMetadata, LLMTextDelta, LLMToolCall
+from purrcy.tier2_memory import (
+    DEFAULT_RETRIEVAL_TOP_K,
+    DEFAULT_SCORE_THRESHOLD,
+    Tier2MemoryStore,
+    format_memory_for_prompt,
+)
+from purrcy.tools import (
+    AGENT_TASK_TOOL_SCHEMAS,
+    BACKGROUND_SPAWN_TOOL_NAMES,
+    DB_OUTPUT_MAX_BYTES,
+    LLM_OUTPUT_MAX_BYTES,
+    LocalToolRunner,
+    ToolExecutionResult,
+    truncate_head_tail,
+)
 from purrcy.traces import StructuredTraceLogger, sanitize_text
 
 if TYPE_CHECKING:
@@ -35,8 +53,23 @@ _SHELL_MEMORY_MAX_BYTES = 512 * 1024  # Bound in-memory stdout accumulation befo
 _PREVIEW_MAX_CHARS = 180
 _NOTIFICATION_OUTPUT_MAX_BYTES = 4 * 1024
 _PROGRESS_BROADCAST_INTERVAL_SECONDS = 0.4
+_RECENT_TIMELINE_SNIPPET_MESSAGES = 6
 _NON_TERMINAL_STATUSES = ("queued", "running", "awaiting_approval")
 _NOTIFIABLE_TERMINAL_STATUSES = ("completed", "failed", "timed_out")
+
+_AGENT_TASK_SYSTEM_PROMPT = (
+    "You are running as an autonomous background Agent Task for Purrcy on the user's Linux "
+    "workstation. Work independently off the Timeline to complete the handoff brief accurately "
+    "and thoroughly using your available workstation tools.\n\n"
+    "Rules:\n"
+    "- Read-only tools run autonomously; file writes and non-allowlisted shell commands will "
+    "pause for user approval. If an action is rejected by the user, adapt gracefully or finish "
+    "with what you could accomplish.\n"
+    "- Do NOT attempt to spawn nested background tasks (max depth is 1).\n"
+    "- You do not write directly to the user's Timeline; when you finish, return a clear, "
+    "concise summary of your findings, actions taken, and any errors so Purrcy can synthesize "
+    "the final update for the user."
+)
 
 
 class BackgroundTaskCapacityError(RuntimeError):
@@ -112,8 +145,38 @@ def _build_shell_result_summary(
     return f"{code_label}. {preview}".strip() if preview else f"{code_label}."
 
 
+def _build_agent_result_summary(
+    *,
+    status: BackgroundTaskStatus,
+    output_text: str,
+    error_message: str | None,
+) -> str:
+    if status == "cancelled":
+        return "Cancelled by user."
+    if status == "failed":
+        return sanitize_text(error_message or "Agent Task failed.")
+    cleaned = sanitize_text(output_text).strip()
+    if not cleaned:
+        return "Agent Task completed."
+    first_line = next((line.strip() for line in cleaned.splitlines() if line.strip()), cleaned)
+    if len(first_line) > _PREVIEW_MAX_CHARS:
+        return first_line[: _PREVIEW_MAX_CHARS - 1] + "…"
+    return first_line
+
+
+def _agent_tool_progress_label(tool_name: str) -> str:
+    labels = {
+        "file_read": "Reading file...",
+        "file_list": "Listing files...",
+        "turn_trace_read": "Inspecting recent traces...",
+        "file_write": "Writing file...",
+        "shell_run": "Running command...",
+    }
+    return labels.get(tool_name, f"Running {tool_name}...")
+
+
 class BackgroundTaskManager:
-    """Owns active Background Tasks, Shell Task subprocesses, and durable SQLite persistence."""
+    """Owns active Background Tasks, Shell & Agent Task runners, and durable SQLite persistence."""
 
     def __init__(
         self,
@@ -121,12 +184,20 @@ class BackgroundTaskManager:
         ws_manager: ConnectionManager,
         config: HostConfig | None = None,
         *,
+        llm_router: LLMRouter | None = None,
+        approvals: ApprovalCoordinator | None = None,
+        tier2_store: Tier2MemoryStore | None = None,
+        tool_runner: LocalToolRunner | None = None,
         trace_logger: StructuredTraceLogger | None = None,
         on_task_finished: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         self._db = db
         self._ws_manager = ws_manager
         self._config = config or HostConfig()
+        self._llm_router = llm_router
+        self._approvals = approvals
+        self._tier2_store = tier2_store
+        self._tool_runner = tool_runner or LocalToolRunner(db=db, config=self._config.tools)
         self._trace_logger = trace_logger
         self._on_task_finished = on_task_finished
         self._active: dict[str, _RunningBackgroundTask] = {}
@@ -310,6 +381,738 @@ class BackgroundTaskManager:
             )
         )
         return snapshot
+
+    async def spawn_agent_task(
+        self,
+        *,
+        title: str,
+        brief: str,
+        origin_turn_id: str | None = None,
+        include_rolling_summary: bool = True,
+        include_recent_timeline: bool = False,
+    ) -> BackgroundTaskSnapshot:
+        """Validate, persist, broadcast, and launch an autonomous background Agent Task."""
+        if self._llm_router is None:
+            raise ValueError("LLM router is not configured for Agent Tasks.")
+
+        cleaned_brief = brief.strip()
+        if not cleaned_brief:
+            raise ValueError("'brief' is required.")
+
+        cleaned_title = title.strip() or cleaned_brief[:60]
+        if not self.has_capacity():
+            raise BackgroundTaskCapacityError(self.active_count(), self.max_concurrent)
+
+        task_id = f"bg_{uuid4().hex[:16]}"
+        now = _utc_now_iso()
+
+        await self._db.connection.execute(
+            """
+            INSERT INTO background_tasks (
+                id, kind, title, status, origin_turn_id, brief_or_command,
+                created_at, started_at
+            )
+            VALUES (?, 'agent', ?, 'running', ?, ?, ?, ?)
+            """,
+            (
+                task_id,
+                cleaned_title,
+                origin_turn_id,
+                cleaned_brief,
+                now,
+                now,
+            ),
+        )
+        await self._db.connection.commit()
+
+        snapshot = BackgroundTaskSnapshot(
+            task_id=task_id,
+            kind="agent",
+            title=cleaned_title,
+            status="running",
+            origin_turn_id=origin_turn_id,
+            progress_preview="Thinking...",
+            created_at=now,
+            started_at=now,
+        )
+        running = _RunningBackgroundTask(snapshot=snapshot)
+        self._active[task_id] = running
+
+        if self._trace_logger is not None:
+            self._trace_logger.emit(
+                "background_task.started",
+                task_id=task_id,
+                kind="agent",
+                title=cleaned_title,
+                origin_turn_id=origin_turn_id,
+            )
+
+        await self._broadcast_updated(snapshot)
+
+        running.asyncio_task = asyncio.create_task(
+            self._run_spawned_agent_task(
+                task_id=task_id,
+                title=cleaned_title,
+                brief=cleaned_brief,
+                include_rolling_summary=include_rolling_summary,
+                include_recent_timeline=include_recent_timeline,
+            )
+        )
+        return snapshot
+
+    async def _build_agent_initial_messages(
+        self,
+        *,
+        task_id: str,
+        brief: str,
+        include_rolling_summary: bool,
+        include_recent_timeline: bool,
+    ) -> list[dict[str, Any]]:
+        """Assemble focused context for an Agent Task with read-only memory access."""
+        messages: list[dict[str, Any]] = [{"role": "system", "content": _AGENT_TASK_SYSTEM_PROMPT}]
+
+        if include_rolling_summary:
+            cursor = await self._db.connection.execute(
+                "SELECT summary_text FROM rolling_summary WHERE id = 1"
+            )
+            row = await cursor.fetchone()
+            await cursor.close()
+            summary_text = "" if row is None else str(row["summary_text"]).strip()
+            if summary_text:
+                messages.append(
+                    {
+                        "role": "system",
+                        "content": f"Conversation Rolling Summary:\n{summary_text}",
+                    }
+                )
+
+        if self._tier2_store is not None and brief:
+            retrieved: list[MemoryEntryItem] = []
+            try:
+                retrieved = await self._tier2_store.search(
+                    brief,
+                    limit=DEFAULT_RETRIEVAL_TOP_K,
+                    score_threshold=DEFAULT_SCORE_THRESHOLD,
+                    include_invalidated=False,
+                )
+            except Exception as exc:
+                if self._trace_logger is not None:
+                    self._trace_logger.emit(
+                        "background_task.tier2_retrieval_error",
+                        task_id=task_id,
+                        error=str(exc) or type(exc).__name__,
+                    )
+            formatted_entries = [format_memory_for_prompt(entry) for entry in retrieved]
+            if formatted_entries:
+                messages.append(
+                    {
+                        "role": "system",
+                        "content": "Relevant long-term memory:\n" + "\n".join(formatted_entries),
+                    }
+                )
+
+        if include_recent_timeline:
+            cursor = await self._db.connection.execute(
+                """
+                SELECT role, content
+                FROM timeline_messages
+                ORDER BY seq DESC
+                LIMIT ?
+                """,
+                (_RECENT_TIMELINE_SNIPPET_MESSAGES,),
+            )
+            recent_rows = list(reversed(list(await cursor.fetchall())))
+            await cursor.close()
+            if recent_rows:
+                snippet_lines = [
+                    f"{str(r['role']).upper()}: {str(r['content']).strip()}"
+                    for r in recent_rows
+                    if str(r["content"]).strip()
+                ]
+                if snippet_lines:
+                    messages.append(
+                        {
+                            "role": "system",
+                            "content": "Recent Timeline snippet:\n" + "\n".join(snippet_lines),
+                        }
+                    )
+
+        messages.append({"role": "user", "content": brief})
+        return messages
+
+    async def _update_task_snapshot(
+        self,
+        task_id: str,
+        *,
+        status: BackgroundTaskStatus | None = None,
+        progress_preview: str | None = None,
+        persist_status: bool = False,
+    ) -> None:
+        running = self._active.get(task_id)
+        if running is None:
+            return
+        updates: dict[str, Any] = {}
+        if status is not None and status != running.snapshot.status:
+            updates["status"] = status
+        if progress_preview is not None and progress_preview != running.snapshot.progress_preview:
+            updates["progress_preview"] = progress_preview
+        if not updates:
+            return
+        running.snapshot = running.snapshot.model_copy(update=updates)
+        if persist_status and status is not None:
+            await self._db.connection.execute(
+                "UPDATE background_tasks SET status = ? WHERE id = ?",
+                (status, task_id),
+            )
+            await self._db.connection.commit()
+        with contextlib.suppress(Exception):
+            await self._broadcast_updated(running.snapshot)
+
+    async def _persist_agent_tool_run(
+        self,
+        *,
+        task_id: str,
+        ordinal: int,
+        tool_name: str,
+        args_json: str,
+        approval_status: Literal["auto", "approved", "rejected", "expired"],
+        approval_id: str | None,
+        exit_code: int | None,
+        duration_ms: int,
+        output_text: str,
+        truncated: bool,
+    ) -> None:
+        tool_run_id = f"tr_{uuid4().hex[:16]}"
+        sanitized_args = sanitize_text(args_json)
+        sanitized_output = sanitize_text(output_text)
+        await self._db.connection.execute(
+            """
+            INSERT INTO tool_runs (
+                tool_run_id, turn_id, background_task_id, ordinal, tool_name,
+                args_json, approval_status, approval_id, exit_code, duration_ms,
+                output_text, truncated, created_at
+            )
+            VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                tool_run_id,
+                task_id,
+                ordinal,
+                tool_name,
+                sanitized_args,
+                approval_status,
+                approval_id,
+                exit_code,
+                duration_ms,
+                sanitized_output,
+                int(truncated),
+                _utc_now_iso(),
+            ),
+        )
+        await self._db.connection.commit()
+        if self._trace_logger is not None:
+            self._trace_logger.emit(
+                "background_task.tool_run_recorded",
+                task_id=task_id,
+                tool_run_id=tool_run_id,
+                ordinal=ordinal,
+                tool_name=tool_name,
+                approval_status=approval_status,
+                approval_id=approval_id,
+                exit_code=exit_code,
+                duration_ms=duration_ms,
+                truncated=truncated,
+            )
+
+    async def _agent_llm_step(
+        self,
+        *,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+    ) -> tuple[str, list[LLMToolCall], str | None]:
+        """Run one non-Timeline LLM step for an Agent Task."""
+        llm_router = self._llm_router
+        if llm_router is None:
+            raise RuntimeError("LLM router is not configured for Agent Tasks.")
+
+        step_text = ""
+        tool_calls: list[LLMToolCall] = []
+        model_used: str | None = None
+
+        if isinstance(llm_router, ToolCapableLLMRouter):
+            async for item in llm_router.stream_with_tools("chat", messages, tools):
+                if isinstance(item, LLMTextDelta):
+                    if item.delta:
+                        step_text += item.delta
+                elif isinstance(item, LLMStepMetadata):
+                    if item.model_id:
+                        model_used = item.model_id
+                else:
+                    tool_calls.append(item)
+        else:
+            async for delta in llm_router.stream_complete("chat", messages):
+                if delta:
+                    step_text += delta
+
+        return step_text, tool_calls, model_used
+
+    async def _run_spawned_agent_task(
+        self,
+        *,
+        task_id: str,
+        title: str,
+        brief: str,
+        include_rolling_summary: bool,
+        include_recent_timeline: bool,
+    ) -> None:
+        started_monotonic = time.monotonic()
+        try:
+            messages = await self._build_agent_initial_messages(
+                task_id=task_id,
+                brief=brief,
+                include_rolling_summary=include_rolling_summary,
+                include_recent_timeline=include_recent_timeline,
+            )
+        except asyncio.CancelledError:
+            await self._finalize_agent_task(
+                task_id=task_id,
+                status="cancelled",
+                raw_output="",
+                model_used=None,
+                error_message="Background Task cancelled.",
+                duration_ms=int((time.monotonic() - started_monotonic) * 1000),
+                notify=False,
+            )
+            return
+        except Exception as exc:
+            await self._finalize_agent_task(
+                task_id=task_id,
+                status="failed",
+                raw_output="",
+                model_used=None,
+                error_message=str(exc) or type(exc).__name__,
+                duration_ms=int((time.monotonic() - started_monotonic) * 1000),
+                notify=True,
+            )
+            return
+
+        await self._run_agent_loop(
+            task_id=task_id,
+            title=title,
+            messages=messages,
+            started_monotonic=started_monotonic,
+            starting_iteration=0,
+            starting_tool_ordinal=0,
+        )
+
+    async def _execute_agent_read_tool(
+        self, tool_name: str, args: dict[str, Any]
+    ) -> ToolExecutionResult:
+        started = time.monotonic()
+        if tool_name == "background_task_list":
+            raw_limit = args.get("limit", 10)
+            limit = max(1, min(50, int(raw_limit) if isinstance(raw_limit, int) else 10))
+            active_only = bool(args.get("active_only", False))
+            tasks, total = await self.list_tasks(limit=limit, active_only=active_only)
+            payload = json.dumps(
+                {
+                    "tasks": [task.model_dump(mode="json") for task in tasks],
+                    "total": total,
+                },
+                indent=2,
+                sort_keys=True,
+            )
+            db_output, db_trunc = truncate_head_tail(payload, DB_OUTPUT_MAX_BYTES)
+            llm_output, llm_trunc = truncate_head_tail(payload, LLM_OUTPUT_MAX_BYTES)
+            return ToolExecutionResult(
+                ok=True,
+                llm_output=llm_output,
+                db_output=db_output,
+                truncated=db_trunc or llm_trunc,
+                exit_code=0,
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+
+        target_id = str(args.get("task_id", "")).strip()
+        if not target_id:
+            msg = "Error: 'task_id' is required."
+            return ToolExecutionResult(
+                ok=False,
+                llm_output=msg,
+                db_output=msg,
+                truncated=False,
+                exit_code=None,
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+        trace = await self.get_task_trace(target_id)
+        if trace is None:
+            msg = f"Error: Background Task not found: {target_id}"
+            return ToolExecutionResult(
+                ok=False,
+                llm_output=msg,
+                db_output=msg,
+                truncated=False,
+                exit_code=None,
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+        payload = json.dumps(trace.model_dump(mode="json"), indent=2, sort_keys=True)
+        db_output, db_trunc = truncate_head_tail(payload, DB_OUTPUT_MAX_BYTES)
+        llm_output, llm_trunc = truncate_head_tail(payload, LLM_OUTPUT_MAX_BYTES)
+        return ToolExecutionResult(
+            ok=True,
+            llm_output=llm_output,
+            db_output=db_output,
+            truncated=db_trunc or llm_trunc,
+            exit_code=0,
+            duration_ms=int((time.monotonic() - started) * 1000),
+        )
+
+    async def _run_agent_loop(
+        self,
+        *,
+        task_id: str,
+        title: str,
+        messages: list[dict[str, Any]],
+        started_monotonic: float,
+        starting_iteration: int = 0,
+        starting_tool_ordinal: int = 0,
+        initial_model_used: str | None = None,
+    ) -> None:
+        """Execute an Agent Task's LiteLLM + local tool loop (reusable for promoted Turns)."""
+        max_iterations = self._config.background_tasks.agent_max_iterations
+        tool_ordinal = starting_tool_ordinal
+        model_used: str | None = initial_model_used
+        final_text = ""
+        hit_iteration_cap = False
+
+        try:
+            for iteration in range(starting_iteration, max_iterations):
+                await self._update_task_snapshot(task_id, progress_preview="Thinking...")
+                step_text, tool_calls, step_model = await self._agent_llm_step(
+                    messages=messages,
+                    tools=AGENT_TASK_TOOL_SCHEMAS,
+                )
+                if step_model:
+                    model_used = step_model
+                if step_text.strip():
+                    final_text = step_text.strip()
+                if not tool_calls:
+                    break
+
+                messages.append(
+                    {
+                        "role": "assistant",
+                        "content": step_text or None,
+                        "tool_calls": [
+                            {
+                                "id": tc.call_id,
+                                "type": "function",
+                                "function": {
+                                    "name": tc.name,
+                                    "arguments": tc.arguments,
+                                },
+                            }
+                            for tc in tool_calls
+                        ],
+                    }
+                )
+
+                for tc in tool_calls:
+                    tool_ordinal += 1
+                    try:
+                        parsed_raw: Any = json.loads(tc.arguments) if tc.arguments.strip() else {}
+                    except json.JSONDecodeError as exc:
+                        err_text = f"Error: Invalid JSON arguments for {tc.name}: {exc}"
+                        await self._persist_agent_tool_run(
+                            task_id=task_id,
+                            ordinal=tool_ordinal,
+                            tool_name=tc.name,
+                            args_json=tc.arguments,
+                            approval_status="auto",
+                            approval_id=None,
+                            exit_code=None,
+                            duration_ms=0,
+                            output_text=err_text,
+                            truncated=False,
+                        )
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": tc.call_id,
+                                "content": err_text,
+                            }
+                        )
+                        continue
+
+                    parsed_args: dict[str, Any] = (
+                        cast(dict[str, Any], parsed_raw) if isinstance(parsed_raw, dict) else {}
+                    )
+                    canonical_args_json = json.dumps(parsed_args, sort_keys=True)
+
+                    # Depth-1 enforcement: Agent Tasks may never spawn nested Background Tasks
+                    if tc.name in BACKGROUND_SPAWN_TOOL_NAMES:
+                        denied_msg = (
+                            "Error: Nested background task spawning is not allowed (max depth 1)."
+                        )
+                        await self._persist_agent_tool_run(
+                            task_id=task_id,
+                            ordinal=tool_ordinal,
+                            tool_name=tc.name,
+                            args_json=canonical_args_json,
+                            approval_status="auto",
+                            approval_id=None,
+                            exit_code=None,
+                            duration_ms=0,
+                            output_text=denied_msg,
+                            truncated=False,
+                        )
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": tc.call_id,
+                                "content": denied_msg,
+                            }
+                        )
+                        continue
+
+                    needs_gate = self._tool_runner.needs_approval(tc.name, parsed_args)
+                    approval_id: str | None = None
+                    approval_status: Literal["auto", "approved", "rejected", "expired"] = "auto"
+
+                    if needs_gate:
+                        if self._approvals is None:
+                            rejection_msg = "Approval coordinator is unavailable."
+                            structured = json.dumps(
+                                {"status": "rejected", "message": rejection_msg}
+                            )
+                            await self._persist_agent_tool_run(
+                                task_id=task_id,
+                                ordinal=tool_ordinal,
+                                tool_name=tc.name,
+                                args_json=canonical_args_json,
+                                approval_status="rejected",
+                                approval_id=None,
+                                exit_code=None,
+                                duration_ms=0,
+                                output_text=rejection_msg,
+                                truncated=False,
+                            )
+                            messages.append(
+                                {
+                                    "role": "tool",
+                                    "tool_call_id": tc.call_id,
+                                    "content": structured,
+                                }
+                            )
+                            continue
+
+                        await self._update_task_snapshot(
+                            task_id,
+                            status="awaiting_approval",
+                            progress_preview=f"Waiting for approval: {tc.name}",
+                            persist_status=True,
+                        )
+                        approval_id, decision = await self._approvals.request_approval(
+                            source="background_task",
+                            turn_id=None,
+                            background_task_id=task_id,
+                            background_task_title=title,
+                            tool_name=tc.name,
+                            args=parsed_args,
+                            timeout_seconds=None,
+                        )
+                        await self._update_task_snapshot(
+                            task_id,
+                            status="running",
+                            progress_preview=_agent_tool_progress_label(tc.name),
+                            persist_status=True,
+                        )
+                        if decision in ("reject", "expired"):
+                            approval_status = "rejected" if decision == "reject" else "expired"
+                            rejection_msg = (
+                                "User rejected this action"
+                                if decision == "reject"
+                                else "User rejected this action (approval request expired)"
+                            )
+                            structured = json.dumps(
+                                {"status": approval_status, "message": rejection_msg}
+                            )
+                            await self._persist_agent_tool_run(
+                                task_id=task_id,
+                                ordinal=tool_ordinal,
+                                tool_name=tc.name,
+                                args_json=canonical_args_json,
+                                approval_status=approval_status,
+                                approval_id=approval_id,
+                                exit_code=None,
+                                duration_ms=0,
+                                output_text=rejection_msg,
+                                truncated=False,
+                            )
+                            messages.append(
+                                {
+                                    "role": "tool",
+                                    "tool_call_id": tc.call_id,
+                                    "content": structured,
+                                }
+                            )
+                            continue
+                        approval_status = "approved"
+
+                    await self._update_task_snapshot(
+                        task_id,
+                        progress_preview=_agent_tool_progress_label(tc.name),
+                    )
+                    if tc.name in ("background_task_list", "background_task_inspect"):
+                        result = await self._execute_agent_read_tool(tc.name, parsed_args)
+                    else:
+                        result = await self._tool_runner.execute(tc.name, parsed_args)
+                    await self._persist_agent_tool_run(
+                        task_id=task_id,
+                        ordinal=tool_ordinal,
+                        tool_name=tc.name,
+                        args_json=canonical_args_json,
+                        approval_status=approval_status,
+                        approval_id=approval_id,
+                        exit_code=result.exit_code,
+                        duration_ms=result.duration_ms,
+                        output_text=result.db_output,
+                        truncated=result.truncated,
+                    )
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc.call_id,
+                            "content": result.llm_output,
+                        }
+                    )
+
+                if iteration == max_iterations - 1:
+                    hit_iteration_cap = True
+
+            if hit_iteration_cap:
+                messages.append(
+                    {
+                        "role": "system",
+                        "content": (
+                            f"You reached the maximum of {max_iterations} tool-call iterations "
+                            "for this Agent Task. Provide your concise final summary without "
+                            "calling additional tools."
+                        ),
+                    }
+                )
+                cap_text, _, cap_model = await self._agent_llm_step(
+                    messages=messages,
+                    tools=[],
+                )
+                if cap_model:
+                    model_used = cap_model
+                if cap_text.strip():
+                    final_text = cap_text.strip()
+
+            await self._finalize_agent_task(
+                task_id=task_id,
+                status="completed",
+                raw_output=final_text,
+                model_used=model_used,
+                error_message=None,
+                duration_ms=int((time.monotonic() - started_monotonic) * 1000),
+                notify=True,
+            )
+        except asyncio.CancelledError:
+            await self._finalize_agent_task(
+                task_id=task_id,
+                status="cancelled",
+                raw_output=final_text,
+                model_used=model_used,
+                error_message="Background Task cancelled.",
+                duration_ms=int((time.monotonic() - started_monotonic) * 1000),
+                notify=False,
+            )
+        except Exception as exc:
+            await self._finalize_agent_task(
+                task_id=task_id,
+                status="failed",
+                raw_output=final_text,
+                model_used=model_used,
+                error_message=str(exc) or type(exc).__name__,
+                duration_ms=int((time.monotonic() - started_monotonic) * 1000),
+                notify=True,
+            )
+
+    async def _finalize_agent_task(
+        self,
+        *,
+        task_id: str,
+        status: BackgroundTaskStatus,
+        raw_output: str,
+        model_used: str | None,
+        error_message: str | None,
+        duration_ms: int,
+        notify: bool,
+    ) -> None:
+        sanitized_output = sanitize_text(raw_output)
+        db_output, _ = truncate_head_tail(sanitized_output, DB_OUTPUT_MAX_BYTES)
+        completed_at = _utc_now_iso()
+        sanitized_error = None if error_message is None else sanitize_text(error_message)
+        result_summary = _build_agent_result_summary(
+            status=status,
+            output_text=db_output,
+            error_message=sanitized_error,
+        )
+
+        with contextlib.suppress(Exception):
+            await self._db.connection.execute(
+                """
+                UPDATE background_tasks
+                SET status = ?,
+                    model_used = COALESCE(?, model_used),
+                    result_summary = ?,
+                    output_text = ?,
+                    error_message = ?,
+                    completed_at = ?
+                WHERE id = ?
+                """,
+                (
+                    status,
+                    model_used,
+                    result_summary,
+                    db_output,
+                    sanitized_error,
+                    completed_at,
+                    task_id,
+                ),
+            )
+            await self._db.connection.commit()
+
+        running_entry = self._active.pop(task_id, None)
+        if running_entry is not None:
+            final_snapshot = running_entry.snapshot.model_copy(
+                update={
+                    "status": status,
+                    "progress_preview": result_summary,
+                    "result_summary": result_summary,
+                    "error_message": sanitized_error,
+                    "completed_at": completed_at,
+                }
+            )
+            with contextlib.suppress(Exception):
+                await self._broadcast_updated(final_snapshot)
+
+        if self._trace_logger is not None:
+            self._trace_logger.emit(
+                "background_task.finished",
+                task_id=task_id,
+                kind="agent",
+                status=status,
+                model_used=model_used,
+                duration_ms=duration_ms,
+                error_message=sanitized_error,
+            )
+
+        if notify and self._on_task_finished is not None:
+            with contextlib.suppress(Exception):
+                await self._on_task_finished()
 
     async def list_tasks(
         self,

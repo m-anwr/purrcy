@@ -80,7 +80,9 @@ _SYSTEM_PROMPT = (
     "home directory, not scoped to any single project folder). Read-only inspection runs "
     "autonomously; file writes and non-allowlisted shell commands pause for user approval. "
     "For long-running commands like test suites, builds, or scripts, use background_shell_spawn "
-    "so the user can keep chatting immediately while the command runs in the background."
+    "so the user can keep chatting immediately while the command runs in the background. "
+    "For multi-step research, file inspection, or coding work that should run asynchronously "
+    "off the Timeline, use background_agent_spawn with a short title and focused handoff brief."
 )
 
 
@@ -135,6 +137,7 @@ def _tool_stage_label(tool_name: str) -> str:
         "turn_trace_read": "Inspecting recent traces...",
         "file_write": "Writing file...",
         "shell_run": "Running command...",
+        "background_agent_spawn": "Launching background agent task...",
         "background_shell_spawn": "Launching background task...",
         "background_task_list": "Checking background tasks...",
         "background_task_inspect": "Inspecting background task...",
@@ -225,6 +228,7 @@ class TurnOrchestrator:
         self._admission_lock = asyncio.Lock()
         self._active: _ActiveTurn | None = None
         self._followup_task: asyncio.Task[None] | None = None
+        self._followup_recheck_needed = False
         self._shutting_down = False
         if self._background_tasks is not None:
             self._background_tasks.set_on_task_finished(self.notify_background_completion)
@@ -450,68 +454,79 @@ class TurnOrchestrator:
         if self._shutting_down or self._background_tasks is None:
             return
         if self._followup_task is not None and not self._followup_task.done():
+            self._followup_recheck_needed = True
             return
+        self._followup_recheck_needed = False
         self._followup_task = asyncio.create_task(self._maybe_start_reactive_followup())
 
     async def _maybe_start_reactive_followup(self) -> None:
-        # Yield once so any concurrently arriving user prompt.send wins _admission_lock first.
-        await asyncio.sleep(0)
-        async with self._admission_lock:
-            if self._shutting_down or self._active is not None or self._background_tasks is None:
-                return
-            undelivered = await self._background_tasks.list_undelivered_notifications()
-            if not undelivered:
-                return
-            await self._background_tasks.mark_notifications_delivered(
-                [item.task_id for item in undelivered]
-            )
+        while not self._shutting_down:
+            self._followup_recheck_needed = False
+            # Yield once so any concurrently arriving user prompt.send wins _admission_lock first.
+            await asyncio.sleep(0)
+            async with self._admission_lock:
+                if (
+                    self._shutting_down
+                    or self._active is not None
+                    or self._background_tasks is None
+                ):
+                    return
+                undelivered = await self._background_tasks.list_undelivered_notifications()
+                if not undelivered:
+                    if self._followup_recheck_needed:
+                        continue
+                    return
+                await self._background_tasks.mark_notifications_delivered(
+                    [item.task_id for item in undelivered]
+                )
 
-            turn_id = f"turn_{uuid4().hex[:16]}"
-            started_at = _utc_now_iso()
-            started_monotonic = time.monotonic()
+                turn_id = f"turn_{uuid4().hex[:16]}"
+                started_at = _utc_now_iso()
+                started_monotonic = time.monotonic()
 
-            await self._db.connection.execute(
-                """
-                INSERT INTO turns (turn_id, status, started_at)
-                VALUES (?, 'running', ?)
-                """,
-                (turn_id, started_at),
-            )
-            await self._db.connection.commit()
+                await self._db.connection.execute(
+                    """
+                    INSERT INTO turns (turn_id, status, started_at)
+                    VALUES (?, 'running', ?)
+                    """,
+                    (turn_id, started_at),
+                )
+                await self._db.connection.commit()
 
-            stage_text = "Reviewing background task results..."
-            active = _ActiveTurn(
-                turn_id=turn_id,
-                mascot_state=MascotState.THINKING,
-                stage_text=stage_text,
-                started_at=started_at,
-            )
-            self._active = active
-
-            if self._trace_logger is not None:
-                self._trace_logger.emit(
-                    "turn.started",
+                stage_text = "Reviewing background task results..."
+                active = _ActiveTurn(
                     turn_id=turn_id,
-                    reactive_task_ids=[item.task_id for item in undelivered],
+                    mascot_state=MascotState.THINKING,
+                    stage_text=stage_text,
+                    started_at=started_at,
                 )
+                self._active = active
 
-            status_ev = StatusUpdateEvent(
-                type="status.update",
-                turn_id=turn_id,
-                mascot_state=MascotState.THINKING,
-                stage_text=stage_text,
-                started_at=started_at,
-            )
-            await self._ws_manager.broadcast_json(status_ev.model_dump(mode="json"))
+                if self._trace_logger is not None:
+                    self._trace_logger.emit(
+                        "turn.started",
+                        turn_id=turn_id,
+                        reactive_task_ids=[item.task_id for item in undelivered],
+                    )
 
-            active.task = asyncio.create_task(
-                self._run_turn(
-                    active=active,
-                    user_text="",
-                    started_monotonic=started_monotonic,
-                    reactive_notifications=undelivered,
+                status_ev = StatusUpdateEvent(
+                    type="status.update",
+                    turn_id=turn_id,
+                    mascot_state=MascotState.THINKING,
+                    stage_text=stage_text,
+                    started_at=started_at,
                 )
-            )
+                await self._ws_manager.broadcast_json(status_ev.model_dump(mode="json"))
+
+                active.task = asyncio.create_task(
+                    self._run_turn(
+                        active=active,
+                        user_text="",
+                        started_monotonic=started_monotonic,
+                        reactive_notifications=undelivered,
+                    )
+                )
+                return
 
     async def shutdown(self) -> None:
         self._shutting_down = True
@@ -650,6 +665,72 @@ class TurnOrchestrator:
                 "status": snapshot.status,
                 "message": (
                     f"Started background Shell Task '{snapshot.title}' ({snapshot.task_id}). "
+                    "You will receive a follow-up update automatically when it finishes."
+                ),
+            },
+            sort_keys=True,
+        )
+        return ToolExecutionResult(
+            ok=True,
+            llm_output=payload,
+            db_output=payload,
+            truncated=False,
+            exit_code=0,
+            duration_ms=int((time.monotonic() - started) * 1000),
+        )
+
+    async def _execute_background_agent_spawn(
+        self,
+        *,
+        args: dict[str, Any],
+        origin_turn_id: str,
+    ) -> ToolExecutionResult:
+        started = time.monotonic()
+        if self._background_tasks is None:
+            msg = "Error: Background Tasks are not enabled on this Host Node."
+            return ToolExecutionResult(
+                ok=False,
+                llm_output=msg,
+                db_output=msg,
+                truncated=False,
+                exit_code=None,
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+
+        title = str(args.get("title", "")).strip()
+        brief = str(args.get("brief", "")).strip()
+        raw_summary = args.get("include_rolling_summary", True)
+        include_rolling_summary = bool(raw_summary) if isinstance(raw_summary, bool) else True
+        raw_recent = args.get("include_recent_timeline", False)
+        include_recent_timeline = bool(raw_recent) if isinstance(raw_recent, bool) else False
+
+        try:
+            snapshot = await self._background_tasks.spawn_agent_task(
+                title=title,
+                brief=brief,
+                origin_turn_id=origin_turn_id,
+                include_rolling_summary=include_rolling_summary,
+                include_recent_timeline=include_recent_timeline,
+            )
+        except (BackgroundTaskCapacityError, ValueError) as exc:
+            err_msg = f"Error: {exc}"
+            return ToolExecutionResult(
+                ok=False,
+                llm_output=err_msg,
+                db_output=err_msg,
+                truncated=False,
+                exit_code=None,
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+
+        payload = json.dumps(
+            {
+                "task_id": snapshot.task_id,
+                "kind": snapshot.kind,
+                "title": snapshot.title,
+                "status": snapshot.status,
+                "message": (
+                    f"Started background Agent Task '{snapshot.title}' ({snapshot.task_id}). "
                     "You will receive a follow-up update automatically when it finishes."
                 ),
             },
@@ -1059,6 +1140,11 @@ class TurnOrchestrator:
                             origin_turn_id=turn_id,
                             approval_status="approved" if approval_status == "approved" else "auto",
                             approval_id=approval_id,
+                        )
+                    elif tc.name == "background_agent_spawn":
+                        result = await self._execute_background_agent_spawn(
+                            args=parsed_args,
+                            origin_turn_id=turn_id,
                         )
                     elif tc.name == "background_task_list":
                         result = await self._execute_background_task_list(parsed_args)

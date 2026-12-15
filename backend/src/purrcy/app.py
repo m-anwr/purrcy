@@ -194,6 +194,9 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 db=db,
                 ws_manager=ws_manager,
                 config=config,
+                llm_router=resolved_deps.llm_router,
+                approvals=approvals,
+                tier2_store=tier2_store,
                 trace_logger=trace_logger,
             )
             await background_tasks.reconcile_interrupted_on_startup()

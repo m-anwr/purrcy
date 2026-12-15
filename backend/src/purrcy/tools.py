@@ -38,8 +38,14 @@ READ_ONLY_TOOLS: frozenset[str] = frozenset(
     }
 )
 BACKGROUND_MANAGEMENT_TOOLS: frozenset[str] = frozenset({"background_task_cancel"})
+AUTO_APPROVED_TOOLS: frozenset[str] = (
+    READ_ONLY_TOOLS | BACKGROUND_MANAGEMENT_TOOLS | frozenset({"background_agent_spawn"})
+)
 SIDE_EFFECT_TOOLS: frozenset[str] = frozenset({"file_write", "shell_run", "background_shell_spawn"})
-ALL_TOOL_NAMES: frozenset[str] = READ_ONLY_TOOLS | BACKGROUND_MANAGEMENT_TOOLS | SIDE_EFFECT_TOOLS
+BACKGROUND_SPAWN_TOOL_NAMES: frozenset[str] = frozenset(
+    {"background_agent_spawn", "background_shell_spawn"}
+)
+ALL_TOOL_NAMES: frozenset[str] = AUTO_APPROVED_TOOLS | SIDE_EFFECT_TOOLS
 
 _SHELL_METACHAR_RE = re.compile(r"[;&|`$><\n\r]")
 
@@ -195,6 +201,53 @@ BACKGROUND_SPAWN_TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "background_agent_spawn",
+            "description": (
+                "Launch an autonomous background Agent Task (independent LLM and tool-calling "
+                "loop) to handle multi-step research, file inspection, or coding off the "
+                "Timeline so foreground conversation can continue immediately. Auto-approved "
+                "at spawn time; any write or non-allowlisted shell tool the Agent Task invokes "
+                "mid-flight will pause for user approval."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {
+                        "type": "string",
+                        "description": (
+                            "Short human-readable title shown on the Floating Status Stage "
+                            "(e.g. 'Audit auth module')."
+                        ),
+                    },
+                    "brief": {
+                        "type": "string",
+                        "description": (
+                            "Focused, self-contained handoff brief describing the objective, "
+                            "relevant paths or context, and expected deliverable."
+                        ),
+                    },
+                    "include_rolling_summary": {
+                        "type": "boolean",
+                        "description": (
+                            "Whether to include the conversation's Rolling Summary in the "
+                            "Agent Task context (default true)."
+                        ),
+                    },
+                    "include_recent_timeline": {
+                        "type": "boolean",
+                        "description": (
+                            "Whether to include a concise snippet of recent Timeline turns "
+                            "(default false)."
+                        ),
+                    },
+                },
+                "required": ["title", "brief"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "background_shell_spawn",
             "description": (
                 "Launch a long-running local shell command as a detached Background Task "
@@ -311,6 +364,10 @@ BACKGROUND_CANCEL_TOOL_SCHEMAS: list[dict[str, Any]] = [
     },
 ]
 
+AGENT_TASK_TOOL_SCHEMAS: list[dict[str, Any]] = [
+    *TOOL_SCHEMAS,
+    *BACKGROUND_READ_TOOL_SCHEMAS,
+]
 FOREGROUND_TOOL_SCHEMAS: list[dict[str, Any]] = [
     *TOOL_SCHEMAS,
     *BACKGROUND_SPAWN_TOOL_SCHEMAS,
@@ -380,8 +437,8 @@ def is_shell_command_allowlisted(command: str, allowlist_prefixes: Sequence[str]
 
 
 def requires_approval(tool_name: str, args: dict[str, Any], config: ToolsConfig) -> bool:
-    """Capability-tier Approval Gate policy: read-only auto-runs, side effects pause."""
-    if tool_name in READ_ONLY_TOOLS or tool_name in BACKGROUND_MANAGEMENT_TOOLS:
+    """Capability-tier Approval Gate policy: auto-approved tools run; side effects pause."""
+    if tool_name in AUTO_APPROVED_TOOLS:
         return False
     if tool_name in ("shell_run", "background_shell_spawn"):
         command = str(args.get("command", ""))
