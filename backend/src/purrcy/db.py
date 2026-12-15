@@ -63,7 +63,18 @@ class Database:
             if version <= current_version:
                 continue
             sql = sql_path.read_text(encoding="utf-8")
-            await self.connection.executescript(
-                f"BEGIN;\n{sql}\nPRAGMA user_version = {version};\nCOMMIT;"
-            )
+            await self.connection.execute("PRAGMA foreign_keys=OFF")
+            try:
+                await self.connection.executescript(
+                    f"BEGIN;\n{sql}\nPRAGMA user_version = {version};\nCOMMIT;"
+                )
+            finally:
+                await self.connection.execute("PRAGMA foreign_keys=ON")
+            fk_cursor = await self.connection.execute("PRAGMA foreign_key_check")
+            fk_violations = list(await fk_cursor.fetchall())
+            await fk_cursor.close()
+            if fk_violations:
+                raise RuntimeError(
+                    f"Foreign key check failed after migration {sql_path.name}: {fk_violations}"
+                )
             current_version = version

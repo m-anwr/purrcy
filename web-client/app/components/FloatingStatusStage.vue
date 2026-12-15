@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { MascotState, PendingApprovalSnapshot } from '../types/generated/types.gen'
+import type {
+  BackgroundTaskSnapshot,
+  MascotState,
+  PendingApprovalSnapshot,
+} from '../types/generated/types.gen'
 import type { StageLayout } from '../utils/stageLayout'
 import ApprovalGateCard from './ApprovalGateCard.vue'
 
@@ -17,6 +21,7 @@ const props = withDefaults(
     actionLabel?: string
     pendingApproval?: PendingApprovalSnapshot | null
     pendingApprovals?: PendingApprovalSnapshot[]
+    activeBackgroundTasks?: BackgroundTaskSnapshot[]
   }>(),
   {
     elapsedLabel: '',
@@ -24,6 +29,7 @@ const props = withDefaults(
     actionLabel: '',
     pendingApproval: null,
     pendingApprovals: () => [],
+    activeBackgroundTasks: () => [],
   },
 )
 
@@ -45,10 +51,23 @@ const approvalQueue = computed(() =>
 const activeApproval = computed(() => approvalQueue.value[0] ?? null)
 const approvalQueueCount = computed(() => approvalQueue.value.length)
 const hasApproval = computed(() => Boolean(activeApproval.value))
+const backgroundTaskCount = computed(() => props.activeBackgroundTasks.length)
+
+const effectiveLayout = computed<StageLayout>(() => {
+  if (
+    !props.activeTurnId
+    && backgroundTaskCount.value > 0
+    && !props.retryAvailable
+    && !props.actionLabel
+  ) {
+    return 'pill'
+  }
+  return props.layout
+})
 
 const isCompactCenter = computed(
   () =>
-    props.layout === 'center'
+    effectiveLayout.value === 'center'
     && (props.retryAvailable
       || Boolean(props.actionLabel)
       || hasApproval.value
@@ -76,7 +95,7 @@ const accentClasses = computed(() => {
 <template>
   <div
     class="pointer-events-none w-full"
-    :class="layout === 'dock' ? 'pb-0' : 'pb-2'"
+    :class="effectiveLayout === 'dock' ? 'pb-0' : 'pb-2'"
     style="
       padding-left: max(0.75rem, env(safe-area-inset-left));
       padding-right: max(0.75rem, env(safe-area-inset-right));
@@ -84,7 +103,7 @@ const accentClasses = computed(() => {
   >
     <!-- Peeking Center Stage (default: centered peeking mascot on sm+, collapses to compact horizontal header on mobile) -->
     <div
-      v-if="layout === 'center'"
+      v-if="effectiveLayout === 'center'"
       data-stage-layout="center"
       :data-stage-compact="isCompactCenter ? 'true' : 'false'"
       class="stage-transition pointer-events-auto mx-auto flex w-full flex-col items-center gap-1.5"
@@ -143,6 +162,12 @@ const accentClasses = computed(() => {
                   class="rounded-full bg-elevated px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted ring-1 ring-default"
                 >
                   1 of {{ approvalQueueCount }}
+                </span>
+                <span
+                  v-if="activeTurnId && backgroundTaskCount > 0"
+                  class="rounded-full bg-primary/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-primary ring-1 ring-primary/30"
+                >
+                  +{{ backgroundTaskCount }} bg
                 </span>
                 <span
                   v-if="activeTurnId && elapsedLabel"
@@ -211,6 +236,13 @@ const accentClasses = computed(() => {
                 class="rounded-full bg-elevated px-2 py-0.5 font-mono text-[11px] font-semibold text-muted ring-1 ring-default"
               >
                 1 of {{ approvalQueueCount }}
+              </span>
+              <span
+                v-if="activeTurnId && backgroundTaskCount > 0"
+                data-testid="background-count-badge"
+                class="rounded-full bg-primary/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-primary ring-1 ring-primary/30"
+              >
+                +{{ backgroundTaskCount }} bg
               </span>
               <span
                 v-if="activeTurnId && elapsedLabel"
@@ -288,6 +320,13 @@ const accentClasses = computed(() => {
           />
           <span class="truncate">{{ stageText }}</span>
           <span
+            v-if="activeTurnId && backgroundTaskCount > 0"
+            data-testid="background-count-badge"
+            class="shrink-0 rounded-full bg-primary/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-primary ring-1 ring-primary/30"
+          >
+            +{{ backgroundTaskCount }} bg
+          </span>
+          <span
             v-if="activeTurnId && elapsedLabel"
             class="shrink-0 font-mono text-[11px] text-primary"
           >
@@ -308,7 +347,7 @@ const accentClasses = computed(() => {
 
     <!-- Companion Shelf Dock (flush docked full-width shelf with top-aligned mascot column) -->
     <section
-      v-else-if="layout === 'dock'"
+      v-else-if="effectiveLayout === 'dock'"
       data-stage-layout="dock"
       class="stage-transition pointer-events-auto mx-auto flex w-full max-w-3xl items-start gap-4 rounded-t-2xl border border-b-0 px-4 py-3.5 shadow-lg backdrop-blur-md"
       :class="accentClasses"
@@ -352,6 +391,13 @@ const accentClasses = computed(() => {
             class="rounded-full bg-elevated px-2 py-0.5 font-mono text-[11px] font-semibold text-muted ring-1 ring-default"
           >
             1 of {{ approvalQueueCount }}
+          </span>
+          <span
+            v-if="activeTurnId && backgroundTaskCount > 0"
+            data-testid="background-count-badge"
+            class="rounded-full bg-primary/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-primary ring-1 ring-primary/30"
+          >
+            +{{ backgroundTaskCount }} bg
           </span>
           <span
             v-if="activeTurnId && elapsedLabel"
@@ -449,6 +495,13 @@ const accentClasses = computed(() => {
               class="rounded-full bg-elevated px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted ring-1 ring-default"
             >
               1 of {{ approvalQueueCount }}
+            </span>
+            <span
+              v-if="activeTurnId && backgroundTaskCount > 0"
+              data-testid="background-count-badge"
+              class="shrink-0 rounded-full bg-primary/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-primary ring-1 ring-primary/30"
+            >
+              +{{ backgroundTaskCount }} bg
             </span>
             <span
               v-if="activeTurnId && elapsedLabel"

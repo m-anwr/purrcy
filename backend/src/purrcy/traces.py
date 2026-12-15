@@ -239,7 +239,7 @@ class TurnTraceService:
         return TurnTraceResponse(
             turn_id=tid,
             status=cast(
-                Literal["running", "completed", "cancelled", "error"],
+                Literal["running", "completed", "cancelled", "error", "backgrounded"],
                 str(row["status"]),
             ),
             started_at=str(row["started_at"]),

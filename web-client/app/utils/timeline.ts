@@ -1,4 +1,5 @@
 import type {
+  BackgroundTaskSnapshot,
   MascotState,
   PendingApprovalSnapshot,
   ServerEvent,
@@ -32,6 +33,18 @@ export interface TimelineStateSnapshot {
   retryAvailable: boolean
   pendingApprovals: PendingApprovalSnapshot[]
   pendingApproval: PendingApprovalSnapshot | null
+  activeBackgroundTasks: BackgroundTaskSnapshot[]
+}
+
+function isActiveBackgroundStatus(status: BackgroundTaskSnapshot['status']): boolean {
+  return status === 'running' || status === 'awaiting_approval'
+}
+
+function formatBackgroundStageText(tasks: BackgroundTaskSnapshot[]): string {
+  if (tasks.length === 1) {
+    return tasks[0]!.title
+  }
+  return `${tasks.length} background tasks`
 }
 
 function orderPendingApprovals(approvals: PendingApprovalSnapshot[]): PendingApprovalSnapshot[] {
@@ -75,6 +88,7 @@ export class TimelineController {
   private preWatchdogStageText: string | null = null
   private retryAvailable = false
   private pendingApprovals: PendingApprovalSnapshot[] = []
+  private activeBackgroundTasks: BackgroundTaskSnapshot[] = []
 
   private completedTriggeredForTurn: string | null = null
   private completedTimer: ReturnType<typeof setTimeout> | null = null
@@ -103,6 +117,7 @@ export class TimelineController {
       retryAvailable: this.retryAvailable,
       pendingApprovals: [...this.pendingApprovals],
       pendingApproval: this.pendingApprovals[0] ?? null,
+      activeBackgroundTasks: [...this.activeBackgroundTasks],
     }
   }
 
@@ -180,6 +195,9 @@ export class TimelineController {
         // Do not advance latestSeq here; latestSeq only advances from actually received
         // messages (mergeHistory / timeline.message) so failed history fetches can retry.
         this.pendingApprovals = orderPendingApprovals(event.pending_approvals ?? [])
+        this.activeBackgroundTasks = (event.active_background_tasks ?? []).filter((task) =>
+          isActiveBackgroundStatus(task.status),
+        )
         if (event.turn_id) {
           this.clearCompletedTimer()
           this.clearDozingTimer()
@@ -196,16 +214,7 @@ export class TimelineController {
         } else {
           this.clearWatchdogFlags(false)
           this.clearActiveTurnState()
-          if (this.pendingApprovals.length > 0) {
-            this.clearCompletedTimer()
-            this.clearDozingTimer()
-            this.mascotState = 'alert'
-            this.stageText = 'Needs your approval'
-            this.stageVisible = true
-            this.activeSpriteUrl = this.picker.pick('alert')
-          } else if (!this.retryAvailable) {
-            this.scheduleDozingTimer()
-          }
+          this.applyIdleStageState()
         }
         this.emit()
         return
@@ -266,8 +275,8 @@ export class TimelineController {
             this.stageText = 'Needs your approval'
             this.stageVisible = true
             this.activeSpriteUrl = this.picker.pick('alert')
-          } else {
-            this.scheduleDozingTimer()
+          } else if (this.completedTimer === null) {
+            this.applyIdleStageState()
           }
         }
         this.emit()
@@ -288,21 +297,14 @@ export class TimelineController {
         this.clearCompletedTimer()
         this.clearActiveTurnState()
         if (event.code === 'turn_cancelled') {
-          if (this.pendingApprovals.length > 0) {
-            this.mascotState = 'alert'
-            this.stageText = 'Needs your approval'
-            this.stageVisible = true
-            this.activeSpriteUrl = this.picker.pick('alert')
-          } else {
-            this.stageVisible = false
-          }
+          this.applyIdleStageState(true)
         } else {
           this.mascotState = 'embarrassed'
           this.stageText = event.message
           this.stageVisible = true
           this.activeSpriteUrl = this.picker.pick('embarrassed')
+          this.scheduleDozingTimer()
         }
-        this.scheduleDozingTimer()
         this.emit()
         return
       }
@@ -351,11 +353,36 @@ export class TimelineController {
         )
         if (this.pendingApprovals.length !== beforeLen) {
           if (this.pendingApprovals.length === 0 && this.activeTurnId === null) {
-            this.stageVisible = false
-            this.scheduleDozingTimer()
+            this.applyIdleStageState(true)
           }
           this.emit()
         }
+        return
+      }
+
+      case 'background.updated': {
+        const nextTask = event.task
+        const existingIdx = this.activeBackgroundTasks.findIndex(
+          (item) => item.task_id === nextTask.task_id,
+        )
+        if (isActiveBackgroundStatus(nextTask.status)) {
+          const updated = [...this.activeBackgroundTasks]
+          if (existingIdx >= 0) {
+            updated[existingIdx] = nextTask
+          } else {
+            updated.push(nextTask)
+          }
+          this.activeBackgroundTasks = updated
+        } else if (existingIdx >= 0) {
+          this.activeBackgroundTasks = this.activeBackgroundTasks.filter(
+            (item) => item.task_id !== nextTask.task_id,
+          )
+        }
+
+        if (this.activeTurnId === null && this.completedTimer === null) {
+          this.applyIdleStageState(true)
+        }
+        this.emit()
         return
       }
 
@@ -370,6 +397,7 @@ export class TimelineController {
     this.messagesBySeq.clear()
     this.latestSeq = 0
     this.pendingApprovals = []
+    this.activeBackgroundTasks = []
     this.clearActiveTurnState()
     this.mascotState = 'greeting'
     this.stageText = 'Ready when you are.'
@@ -422,26 +450,54 @@ export class TimelineController {
     this.clearCompletedTimer()
     this.completedTimer = setTimeout(() => {
       this.completedTimer = null
-      if (this.pendingApprovals.length > 0) {
-        this.mascotState = 'alert'
-        this.stageText = 'Needs your approval'
-        this.stageVisible = true
-        this.activeSpriteUrl = this.picker.pick('alert')
-      } else {
-        this.stageVisible = false
-      }
+      this.applyIdleStageState(true)
       this.emit()
     }, COMPLETED_DISMISS_MS)
   }
 
+  private applyIdleStageState(hideWhenEmpty = false): void {
+    if (this.pendingApprovals.length > 0) {
+      this.clearCompletedTimer()
+      this.clearDozingTimer()
+      this.mascotState = 'alert'
+      this.stageText = 'Needs your approval'
+      this.stageVisible = true
+      this.activeSpriteUrl = this.picker.pick('alert')
+      return
+    }
+    if (this.activeBackgroundTasks.length > 0) {
+      this.clearCompletedTimer()
+      this.clearDozingTimer()
+      this.mascotState = 'executing'
+      this.stageText = formatBackgroundStageText(this.activeBackgroundTasks)
+      this.stageVisible = true
+      this.activeSpriteUrl = this.picker.pick('executing')
+      return
+    }
+    if (hideWhenEmpty && !this.retryAvailable) {
+      this.stageVisible = false
+    }
+    if (!this.retryAvailable) {
+      this.scheduleDozingTimer()
+    }
+  }
+
   private scheduleDozingTimer(): void {
-    if (this.activeTurnId !== null || this.pendingApprovals.length > 0) {
+    if (
+      this.activeTurnId !== null
+      || this.pendingApprovals.length > 0
+      || this.activeBackgroundTasks.length > 0
+    ) {
       return
     }
     this.clearDozingTimer()
     this.dozingTimer = setTimeout(() => {
       this.dozingTimer = null
-      if (this.activeTurnId !== null || this.pendingApprovals.length > 0) {
+      if (
+        this.activeTurnId !== null
+        || this.pendingApprovals.length > 0
+        || this.activeBackgroundTasks.length > 0
+      ) {
         return
       }
       this.mascotState = 'dozing'

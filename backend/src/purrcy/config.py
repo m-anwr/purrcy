@@ -49,6 +49,12 @@ trace_retention_days = 90
 default_working_dir = ""
 shell_allowlist_prefixes = []
 
+[background_tasks]
+max_concurrent = 4
+agent_max_iterations = 25
+shell_default_timeout_seconds = 1800
+shell_max_timeout_seconds = 7200
+
 [logging]
 level = "INFO"
 to_file = true
@@ -93,6 +99,13 @@ class ToolsConfig(BaseModel):
     shell_allowlist_prefixes: list[str] = Field(default_factory=list)
 
 
+class BackgroundTasksConfig(BaseModel):
+    max_concurrent: int = Field(default=4, ge=1, le=32)
+    agent_max_iterations: int = Field(default=25, ge=1, le=100)
+    shell_default_timeout_seconds: float = Field(default=1800.0, gt=0.0, le=86400.0)
+    shell_max_timeout_seconds: float = Field(default=7200.0, gt=0.0, le=86400.0)
+
+
 class LoggingConfig(BaseModel):
     level: str = "INFO"
     to_file: bool = True
@@ -105,6 +118,7 @@ class HostConfig(BaseModel):
     llm: LLMConfig = Field(default_factory=LLMConfig)
     memory: MemoryConfig = Field(default_factory=MemoryConfig)
     tools: ToolsConfig = Field(default_factory=ToolsConfig)
+    background_tasks: BackgroundTasksConfig = Field(default_factory=BackgroundTasksConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
 
 
@@ -123,6 +137,22 @@ _ENV_MAP: dict[str, tuple[str, str, type[Any]]] = {
     "PURRCY_MEMORY_TRACE_RETENTION_DAYS": ("memory", "trace_retention_days", int),
     "PURRCY_TOOLS_DEFAULT_WORKING_DIR": ("tools", "default_working_dir", str),
     "PURRCY_TOOLS_SHELL_ALLOWLIST_PREFIXES": ("tools", "shell_allowlist_prefixes", list),
+    "PURRCY_BACKGROUND_TASKS_MAX_CONCURRENT": ("background_tasks", "max_concurrent", int),
+    "PURRCY_BACKGROUND_TASKS_AGENT_MAX_ITERATIONS": (
+        "background_tasks",
+        "agent_max_iterations",
+        int,
+    ),
+    "PURRCY_BACKGROUND_TASKS_SHELL_DEFAULT_TIMEOUT_SECONDS": (
+        "background_tasks",
+        "shell_default_timeout_seconds",
+        float,
+    ),
+    "PURRCY_BACKGROUND_TASKS_SHELL_MAX_TIMEOUT_SECONDS": (
+        "background_tasks",
+        "shell_max_timeout_seconds",
+        float,
+    ),
     "PURRCY_LOGGING_LEVEL": ("logging", "level", str),
     "PURRCY_LOGGING_TO_FILE": ("logging", "to_file", bool),
 }
