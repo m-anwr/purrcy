@@ -1,0 +1,107 @@
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from 'vue'
+import type { BackgroundTaskSnapshot } from '../types/generated/types.gen'
+
+defineProps<{
+  tasks: BackgroundTaskSnapshot[]
+}>()
+
+const emit = defineEmits<{
+  cancelTask: [taskId: string]
+  inspectTask: [taskId: string]
+}>()
+
+const nowMs = ref(Date.now())
+let ticker: ReturnType<typeof setInterval> | null = null
+
+onMounted(() => {
+  ticker = setInterval(() => {
+    nowMs.value = Date.now()
+  }, 1000)
+})
+
+onBeforeUnmount(() => {
+  if (ticker !== null) {
+    clearInterval(ticker)
+    ticker = null
+  }
+})
+
+function formatElapsed(task: BackgroundTaskSnapshot): string {
+  const refTime = task.started_at ?? task.created_at
+  const startMs = Date.parse(refTime)
+  if (Number.isNaN(startMs)) {
+    return '0s'
+  }
+  const secs = Math.max(0, Math.floor((nowMs.value - startMs) / 1000))
+  if (secs < 60) {
+    return `${secs}s`
+  }
+  const mins = Math.floor(secs / 60)
+  const rem = secs % 60
+  return `${mins}m ${rem}s`
+}
+</script>
+
+<template>
+  <div
+    data-testid="background-task-tray"
+    class="flex w-full flex-col gap-2 border-t border-default/70 pt-2"
+  >
+    <ul class="m-0 flex list-none flex-col gap-2 p-0">
+      <li
+        v-for="task in tasks"
+        :key="task.task_id"
+        data-testid="background-task-item"
+        :data-task-id="task.task_id"
+        class="flex flex-col gap-1.5 rounded-xl border border-default/80 bg-elevated/70 px-3 py-2 text-left"
+      >
+        <div class="flex items-center gap-2">
+          <span
+            data-testid="background-task-kind"
+            class="shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wide ring-1"
+            :class="
+              task.kind === 'agent'
+                ? 'bg-info/15 text-info ring-info/30'
+                : 'bg-primary/15 text-primary ring-primary/30'
+            "
+          >
+            {{ task.kind }}
+          </span>
+          <span class="min-w-0 flex-1 truncate text-xs font-semibold text-highlighted">
+            {{ task.title }}
+          </span>
+          <span
+            data-testid="background-task-elapsed"
+            class="shrink-0 font-mono text-[11px] text-muted"
+          >
+            {{ formatElapsed(task) }}
+          </span>
+          <button
+            type="button"
+            data-testid="background-task-trace-btn"
+            class="shrink-0 rounded-md bg-default px-2 py-0.5 text-[11px] font-medium text-default ring-1 ring-default hover:bg-accented"
+            @click="emit('inspectTask', task.task_id)"
+          >
+            Trace
+          </button>
+          <button
+            type="button"
+            data-testid="background-task-cancel-btn"
+            class="shrink-0 rounded-md bg-error/15 px-2 py-0.5 text-[11px] font-semibold text-error ring-1 ring-error/40 hover:bg-error/25"
+            @click="emit('cancelTask', task.task_id)"
+          >
+            Cancel
+          </button>
+        </div>
+        <p
+          v-if="task.progress_preview"
+          data-testid="background-task-preview"
+          class="m-0 truncate font-mono text-[11px] text-muted"
+        >
+          {{ task.progress_preview }}
+        </p>
+      </li>
+    </ul>
+  </div>
+</template>

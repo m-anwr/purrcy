@@ -347,13 +347,23 @@ class ApprovalRespondEvent(BaseModel):
     decision: Literal["approve", "reject"]
 
 
+class BackgroundCancelEvent(BaseModel):
+    type: Literal["background.cancel"]
+    task_id: str
+
+
 class PingEvent(BaseModel):
     type: Literal["ping"]
     ts: int
 
 
 ClientEvent = Annotated[
-    AuthHelloEvent | PromptSendEvent | TurnCancelEvent | ApprovalRespondEvent | PingEvent,
+    AuthHelloEvent
+    | PromptSendEvent
+    | TurnCancelEvent
+    | ApprovalRespondEvent
+    | BackgroundCancelEvent
+    | PingEvent,
     Field(discriminator="type"),
 ]
 
@@ -391,6 +401,38 @@ class BackgroundTaskSnapshot(BaseModel):
 
 def _empty_background_task_list() -> list[BackgroundTaskSnapshot]:
     return []
+
+
+class BackgroundTaskListResponse(BaseModel):
+    tasks: list[BackgroundTaskSnapshot]
+    total: int
+
+
+class BackgroundTaskTraceResponse(BaseModel):
+    task_id: str
+    kind: BackgroundTaskKind
+    title: str
+    status: BackgroundTaskStatus
+    origin_turn_id: str | None = None
+    brief_or_command: str
+    working_dir: str | None = None
+    timeout_seconds: float | None = None
+    model_used: str | None = None
+    progress_preview: str = ""
+    result_summary: str | None = None
+    output_text: str | None = None
+    exit_code: int | None = None
+    error_message: str | None = None
+    created_at: str
+    started_at: str | None = None
+    completed_at: str | None = None
+    tool_runs: list[ToolRunTraceItem] = Field(default_factory=_empty_tool_run_list)
+
+
+class BackgroundTaskCancelResponse(BaseModel):
+    task_id: str
+    cancelled: bool
+    status: BackgroundTaskStatus
 
 
 class PendingApprovalSnapshot(BaseModel):

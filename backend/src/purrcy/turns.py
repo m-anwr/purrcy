@@ -45,11 +45,14 @@ from purrcy.tier2_memory import (
 )
 from purrcy.tools import (
     APPROVAL_TIMEOUT_SECONDS,
+    DB_OUTPUT_MAX_BYTES,
     FOREGROUND_TOOL_SCHEMAS,
+    LLM_OUTPUT_MAX_BYTES,
     MAX_TOOL_ITERATIONS,
     TOOL_SCHEMAS,
     LocalToolRunner,
     ToolExecutionResult,
+    truncate_head_tail,
 )
 from purrcy.traces import StructuredTraceLogger
 
@@ -133,6 +136,9 @@ def _tool_stage_label(tool_name: str) -> str:
         "file_write": "Writing file...",
         "shell_run": "Running command...",
         "background_shell_spawn": "Launching background task...",
+        "background_task_list": "Checking background tasks...",
+        "background_task_inspect": "Inspecting background task...",
+        "background_task_cancel": "Cancelling background task...",
     }
     return labels.get(tool_name, f"Running {tool_name}...")
 
@@ -658,6 +664,144 @@ class TurnOrchestrator:
             duration_ms=int((time.monotonic() - started) * 1000),
         )
 
+    @staticmethod
+    def _compute_elapsed_seconds(
+        started_at: str | None,
+        created_at: str,
+        completed_at: str | None,
+    ) -> int:
+        ref_start = started_at or created_at
+        try:
+            start_dt = datetime.fromisoformat(ref_start)
+            end_dt = datetime.fromisoformat(completed_at) if completed_at else datetime.now(UTC)
+            return max(0, int((end_dt - start_dt).total_seconds()))
+        except ValueError:
+            return 0
+
+    def _package_background_tool_output(
+        self,
+        raw_output: str,
+        *,
+        ok: bool,
+        exit_code: int | None,
+        started: float,
+    ) -> ToolExecutionResult:
+        duration_ms = int((time.monotonic() - started) * 1000)
+        db_output, db_truncated = truncate_head_tail(raw_output, DB_OUTPUT_MAX_BYTES)
+        llm_output, llm_truncated = truncate_head_tail(raw_output, LLM_OUTPUT_MAX_BYTES)
+        return ToolExecutionResult(
+            ok=ok,
+            llm_output=llm_output,
+            db_output=db_output,
+            truncated=db_truncated or llm_truncated,
+            exit_code=exit_code,
+            duration_ms=duration_ms,
+        )
+
+    async def _execute_background_task_list(self, args: dict[str, Any]) -> ToolExecutionResult:
+        started = time.monotonic()
+        if self._background_tasks is None:
+            return self._package_background_tool_output(
+                "Error: Background Tasks are not enabled on this Host Node.",
+                ok=False,
+                exit_code=None,
+                started=started,
+            )
+        raw_limit = args.get("limit", 10)
+        limit = max(1, min(50, int(raw_limit) if isinstance(raw_limit, int) else 10))
+        active_only = bool(args.get("active_only", False))
+
+        tasks, total = await self._background_tasks.list_tasks(
+            limit=limit,
+            active_only=active_only,
+        )
+        items = [
+            {
+                "task_id": task.task_id,
+                "kind": task.kind,
+                "title": task.title,
+                "status": task.status,
+                "elapsed_seconds": self._compute_elapsed_seconds(
+                    task.started_at, task.created_at, task.completed_at
+                ),
+                "progress_preview": task.progress_preview,
+                "result_summary": task.result_summary,
+                "exit_code": task.exit_code,
+                "error_message": task.error_message,
+                "created_at": task.created_at,
+                "started_at": task.started_at,
+                "completed_at": task.completed_at,
+            }
+            for task in tasks
+        ]
+        payload = json.dumps({"tasks": items, "total": total}, indent=2, sort_keys=True)
+        return self._package_background_tool_output(payload, ok=True, exit_code=0, started=started)
+
+    async def _execute_background_task_inspect(self, args: dict[str, Any]) -> ToolExecutionResult:
+        started = time.monotonic()
+        if self._background_tasks is None:
+            return self._package_background_tool_output(
+                "Error: Background Tasks are not enabled on this Host Node.",
+                ok=False,
+                exit_code=None,
+                started=started,
+            )
+        task_id = str(args.get("task_id", "")).strip()
+        if not task_id:
+            return self._package_background_tool_output(
+                "Error: 'task_id' is required.",
+                ok=False,
+                exit_code=None,
+                started=started,
+            )
+        trace = await self._background_tasks.get_task_trace(task_id)
+        if trace is None:
+            return self._package_background_tool_output(
+                f"Error: Background Task not found: {task_id}",
+                ok=False,
+                exit_code=None,
+                started=started,
+            )
+        payload = json.dumps(trace.model_dump(mode="json"), indent=2, sort_keys=True)
+        return self._package_background_tool_output(payload, ok=True, exit_code=0, started=started)
+
+    async def _execute_background_task_cancel(self, args: dict[str, Any]) -> ToolExecutionResult:
+        started = time.monotonic()
+        if self._background_tasks is None:
+            return self._package_background_tool_output(
+                "Error: Background Tasks are not enabled on this Host Node.",
+                ok=False,
+                exit_code=None,
+                started=started,
+            )
+        task_id = str(args.get("task_id", "")).strip()
+        if not task_id:
+            return self._package_background_tool_output(
+                "Error: 'task_id' is required.",
+                ok=False,
+                exit_code=None,
+                started=started,
+            )
+        cancelled = await self._background_tasks.cancel_task(task_id)
+        trace = await self._background_tasks.get_task_trace(task_id)
+        if trace is None:
+            return self._package_background_tool_output(
+                f"Error: Background Task not found: {task_id}",
+                ok=False,
+                exit_code=None,
+                started=started,
+            )
+        payload = json.dumps(
+            {
+                "task_id": task_id,
+                "cancelled": cancelled,
+                "status": trace.status,
+                "title": trace.title,
+            },
+            sort_keys=True,
+        )
+        return self._package_background_tool_output(payload, ok=True, exit_code=0, started=started)
+
     async def _await_approval(
         self,
         *,
@@ -916,6 +1060,12 @@ class TurnOrchestrator:
                             approval_status="approved" if approval_status == "approved" else "auto",
                             approval_id=approval_id,
                         )
+                    elif tc.name == "background_task_list":
+                        result = await self._execute_background_task_list(parsed_args)
+                    elif tc.name == "background_task_inspect":
+                        result = await self._execute_background_task_inspect(parsed_args)
+                    elif tc.name == "background_task_cancel":
+                        result = await self._execute_background_task_cancel(parsed_args)
                     else:
                         result = await self._tool_runner.execute(tc.name, parsed_args)
                     await self._persist_tool_run(

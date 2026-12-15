@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type {
   BackgroundTaskSnapshot,
   MascotState,
@@ -7,6 +7,7 @@ import type {
 } from '../types/generated/types.gen'
 import type { StageLayout } from '../utils/stageLayout'
 import ApprovalGateCard from './ApprovalGateCard.vue'
+import BackgroundTaskTray from './BackgroundTaskTray.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -39,7 +40,11 @@ const emit = defineEmits<{
   action: []
   approve: [approvalId: string]
   reject: [approvalId: string]
+  cancelBackgroundTask: [taskId: string]
+  inspectBackgroundTask: [taskId: string]
 }>()
+
+const backgroundDrawerOpen = ref(false)
 
 const approvalQueue = computed(() =>
   props.pendingApprovals.length > 0
@@ -52,6 +57,23 @@ const activeApproval = computed(() => approvalQueue.value[0] ?? null)
 const approvalQueueCount = computed(() => approvalQueue.value.length)
 const hasApproval = computed(() => Boolean(activeApproval.value))
 const backgroundTaskCount = computed(() => props.activeBackgroundTasks.length)
+const showBackgroundTray = computed(
+  () => backgroundDrawerOpen.value && backgroundTaskCount.value > 0,
+)
+
+watch(backgroundTaskCount, (count) => {
+  if (count === 0) {
+    backgroundDrawerOpen.value = false
+  }
+})
+
+function toggleBackgroundDrawer(): void {
+  if (backgroundTaskCount.value === 0) {
+    backgroundDrawerOpen.value = false
+    return
+  }
+  backgroundDrawerOpen.value = !backgroundDrawerOpen.value
+}
 
 const effectiveLayout = computed<StageLayout>(() => {
   if (
@@ -163,12 +185,15 @@ const accentClasses = computed(() => {
                 >
                   1 of {{ approvalQueueCount }}
                 </span>
-                <span
+                <button
                   v-if="activeTurnId && backgroundTaskCount > 0"
-                  class="rounded-full bg-primary/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-primary ring-1 ring-primary/30"
+                  type="button"
+                  :aria-expanded="showBackgroundTray"
+                  class="rounded-full bg-primary/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-primary ring-1 ring-primary/30 hover:bg-primary/25"
+                  @click="toggleBackgroundDrawer"
                 >
                   +{{ backgroundTaskCount }} bg
-                </span>
+                </button>
                 <span
                   v-if="activeTurnId && elapsedLabel"
                   class="ml-auto shrink-0 font-mono text-[11px] text-warning"
@@ -237,13 +262,16 @@ const accentClasses = computed(() => {
               >
                 1 of {{ approvalQueueCount }}
               </span>
-              <span
+              <button
                 v-if="activeTurnId && backgroundTaskCount > 0"
+                type="button"
                 data-testid="background-count-badge"
-                class="rounded-full bg-primary/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-primary ring-1 ring-primary/30"
+                :aria-expanded="showBackgroundTray"
+                class="rounded-full bg-primary/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-primary ring-1 ring-primary/30 hover:bg-primary/25"
+                @click="toggleBackgroundDrawer"
               >
                 +{{ backgroundTaskCount }} bg
-              </span>
+              </button>
               <span
                 v-if="activeTurnId && elapsedLabel"
                 class="font-mono text-[11px] text-warning"
@@ -291,6 +319,13 @@ const accentClasses = computed(() => {
             @approve="emit('approve', $event)"
             @reject="emit('reject', $event)"
           />
+
+          <BackgroundTaskTray
+            v-if="showBackgroundTray"
+            :tasks="activeBackgroundTasks"
+            @cancel-task="emit('cancelBackgroundTask', $event)"
+            @inspect-task="emit('inspectBackgroundTask', $event)"
+          />
         </div>
       </template>
 
@@ -319,13 +354,16 @@ const accentClasses = computed(() => {
             }"
           />
           <span class="truncate">{{ stageText }}</span>
-          <span
+          <button
             v-if="activeTurnId && backgroundTaskCount > 0"
+            type="button"
             data-testid="background-count-badge"
-            class="shrink-0 rounded-full bg-primary/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-primary ring-1 ring-primary/30"
+            :aria-expanded="showBackgroundTray"
+            class="shrink-0 rounded-full bg-primary/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-primary ring-1 ring-primary/30 hover:bg-primary/25"
+            @click="toggleBackgroundDrawer"
           >
             +{{ backgroundTaskCount }} bg
-          </span>
+          </button>
           <span
             v-if="activeTurnId && elapsedLabel"
             class="shrink-0 font-mono text-[11px] text-primary"
@@ -341,6 +379,18 @@ const accentClasses = computed(() => {
           >
             ×
           </button>
+        </div>
+
+        <div
+          v-if="showBackgroundTray"
+          class="w-full rounded-2xl border px-3 py-2 shadow-lg backdrop-blur-md"
+          :class="accentClasses"
+        >
+          <BackgroundTaskTray
+            :tasks="activeBackgroundTasks"
+            @cancel-task="emit('cancelBackgroundTask', $event)"
+            @inspect-task="emit('inspectBackgroundTask', $event)"
+          />
         </div>
       </template>
     </div>
@@ -392,13 +442,16 @@ const accentClasses = computed(() => {
           >
             1 of {{ approvalQueueCount }}
           </span>
-          <span
+          <button
             v-if="activeTurnId && backgroundTaskCount > 0"
+            type="button"
             data-testid="background-count-badge"
-            class="rounded-full bg-primary/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-primary ring-1 ring-primary/30"
+            :aria-expanded="showBackgroundTray"
+            class="rounded-full bg-primary/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-primary ring-1 ring-primary/30 hover:bg-primary/25"
+            @click="toggleBackgroundDrawer"
           >
             +{{ backgroundTaskCount }} bg
-          </span>
+          </button>
           <span
             v-if="activeTurnId && elapsedLabel"
             class="font-mono text-xs text-muted"
@@ -445,6 +498,13 @@ const accentClasses = computed(() => {
           @approve="emit('approve', $event)"
           @reject="emit('reject', $event)"
         />
+
+        <BackgroundTaskTray
+          v-if="showBackgroundTray"
+          :tasks="activeBackgroundTasks"
+          @cancel-task="emit('cancelBackgroundTask', $event)"
+          @inspect-task="emit('inspectBackgroundTask', $event)"
+        />
       </div>
     </section>
 
@@ -472,7 +532,23 @@ const accentClasses = computed(() => {
 
         <div class="min-w-0 flex-1">
           <div class="flex flex-wrap items-center gap-2">
-            <span class="truncate text-sm font-semibold text-highlighted">
+            <button
+              v-if="!activeTurnId && backgroundTaskCount > 0"
+              type="button"
+              data-testid="background-tray-toggle"
+              :aria-expanded="showBackgroundTray"
+              class="inline-flex min-w-0 items-center gap-1.5 text-left text-sm font-semibold text-highlighted hover:text-primary"
+              @click="toggleBackgroundDrawer"
+            >
+              <span class="truncate">{{ stageText }}</span>
+              <span class="shrink-0 font-mono text-[11px] text-muted">
+                {{ showBackgroundTray ? '▾' : '▸' }}
+              </span>
+            </button>
+            <span
+              v-else
+              class="truncate text-sm font-semibold text-highlighted"
+            >
               {{ stageText }}
             </span>
             <span
@@ -496,13 +572,16 @@ const accentClasses = computed(() => {
             >
               1 of {{ approvalQueueCount }}
             </span>
-            <span
+            <button
               v-if="activeTurnId && backgroundTaskCount > 0"
+              type="button"
               data-testid="background-count-badge"
-              class="shrink-0 rounded-full bg-primary/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-primary ring-1 ring-primary/30"
+              :aria-expanded="showBackgroundTray"
+              class="shrink-0 rounded-full bg-primary/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-primary ring-1 ring-primary/30 hover:bg-primary/25"
+              @click="toggleBackgroundDrawer"
             >
               +{{ backgroundTaskCount }} bg
-            </span>
+            </button>
             <span
               v-if="activeTurnId && elapsedLabel"
               class="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 font-mono text-[11px] text-primary"
@@ -553,6 +632,14 @@ const accentClasses = computed(() => {
         class="pb-1"
         @approve="emit('approve', $event)"
         @reject="emit('reject', $event)"
+      />
+
+      <BackgroundTaskTray
+        v-if="showBackgroundTray"
+        :tasks="activeBackgroundTasks"
+        class="pb-1"
+        @cancel-task="emit('cancelBackgroundTask', $event)"
+        @inspect-task="emit('inspectBackgroundTask', $event)"
       />
     </div>
   </div>

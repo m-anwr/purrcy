@@ -213,6 +213,78 @@
         "title": "AuthHelloEvent",
         "type": "object"
       },
+      "BackgroundCancelEvent": {
+        "properties": {
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          },
+          "type": {
+            "const": "background.cancel",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "task_id"
+        ],
+        "title": "BackgroundCancelEvent",
+        "type": "object"
+      },
+      "BackgroundTaskCancelResponse": {
+        "properties": {
+          "cancelled": {
+            "title": "Cancelled",
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "awaiting_approval",
+              "completed",
+              "failed",
+              "cancelled",
+              "timed_out",
+              "interrupted"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "cancelled",
+          "status"
+        ],
+        "title": "BackgroundTaskCancelResponse",
+        "type": "object"
+      },
+      "BackgroundTaskListResponse": {
+        "properties": {
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/BackgroundTaskSnapshot"
+            },
+            "title": "Tasks",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "tasks",
+          "total"
+        ],
+        "title": "BackgroundTaskListResponse",
+        "type": "object"
+      },
       "BackgroundTaskSnapshot": {
         "properties": {
           "completed_at": {
@@ -336,6 +408,179 @@
         "title": "BackgroundTaskSnapshot",
         "type": "object"
       },
+      "BackgroundTaskTraceResponse": {
+        "properties": {
+          "brief_or_command": {
+            "title": "Brief Or Command",
+            "type": "string"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "exit_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Code"
+          },
+          "kind": {
+            "enum": [
+              "agent",
+              "shell"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "model_used": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Used"
+          },
+          "origin_turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin Turn Id"
+          },
+          "output_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Text"
+          },
+          "progress_preview": {
+            "default": "",
+            "title": "Progress Preview",
+            "type": "string"
+          },
+          "result_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Summary"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "awaiting_approval",
+              "completed",
+              "failed",
+              "cancelled",
+              "timed_out",
+              "interrupted"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          },
+          "timeout_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeout Seconds"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "tool_runs": {
+            "items": {
+              "$ref": "#/components/schemas/ToolRunTraceItem"
+            },
+            "title": "Tool Runs",
+            "type": "array"
+          },
+          "working_dir": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Working Dir"
+          }
+        },
+        "required": [
+          "task_id",
+          "kind",
+          "title",
+          "status",
+          "brief_or_command",
+          "created_at"
+        ],
+        "title": "BackgroundTaskTraceResponse",
+        "type": "object"
+      },
       "BackgroundUpdatedEvent": {
         "properties": {
           "task": {
@@ -359,6 +604,7 @@
           "mapping": {
             "approval.respond": "#/components/schemas/ApprovalRespondEvent",
             "auth.hello": "#/components/schemas/AuthHelloEvent",
+            "background.cancel": "#/components/schemas/BackgroundCancelEvent",
             "ping": "#/components/schemas/PingEvent",
             "prompt.send": "#/components/schemas/PromptSendEvent",
             "turn.cancel": "#/components/schemas/TurnCancelEvent"
@@ -377,6 +623,9 @@
           },
           {
             "$ref": "#/components/schemas/ApprovalRespondEvent"
+          },
+          {
+            "$ref": "#/components/schemas/BackgroundCancelEvent"
           },
           {
             "$ref": "#/components/schemas/PingEvent"
@@ -2663,6 +2912,196 @@
         "summary": "Refresh Tokens",
         "tags": [
           "auth"
+        ]
+      }
+    },
+    "/api/background-tasks": {
+      "get": {
+        "operationId": "listBackgroundTasks",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "running",
+                    "awaiting_approval",
+                    "completed",
+                    "failed",
+                    "cancelled",
+                    "timed_out",
+                    "interrupted"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "active_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Active Only",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackgroundTaskListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Background Tasks",
+        "tags": [
+          "background-tasks"
+        ]
+      }
+    },
+    "/api/background-tasks/{task_id}": {
+      "get": {
+        "operationId": "getBackgroundTaskTrace",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackgroundTaskTraceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Background Task Trace",
+        "tags": [
+          "background-tasks"
+        ]
+      }
+    },
+    "/api/background-tasks/{task_id}/cancel": {
+      "post": {
+        "operationId": "cancelBackgroundTask",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackgroundTaskCancelResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Cancel Background Task",
+        "tags": [
+          "background-tasks"
         ]
       }
     },

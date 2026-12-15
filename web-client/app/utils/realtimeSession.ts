@@ -335,6 +335,16 @@ export class RealtimeSession {
     })
   }
 
+  cancelBackgroundTask(taskId: string): boolean {
+    if (!taskId) {
+      return false
+    }
+    return this.sendWsEvent({
+      type: 'background.cancel',
+      task_id: taskId,
+    })
+  }
+
   retryStalledTurn(): void {
     this.awaitingManualRetry = false
     this.reconcilingRetry = true

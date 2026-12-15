@@ -28,6 +28,10 @@ from purrcy.auth import (
 from purrcy.background_tasks import BackgroundTaskManager
 from purrcy.config import HostConfig, load_config_readonly, load_or_create_config
 from purrcy.contracts import (
+    BackgroundTaskCancelResponse,
+    BackgroundTaskListResponse,
+    BackgroundTaskStatus,
+    BackgroundTaskTraceResponse,
     DeviceListResponse,
     DevicePruneResponse,
     DeviceRevokeResponse,
@@ -505,6 +509,74 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 detail="Turn Trace not found.",
             )
         return trace
+
+    @app.get(
+        "/api/background-tasks",
+        response_model=BackgroundTaskListResponse,
+        operation_id="listBackgroundTasks",
+        tags=["background-tasks"],
+    )
+    async def list_background_tasks(
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+        limit: Annotated[int, Query(ge=1, le=100)] = 20,
+        offset: Annotated[int, Query(ge=0)] = 0,
+        task_status: Annotated[BackgroundTaskStatus | None, Query(alias="status")] = None,
+        active_only: Annotated[bool, Query()] = False,
+    ) -> BackgroundTaskListResponse:
+        manager: BackgroundTaskManager = request.app.state.background_tasks
+        tasks, total = await manager.list_tasks(
+            limit=limit,
+            offset=offset,
+            status=task_status,
+            active_only=active_only,
+        )
+        return BackgroundTaskListResponse(tasks=tasks, total=total)
+
+    @app.get(
+        "/api/background-tasks/{task_id}",
+        response_model=BackgroundTaskTraceResponse,
+        operation_id="getBackgroundTaskTrace",
+        tags=["background-tasks"],
+    )
+    async def get_background_task_trace(
+        task_id: str,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> BackgroundTaskTraceResponse:
+        manager: BackgroundTaskManager = request.app.state.background_tasks
+        trace = await manager.get_task_trace(task_id)
+        if trace is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Background Task not found.",
+            )
+        return trace
+
+    @app.post(
+        "/api/background-tasks/{task_id}/cancel",
+        response_model=BackgroundTaskCancelResponse,
+        operation_id="cancelBackgroundTask",
+        tags=["background-tasks"],
+    )
+    async def cancel_background_task(
+        task_id: str,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> BackgroundTaskCancelResponse:
+        manager: BackgroundTaskManager = request.app.state.background_tasks
+        cancelled = await manager.cancel_task(task_id)
+        trace = await manager.get_task_trace(task_id)
+        if trace is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Background Task not found.",
+            )
+        return BackgroundTaskCancelResponse(
+            task_id=task_id,
+            cancelled=cancelled,
+            status=trace.status,
+        )
 
     @app.get(
         "/api/memories",
