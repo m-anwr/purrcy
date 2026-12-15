@@ -41,6 +41,34 @@ function formatElapsed(task: BackgroundTaskSnapshot): string {
   const rem = secs % 60
   return `${mins}m ${rem}s`
 }
+function formatStatus(status: BackgroundTaskSnapshot['status']): string {
+  switch (status) {
+    case 'running':
+      return 'Running'
+    case 'awaiting_approval':
+      return 'Awaiting approval'
+    case 'completed':
+      return 'Completed'
+    case 'failed':
+      return 'Failed'
+    case 'cancelled':
+      return 'Cancelled'
+    case 'timed_out':
+      return 'Timed out'
+    case 'interrupted':
+      return 'Interrupted'
+  }
+}
+
+function statusBadgeClass(status: BackgroundTaskSnapshot['status']): string {
+  if (status === 'awaiting_approval') {
+    return 'bg-warning/15 text-warning ring-warning/35'
+  }
+  if (status === 'running') {
+    return 'bg-success/15 text-success ring-success/30'
+  }
+  return 'bg-muted/15 text-muted ring-default/40'
+}
 </script>
 
 <template>
@@ -70,6 +98,13 @@ function formatElapsed(task: BackgroundTaskSnapshot): string {
           </span>
           <span class="min-w-0 flex-1 truncate text-xs font-semibold text-highlighted">
             {{ task.title }}
+          </span>
+          <span
+            data-testid="background-task-status"
+            class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ring-1"
+            :class="statusBadgeClass(task.status)"
+          >
+            {{ formatStatus(task.status) }}
           </span>
           <span
             data-testid="background-task-elapsed"

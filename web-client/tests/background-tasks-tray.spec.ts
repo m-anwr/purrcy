@@ -109,6 +109,7 @@ describe('FloatingStatusStage expandable Background Task tray', () => {
         task_id: 'bg_shell_1',
         kind: 'shell',
         title: 'Run pytest suite',
+        status: 'running',
         progress_preview: 'collecting 42 items...',
         started_at: '2026-01-01T00:00:00Z',
       }),
@@ -116,7 +117,8 @@ describe('FloatingStatusStage expandable Background Task tray', () => {
         task_id: 'bg_agent_2',
         kind: 'agent',
         title: 'Audit auth middleware',
-        progress_preview: 'Reading backend/src/purrcy/auth.py',
+        status: 'awaiting_approval',
+        progress_preview: 'Waiting for approval: file_write',
         started_at: '2026-01-01T00:00:50Z',
       }),
     ]
@@ -149,6 +151,7 @@ describe('FloatingStatusStage expandable Background Task tray', () => {
 
     expect(items[0]!.text()).toContain('Run pytest suite')
     expect(items[0]!.find('[data-testid="background-task-kind"]').text()).toContain('shell')
+    expect(items[0]!.find('[data-testid="background-task-status"]').text()).toBe('Running')
     expect(items[0]!.find('[data-testid="background-task-elapsed"]').text()).toBe('1m 5s')
     expect(items[0]!.find('[data-testid="background-task-preview"]').text()).toContain(
       'collecting 42 items...',
@@ -156,6 +159,7 @@ describe('FloatingStatusStage expandable Background Task tray', () => {
 
     expect(items[1]!.text()).toContain('Audit auth middleware')
     expect(items[1]!.find('[data-testid="background-task-kind"]').text()).toContain('agent')
+    expect(items[1]!.find('[data-testid="background-task-status"]').text()).toBe('Awaiting approval')
     expect(items[1]!.find('[data-testid="background-task-elapsed"]').text()).toBe('15s')
 
     // Click Trace on second item

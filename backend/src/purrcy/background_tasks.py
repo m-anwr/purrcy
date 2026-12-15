@@ -42,6 +42,7 @@ from purrcy.tools import (
     LLM_OUTPUT_MAX_BYTES,
     LocalToolRunner,
     ToolExecutionResult,
+    tool_stage_label,
     truncate_head_tail,
 )
 from purrcy.traces import StructuredTraceLogger, sanitize_text
@@ -55,7 +56,8 @@ _NOTIFICATION_OUTPUT_MAX_BYTES = 4 * 1024
 _PROGRESS_BROADCAST_INTERVAL_SECONDS = 0.4
 _RECENT_TIMELINE_SNIPPET_MESSAGES = 6
 _NON_TERMINAL_STATUSES = ("queued", "running", "awaiting_approval")
-_NOTIFIABLE_TERMINAL_STATUSES = ("completed", "failed", "timed_out")
+_NOTIFIABLE_TERMINAL_STATUSES = ("completed", "failed", "timed_out", "interrupted")
+_INTERRUPTED_ERROR_MESSAGE = "Host Node restarted before this Background Task completed."
 
 _AGENT_TASK_SYSTEM_PROMPT = (
     "You are running as an autonomous background Agent Task for Purrcy on the user's Linux "
@@ -141,6 +143,8 @@ def _build_shell_result_summary(
         return f"Timed out after {timeout_seconds:g}s and process group was terminated."
     if status == "cancelled":
         return "Cancelled by user."
+    if status == "interrupted":
+        return _INTERRUPTED_ERROR_MESSAGE
     code_label = f"Exited with code {exit_code}" if exit_code is not None else "Command failed"
     return f"{code_label}. {preview}".strip() if preview else f"{code_label}."
 
@@ -153,6 +157,8 @@ def _build_agent_result_summary(
 ) -> str:
     if status == "cancelled":
         return "Cancelled by user."
+    if status == "interrupted":
+        return sanitize_text(error_message or _INTERRUPTED_ERROR_MESSAGE)
     if status == "failed":
         return sanitize_text(error_message or "Agent Task failed.")
     cleaned = sanitize_text(output_text).strip()
@@ -164,15 +170,39 @@ def _build_agent_result_summary(
     return first_line
 
 
-def _agent_tool_progress_label(tool_name: str) -> str:
-    labels = {
-        "file_read": "Reading file...",
-        "file_list": "Listing files...",
-        "turn_trace_read": "Inspecting recent traces...",
-        "file_write": "Writing file...",
-        "shell_run": "Running command...",
-    }
-    return labels.get(tool_name, f"Running {tool_name}...")
+def _compute_elapsed_seconds(
+    started_at: str | None,
+    created_at: str,
+    completed_at: str | None,
+) -> int:
+    ref_start = started_at or created_at
+    try:
+        start_dt = datetime.fromisoformat(ref_start)
+        end_dt = datetime.fromisoformat(completed_at) if completed_at else datetime.now(UTC)
+        return max(0, int((end_dt - start_dt).total_seconds()))
+    except ValueError:
+        return 0
+
+
+def package_tool_output(
+    raw_output: str,
+    *,
+    ok: bool,
+    exit_code: int | None,
+    started_monotonic: float,
+) -> ToolExecutionResult:
+    """Truncate raw tool output for DB and LLM budgets and wrap in ToolExecutionResult."""
+    duration_ms = int((time.monotonic() - started_monotonic) * 1000)
+    db_output, db_truncated = truncate_head_tail(raw_output, DB_OUTPUT_MAX_BYTES)
+    llm_output, llm_truncated = truncate_head_tail(raw_output, LLM_OUTPUT_MAX_BYTES)
+    return ToolExecutionResult(
+        ok=ok,
+        llm_output=llm_output,
+        db_output=db_output,
+        truncated=db_truncated or llm_truncated,
+        exit_code=exit_code,
+        duration_ms=duration_ms,
+    )
 
 
 class BackgroundTaskManager:
@@ -201,6 +231,7 @@ class BackgroundTaskManager:
         self._trace_logger = trace_logger
         self._on_task_finished = on_task_finished
         self._active: dict[str, _RunningBackgroundTask] = {}
+        self._shutting_down = False
 
     def set_on_task_finished(self, callback: Callable[[], Awaitable[None]] | None) -> None:
         self._on_task_finished = callback
@@ -250,12 +281,12 @@ class BackgroundTaskManager:
             SET status = 'interrupted',
                 error_message = COALESCE(
                     NULLIF(error_message, ''),
-                    'Host Node restarted before this Background Task completed.'
+                    ?
                 ),
                 completed_at = COALESCE(completed_at, ?)
             WHERE status IN ({placeholders})
             """,
-            (now, *_NON_TERMINAL_STATUSES),
+            (_INTERRUPTED_ERROR_MESSAGE, now, *_NON_TERMINAL_STATUSES),
         )
         updated = int(cursor.rowcount or 0)
         await cursor.close()
@@ -428,7 +459,7 @@ class BackgroundTaskManager:
         snapshot = BackgroundTaskSnapshot(
             task_id=task_id,
             kind="agent",
-            title=cleaned_title,
+            title=sanitize_text(cleaned_title),
             status="running",
             origin_turn_id=origin_turn_id,
             progress_preview="Thinking...",
@@ -452,7 +483,7 @@ class BackgroundTaskManager:
         running.asyncio_task = asyncio.create_task(
             self._run_spawned_agent_task(
                 task_id=task_id,
-                title=cleaned_title,
+                title=snapshot.title,
                 brief=cleaned_brief,
                 include_rolling_summary=include_rolling_summary,
                 include_recent_timeline=include_recent_timeline,
@@ -605,6 +636,11 @@ class BackgroundTaskManager:
             pending_tool_calls=pending_tool_calls,
         )
 
+    def _cancellation_outcome(self) -> tuple[BackgroundTaskStatus, str]:
+        if self._shutting_down:
+            return "interrupted", _INTERRUPTED_ERROR_MESSAGE
+        return "cancelled", "Background Task cancelled."
+
     async def finalize_promoted_agent_task(
         self,
         *,
@@ -617,6 +653,8 @@ class BackgroundTaskManager:
         notify: bool,
     ) -> None:
         """Finalize a promoted Turn that finished, failed, or was cancelled before handoff."""
+        if self._shutting_down and status == "cancelled":
+            status, error_message = self._cancellation_outcome()
         await self._finalize_agent_task(
             task_id=task_id,
             status=status,
@@ -841,12 +879,13 @@ class BackgroundTaskManager:
                 include_recent_timeline=include_recent_timeline,
             )
         except asyncio.CancelledError:
+            cancel_status, cancel_error = self._cancellation_outcome()
             await self._finalize_agent_task(
                 task_id=task_id,
-                status="cancelled",
+                status=cancel_status,
                 raw_output="",
                 model_used=None,
-                error_message="Background Task cancelled.",
+                error_message=cancel_error,
                 duration_ms=int((time.monotonic() - started_monotonic) * 1000),
                 notify=False,
             )
@@ -872,67 +911,54 @@ class BackgroundTaskManager:
             starting_tool_ordinal=0,
         )
 
-    async def _execute_agent_read_tool(
-        self, tool_name: str, args: dict[str, Any]
-    ) -> ToolExecutionResult:
+    async def execute_read_tool(self, tool_name: str, args: dict[str, Any]) -> ToolExecutionResult:
+        """Execute background_task_list or background_task_inspect with shared formatting."""
         started = time.monotonic()
         if tool_name == "background_task_list":
             raw_limit = args.get("limit", 10)
             limit = max(1, min(50, int(raw_limit) if isinstance(raw_limit, int) else 10))
             active_only = bool(args.get("active_only", False))
             tasks, total = await self.list_tasks(limit=limit, active_only=active_only)
-            payload = json.dumps(
+            items = [
                 {
-                    "tasks": [task.model_dump(mode="json") for task in tasks],
-                    "total": total,
-                },
-                indent=2,
-                sort_keys=True,
-            )
-            db_output, db_trunc = truncate_head_tail(payload, DB_OUTPUT_MAX_BYTES)
-            llm_output, llm_trunc = truncate_head_tail(payload, LLM_OUTPUT_MAX_BYTES)
-            return ToolExecutionResult(
-                ok=True,
-                llm_output=llm_output,
-                db_output=db_output,
-                truncated=db_trunc or llm_trunc,
-                exit_code=0,
-                duration_ms=int((time.monotonic() - started) * 1000),
-            )
+                    "task_id": task.task_id,
+                    "kind": task.kind,
+                    "title": task.title,
+                    "status": task.status,
+                    "elapsed_seconds": _compute_elapsed_seconds(
+                        task.started_at, task.created_at, task.completed_at
+                    ),
+                    "progress_preview": task.progress_preview,
+                    "result_summary": task.result_summary,
+                    "exit_code": task.exit_code,
+                    "error_message": task.error_message,
+                    "created_at": task.created_at,
+                    "started_at": task.started_at,
+                    "completed_at": task.completed_at,
+                }
+                for task in tasks
+            ]
+            payload = json.dumps({"tasks": items, "total": total}, indent=2, sort_keys=True)
+            return package_tool_output(payload, ok=True, exit_code=0, started_monotonic=started)
 
         target_id = str(args.get("task_id", "")).strip()
         if not target_id:
-            msg = "Error: 'task_id' is required."
-            return ToolExecutionResult(
+            return package_tool_output(
+                "Error: 'task_id' is required.",
                 ok=False,
-                llm_output=msg,
-                db_output=msg,
-                truncated=False,
                 exit_code=None,
-                duration_ms=int((time.monotonic() - started) * 1000),
+                started_monotonic=started,
             )
         trace = await self.get_task_trace(target_id)
         if trace is None:
-            msg = f"Error: Background Task not found: {target_id}"
-            return ToolExecutionResult(
+            return package_tool_output(
+                f"Error: Background Task not found: {target_id}",
                 ok=False,
-                llm_output=msg,
-                db_output=msg,
-                truncated=False,
                 exit_code=None,
-                duration_ms=int((time.monotonic() - started) * 1000),
+                started_monotonic=started,
             )
         payload = json.dumps(trace.model_dump(mode="json"), indent=2, sort_keys=True)
-        db_output, db_trunc = truncate_head_tail(payload, DB_OUTPUT_MAX_BYTES)
-        llm_output, llm_trunc = truncate_head_tail(payload, LLM_OUTPUT_MAX_BYTES)
-        return ToolExecutionResult(
-            ok=True,
-            llm_output=llm_output,
-            db_output=db_output,
-            truncated=db_trunc or llm_trunc,
-            exit_code=0,
-            duration_ms=int((time.monotonic() - started) * 1000),
-        )
+        return package_tool_output(payload, ok=True, exit_code=0, started_monotonic=started)
 
     async def _execute_agent_tool_calls(
         self,
@@ -1047,7 +1073,7 @@ class BackgroundTaskManager:
                 await self._update_task_snapshot(
                     task_id,
                     status="running",
-                    progress_preview=_agent_tool_progress_label(tc.name),
+                    progress_preview=tool_stage_label(tc.name),
                     persist_status=True,
                 )
                 if decision in ("reject", "expired"):
@@ -1082,10 +1108,10 @@ class BackgroundTaskManager:
 
             await self._update_task_snapshot(
                 task_id,
-                progress_preview=_agent_tool_progress_label(tc.name),
+                progress_preview=tool_stage_label(tc.name),
             )
             if tc.name in ("background_task_list", "background_task_inspect"):
-                result = await self._execute_agent_read_tool(tc.name, parsed_args)
+                result = await self.execute_read_tool(tc.name, parsed_args)
             else:
                 result = await self._tool_runner.execute(tc.name, parsed_args)
             await self._persist_agent_tool_run(
@@ -1213,12 +1239,13 @@ class BackgroundTaskManager:
                 notify=True,
             )
         except asyncio.CancelledError:
+            cancel_status, cancel_error = self._cancellation_outcome()
             await self._finalize_agent_task(
                 task_id=task_id,
-                status="cancelled",
+                status=cancel_status,
                 raw_output=final_text,
                 model_used=model_used,
-                error_message="Background Task cancelled.",
+                error_message=cancel_error,
                 duration_ms=int((time.monotonic() - started_monotonic) * 1000),
                 notify=False,
             )
@@ -1233,6 +1260,103 @@ class BackgroundTaskManager:
                 notify=True,
             )
 
+    async def _finalize_terminal_task(
+        self,
+        *,
+        task_id: str,
+        kind: BackgroundTaskKind,
+        status: BackgroundTaskStatus,
+        db_output: str,
+        result_summary: str,
+        progress_preview: str,
+        sanitized_error: str | None,
+        duration_ms: int,
+        notify: bool,
+        model_used: str | None = None,
+        exit_code: int | None = None,
+        tool_run_update: tuple[str, bool] | None = None,
+    ) -> None:
+        """Persist terminal state, pop active handle, broadcast, log, and notify."""
+        completed_at = _utc_now_iso()
+
+        with contextlib.suppress(Exception):
+            await self._db.connection.execute(
+                """
+                UPDATE background_tasks
+                SET status = ?,
+                    model_used = COALESCE(?, model_used),
+                    result_summary = ?,
+                    output_text = ?,
+                    exit_code = COALESCE(?, exit_code),
+                    error_message = ?,
+                    completed_at = ?
+                WHERE id = ?
+                """,
+                (
+                    status,
+                    model_used,
+                    result_summary,
+                    db_output,
+                    exit_code,
+                    sanitized_error,
+                    completed_at,
+                    task_id,
+                ),
+            )
+            if tool_run_update is not None:
+                tool_run_id, is_truncated = tool_run_update
+                await self._db.connection.execute(
+                    """
+                    UPDATE tool_runs
+                    SET exit_code = ?,
+                        duration_ms = ?,
+                        output_text = ?,
+                        truncated = ?
+                    WHERE tool_run_id = ?
+                    """,
+                    (
+                        exit_code,
+                        duration_ms,
+                        db_output,
+                        int(is_truncated),
+                        tool_run_id,
+                    ),
+                )
+            await self._db.connection.commit()
+
+        running_entry = self._active.pop(task_id, None)
+        if running_entry is not None:
+            snapshot_update: dict[str, Any] = {
+                "status": status,
+                "progress_preview": progress_preview,
+                "result_summary": result_summary,
+                "error_message": sanitized_error,
+                "completed_at": completed_at,
+            }
+            if exit_code is not None:
+                snapshot_update["exit_code"] = exit_code
+            final_snapshot = running_entry.snapshot.model_copy(update=snapshot_update)
+            with contextlib.suppress(Exception):
+                await self._broadcast_updated(final_snapshot)
+
+        if self._trace_logger is not None:
+            log_fields: dict[str, Any] = {
+                "task_id": task_id,
+                "kind": kind,
+                "status": status,
+                "duration_ms": duration_ms,
+                "error_message": sanitized_error,
+            }
+            if kind == "agent":
+                log_fields["model_used"] = model_used
+            else:
+                log_fields["exit_code"] = exit_code
+            self._trace_logger.emit("background_task.finished", **log_fields)
+
+        if notify and self._on_task_finished is not None:
+            with contextlib.suppress(Exception):
+                await self._on_task_finished()
+
     async def _finalize_agent_task(
         self,
         *,
@@ -1246,66 +1370,24 @@ class BackgroundTaskManager:
     ) -> None:
         sanitized_output = sanitize_text(raw_output)
         db_output, _ = truncate_head_tail(sanitized_output, DB_OUTPUT_MAX_BYTES)
-        completed_at = _utc_now_iso()
         sanitized_error = None if error_message is None else sanitize_text(error_message)
         result_summary = _build_agent_result_summary(
             status=status,
             output_text=db_output,
             error_message=sanitized_error,
         )
-
-        with contextlib.suppress(Exception):
-            await self._db.connection.execute(
-                """
-                UPDATE background_tasks
-                SET status = ?,
-                    model_used = COALESCE(?, model_used),
-                    result_summary = ?,
-                    output_text = ?,
-                    error_message = ?,
-                    completed_at = ?
-                WHERE id = ?
-                """,
-                (
-                    status,
-                    model_used,
-                    result_summary,
-                    db_output,
-                    sanitized_error,
-                    completed_at,
-                    task_id,
-                ),
-            )
-            await self._db.connection.commit()
-
-        running_entry = self._active.pop(task_id, None)
-        if running_entry is not None:
-            final_snapshot = running_entry.snapshot.model_copy(
-                update={
-                    "status": status,
-                    "progress_preview": result_summary,
-                    "result_summary": result_summary,
-                    "error_message": sanitized_error,
-                    "completed_at": completed_at,
-                }
-            )
-            with contextlib.suppress(Exception):
-                await self._broadcast_updated(final_snapshot)
-
-        if self._trace_logger is not None:
-            self._trace_logger.emit(
-                "background_task.finished",
-                task_id=task_id,
-                kind="agent",
-                status=status,
-                model_used=model_used,
-                duration_ms=duration_ms,
-                error_message=sanitized_error,
-            )
-
-        if notify and self._on_task_finished is not None:
-            with contextlib.suppress(Exception):
-                await self._on_task_finished()
+        await self._finalize_terminal_task(
+            task_id=task_id,
+            kind="agent",
+            status=status,
+            db_output=db_output,
+            result_summary=result_summary,
+            progress_preview=result_summary,
+            sanitized_error=sanitized_error,
+            duration_ms=duration_ms,
+            notify=notify,
+            model_used=model_used,
+        )
 
     async def list_tasks(
         self,
@@ -1558,6 +1640,7 @@ class BackgroundTaskManager:
 
     async def shutdown(self) -> None:
         """Cancel all active Background Tasks and await clean subprocess group termination."""
+        self._shutting_down = True
         entries = list(self._active.values())
         tasks = [
             entry.asyncio_task
@@ -1660,9 +1743,8 @@ class BackgroundTaskManager:
         except asyncio.CancelledError:
             if proc is not None:
                 await _cleanup_group(proc)
-            terminal_status = "cancelled"
+            terminal_status, error_message = self._cancellation_outcome()
             exit_code = -1
-            error_message = "Background Task cancelled."
             await self._finalize_shell_task(
                 task_id=task_id,
                 tool_run_id=tool_run_id,
@@ -1713,7 +1795,6 @@ class BackgroundTaskManager:
         sanitized_output = sanitize_text(raw_output)
         db_output, truncated = truncate_head_tail(sanitized_output, DB_OUTPUT_MAX_BYTES)
         is_truncated = truncated or overflowed
-        completed_at = _utc_now_iso()
         result_summary = _build_shell_result_summary(
             status=status,
             exit_code=exit_code,
@@ -1721,77 +1802,19 @@ class BackgroundTaskManager:
             output_text=db_output,
         )
         sanitized_error = None if error_message is None else sanitize_text(error_message)
-
-        with contextlib.suppress(Exception):
-            await self._db.connection.execute(
-                """
-                UPDATE background_tasks
-                SET status = ?,
-                    result_summary = ?,
-                    output_text = ?,
-                    exit_code = ?,
-                    error_message = ?,
-                    completed_at = ?
-                WHERE id = ?
-                """,
-                (
-                    status,
-                    result_summary,
-                    db_output,
-                    exit_code,
-                    sanitized_error,
-                    completed_at,
-                    task_id,
-                ),
-            )
-            await self._db.connection.execute(
-                """
-                UPDATE tool_runs
-                SET exit_code = ?,
-                    duration_ms = ?,
-                    output_text = ?,
-                    truncated = ?
-                WHERE tool_run_id = ?
-                """,
-                (
-                    exit_code,
-                    duration_ms,
-                    db_output,
-                    int(is_truncated),
-                    tool_run_id,
-                ),
-            )
-            await self._db.connection.commit()
-
-        running_entry = self._active.pop(task_id, None)
-        if running_entry is not None:
-            final_snapshot = running_entry.snapshot.model_copy(
-                update={
-                    "status": status,
-                    "progress_preview": _extract_progress_preview(db_output),
-                    "result_summary": result_summary,
-                    "exit_code": exit_code,
-                    "error_message": sanitized_error,
-                    "completed_at": completed_at,
-                }
-            )
-            with contextlib.suppress(Exception):
-                await self._broadcast_updated(final_snapshot)
-
-        if self._trace_logger is not None:
-            self._trace_logger.emit(
-                "background_task.finished",
-                task_id=task_id,
-                kind="shell",
-                status=status,
-                exit_code=exit_code,
-                duration_ms=duration_ms,
-                error_message=sanitized_error,
-            )
-
-        if notify and self._on_task_finished is not None:
-            with contextlib.suppress(Exception):
-                await self._on_task_finished()
+        await self._finalize_terminal_task(
+            task_id=task_id,
+            kind="shell",
+            status=status,
+            db_output=db_output,
+            result_summary=result_summary,
+            progress_preview=_extract_progress_preview(db_output),
+            sanitized_error=sanitized_error,
+            duration_ms=duration_ms,
+            notify=notify,
+            exit_code=exit_code,
+            tool_run_update=(tool_run_id, is_truncated),
+        )
 
     async def _broadcast_updated(self, snapshot: BackgroundTaskSnapshot) -> None:
         event = BackgroundUpdatedEvent(type="background.updated", task=snapshot)

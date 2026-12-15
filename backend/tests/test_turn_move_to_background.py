@@ -755,3 +755,192 @@ def test_cancelling_promoted_background_task_preserves_backgrounded_turn_status(
             bg_trace = client.get(f"/api/background-tasks/{task_id}", headers=headers)
             assert bg_trace.status_code == 200
             assert bg_trace.json()["status"] == "cancelled"
+
+
+class _SpawnThenGatedThinkingLLMRouter:
+    """Spawns a shell task on Turn 1, blocks Turn 2 during thinking, and handles follow-ups."""
+
+    def __init__(self, shell_command: str) -> None:
+        self._shell_command = shell_command
+        self.thinking_entered = threading.Event()
+        self.release_thinking = threading.Event()
+
+    async def complete(self, role: str, messages: list[dict[str, Any]]) -> str:
+        return '{"facts": []}'
+
+    async def stream_complete(
+        self, role: str, messages: list[dict[str, Any]]
+    ) -> AsyncIterator[str]:
+        yield ""
+
+    async def stream_with_tools(
+        self,
+        role: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+    ) -> AsyncIterator[LLMStreamItem]:
+        last_user = next(
+            (str(m.get("content", "")) for m in reversed(messages) if m.get("role") == "user"),
+            "",
+        )
+        if "[Background Task Completion Update]" in last_user:
+            yield LLMStepMetadata(model_provider="fake", model_id="fake-chat")
+            if "QUEUED_SHELL_DONE" in last_user:
+                yield LLMTextDelta(delta="Follow-up drained: QUEUED_SHELL_DONE.")
+            else:
+                yield LLMTextDelta(delta="Follow-up drained: promoted turn finished.")
+            return
+
+        if "Start gated shell" in last_user:
+            has_tool_result = any(m.get("role") == "tool" for m in messages)
+            if not has_tool_result:
+                yield LLMStepMetadata(model_provider="fake", model_id="fake-chat")
+                yield LLMToolCall(
+                    call_id="call_bg_shell_1",
+                    name="background_shell_spawn",
+                    arguments=json.dumps(
+                        {"title": "Gated shell job", "command": self._shell_command}
+                    ),
+                )
+                return
+            yield LLMStepMetadata(model_provider="fake", model_id="fake-chat")
+            yield LLMTextDelta(delta="Started Gated shell job in background.")
+            return
+
+        if "Deep foreground research" in last_user:
+            self.thinking_entered.set()
+            while not self.release_thinking.is_set():
+                await asyncio.sleep(0.01)
+            yield LLMStepMetadata(model_provider="fake", model_id="fake-chat")
+            yield LLMTextDelta(delta="Deep research complete.")
+            return
+
+        yield LLMStepMetadata(model_provider="fake", model_id="fake-chat")
+        yield LLMTextDelta(delta=f"Echo: {last_user}")
+
+
+def test_move_to_background_drains_queued_reactive_followup_immediately(
+    tmp_path: Path,
+) -> None:
+    """Promoting a foreground Turn drains any completion notifications queued while it ran."""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    release_flag = workspace / "release_shell.flag"
+    script = workspace / "gated_shell.py"
+    script.write_text(
+        "import pathlib, time\n"
+        f"while not pathlib.Path({str(release_flag)!r}).exists():\n"
+        "    time.sleep(0.02)\n"
+        "print('QUEUED_SHELL_DONE')\n",
+        encoding="utf-8",
+    )
+    router = _SpawnThenGatedThinkingLLMRouter(shell_command=f"python3 {script}")
+    app = create_app(
+        deps=_deps(
+            tmp_path / "home",
+            router,
+            working_dir=workspace,
+            allowlist_prefixes=["python3"],
+        )
+    )
+
+    with TestClient(app) as client:
+        token = _pair_device(client, app, "Desktop")
+
+        with client.websocket_connect(
+            "/ws/agent", headers={"Origin": "http://localhost:3000"}
+        ) as ws:
+            ws.send_json({"type": "auth.hello", "token": token})
+            assert ws.receive_json()["type"] == "session.snapshot"
+
+            # Turn 1: spawn a Shell Task that waits on release_flag
+            ws.send_json(
+                {
+                    "type": "prompt.send",
+                    "client_msg_id": "msg-spawn-shell",
+                    "text": "Start gated shell",
+                }
+            )
+            spawn_events = _recv_until(
+                ws,
+                lambda ev: (
+                    ev.get("type") == "timeline.message"
+                    and ev.get("role") == "assistant"
+                    and "Started Gated shell job" in str(ev.get("content", ""))
+                ),
+            )
+            shell_task_id = str(
+                next(
+                    ev["task"]["task_id"]
+                    for ev in spawn_events
+                    if ev.get("type") == "background.updated" and ev["task"].get("kind") == "shell"
+                )
+            )
+
+            # Turn 2: start a slow foreground Turn that blocks in thinking
+            ws.send_json(
+                {
+                    "type": "prompt.send",
+                    "client_msg_id": "msg-fg-blocker",
+                    "text": "Deep foreground research",
+                }
+            )
+            fg_start = _recv_until(
+                ws,
+                lambda ev: (
+                    ev.get("type") == "status.update" and ev.get("mascot_state") == "thinking"
+                ),
+            )
+            fg_turn_id = str(
+                next(ev["turn_id"] for ev in fg_start if ev.get("type") == "status.update")
+            )
+            assert router.thinking_entered.wait(timeout=3.0)
+
+            # Finish the Shell Task while Turn 2 is occupying the foreground slot
+            release_flag.write_text("go", encoding="utf-8")
+            _recv_until(
+                ws,
+                lambda ev: (
+                    ev.get("type") == "background.updated"
+                    and ev["task"].get("task_id") == shell_task_id
+                    and ev["task"].get("status") == "completed"
+                ),
+            )
+
+            # Move Turn 2 to background while its LLM call remains blocked
+            ws.send_json({"type": "turn.background", "turn_id": fg_turn_id})
+
+            # The queued reactive follow-up for the finished Shell Task must drain immediately
+            # without needing any new user prompt or waiting for Turn 2 to finish.
+            followup_received = threading.Event()
+            seen_events: list[dict[str, Any]] = []
+
+            def _wait_followup() -> None:
+                try:
+                    seen_events.extend(
+                        _recv_until(
+                            ws,
+                            lambda ev: (
+                                ev.get("type") == "timeline.message"
+                                and ev.get("role") == "assistant"
+                                and "Follow-up drained: QUEUED_SHELL_DONE."
+                                in str(ev.get("content", ""))
+                            ),
+                        )
+                    )
+                    followup_received.set()
+                except Exception:
+                    pass
+
+            reader = threading.Thread(target=_wait_followup, daemon=True)
+            reader.start()
+            got_followup = followup_received.wait(timeout=3.0)
+            router.release_thinking.set()
+            if not got_followup:
+                # Unblock websocket reader if it stalled
+                ws.close()
+            reader.join(timeout=2.0)
+            assert got_followup, (
+                "Queued reactive follow-up stalled after Move to background; "
+                f"saw events: {seen_events}"
+            )

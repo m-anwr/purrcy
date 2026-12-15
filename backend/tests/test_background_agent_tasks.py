@@ -1182,3 +1182,52 @@ class TestAgentTaskMidFlightApprovalsAndCancellation:
         ).fetchone()[0]
         conn.close()
         assert status == "cancelled"
+
+    def test_spawn_agent_task_sanitizes_secret_in_title_snapshot(self, tmp_path: Path) -> None:
+        secret = "sk-agentsecret1234567890abcdef"
+        router = _RoutedToolLLMRouter(
+            foreground_steps=[
+                [
+                    LLMToolCall(
+                        call_id="fg_spawn_secret",
+                        name="background_agent_spawn",
+                        arguments=json.dumps(
+                            {
+                                "title": f"Inspect key {secret}",
+                                "brief": "Check token usage.",
+                            }
+                        ),
+                    )
+                ],
+                [LLMTextDelta(delta="Started inspection.")],
+                [LLMTextDelta(delta="Inspection complete.")],
+            ],
+            agent_steps=[[LLMTextDelta(delta="All clear.")]],
+        )
+
+        home = tmp_path / "home"
+        app = create_app(deps=_deps(home, router))
+        with TestClient(app) as client:
+            token = _pair_device(client, app, "Desktop")
+            with client.websocket_connect("/ws/agent") as ws:
+                ws.send_json({"type": "auth.hello", "token": token})
+                ws.receive_json()
+
+                ws.send_json(
+                    {
+                        "type": "prompt.send",
+                        "client_msg_id": "msg_secret_title",
+                        "text": "Inspect key in background",
+                    }
+                )
+                events = _recv_until(
+                    ws,
+                    lambda ev: (
+                        ev.get("type") == "background.updated"
+                        and ev["task"]["kind"] == "agent"
+                        and ev["task"]["status"] == "running"
+                    ),
+                )
+                started_task = events[-1]["task"]
+                assert secret not in str(started_task["title"])
+                assert "[REDACTED]" in str(started_task["title"])

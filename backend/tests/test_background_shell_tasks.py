@@ -7,6 +7,7 @@ import contextlib
 import json
 import os
 import sqlite3
+import time
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any, cast
@@ -231,6 +232,244 @@ class TestMigrationAndStartupReconciliation:
 
             assert rows["bg_done_1"]["status"] == "completed"
             assert rows["bg_done_1"]["output_text"] == "hi"
+
+    def test_graceful_shutdown_and_restart_marks_running_tasks_interrupted_and_cleans_processes(
+        self, tmp_path: Path
+    ) -> None:
+        home = tmp_path / "home"
+        workdir = tmp_path / "workspace"
+        workdir.mkdir()
+        pid_file = workdir / "child.pid"
+        script = workdir / "long_job.py"
+        script.write_text(
+            "import os, pathlib, time\n"
+            f"pathlib.Path({str(pid_file)!r}).write_text(str(os.getpid()), encoding='utf-8')\n"
+            "print('partial output before restart', flush=True)\n"
+            "time.sleep(60)\n",
+            encoding="utf-8",
+        )
+
+        class _SpawnBothRouter:
+            async def complete(self, role: str, messages: list[dict[str, Any]]) -> str:
+                return ""
+
+            async def stream_complete(
+                self, role: str, messages: list[dict[str, Any]]
+            ) -> AsyncIterator[str]:
+                yield ""
+
+            async def stream_with_tools(
+                self,
+                role: str,
+                messages: list[dict[str, Any]],
+                tools: list[dict[str, Any]],
+            ) -> AsyncIterator[LLMStreamItem]:
+                last_user = next(
+                    (
+                        str(m.get("content", ""))
+                        for m in reversed(messages)
+                        if m.get("role") == "user"
+                    ),
+                    "",
+                )
+                if "Slow agent investigation" in last_user:
+                    # Keep Agent Task running until shutdown cancels it
+                    await asyncio.sleep(60)
+                    yield LLMTextDelta(delta="never reached")
+                    return
+
+                has_tool_result = any(m.get("role") == "tool" for m in messages)
+                if not has_tool_result:
+                    yield LLMToolCall(
+                        call_id="call_shell_1",
+                        name="background_shell_spawn",
+                        arguments=json.dumps(
+                            {
+                                "title": "Long running build",
+                                "command": f"python3 {script}",
+                            }
+                        ),
+                    )
+                    yield LLMToolCall(
+                        call_id="call_agent_1",
+                        name="background_agent_spawn",
+                        arguments=json.dumps(
+                            {
+                                "title": "Ongoing audit",
+                                "brief": "Slow agent investigation",
+                            }
+                        ),
+                    )
+                    return
+                yield LLMTextDelta(delta="Launched both background tasks.")
+
+        app1 = create_app(
+            deps=_deps(
+                home,
+                _SpawnBothRouter(),
+                working_dir=workdir,
+                allowlist_prefixes=["python3"],
+            )
+        )
+        shell_task_id = ""
+        agent_task_id = ""
+        with TestClient(app1) as client1:
+            token1 = _pair_device(client1, app1, "Desktop")
+            with client1.websocket_connect(
+                "/ws/agent", headers={"Origin": "http://localhost:3000"}
+            ) as ws1:
+                ws1.send_json({"type": "auth.hello", "token": token1})
+                assert ws1.receive_json()["type"] == "session.snapshot"
+
+                ws1.send_json(
+                    {
+                        "type": "prompt.send",
+                        "client_msg_id": "msg-start-both",
+                        "text": "Run the build and audit in background",
+                    }
+                )
+                events = _recv_until(
+                    ws1,
+                    lambda ev: (
+                        ev.get("type") == "timeline.message"
+                        and ev.get("role") == "assistant"
+                        and "Launched both background tasks." in str(ev.get("content", ""))
+                    ),
+                )
+                for ev in events:
+                    if ev.get("type") == "background.updated":
+                        task = ev["task"]
+                        if task.get("kind") == "shell":
+                            shell_task_id = str(task["task_id"])
+                        elif task.get("kind") == "agent":
+                            agent_task_id = str(task["task_id"])
+
+                assert shell_task_id
+                assert agent_task_id
+
+                deadline = time.monotonic() + 3.0
+                while not pid_file.exists() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                assert pid_file.exists()
+                child_pid = int(pid_file.read_text(encoding="utf-8").strip())
+                assert _pid_alive(child_pid)
+                # Give stdout pipe a brief moment to deliver the flushed line
+                time.sleep(0.05)
+
+        # Graceful shutdown must have terminated the child process cleanly
+        deadline = time.monotonic() + 2.0
+        while _pid_alive(child_pid) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert not _pid_alive(child_pid)
+
+        # Restart Host Node and inspect both tasks over REST
+        app2 = create_app(deps=_deps(home, _ScriptedToolLLMRouter(steps=[])))
+        with TestClient(app2) as client2:
+            token2 = _pair_device(client2, app2, "Desktop2")
+            headers2 = {"Authorization": f"Bearer {token2}"}
+
+            shell_resp = client2.get(f"/api/background-tasks/{shell_task_id}", headers=headers2)
+            assert shell_resp.status_code == 200
+            shell_body = shell_resp.json()
+            assert shell_body["status"] == "interrupted"
+            assert shell_body["completed_at"] is not None
+            assert shell_body["error_message"]
+            assert "partial output before restart" in str(shell_body["output_text"] or "")
+
+            agent_resp = client2.get(f"/api/background-tasks/{agent_task_id}", headers=headers2)
+            assert agent_resp.status_code == 200
+            agent_body = agent_resp.json()
+            assert agent_body["status"] == "interrupted"
+            assert agent_body["completed_at"] is not None
+            assert agent_body["error_message"]
+
+    def test_interrupted_task_surfaced_to_purrcy_on_next_turn_after_restart(
+        self, tmp_path: Path
+    ) -> None:
+        home = tmp_path / "home"
+        app1 = create_app(deps=_deps(home, _ScriptedToolLLMRouter(steps=[])))
+        with TestClient(app1):
+            db_file = home / "purrcy.db"
+            assert db_file.exists()
+
+        # Seed a non-terminal running task to be reconciled as 'interrupted' on restart
+        conn = sqlite3.connect(db_file)
+        conn.execute(
+            """
+            INSERT INTO background_tasks (
+                id, kind, title, status, origin_turn_id, brief_or_command,
+                output_text, created_at, started_at
+            ) VALUES (
+                'bg_crash_1', 'shell', 'Nightly backup', 'running', NULL,
+                'rsync -a /data /backup', 'copied 42 files',
+                '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00'
+            )
+            """
+        )
+        conn.commit()
+        conn.close()
+
+        router2 = _ScriptedToolLLMRouter(
+            steps=[
+                [LLMTextDelta(delta="Your nightly backup was interrupted by the restart.")],
+                [LLMTextDelta(delta="All set!")],
+            ]
+        )
+        app2 = create_app(deps=_deps(home, router2))
+        with TestClient(app2) as client2:
+            token2 = _pair_device(client2, app2, "Desktop")
+            with client2.websocket_connect(
+                "/ws/agent", headers={"Origin": "http://localhost:3000"}
+            ) as ws2:
+                ws2.send_json({"type": "auth.hello", "token": token2})
+                assert ws2.receive_json()["type"] == "session.snapshot"
+
+                ws2.send_json(
+                    {
+                        "type": "prompt.send",
+                        "client_msg_id": "msg-after-restart-1",
+                        "text": "Hey, how did the backup go?",
+                    }
+                )
+                _recv_until(
+                    ws2,
+                    lambda ev: (
+                        ev.get("type") == "timeline.message"
+                        and ev.get("role") == "assistant"
+                        and "interrupted by the restart" in str(ev.get("content", ""))
+                    ),
+                )
+
+                assert len(router2.recorded_messages) >= 1
+                first_turn_context = "\n".join(
+                    str(m.get("content", "")) for m in router2.recorded_messages[0]
+                )
+                assert "Nightly backup" in first_turn_context
+                assert "status=interrupted" in first_turn_context
+                assert "copied 42 files" in first_turn_context
+
+                # Second turn should NOT re-inject the already-delivered interrupted notification
+                ws2.send_json(
+                    {
+                        "type": "prompt.send",
+                        "client_msg_id": "msg-after-restart-2",
+                        "text": "Thanks!",
+                    }
+                )
+                _recv_until(
+                    ws2,
+                    lambda ev: (
+                        ev.get("type") == "timeline.message"
+                        and ev.get("role") == "assistant"
+                        and ev.get("content") == "All set!"
+                    ),
+                )
+                second_turn_context = "\n".join(
+                    str(m.get("content", ""))
+                    for m in router2.recorded_messages[1]
+                    if m.get("role") == "system"
+                )
+                assert "bg_crash_1" not in second_turn_context
 
 
 class TestShellTaskSpawnAndGuardrails:

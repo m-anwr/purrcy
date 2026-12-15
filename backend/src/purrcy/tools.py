@@ -436,6 +436,25 @@ def is_shell_command_allowlisted(command: str, allowlist_prefixes: Sequence[str]
     return False
 
 
+_TOOL_STAGE_LABELS: dict[str, str] = {
+    "file_read": "Reading file...",
+    "file_list": "Listing files...",
+    "turn_trace_read": "Inspecting recent traces...",
+    "file_write": "Writing file...",
+    "shell_run": "Running command...",
+    "background_agent_spawn": "Launching background agent task...",
+    "background_shell_spawn": "Launching background task...",
+    "background_task_list": "Checking background tasks...",
+    "background_task_inspect": "Inspecting background task...",
+    "background_task_cancel": "Cancelling background task...",
+}
+
+
+def tool_stage_label(tool_name: str) -> str:
+    """Return the user-facing stage/progress label for a local tool invocation."""
+    return _TOOL_STAGE_LABELS.get(tool_name, f"Running {tool_name}...")
+
+
 def requires_approval(tool_name: str, args: dict[str, Any], config: ToolsConfig) -> bool:
     """Capability-tier Approval Gate policy: auto-approved tools run; side effects pause."""
     if tool_name in AUTO_APPROVED_TOOLS:
