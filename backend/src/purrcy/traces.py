@@ -11,7 +11,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any, Literal, cast
 
-from purrcy.contracts import ToolRunTraceItem, TurnTraceResponse
+from purrcy.contracts import BrowserToolRunMeta, ToolRunTraceItem, TurnTraceResponse
 from purrcy.db import Database
 
 _TRACE_LOGGER = logging.getLogger("purrcy.traces")
@@ -139,6 +139,22 @@ class StructuredTraceLogger:
         return record
 
 
+def parse_browser_meta_json(raw: Any) -> BrowserToolRunMeta | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    sanitized = sanitize_text(raw)
+    try:
+        parsed = json.loads(sanitized)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    try:
+        return BrowserToolRunMeta.model_validate(sanitize_value(parsed))
+    except Exception:
+        return None
+
+
 def _parse_memory_trace(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, str) or not raw.strip():
         return None
@@ -204,7 +220,7 @@ class TurnTraceService:
         tr_cursor = await self._db.connection.execute(
             """
             SELECT tool_run_id, ordinal, tool_name, args_json, approval_status, approval_id,
-                   exit_code, duration_ms, output_text, truncated, created_at
+                   exit_code, duration_ms, output_text, truncated, created_at, browser_meta_json
             FROM tool_runs
             WHERE turn_id = ?
             ORDER BY ordinal ASC
@@ -232,6 +248,7 @@ class TurnTraceService:
                 ),
                 truncated=bool(tr["truncated"]),
                 created_at=str(tr["created_at"]),
+                browser_meta=parse_browser_meta_json(tr["browser_meta_json"]),
             )
             for tr in tool_rows
         ]

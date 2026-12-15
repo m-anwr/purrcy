@@ -331,6 +331,24 @@ export type BrowserDiagnostics = {
     status: 'ready' | 'not_installed' | 'running' | 'handed_off' | 'disabled';
 };
 
+/**
+ * BrowserToolRunMeta
+ */
+export type BrowserToolRunMeta = {
+    /**
+     * Action Label
+     */
+    action_label?: string | null;
+    /**
+     * Page Title
+     */
+    page_title?: string | null;
+    /**
+     * Redacted Url
+     */
+    redacted_url?: string | null;
+};
+
 export type ClientEvent = ({
     type: 'auth.hello';
 } & AuthHelloEvent) | ({
@@ -1319,6 +1337,7 @@ export type ToolRunTraceItem = {
      * Args Json
      */
     args_json: string;
+    browser_meta?: BrowserToolRunMeta | null;
     /**
      * Created At
      */

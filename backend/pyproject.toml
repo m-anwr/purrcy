@@ -10,6 +10,7 @@ dependencies = [
     "fastembed>=0.10.0",
     "keyring>=25.7.0",
     "litellm>=1.113.4",
+    "mcp>=2.3.0",
     "platformdirs>=4.3.0",
     "pydantic>=2.10.0",
     "pyjwt>=2.15.1",

@@ -160,6 +160,12 @@ class TimelineResponse(BaseModel):
 # --- Turn Trace REST contracts ---
 
 
+class BrowserToolRunMeta(BaseModel):
+    redacted_url: str | None = None
+    page_title: str | None = None
+    action_label: str | None = None
+
+
 class ToolRunTraceItem(BaseModel):
     tool_run_id: str
     ordinal: int
@@ -172,6 +178,7 @@ class ToolRunTraceItem(BaseModel):
     output_text: str | None = None
     truncated: bool = False
     created_at: str
+    browser_meta: BrowserToolRunMeta | None = None
 
 
 def _empty_tool_run_list() -> list[ToolRunTraceItem]:

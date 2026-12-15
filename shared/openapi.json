@@ -665,6 +665,45 @@
         "title": "BrowserDiagnostics",
         "type": "object"
       },
+      "BrowserToolRunMeta": {
+        "properties": {
+          "action_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Label"
+          },
+          "page_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Title"
+          },
+          "redacted_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Redacted Url"
+          }
+        },
+        "title": "BrowserToolRunMeta",
+        "type": "object"
+      },
       "ClientEvent": {
         "discriminator": {
           "mapping": {
@@ -2416,6 +2455,16 @@
           "args_json": {
             "title": "Args Json",
             "type": "string"
+          },
+          "browser_meta": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrowserToolRunMeta"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "created_at": {
             "title": "Created At",

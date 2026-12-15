@@ -10,16 +10,25 @@ import re
 import shlex
 import signal
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from purrcy.config import ToolsConfig
+from purrcy.config import BrowserConfig, ToolsConfig
+from purrcy.contracts import BrowserToolRunMeta
 from purrcy.db import Database
+from purrcy.mcp_client import (
+    DEFAULT_REDACTED_URL_PARAMS,
+    PLAYWRIGHT_SERVER_NAME,
+    BrowserLeaseManager,
+    McpClientManagerProtocol,
+)
 from purrcy.traces import TurnTraceService
 
 LLM_OUTPUT_MAX_BYTES = 16 * 1024  # 16 KB head+tail returned to LLM
+BROWSER_SNAPSHOT_LLM_MAX_BYTES = 24 * 1024  # 24 KB head+tail ARIA snapshot cap for LLM
 DB_OUTPUT_MAX_BYTES = 64 * 1024  # 64 KB retained in tool_runs table
 SHELL_DEFAULT_TIMEOUT_SECONDS = 30
 SHELL_MAX_TIMEOUT_SECONDS = 120
@@ -28,6 +37,19 @@ BACKGROUND_SHELL_MAX_TIMEOUT_SECONDS = 7200
 MAX_TOOL_ITERATIONS = 10
 APPROVAL_TIMEOUT_SECONDS = 300.0  # 5 minutes
 
+READ_ONLY_BROWSER_TOOLS: frozenset[str] = frozenset(
+    {
+        "browser_snapshot",
+        "browser_find",
+        "browser_wait_for",
+        "browser_resize",
+        "browser_emulate_media",
+        "browser_tabs",
+        "browser_close",
+        "browser_console_messages",
+        "browser_network_requests",
+    }
+)
 READ_ONLY_TOOLS: frozenset[str] = frozenset(
     {
         "file_read",
@@ -45,7 +67,15 @@ SIDE_EFFECT_TOOLS: frozenset[str] = frozenset({"file_write", "shell_run", "backg
 BACKGROUND_SPAWN_TOOL_NAMES: frozenset[str] = frozenset(
     {"background_agent_spawn", "background_shell_spawn"}
 )
-ALL_TOOL_NAMES: frozenset[str] = AUTO_APPROVED_TOOLS | SIDE_EFFECT_TOOLS
+ALL_TOOL_NAMES: frozenset[str] = AUTO_APPROVED_TOOLS | SIDE_EFFECT_TOOLS | READ_ONLY_BROWSER_TOOLS
+
+_REDACTED_URL_PARAM_SET: frozenset[str] = frozenset(DEFAULT_REDACTED_URL_PARAMS)
+_PAGE_URL_RE = re.compile(r"^\s*-\s*Page URL:\s*(\S+)", re.MULTILINE)
+_PAGE_TITLE_RE = re.compile(r"^\s*-\s*Page Title:\s*(.+)$", re.MULTILINE)
+_SNAPSHOT_TRUNCATION_HINT = (
+    "\n[Snapshot truncated at 24 KB; use browser_find or targeted queries to inspect "
+    "specific sections.]"
+)
 
 _SHELL_METACHAR_RE = re.compile(r"[;&|`$><\n\r]")
 
@@ -369,6 +399,152 @@ BACKGROUND_CANCEL_TOOL_SCHEMAS: list[dict[str, Any]] = [
     },
 ]
 
+READ_ONLY_BROWSER_TOOL_SCHEMAS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_snapshot",
+            "description": (
+                "Capture an accessibility (ARIA) snapshot of the active browser page with compact "
+                "element refs. Read-only and runs autonomously."
+            ),
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_find",
+            "description": (
+                "Search the active browser page accessibility tree for matching text or roles. "
+                "Read-only and runs autonomously."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string", "description": "Text to search for on the page."},
+                    "role": {"type": "string", "description": "Optional ARIA role filter."},
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_wait_for",
+            "description": (
+                "Wait for text to appear/disappear or for a brief timeout on the active browser "
+                "page. Read-only and runs autonomously."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string", "description": "Text to wait for."},
+                    "textGone": {"type": "string", "description": "Text to wait to disappear."},
+                    "time": {"type": "number", "description": "Seconds to wait."},
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_resize",
+            "description": "Resize the headless browser viewport. Read-only and runs autonomously.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "width": {"type": "integer", "description": "Viewport width in pixels."},
+                    "height": {"type": "integer", "description": "Viewport height in pixels."},
+                },
+                "required": ["width", "height"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_emulate_media",
+            "description": (
+                "Emulate CSS media features (such as dark/light colorScheme) in the browser "
+                "viewport. Read-only and runs autonomously."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "colorScheme": {
+                        "type": "string",
+                        "enum": ["light", "dark", "no-preference"],
+                        "description": "Preferred color scheme to emulate.",
+                    },
+                    "media": {
+                        "type": "string",
+                        "enum": ["screen", "print"],
+                        "description": "CSS media type to emulate.",
+                    },
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_tabs",
+            "description": (
+                "List, select, or close open browser tabs (list/select/close run autonomously)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["list", "select", "close"],
+                        "description": "Tab operation to perform.",
+                    },
+                    "index": {
+                        "type": "integer",
+                        "description": "Zero-based tab index for select or close.",
+                    },
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_close",
+            "description": "Close the active browser page/session. Runs autonomously.",
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_console_messages",
+            "description": (
+                "Return recent browser console messages for the active page. Read-only and runs "
+                "autonomously."
+            ),
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_network_requests",
+            "description": (
+                "Return a summary list of recent browser network requests for the active page. "
+                "Read-only and runs autonomously."
+            ),
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+]
+
 AGENT_TASK_TOOL_SCHEMAS: list[dict[str, Any]] = [
     *TOOL_SCHEMAS,
     *BACKGROUND_READ_TOOL_SCHEMAS,
@@ -391,6 +567,7 @@ class ToolExecutionResult:
     truncated: bool
     exit_code: int | None
     duration_ms: int
+    browser_meta: BrowserToolRunMeta | None = None
 
 
 def truncate_head_tail(text: str, max_bytes: int) -> tuple[str, bool]:
@@ -454,14 +631,158 @@ _TOOL_STAGE_LABELS: dict[str, str] = {
     "background_task_cancel": "Cancelling background task...",
 }
 
+_BROWSER_STAGE_TEMPLATES: dict[str, str] = {
+    "browser_snapshot": "Reading {host}…",
+    "browser_find": "Searching {host}…",
+    "browser_wait_for": "Waiting on {host}…",
+    "browser_resize": "Resizing {host}…",
+    "browser_emulate_media": "Updating view on {host}…",
+    "browser_tabs": "Managing tabs on {host}…",
+    "browser_console_messages": "Reading console on {host}…",
+    "browser_network_requests": "Inspecting network on {host}…",
+}
 
-def tool_stage_label(tool_name: str) -> str:
-    """Return the user-facing stage/progress label for a local tool invocation."""
+
+def redact_url(raw_url: str) -> str:
+    """Redact sensitive query parameters from a URL while preserving scheme, host, and path."""
+    cleaned = raw_url.strip()
+    if not cleaned:
+        return cleaned
+    try:
+        parts = urlsplit(cleaned)
+    except ValueError:
+        return cleaned
+    if not parts.query:
+        return cleaned
+    pairs = parse_qsl(parts.query, keep_blank_values=True)
+    redacted_pairs = [
+        (k, "[REDACTED]" if k.lower() in _REDACTED_URL_PARAM_SET else v) for k, v in pairs
+    ]
+    return urlunsplit(
+        (parts.scheme, parts.netloc, parts.path, urlencode(redacted_pairs), parts.fragment)
+    )
+
+
+def extract_url_hostname(raw_url: str | None) -> str | None:
+    """Return lowercase hostname from an http(s) URL, never leaking path or query params."""
+    if not raw_url:
+        return None
+    try:
+        parts = urlsplit(raw_url.strip())
+    except ValueError:
+        return None
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+        return None
+    return parts.hostname.lower()
+
+
+def extract_url_origin(raw_url: str | None) -> str:
+    """Return scheme://netloc origin for untrusted-content delimiters, or 'unknown'."""
+    if not raw_url:
+        return "unknown"
+    try:
+        parts = urlsplit(raw_url.strip())
+    except ValueError:
+        return "unknown"
+    if not parts.scheme or not parts.netloc:
+        return "unknown"
+    return f"{parts.scheme.lower()}://{parts.netloc.lower()}"
+
+
+def wrap_untrusted_web_content(text: str, *, origin: str) -> str:
+    """Wrap browser observation text in explicit untrusted-content delimiters."""
+    safe_origin = origin.replace('"', "").strip() or "unknown"
+    return f'<untrusted_web_content origin="{safe_origin}">\n{text}\n</untrusted_web_content>'
+
+
+def _extract_page_url_and_title(text: str) -> tuple[str | None, str | None]:
+    url_match = _PAGE_URL_RE.search(text)
+    title_match = _PAGE_TITLE_RE.search(text)
+    raw_url = url_match.group(1).strip() if url_match else None
+    raw_title = title_match.group(1).strip() if title_match else None
+    return raw_url, raw_title
+
+
+def prune_stale_browser_snapshots(
+    messages: list[dict[str, Any]],
+    *,
+    keep_latest: int = 2,
+) -> int:
+    """Compact older browser_snapshot tool messages in-place, retaining the latest N verbatim."""
+    call_id_to_name: dict[str, str] = {}
+    snapshot_indices: list[int] = []
+
+    for idx, msg in enumerate(messages):
+        role = msg.get("role")
+        if role == "assistant":
+            tool_calls: Any = msg.get("tool_calls")
+            if isinstance(tool_calls, list):
+                for raw_tc in cast(list[Any], tool_calls):
+                    if not isinstance(raw_tc, dict):
+                        continue
+                    tc_dict = cast(dict[str, Any], raw_tc)
+                    tc_id: Any = tc_dict.get("id")
+                    fn: Any = tc_dict.get("function")
+                    if isinstance(tc_id, str) and isinstance(fn, dict):
+                        fn_dict = cast(dict[str, Any], fn)
+                        fn_name: Any = fn_dict.get("name")
+                        if isinstance(fn_name, str):
+                            call_id_to_name[tc_id] = fn_name
+        elif role == "tool":
+            tc_id = msg.get("tool_call_id")
+            if isinstance(tc_id, str) and call_id_to_name.get(tc_id) == "browser_snapshot":
+                snapshot_indices.append(idx)
+
+    if len(snapshot_indices) <= keep_latest:
+        return 0
+
+    pruned_count = 0
+    for idx in snapshot_indices[: len(snapshot_indices) - keep_latest]:
+        content = messages[idx].get("content")
+        if not isinstance(content, str) or content.startswith("[Earlier snapshot"):
+            continue
+        size_kb = max(1, round(len(content.encode("utf-8")) / 1024))
+        raw_url, _ = _extract_page_url_and_title(content)
+        if raw_url:
+            stub = f"[Earlier snapshot of {redact_url(raw_url)} omitted — {size_kb} KB]"
+        else:
+            stub = f"[Earlier snapshot omitted — {size_kb} KB]"
+        messages[idx]["content"] = stub
+        pruned_count += 1
+
+    return pruned_count
+
+
+def tool_stage_label(
+    tool_name: str,
+    *,
+    args: Mapping[str, Any] | None = None,
+    active_url: str | None = None,
+) -> str:
+    """Return the user-facing stage/progress label for a local or browser tool invocation."""
+    if tool_name == "browser_close":
+        return "Closing browser…"
+    if tool_name in _BROWSER_STAGE_TEMPLATES or tool_name.startswith("browser_"):
+        candidate_url = active_url
+        if not candidate_url and args is not None:
+            raw_arg_url = args.get("url")
+            if isinstance(raw_arg_url, str) and raw_arg_url.strip():
+                candidate_url = raw_arg_url
+        host = extract_url_hostname(candidate_url)
+        template = _BROWSER_STAGE_TEMPLATES.get(tool_name)
+        if host and template:
+            return template.format(host=host)
+        return "Browsing…"
     return _TOOL_STAGE_LABELS.get(tool_name, f"Running {tool_name}...")
 
 
 def requires_approval(tool_name: str, args: dict[str, Any], config: ToolsConfig) -> bool:
     """Capability-tier Approval Gate policy: auto-approved tools run; side effects pause."""
+    if tool_name in READ_ONLY_BROWSER_TOOLS:
+        if tool_name == "browser_tabs":
+            action = str(args.get("action", "list")).strip().lower()
+            return action in ("create", "new")
+        return False
     if tool_name in AUTO_APPROVED_TOOLS:
         return False
     if tool_name in ("shell_run", "background_shell_spawn"):
@@ -512,11 +833,42 @@ def _signal_process_group(pid: int, sig: signal.Signals) -> None:
 
 
 class LocalToolRunner:
-    """Executes the 5 v1 local tools on the Host Node with bounded output and timeouts."""
+    """Executes local workstation and read-only browser tools with bounded output and timeouts."""
 
-    def __init__(self, db: Database, config: ToolsConfig) -> None:
+    def __init__(
+        self,
+        db: Database,
+        config: ToolsConfig,
+        *,
+        mcp_client: McpClientManagerProtocol | None = None,
+        browser_lease: BrowserLeaseManager | None = None,
+        browser_config: BrowserConfig | None = None,
+    ) -> None:
         self._db = db
         self._config = config
+        self._mcp_client = mcp_client
+        self._browser_lease = browser_lease
+        self._browser_config = browser_config or BrowserConfig()
+        self._active_browser_url: str | None = None
+        self._active_browser_title: str | None = None
+
+    @property
+    def active_browser_url(self) -> str | None:
+        return self._active_browser_url
+
+    @property
+    def browser_enabled(self) -> bool:
+        return bool(self._browser_config.enabled and self._mcp_client is not None)
+
+    def get_foreground_tool_schemas(self) -> list[dict[str, Any]]:
+        if self.browser_enabled:
+            return [*FOREGROUND_TOOL_SCHEMAS, *READ_ONLY_BROWSER_TOOL_SCHEMAS]
+        return list(FOREGROUND_TOOL_SCHEMAS)
+
+    def get_agent_task_tool_schemas(self) -> list[dict[str, Any]]:
+        if self.browser_enabled:
+            return [*AGENT_TASK_TOOL_SCHEMAS, *READ_ONLY_BROWSER_TOOL_SCHEMAS]
+        return list(AGENT_TASK_TOOL_SCHEMAS)
 
     @property
     def default_working_dir(self) -> Path:
@@ -534,7 +886,13 @@ class LocalToolRunner:
     def needs_approval(self, tool_name: str, args: dict[str, Any]) -> bool:
         return requires_approval(tool_name, args, self._config)
 
-    async def execute(self, tool_name: str, args: dict[str, Any]) -> ToolExecutionResult:
+    async def execute(
+        self,
+        tool_name: str,
+        args: dict[str, Any],
+        *,
+        lease_owner: str | None = None,
+    ) -> ToolExecutionResult:
         started = time.monotonic()
         if tool_name == "file_read":
             return await self._file_read(args, started)
@@ -546,6 +904,13 @@ class LocalToolRunner:
             return await self._file_write(args, started)
         if tool_name == "shell_run":
             return await self._shell_run(args, started)
+        if tool_name in READ_ONLY_BROWSER_TOOLS:
+            return await self._execute_browser_tool(
+                tool_name,
+                args,
+                started=started,
+                lease_owner=lease_owner,
+            )
 
         duration_ms = int((time.monotonic() - started) * 1000)
         msg = f"Unknown tool: {tool_name}"
@@ -556,6 +921,101 @@ class LocalToolRunner:
             truncated=False,
             exit_code=None,
             duration_ms=duration_ms,
+        )
+
+    async def _execute_browser_tool(
+        self,
+        tool_name: str,
+        args: dict[str, Any],
+        *,
+        started: float,
+        lease_owner: str | None,
+    ) -> ToolExecutionResult:
+        if not self._browser_config.enabled:
+            return self._package_output(
+                "Error: Browser automation is disabled in config.toml.",
+                ok=False,
+                exit_code=None,
+                started=started,
+            )
+        if self._mcp_client is None or not self._mcp_client.is_registered(PLAYWRIGHT_SERVER_NAME):
+            return self._package_output(
+                "Error: Browser automation runtime is not installed. "
+                "Run 'purrcy browser install' on the Host Node.",
+                ok=False,
+                exit_code=None,
+                started=started,
+            )
+
+        if (
+            self._browser_lease is not None
+            and lease_owner is not None
+            and not self._browser_lease.acquire(lease_owner)
+        ):
+            active = self._browser_lease.active_owner or "unknown"
+            busy_payload = json.dumps(
+                {
+                    "error": "browser_busy",
+                    "active_owner": active,
+                    "message": f"Browser is currently in use by {active}.",
+                }
+            )
+            return self._package_output(
+                busy_payload,
+                ok=False,
+                exit_code=None,
+                started=started,
+            )
+
+        try:
+            mcp_result = await self._mcp_client.call_tool(PLAYWRIGHT_SERVER_NAME, tool_name, args)
+        except Exception as exc:
+            return self._package_output(
+                f"Error: Browser tool '{tool_name}' failed: {exc}",
+                ok=False,
+                exit_code=None,
+                started=started,
+            )
+
+        raw_text = mcp_result.text
+        parsed_url, parsed_title = _extract_page_url_and_title(raw_text)
+        if tool_name == "browser_close":
+            self._active_browser_url = None
+            self._active_browser_title = None
+        else:
+            if parsed_url:
+                self._active_browser_url = redact_url(parsed_url)
+            if parsed_title:
+                self._active_browser_title = parsed_title
+
+        effective_url = redact_url(parsed_url) if parsed_url else self._active_browser_url
+        effective_title = parsed_title or self._active_browser_title
+        action_label = tool_stage_label(tool_name, args=args, active_url=effective_url)
+        browser_meta = BrowserToolRunMeta(
+            redacted_url=effective_url,
+            page_title=effective_title,
+            action_label=action_label,
+        )
+
+        duration_ms = int((time.monotonic() - started) * 1000)
+        db_output, db_truncated = truncate_head_tail(raw_text, DB_OUTPUT_MAX_BYTES)
+        if tool_name == "browser_snapshot":
+            llm_body, llm_truncated = truncate_head_tail(raw_text, BROWSER_SNAPSHOT_LLM_MAX_BYTES)
+            if llm_truncated:
+                llm_body = f"{llm_body}{_SNAPSHOT_TRUNCATION_HINT}"
+        else:
+            llm_body, llm_truncated = truncate_head_tail(raw_text, LLM_OUTPUT_MAX_BYTES)
+
+        origin = extract_url_origin(effective_url)
+        wrapped_llm_output = wrap_untrusted_web_content(llm_body, origin=origin)
+        return ToolExecutionResult(
+            ok=not mcp_result.is_error,
+            llm_output=wrapped_llm_output,
+            db_output=db_output,
+            truncated=db_truncated or llm_truncated,
+            exit_code=0 if not mcp_result.is_error else 1,
+            duration_ms=duration_ms,
+            browser_meta=browser_meta,
         )
 
     def _package_output(
