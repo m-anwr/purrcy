@@ -67,3 +67,11 @@ _Avoid_: Subagent, child agent, background thread
 **Shell Task**:
 A **Background Task** that executes a detached local shell command on the **Host Node** and captures its output and exit status without blocking the active **Turn**.
 _Avoid_: Background process, detached job, async command
+
+**Browser Profile**:
+Purrcy's dedicated, persistent browser data directory isolated from the user's daily personal browser, holding only cookies and authenticated sessions the user explicitly authorizes for Purrcy.
+_Avoid_: User browser profile, shared browser session, browser cache
+
+**Browser Handoff**:
+An explicit pause during browser automation where the **Host Node** yields control of the active page to the user in a headed workstation browser window to complete login, 2FA, passkeys, or anti-bot checks, then resumes headless execution once the user finishes.
+_Avoid_: Interactive takeover, manual override, remote browser session
