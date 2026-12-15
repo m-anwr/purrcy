@@ -9,7 +9,7 @@ import {
   isComposerBlockedByProvider,
   shouldShowMissingProviderGuard,
 } from '~/utils/providersClient'
-import { fetchTurnTrace } from '~/utils/tracesClient'
+import { fetchBackgroundTaskTrace, fetchTurnTrace } from '~/utils/tracesClient'
 
 const { $pwa } = useNuxtApp()
 const { client, activeHostUrl, pairedDevice } = useAuth()
@@ -25,6 +25,8 @@ const {
 const settingsOpen = ref(false)
 const traceDrawerOpen = ref(false)
 const inspectedTurnId = ref<string | null>(null)
+const bgTraceDrawerOpen = ref(false)
+const inspectedBackgroundTaskId = ref<string | null>(null)
 const draft = ref(loadComposerDraft())
 const timelineScrollEl = ref<HTMLElement | null>(null)
 
@@ -38,6 +40,19 @@ function loadTurnTrace(turnId: string) {
     (hostUrl, path, init) => client.authorizedFetch(hostUrl, path, init),
     activeHostUrl.value,
     turnId,
+  )
+}
+
+function openBackgroundTaskTrace(taskId: string): void {
+  inspectedBackgroundTaskId.value = taskId
+  bgTraceDrawerOpen.value = true
+}
+
+function loadBackgroundTaskTrace(taskId: string) {
+  return fetchBackgroundTaskTrace(
+    (hostUrl, path, init) => client.authorizedFetch(hostUrl, path, init),
+    activeHostUrl.value,
+    taskId,
   )
 }
 
@@ -93,6 +108,7 @@ const {
   elapsedLabel,
   sendPrompt,
   cancelTurn,
+  cancelBackgroundTask,
   respondApproval,
   manualRetry,
   loadOlder,
@@ -390,6 +406,8 @@ const effectiveActiveBackgroundTasks = computed(() =>
         :pending-approvals="effectivePendingApprovals"
         :active-background-tasks="effectiveActiveBackgroundTasks"
         @cancel="cancelTurn"
+        @cancel-background-task="cancelBackgroundTask"
+        @inspect-background-task="openBackgroundTaskTrace"
         @retry="manualRetry"
         @action="settingsOpen = true"
         @approve="(id) => respondApproval(id, 'approve')"
@@ -460,6 +478,12 @@ const effectiveActiveBackgroundTasks = computed(() =>
       v-model:open="traceDrawerOpen"
       :turn-id="inspectedTurnId"
       :fetch-trace="loadTurnTrace"
+    />
+    <BackgroundTaskTraceDrawer
+      v-model:open="bgTraceDrawerOpen"
+      :task-id="inspectedBackgroundTaskId"
+      :fetch-trace="loadBackgroundTaskTrace"
+      @cancel-task="cancelBackgroundTask"
     />
   </main>
 </template>

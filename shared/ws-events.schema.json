@@ -212,6 +212,25 @@
       "title": "AuthHelloEvent",
       "type": "object"
     },
+    "BackgroundCancelEvent": {
+      "properties": {
+        "task_id": {
+          "title": "Task Id",
+          "type": "string"
+        },
+        "type": {
+          "const": "background.cancel",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "task_id"
+      ],
+      "title": "BackgroundCancelEvent",
+      "type": "object"
+    },
     "BackgroundTaskSnapshot": {
       "properties": {
         "completed_at": {
@@ -809,6 +828,7 @@
         "mapping": {
           "approval.respond": "#/$defs/ApprovalRespondEvent",
           "auth.hello": "#/$defs/AuthHelloEvent",
+          "background.cancel": "#/$defs/BackgroundCancelEvent",
           "ping": "#/$defs/PingEvent",
           "prompt.send": "#/$defs/PromptSendEvent",
           "turn.cancel": "#/$defs/TurnCancelEvent"
@@ -827,6 +847,9 @@
         },
         {
           "$ref": "#/$defs/ApprovalRespondEvent"
+        },
+        {
+          "$ref": "#/$defs/BackgroundCancelEvent"
         },
         {
           "$ref": "#/$defs/PingEvent"

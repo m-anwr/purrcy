@@ -21,8 +21,10 @@ from purrcy.contracts import (
     BackgroundTaskKind,
     BackgroundTaskSnapshot,
     BackgroundTaskStatus,
+    BackgroundTaskTraceResponse,
     BackgroundUpdatedEvent,
     MemoryEntryItem,
+    ToolRunTraceItem,
 )
 from purrcy.db import Database
 from purrcy.deps import LLMRouter, ToolCapableLLMRouter
@@ -37,7 +39,9 @@ from purrcy.tools import (
     AGENT_TASK_TOOL_SCHEMAS,
     BACKGROUND_SPAWN_TOOL_NAMES,
     DB_OUTPUT_MAX_BYTES,
+    LLM_OUTPUT_MAX_BYTES,
     LocalToolRunner,
+    ToolExecutionResult,
     truncate_head_tail,
 )
 from purrcy.traces import StructuredTraceLogger, sanitize_text
@@ -99,6 +103,7 @@ class BackgroundTaskNotification:
 class _RunningBackgroundTask:
     snapshot: BackgroundTaskSnapshot
     asyncio_task: asyncio.Task[None] | None = None
+    cancelling: bool = False
 
 
 def _utc_now_iso() -> str:
@@ -344,7 +349,7 @@ class BackgroundTaskManager:
         snapshot = BackgroundTaskSnapshot(
             task_id=task_id,
             kind="shell",
-            title=cleaned_title,
+            title=sanitize_text(cleaned_title),
             status="running",
             origin_turn_id=origin_turn_id,
             progress_preview="",
@@ -700,6 +705,68 @@ class BackgroundTaskManager:
             starting_tool_ordinal=0,
         )
 
+    async def _execute_agent_read_tool(
+        self, tool_name: str, args: dict[str, Any]
+    ) -> ToolExecutionResult:
+        started = time.monotonic()
+        if tool_name == "background_task_list":
+            raw_limit = args.get("limit", 10)
+            limit = max(1, min(50, int(raw_limit) if isinstance(raw_limit, int) else 10))
+            active_only = bool(args.get("active_only", False))
+            tasks, total = await self.list_tasks(limit=limit, active_only=active_only)
+            payload = json.dumps(
+                {
+                    "tasks": [task.model_dump(mode="json") for task in tasks],
+                    "total": total,
+                },
+                indent=2,
+                sort_keys=True,
+            )
+            db_output, db_trunc = truncate_head_tail(payload, DB_OUTPUT_MAX_BYTES)
+            llm_output, llm_trunc = truncate_head_tail(payload, LLM_OUTPUT_MAX_BYTES)
+            return ToolExecutionResult(
+                ok=True,
+                llm_output=llm_output,
+                db_output=db_output,
+                truncated=db_trunc or llm_trunc,
+                exit_code=0,
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+
+        target_id = str(args.get("task_id", "")).strip()
+        if not target_id:
+            msg = "Error: 'task_id' is required."
+            return ToolExecutionResult(
+                ok=False,
+                llm_output=msg,
+                db_output=msg,
+                truncated=False,
+                exit_code=None,
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+        trace = await self.get_task_trace(target_id)
+        if trace is None:
+            msg = f"Error: Background Task not found: {target_id}"
+            return ToolExecutionResult(
+                ok=False,
+                llm_output=msg,
+                db_output=msg,
+                truncated=False,
+                exit_code=None,
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+        payload = json.dumps(trace.model_dump(mode="json"), indent=2, sort_keys=True)
+        db_output, db_trunc = truncate_head_tail(payload, DB_OUTPUT_MAX_BYTES)
+        llm_output, llm_trunc = truncate_head_tail(payload, LLM_OUTPUT_MAX_BYTES)
+        return ToolExecutionResult(
+            ok=True,
+            llm_output=llm_output,
+            db_output=db_output,
+            truncated=db_trunc or llm_trunc,
+            exit_code=0,
+            duration_ms=int((time.monotonic() - started) * 1000),
+        )
+
     async def _run_agent_loop(
         self,
         *,
@@ -896,7 +963,10 @@ class BackgroundTaskManager:
                         task_id,
                         progress_preview=_agent_tool_progress_label(tc.name),
                     )
-                    result = await self._tool_runner.execute(tc.name, parsed_args)
+                    if tc.name in ("background_task_list", "background_task_inspect"):
+                        result = await self._execute_agent_read_tool(tc.name, parsed_args)
+                    else:
+                        result = await self._tool_runner.execute(tc.name, parsed_args)
                     await self._persist_agent_tool_run(
                         task_id=task_id,
                         ordinal=tool_ordinal,
@@ -1044,16 +1114,194 @@ class BackgroundTaskManager:
             with contextlib.suppress(Exception):
                 await self._on_task_finished()
 
+    async def list_tasks(
+        self,
+        *,
+        limit: int = 20,
+        offset: int = 0,
+        status: BackgroundTaskStatus | None = None,
+        active_only: bool = False,
+    ) -> tuple[list[BackgroundTaskSnapshot], int]:
+        """List active and/or recent Background Tasks with sanitized fields."""
+        bounded_limit = max(1, min(100, limit))
+        bounded_offset = max(0, offset)
+
+        clauses: list[str] = []
+        params: list[object] = []
+        if active_only:
+            placeholders = ",".join("?" for _ in _NON_TERMINAL_STATUSES)
+            clauses.append(f"status IN ({placeholders})")
+            params.extend(_NON_TERMINAL_STATUSES)
+        if status is not None:
+            clauses.append("status = ?")
+            params.append(status)
+
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+
+        count_cursor = await self._db.connection.execute(
+            f"SELECT COUNT(*) AS cnt FROM background_tasks {where_sql}",
+            tuple(params),
+        )
+        count_row = await count_cursor.fetchone()
+        await count_cursor.close()
+        total = int(count_row["cnt"]) if count_row is not None else 0
+
+        cursor = await self._db.connection.execute(
+            f"""
+            SELECT id, kind, title, status, origin_turn_id, result_summary,
+                   output_text, exit_code, error_message, created_at, started_at, completed_at
+            FROM background_tasks
+            {where_sql}
+            ORDER BY created_at DESC
+            LIMIT ? OFFSET ?
+            """,
+            (*params, bounded_limit, bounded_offset),
+        )
+        rows = list(await cursor.fetchall())
+        await cursor.close()
+
+        tasks: list[BackgroundTaskSnapshot] = []
+        for row in rows:
+            tid = str(row["id"])
+            live = self._active.get(tid)
+            if live is not None:
+                tasks.append(live.snapshot)
+                continue
+            raw_output = "" if row["output_text"] is None else str(row["output_text"])
+            tasks.append(
+                BackgroundTaskSnapshot(
+                    task_id=tid,
+                    kind=cast(BackgroundTaskKind, str(row["kind"])),
+                    title=sanitize_text(str(row["title"])),
+                    status=cast(BackgroundTaskStatus, str(row["status"])),
+                    origin_turn_id=(
+                        None if row["origin_turn_id"] is None else str(row["origin_turn_id"])
+                    ),
+                    progress_preview=_extract_progress_preview(raw_output),
+                    result_summary=(
+                        None
+                        if row["result_summary"] is None
+                        else sanitize_text(str(row["result_summary"]))
+                    ),
+                    exit_code=None if row["exit_code"] is None else int(row["exit_code"]),
+                    error_message=(
+                        None
+                        if row["error_message"] is None
+                        else sanitize_text(str(row["error_message"]))
+                    ),
+                    created_at=str(row["created_at"]),
+                    started_at=None if row["started_at"] is None else str(row["started_at"]),
+                    completed_at=(
+                        None if row["completed_at"] is None else str(row["completed_at"])
+                    ),
+                )
+            )
+        return tasks, total
+
+    async def get_task_trace(self, task_id: str) -> BackgroundTaskTraceResponse | None:
+        """Fetch a single Background Task's full sanitized diagnostic trace and Tool Runs."""
+        cursor = await self._db.connection.execute(
+            """
+            SELECT id, kind, title, status, origin_turn_id, brief_or_command,
+                   working_dir, timeout_seconds, model_used, result_summary,
+                   output_text, exit_code, error_message,
+                   created_at, started_at, completed_at
+            FROM background_tasks
+            WHERE id = ?
+            """,
+            (task_id,),
+        )
+        row = await cursor.fetchone()
+        await cursor.close()
+        if row is None:
+            return None
+
+        tr_cursor = await self._db.connection.execute(
+            """
+            SELECT tool_run_id, ordinal, tool_name, args_json, approval_status, approval_id,
+                   exit_code, duration_ms, output_text, truncated, created_at
+            FROM tool_runs
+            WHERE background_task_id = ?
+            ORDER BY ordinal ASC
+            """,
+            (task_id,),
+        )
+        tool_rows = list(await tr_cursor.fetchall())
+        await tr_cursor.close()
+
+        tool_runs = [
+            ToolRunTraceItem(
+                tool_run_id=str(tr["tool_run_id"]),
+                ordinal=int(tr["ordinal"]),
+                tool_name=str(tr["tool_name"]),
+                args_json=sanitize_text(str(tr["args_json"])),
+                approval_status=cast(
+                    Literal["auto", "approved", "rejected", "expired"],
+                    str(tr["approval_status"]),
+                ),
+                approval_id=None if tr["approval_id"] is None else str(tr["approval_id"]),
+                exit_code=None if tr["exit_code"] is None else int(tr["exit_code"]),
+                duration_ms=None if tr["duration_ms"] is None else int(tr["duration_ms"]),
+                output_text=(
+                    None if tr["output_text"] is None else sanitize_text(str(tr["output_text"]))
+                ),
+                truncated=bool(tr["truncated"]),
+                created_at=str(tr["created_at"]),
+            )
+            for tr in tool_rows
+        ]
+
+        live = self._active.get(task_id)
+        sanitized_output = (
+            None if row["output_text"] is None else sanitize_text(str(row["output_text"]))
+        )
+        progress_preview = (
+            live.snapshot.progress_preview
+            if live is not None
+            else _extract_progress_preview(sanitized_output or "")
+        )
+
+        return BackgroundTaskTraceResponse(
+            task_id=str(row["id"]),
+            kind=cast(BackgroundTaskKind, str(row["kind"])),
+            title=sanitize_text(str(row["title"])),
+            status=cast(BackgroundTaskStatus, str(row["status"])),
+            origin_turn_id=(None if row["origin_turn_id"] is None else str(row["origin_turn_id"])),
+            brief_or_command=sanitize_text(str(row["brief_or_command"])),
+            working_dir=None if row["working_dir"] is None else str(row["working_dir"]),
+            timeout_seconds=(
+                None if row["timeout_seconds"] is None else float(row["timeout_seconds"])
+            ),
+            model_used=None if row["model_used"] is None else str(row["model_used"]),
+            progress_preview=progress_preview,
+            result_summary=(
+                None if row["result_summary"] is None else sanitize_text(str(row["result_summary"]))
+            ),
+            output_text=sanitized_output,
+            exit_code=None if row["exit_code"] is None else int(row["exit_code"]),
+            error_message=(
+                None if row["error_message"] is None else sanitize_text(str(row["error_message"]))
+            ),
+            created_at=str(row["created_at"]),
+            started_at=None if row["started_at"] is None else str(row["started_at"]),
+            completed_at=None if row["completed_at"] is None else str(row["completed_at"]),
+            tool_runs=tool_runs,
+        )
+
     async def cancel_task(self, task_id: str) -> bool:
-        """Cancel an active Background Task by ID."""
+        """Cancel an active Background Task by ID and await clean process-group shutdown."""
         running = self._active.get(task_id)
         if running is None:
             return False
         task = running.asyncio_task
-        if task is not None and not task.done():
+        if task is None or task.done():
+            return False
+        if not running.cancelling:
+            running.cancelling = True
             task.cancel()
-            return True
-        return False
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await task
+        return True
 
     async def list_undelivered_notifications(self) -> list[BackgroundTaskNotification]:
         """Load terminal Background Task outcomes not yet delivered to a Timeline Turn."""
