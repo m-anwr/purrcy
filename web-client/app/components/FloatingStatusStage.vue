@@ -16,12 +16,14 @@ const props = withDefaults(
     retryAvailable?: boolean
     actionLabel?: string
     pendingApproval?: PendingApprovalSnapshot | null
+    pendingApprovals?: PendingApprovalSnapshot[]
   }>(),
   {
     elapsedLabel: '',
     retryAvailable: false,
     actionLabel: '',
     pendingApproval: null,
+    pendingApprovals: () => [],
   },
 )
 
@@ -33,7 +35,16 @@ const emit = defineEmits<{
   reject: [approvalId: string]
 }>()
 
-const hasApproval = computed(() => Boolean(props.pendingApproval))
+const approvalQueue = computed(() =>
+  props.pendingApprovals.length > 0
+    ? props.pendingApprovals
+    : props.pendingApproval
+      ? [props.pendingApproval]
+      : [],
+)
+const activeApproval = computed(() => approvalQueue.value[0] ?? null)
+const approvalQueueCount = computed(() => approvalQueue.value.length)
+const hasApproval = computed(() => Boolean(activeApproval.value))
 
 const isCompactCenter = computed(
   () =>
@@ -116,10 +127,22 @@ const accentClasses = computed(() => {
                   {{ stageText }}
                 </p>
                 <span
-                  v-if="pendingApproval?.tool_name"
+                  v-if="activeApproval?.background_task_title"
+                  class="rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold text-primary ring-1 ring-primary/30"
+                >
+                  {{ activeApproval.background_task_title }}
+                </span>
+                <span
+                  v-if="activeApproval?.tool_name"
                   class="rounded bg-warning/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-warning ring-1 ring-warning/40"
                 >
-                  {{ pendingApproval.tool_name }}
+                  {{ activeApproval.tool_name }}
+                </span>
+                <span
+                  v-if="approvalQueueCount > 1"
+                  class="rounded-full bg-elevated px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted ring-1 ring-default"
+                >
+                  1 of {{ approvalQueueCount }}
                 </span>
                 <span
                   v-if="activeTurnId && elapsedLabel"
@@ -129,10 +152,10 @@ const accentClasses = computed(() => {
                 </span>
               </div>
               <p
-                v-if="pendingApproval"
+                v-if="activeApproval"
                 class="m-0 mt-0.5 truncate text-xs text-warning"
               >
-                {{ pendingApproval.action_summary }}
+                {{ activeApproval.action_summary }}
               </p>
             </div>
 
@@ -169,11 +192,25 @@ const accentClasses = computed(() => {
                 {{ stageText }}
               </p>
               <span
-                v-if="pendingApproval?.tool_name"
+                v-if="activeApproval?.background_task_title"
+                data-testid="approval-task-title"
+                class="rounded-full bg-primary/15 px-2 py-0.5 text-[11px] font-semibold text-primary ring-1 ring-primary/30"
+              >
+                {{ activeApproval.background_task_title }}
+              </span>
+              <span
+                v-if="activeApproval?.tool_name"
                 data-testid="approval-tool-name"
                 class="rounded-full bg-warning/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-warning ring-1 ring-warning/40"
               >
-                {{ pendingApproval.tool_name }}
+                {{ activeApproval.tool_name }}
+              </span>
+              <span
+                v-if="approvalQueueCount > 1"
+                data-testid="approval-queue-count"
+                class="rounded-full bg-elevated px-2 py-0.5 font-mono text-[11px] font-semibold text-muted ring-1 ring-default"
+              >
+                1 of {{ approvalQueueCount }}
               </span>
               <span
                 v-if="activeTurnId && elapsedLabel"
@@ -184,11 +221,11 @@ const accentClasses = computed(() => {
             </div>
 
             <p
-              v-if="pendingApproval"
+              v-if="activeApproval"
               data-testid="approval-summary"
               class="m-0 mt-1 text-xs text-warning"
             >
-              {{ pendingApproval.action_summary }}
+              {{ activeApproval.action_summary }}
             </p>
 
             <div
@@ -217,8 +254,8 @@ const accentClasses = computed(() => {
           </div>
 
           <ApprovalGateCard
-            v-if="pendingApproval"
-            :approval="pendingApproval"
+            v-if="activeApproval"
+            :approval="activeApproval"
             @approve="emit('approve', $event)"
             @reject="emit('reject', $event)"
           />
@@ -296,11 +333,25 @@ const accentClasses = computed(() => {
             {{ mascotState }}
           </span>
           <span
-            v-if="pendingApproval?.tool_name"
+            v-if="activeApproval?.background_task_title"
+            data-testid="approval-task-title"
+            class="rounded bg-primary/15 px-1.5 py-0.5 text-[11px] font-semibold text-primary ring-1 ring-primary/30"
+          >
+            {{ activeApproval.background_task_title }}
+          </span>
+          <span
+            v-if="activeApproval?.tool_name"
             data-testid="approval-tool-name"
             class="rounded bg-warning/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-warning ring-1 ring-warning/40"
           >
-            {{ pendingApproval.tool_name }}
+            {{ activeApproval.tool_name }}
+          </span>
+          <span
+            v-if="approvalQueueCount > 1"
+            data-testid="approval-queue-count"
+            class="rounded-full bg-elevated px-2 py-0.5 font-mono text-[11px] font-semibold text-muted ring-1 ring-default"
+          >
+            1 of {{ approvalQueueCount }}
           </span>
           <span
             v-if="activeTurnId && elapsedLabel"
@@ -341,8 +392,8 @@ const accentClasses = computed(() => {
         </p>
 
         <ApprovalGateCard
-          v-if="pendingApproval"
-          :approval="pendingApproval"
+          v-if="activeApproval"
+          :approval="activeApproval"
           show-summary
           class="pt-0.5"
           @approve="emit('approve', $event)"
@@ -379,11 +430,25 @@ const accentClasses = computed(() => {
               {{ stageText }}
             </span>
             <span
-              v-if="pendingApproval?.tool_name"
+              v-if="activeApproval?.background_task_title"
+              data-testid="approval-task-title"
+              class="rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold text-primary ring-1 ring-primary/30"
+            >
+              {{ activeApproval.background_task_title }}
+            </span>
+            <span
+              v-if="activeApproval?.tool_name"
               data-testid="approval-tool-name"
               class="rounded bg-warning/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-warning ring-1 ring-warning/40"
             >
-              {{ pendingApproval.tool_name }}
+              {{ activeApproval.tool_name }}
+            </span>
+            <span
+              v-if="approvalQueueCount > 1"
+              data-testid="approval-queue-count"
+              class="rounded-full bg-elevated px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted ring-1 ring-default"
+            >
+              1 of {{ approvalQueueCount }}
             </span>
             <span
               v-if="activeTurnId && elapsedLabel"
@@ -393,11 +458,11 @@ const accentClasses = computed(() => {
             </span>
           </div>
           <p
-            v-if="pendingApproval"
+            v-if="activeApproval"
             data-testid="approval-summary"
             class="m-0 mt-0.5 truncate text-xs text-warning"
           >
-            {{ pendingApproval.action_summary }}
+            {{ activeApproval.action_summary }}
           </p>
         </div>
 
@@ -430,8 +495,8 @@ const accentClasses = computed(() => {
       </div>
 
       <ApprovalGateCard
-        v-if="pendingApproval"
-        :approval="pendingApproval"
+        v-if="activeApproval"
+        :approval="activeApproval"
         class="pb-1"
         @approve="emit('approve', $event)"
         @reject="emit('reject', $event)"

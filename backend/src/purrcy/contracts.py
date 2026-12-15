@@ -361,12 +361,23 @@ ClientEvent = Annotated[
 # --- Host -> Client WebSocket events ---
 
 
+ApprovalSource = Literal["turn", "background_task"]
+
+
 class PendingApprovalSnapshot(BaseModel):
     approval_id: str
-    turn_id: str
+    source: ApprovalSource = "turn"
+    turn_id: str | None = None
+    background_task_id: str | None = None
+    background_task_title: str | None = None
     tool_name: str = ""
     action_summary: str
     detail: str
+    expires_at: str | None = None
+
+
+def _empty_pending_approval_list() -> list[PendingApprovalSnapshot]:
+    return []
 
 
 class SessionSnapshotEvent(BaseModel):
@@ -376,7 +387,9 @@ class SessionSnapshotEvent(BaseModel):
     mascot_state: MascotState | None = None
     stage_text: str | None = None
     buffered_text: str | None = None
-    pending_approval: PendingApprovalSnapshot | None = None
+    pending_approvals: list[PendingApprovalSnapshot] = Field(
+        default_factory=_empty_pending_approval_list
+    )
 
 
 class StatusUpdateEvent(BaseModel):
@@ -412,6 +425,10 @@ class ApprovalResolvedEvent(BaseModel):
     type: Literal["approval.resolved"]
     approval_id: str
     decision: Literal["approve", "reject", "expired"]
+    source: ApprovalSource = "turn"
+    turn_id: str | None = None
+    background_task_id: str | None = None
+    background_task_title: str | None = None
 
 
 class TurnErrorEvent(BaseModel):

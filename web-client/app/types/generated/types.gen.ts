@@ -13,9 +13,25 @@ export type ApprovalRequestEvent = {
      */
     approval_id: string;
     /**
+     * Background Task Id
+     */
+    background_task_id?: string | null;
+    /**
+     * Background Task Title
+     */
+    background_task_title?: string | null;
+    /**
      * Detail
      */
     detail: string;
+    /**
+     * Expires At
+     */
+    expires_at?: string | null;
+    /**
+     * Source
+     */
+    source?: 'turn' | 'background_task';
     /**
      * Tool Name
      */
@@ -23,7 +39,7 @@ export type ApprovalRequestEvent = {
     /**
      * Turn Id
      */
-    turn_id: string;
+    turn_id?: string | null;
     /**
      * Type
      */
@@ -39,9 +55,25 @@ export type ApprovalResolvedEvent = {
      */
     approval_id: string;
     /**
+     * Background Task Id
+     */
+    background_task_id?: string | null;
+    /**
+     * Background Task Title
+     */
+    background_task_title?: string | null;
+    /**
      * Decision
      */
     decision: 'approve' | 'reject' | 'expired';
+    /**
+     * Source
+     */
+    source?: 'turn' | 'background_task';
+    /**
+     * Turn Id
+     */
+    turn_id?: string | null;
     /**
      * Type
      */
@@ -488,9 +520,25 @@ export type PendingApprovalSnapshot = {
      */
     approval_id: string;
     /**
+     * Background Task Id
+     */
+    background_task_id?: string | null;
+    /**
+     * Background Task Title
+     */
+    background_task_title?: string | null;
+    /**
      * Detail
      */
     detail: string;
+    /**
+     * Expires At
+     */
+    expires_at?: string | null;
+    /**
+     * Source
+     */
+    source?: 'turn' | 'background_task';
     /**
      * Tool Name
      */
@@ -498,7 +546,7 @@ export type PendingApprovalSnapshot = {
     /**
      * Turn Id
      */
-    turn_id: string;
+    turn_id?: string | null;
 };
 
 /**
@@ -828,7 +876,10 @@ export type SessionSnapshotEvent = {
      */
     latest_seq: number;
     mascot_state?: MascotState | null;
-    pending_approval?: PendingApprovalSnapshot | null;
+    /**
+     * Pending Approvals
+     */
+    pending_approvals?: Array<PendingApprovalSnapshot>;
     /**
      * Stage Text
      */

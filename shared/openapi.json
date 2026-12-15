@@ -11,8 +11,53 @@
             "title": "Approval Id",
             "type": "string"
           },
+          "background_task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Background Task Id"
+          },
+          "background_task_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Background Task Title"
+          },
           "detail": {
             "title": "Detail",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expires At"
+          },
+          "source": {
+            "default": "turn",
+            "enum": [
+              "turn",
+              "background_task"
+            ],
+            "title": "Source",
             "type": "string"
           },
           "tool_name": {
@@ -21,8 +66,16 @@
             "type": "string"
           },
           "turn_id": {
-            "title": "Turn Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Turn Id"
           },
           "type": {
             "const": "approval.request",
@@ -32,7 +85,6 @@
         },
         "required": [
           "approval_id",
-          "turn_id",
           "action_summary",
           "detail",
           "type"
@@ -46,6 +98,30 @@
             "title": "Approval Id",
             "type": "string"
           },
+          "background_task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Background Task Id"
+          },
+          "background_task_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Background Task Title"
+          },
           "decision": {
             "enum": [
               "approve",
@@ -54,6 +130,27 @@
             ],
             "title": "Decision",
             "type": "string"
+          },
+          "source": {
+            "default": "turn",
+            "enum": [
+              "turn",
+              "background_task"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Turn Id"
           },
           "type": {
             "const": "approval.resolved",
@@ -825,8 +922,53 @@
             "title": "Approval Id",
             "type": "string"
           },
+          "background_task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Background Task Id"
+          },
+          "background_task_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Background Task Title"
+          },
           "detail": {
             "title": "Detail",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expires At"
+          },
+          "source": {
+            "default": "turn",
+            "enum": [
+              "turn",
+              "background_task"
+            ],
+            "title": "Source",
             "type": "string"
           },
           "tool_name": {
@@ -835,13 +977,20 @@
             "type": "string"
           },
           "turn_id": {
-            "title": "Turn Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Turn Id"
           }
         },
         "required": [
           "approval_id",
-          "turn_id",
           "action_summary",
           "detail"
         ],
@@ -1446,16 +1595,12 @@
             ],
             "default": null
           },
-          "pending_approval": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/PendingApprovalSnapshot"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null
+          "pending_approvals": {
+            "items": {
+              "$ref": "#/components/schemas/PendingApprovalSnapshot"
+            },
+            "title": "Pending Approvals",
+            "type": "array"
           },
           "stage_text": {
             "anyOf": [

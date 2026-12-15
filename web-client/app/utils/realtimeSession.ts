@@ -408,8 +408,11 @@ export class RealtimeSession {
         this.startPingTimer()
         this.controller.applyServerEvent(event)
 
+        const hasForegroundApproval = (event.pending_approvals ?? []).some(
+          (item) => (item.source ?? 'turn') === 'turn',
+        )
         if (event.turn_id) {
-          if (event.mascot_state === 'alert' || event.pending_approval) {
+          if (event.mascot_state === 'alert' || hasForegroundApproval) {
             this.pauseWatchdogForApproval()
           } else {
             this.armWatchdog()
@@ -457,13 +460,18 @@ export class RealtimeSession {
 
       case 'approval.request': {
         this.controller.applyServerEvent(event)
-        this.pauseWatchdogForApproval()
+        if ((event.source ?? 'turn') === 'turn') {
+          this.pauseWatchdogForApproval()
+        }
         return
       }
 
       case 'approval.resolved': {
         this.controller.applyServerEvent(event)
-        if (this.watchdogPausedForApproval) {
+        const hasForegroundApproval = this.controller
+          .getState()
+          .pendingApprovals.some((item) => (item.source ?? 'turn') === 'turn')
+        if (this.watchdogPausedForApproval && !hasForegroundApproval) {
           this.watchdogPausedForApproval = false
           this.armWatchdog()
         }

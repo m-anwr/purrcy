@@ -18,6 +18,7 @@ from starlette.responses import Response
 
 from purrcy import PROTOCOL_VERSION, __version__
 from purrcy.admin_ipc import AdminSocketServer
+from purrcy.approvals import ApprovalCoordinator
 from purrcy.auth import (
     AuthService,
     SlidingWindowRateLimiter,
@@ -112,6 +113,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
         admin_server: AdminSocketServer | None = None
         tunnel_supervisor: TunnelSupervisor | None = None
         turns: TurnOrchestrator | None = None
+        approvals: ApprovalCoordinator | None = None
         rolling_summary: RollingSummaryService | None = None
         tier2_store: QdrantTier2MemoryStore | None = None
         tier2_extractor: Tier2MemoryExtractor | None = None
@@ -178,12 +180,17 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             if callable(getattr(resolved_deps.embedder, "warmup", None)):
                 warmup_task = asyncio.create_task(_warmup_embedder())
 
+            approvals = ApprovalCoordinator(
+                ws_manager=ws_manager,
+                default_turn_timeout_seconds=resolved_deps.approval_timeout_seconds,
+            )
             turns = TurnOrchestrator(
                 db=db,
                 llm_router=resolved_deps.llm_router,
                 ws_manager=ws_manager,
                 config=config,
                 approval_timeout_seconds=resolved_deps.approval_timeout_seconds,
+                approvals=approvals,
                 trace_logger=trace_logger,
                 rolling_summary=rolling_summary,
                 tier2_store=tier2_store,
@@ -241,6 +248,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             app.state.config = config
             app.state.db = db
             app.state.auth = auth
+            app.state.approvals = approvals
             app.state.turns = turns
             app.state.rolling_summary = rolling_summary
             app.state.tier2_store = tier2_store
@@ -273,6 +281,8 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             try:
                 if turns is not None:
                     await turns.shutdown()
+                if approvals is not None:
+                    approvals.shutdown()
             finally:
                 if tier2_extractor is not None:
                     await tier2_extractor.shutdown(drain_timeout=5.0)
