@@ -55,3 +55,15 @@ _Avoid_: Fact node, vector record, memory chunk
 **Rolling Summary**:
 The bounded narrative digest of older **Timeline** **Turns** maintained asynchronously in the background to preserve high-level conversational continuity beyond the verbatim short-term window.
 _Avoid_: Chat recap, context compression, history log
+
+**Background Task**:
+An asynchronous unit of work—either an **Agent Task** or a **Shell Task**—run by the **Host Node** outside the active **Turn** so conversation on the **Timeline** can continue uninterrupted.
+_Avoid_: Background job, worker, async job, daemon task
+
+**Agent Task**:
+A **Background Task** that runs an independent LLM and **Tool Run** loop from a focused handoff brief without writing directly to the **Timeline**.
+_Avoid_: Subagent, child agent, background thread
+
+**Shell Task**:
+A **Background Task** that executes a detached local shell command on the **Host Node** and captures its output and exit status without blocking the active **Turn**.
+_Avoid_: Background process, detached job, async command
