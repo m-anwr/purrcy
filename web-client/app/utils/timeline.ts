@@ -90,6 +90,17 @@ export function getInspectableAssistantSeqs(
   return new Set(latestSeqByTurn.values())
 }
 
+export function canMoveTurnToBackground(
+  messages: readonly TimelineMessageItem[],
+  activeTurnId: string | null,
+  streamingText: string,
+): boolean {
+  if (!activeTurnId || streamingText) {
+    return false
+  }
+  return !messages.some((msg) => msg.role === 'assistant' && msg.turn_id === activeTurnId)
+}
+
 export class TimelineController {
   private readonly messagesBySeq = new Map<number, TimelineMessageItem>()
   private readonly picker: MascotFramePicker

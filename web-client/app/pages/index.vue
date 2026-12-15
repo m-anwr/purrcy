@@ -10,7 +10,7 @@ import {
   shouldShowMissingProviderGuard,
 } from '~/utils/providersClient'
 import { fetchBackgroundTaskTrace, fetchTurnTrace } from '~/utils/tracesClient'
-import { getInspectableAssistantSeqs } from '~/utils/timeline'
+import { canMoveTurnToBackground, getInspectableAssistantSeqs } from '~/utils/timeline'
 
 const { $pwa } = useNuxtApp()
 const { client, activeHostUrl, pairedDevice } = useAuth()
@@ -139,14 +139,9 @@ const inspectableAssistantSeqs = computed(() =>
   getInspectableAssistantSeqs(messages.value, activeTurnId.value),
 )
 
-const canMoveToBackground = computed(() => {
-  if (!activeTurnId.value || streamingText.value) {
-    return false
-  }
-  return !messages.value.some(
-    (msg) => msg.role === 'assistant' && msg.turn_id === activeTurnId.value,
-  )
-})
+const canMoveToBackground = computed(() =>
+  canMoveTurnToBackground(messages.value, activeTurnId.value, streamingText.value),
+)
 
 function scrollToBottom(): void {
   nextTick(() => {

@@ -1341,8 +1341,12 @@ class BackgroundTaskManager:
             if exit_code is not None:
                 snapshot_update["exit_code"] = exit_code
             final_snapshot = running_entry.snapshot.model_copy(update=snapshot_update)
-            with contextlib.suppress(Exception):
+            try:
                 await self._broadcast_updated(final_snapshot)
+            except Exception:
+                logger.exception(
+                    "Failed to broadcast terminal update for Background Task %s", task_id
+                )
 
         if self._trace_logger is not None:
             log_fields: dict[str, Any] = {
