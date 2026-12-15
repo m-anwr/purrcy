@@ -159,6 +159,7 @@ export function useTimeline(options: UseTimelineOptions = {}) {
     elapsedLabel,
     sendPrompt: (text: string) => session.sendPrompt(text),
     cancelTurn: () => session.cancelTurn(),
+    backgroundTurn: () => session.backgroundTurn(),
     cancelBackgroundTask: (taskId: string) => session.cancelBackgroundTask(taskId),
     respondApproval: (approvalId: string, decision: 'approve' | 'reject') =>
       session.respondApproval(approvalId, decision),

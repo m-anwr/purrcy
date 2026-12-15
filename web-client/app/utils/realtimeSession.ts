@@ -324,6 +324,17 @@ export class RealtimeSession {
     })
   }
 
+  backgroundTurn(): boolean {
+    const state = this.controller.getState()
+    if (!state.activeTurnId || state.streamingText.length > 0) {
+      return false
+    }
+    return this.sendWsEvent({
+      type: 'turn.background',
+      turn_id: state.activeTurnId,
+    })
+  }
+
   respondApproval(approvalId: string, decision: 'approve' | 'reject'): boolean {
     if (!approvalId) {
       return false

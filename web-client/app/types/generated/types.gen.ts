@@ -308,6 +308,8 @@ export type ClientEvent = ({
 } & PromptSendEvent) | ({
     type: 'turn.cancel';
 } & TurnCancelEvent) | ({
+    type: 'turn.background';
+} & TurnBackgroundEvent) | ({
     type: 'approval.respond';
 } & ApprovalRespondEvent) | ({
     type: 'background.cancel';
@@ -1348,6 +1350,20 @@ export type TunnelDiagnostics = {
      * Status
      */
     status: 'disabled' | 'starting' | 'ready' | 'degraded' | 'stopped';
+};
+
+/**
+ * TurnBackgroundEvent
+ */
+export type TurnBackgroundEvent = {
+    /**
+     * Turn Id
+     */
+    turn_id: string;
+    /**
+     * Type
+     */
+    type: 'turn.background';
 };
 
 /**

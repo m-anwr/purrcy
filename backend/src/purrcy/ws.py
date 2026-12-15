@@ -20,6 +20,7 @@ from purrcy.contracts import (
     PingEvent,
     PongEvent,
     PromptSendEvent,
+    TurnBackgroundEvent,
     TurnCancelEvent,
 )
 from purrcy.turns import TurnOrchestrator
@@ -139,6 +140,8 @@ async def handle_agent_websocket(websocket: WebSocket) -> None:
                 )
             elif isinstance(event, TurnCancelEvent):
                 await turns.cancel_turn(event.turn_id)
+            elif isinstance(event, TurnBackgroundEvent):
+                await turns.background_turn(event.turn_id)
             elif isinstance(event, ApprovalRespondEvent):
                 await turns.respond_approval(
                     approval_id=event.approval_id,
