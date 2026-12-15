@@ -759,6 +759,25 @@
       "title": "TokenDeltaEvent",
       "type": "object"
     },
+    "TurnBackgroundEvent": {
+      "properties": {
+        "turn_id": {
+          "title": "Turn Id",
+          "type": "string"
+        },
+        "type": {
+          "const": "turn.background",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "turn_id"
+      ],
+      "title": "TurnBackgroundEvent",
+      "type": "object"
+    },
     "TurnCancelEvent": {
       "properties": {
         "turn_id": {
@@ -831,6 +850,7 @@
           "background.cancel": "#/$defs/BackgroundCancelEvent",
           "ping": "#/$defs/PingEvent",
           "prompt.send": "#/$defs/PromptSendEvent",
+          "turn.background": "#/$defs/TurnBackgroundEvent",
           "turn.cancel": "#/$defs/TurnCancelEvent"
         },
         "propertyName": "type"
@@ -844,6 +864,9 @@
         },
         {
           "$ref": "#/$defs/TurnCancelEvent"
+        },
+        {
+          "$ref": "#/$defs/TurnBackgroundEvent"
         },
         {
           "$ref": "#/$defs/ApprovalRespondEvent"

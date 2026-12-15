@@ -341,6 +341,11 @@ class TurnCancelEvent(BaseModel):
     turn_id: str
 
 
+class TurnBackgroundEvent(BaseModel):
+    type: Literal["turn.background"]
+    turn_id: str
+
+
 class ApprovalRespondEvent(BaseModel):
     type: Literal["approval.respond"]
     approval_id: str
@@ -361,6 +366,7 @@ ClientEvent = Annotated[
     AuthHelloEvent
     | PromptSendEvent
     | TurnCancelEvent
+    | TurnBackgroundEvent
     | ApprovalRespondEvent
     | BackgroundCancelEvent
     | PingEvent,

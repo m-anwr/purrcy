@@ -122,8 +122,25 @@ class _ActiveTurn:
     mascot_state: MascotState
     stage_text: str
     started_at: str
+    user_text: str = ""
+    started_monotonic: float = 0.0
     buffered_text: str = ""
+    has_emitted_delta: bool = False
+    backgrounded: bool = False
+    background_task_id: str | None = None
+    background_task_title: str | None = None
     task: asyncio.Task[None] | None = None
+
+
+def _derive_promoted_title(user_text: str) -> str:
+    """Build a concise Background Task title from a promoted foreground Turn's prompt."""
+    for line in user_text.splitlines():
+        cleaned = " ".join(line.split()).strip()
+        if cleaned:
+            if len(cleaned) > 60:
+                return cleaned[:59].rstrip() + "…"
+            return cleaned
+    return "Background task"
 
 
 def _utc_now_iso() -> str:
@@ -394,6 +411,8 @@ class TurnOrchestrator:
                 mascot_state=MascotState.THINKING,
                 stage_text=initial_stage_text,
                 started_at=started_at,
+                user_text=cleaned_text,
+                started_monotonic=started_monotonic,
             )
             self._active = active
 
@@ -445,6 +464,89 @@ class TurnOrchestrator:
             active.task.cancel()
             return True
         return False
+
+    async def background_turn(self, turn_id: str) -> bool:
+        """Promote an active pre-streaming foreground Turn into a running background Agent Task."""
+        async with self._admission_lock:
+            active = self._active
+            if (
+                active is None
+                or active.turn_id != turn_id
+                or active.backgrounded
+                or active.has_emitted_delta
+                or active.task is None
+                or active.task.done()
+                or self._background_tasks is None
+                or not self._background_tasks.has_capacity()
+            ):
+                return False
+
+            active.backgrounded = True
+            pending_approval = self._approvals.get_pending_for_turn(turn_id)
+            title = _derive_promoted_title(active.user_text)
+            brief = active.user_text.strip() or title
+            initial_status: Literal["running", "awaiting_approval"] = (
+                "awaiting_approval" if pending_approval is not None else "running"
+            )
+
+            try:
+                snapshot = await self._background_tasks.adopt_promoted_turn(
+                    title=title,
+                    brief=brief,
+                    origin_turn_id=turn_id,
+                    asyncio_task=active.task,
+                    initial_status=initial_status,
+                    initial_progress_preview=active.stage_text,
+                )
+            except (BackgroundTaskCapacityError, ValueError):
+                active.backgrounded = False
+                return False
+
+            active.background_task_id = snapshot.task_id
+            active.background_task_title = snapshot.title
+
+            if pending_approval is not None:
+                await self._approvals.promote_to_background(
+                    pending_approval.approval_id,
+                    background_task_id=snapshot.task_id,
+                    background_task_title=snapshot.title,
+                )
+
+            now = _utc_now_iso()
+            latency_ms = int((time.monotonic() - active.started_monotonic) * 1000)
+            ack_content = (
+                f'Moved "{snapshot.title}" to the background — '
+                "I'll follow up here once it's done."
+            )
+            ack_item = await self._insert_message(
+                turn_id=turn_id,
+                role="assistant",
+                content=ack_content,
+                client_msg_id=None,
+                created_at=now,
+            )
+            await self._persist_turn_final_state(
+                turn_id=turn_id,
+                db_status="backgrounded",
+                completed_at=now,
+                latency_ms=latency_ms,
+                metrics=_TurnMetrics(),
+            )
+
+            if self._trace_logger is not None:
+                self._trace_logger.emit(
+                    "turn.backgrounded",
+                    turn_id=turn_id,
+                    background_task_id=snapshot.task_id,
+                    title=snapshot.title,
+                    latency_ms=latency_ms,
+                )
+
+            self._clear_active_state(turn_id)
+            await self._ws_manager.broadcast_json(
+                _item_to_ws_event(ack_item).model_dump(mode="json")
+            )
+            return True
 
     async def notify_background_completion(self) -> None:
         """Trigger a coalesced reactive follow-up check when a Background Task finishes."""
@@ -499,6 +601,8 @@ class TurnOrchestrator:
                     mascot_state=MascotState.THINKING,
                     stage_text=stage_text,
                     started_at=started_at,
+                    user_text="Background task follow-up",
+                    started_monotonic=started_monotonic,
                 )
                 self._active = active
 
@@ -547,6 +651,8 @@ class TurnOrchestrator:
         mascot_state: MascotState,
         stage_text: str,
     ) -> None:
+        if active.backgrounded:
+            return
         active.mascot_state = mascot_state
         active.stage_text = stage_text
         status_ev = StatusUpdateEvent(
@@ -559,6 +665,9 @@ class TurnOrchestrator:
         await self._ws_manager.broadcast_json(status_ev.model_dump(mode="json"))
 
     async def _emit_delta(self, active: _ActiveTurn, delta: str) -> None:
+        if active.backgrounded:
+            return
+        active.has_emitted_delta = True
         active.buffered_text += delta
         delta_ev = TokenDeltaEvent(
             type="token.delta",
@@ -1031,6 +1140,22 @@ class TurnOrchestrator:
             tool_ordinal = 0
             hit_iteration_cap = False
 
+            if (
+                active.backgrounded
+                and active.background_task_id is not None
+                and self._background_tasks is not None
+            ):
+                await self._background_tasks.continue_promoted_agent_task(
+                    task_id=active.background_task_id,
+                    title=active.background_task_title or _derive_promoted_title(user_text),
+                    messages=messages,
+                    started_monotonic=started_monotonic,
+                    starting_iteration=0,
+                    starting_tool_ordinal=tool_ordinal,
+                    initial_model_used=metrics.model_id,
+                )
+                return
+
             for iteration in range(MAX_TOOL_ITERATIONS):
                 step_text, tool_calls = await self._stream_step(
                     active=active,
@@ -1038,6 +1163,51 @@ class TurnOrchestrator:
                     tools=active_tool_schemas,
                     metrics=metrics,
                 )
+                if (
+                    active.backgrounded
+                    and active.background_task_id is not None
+                    and self._background_tasks is not None
+                ):
+                    if not tool_calls:
+                        await self._background_tasks.finalize_promoted_agent_task(
+                            task_id=active.background_task_id,
+                            status="completed",
+                            raw_output=step_text.strip(),
+                            model_used=metrics.model_id,
+                            error_message=None,
+                            duration_ms=int((time.monotonic() - started_monotonic) * 1000),
+                            notify=True,
+                        )
+                        return
+                    messages.append(
+                        {
+                            "role": "assistant",
+                            "content": step_text or None,
+                            "tool_calls": [
+                                {
+                                    "id": tc.call_id,
+                                    "type": "function",
+                                    "function": {
+                                        "name": tc.name,
+                                        "arguments": tc.arguments,
+                                    },
+                                }
+                                for tc in tool_calls
+                            ],
+                        }
+                    )
+                    await self._background_tasks.continue_promoted_agent_task(
+                        task_id=active.background_task_id,
+                        title=active.background_task_title or _derive_promoted_title(user_text),
+                        messages=messages,
+                        started_monotonic=started_monotonic,
+                        starting_iteration=iteration + 1,
+                        starting_tool_ordinal=tool_ordinal,
+                        initial_model_used=metrics.model_id,
+                        pending_tool_calls=tool_calls,
+                    )
+                    return
+
                 if not tool_calls:
                     break
 
@@ -1059,7 +1229,7 @@ class TurnOrchestrator:
                     }
                 )
 
-                for tc in tool_calls:
+                for idx, tc in enumerate(tool_calls):
                     tool_ordinal += 1
                     try:
                         parsed_raw: Any = json.loads(tc.arguments) if tc.arguments.strip() else {}
@@ -1101,6 +1271,17 @@ class TurnOrchestrator:
                             tool_name=tc.name,
                             args=parsed_args,
                         )
+                        if (
+                            active.backgrounded
+                            and active.background_task_id is not None
+                            and self._background_tasks is not None
+                        ):
+                            await self._background_tasks.update_promoted_task_snapshot(
+                                active.background_task_id,
+                                status="running",
+                                progress_preview=_tool_stage_label(tc.name),
+                                persist_status=True,
+                            )
                         if decision in ("reject", "expired"):
                             approval_status = "rejected" if decision == "reject" else "expired"
                             rejection_msg = (
@@ -1111,18 +1292,36 @@ class TurnOrchestrator:
                             structured = json.dumps(
                                 {"status": approval_status, "message": rejection_msg}
                             )
-                            await self._persist_tool_run(
-                                turn_id=turn_id,
-                                ordinal=tool_ordinal,
-                                tool_name=tc.name,
-                                args_json=canonical_args_json,
-                                approval_status=approval_status,
-                                approval_id=approval_id,
-                                exit_code=None,
-                                duration_ms=0,
-                                output_text=rejection_msg,
-                                truncated=False,
-                            )
+                            if (
+                                active.backgrounded
+                                and active.background_task_id is not None
+                                and self._background_tasks is not None
+                            ):
+                                await self._background_tasks.record_promoted_tool_run(
+                                    task_id=active.background_task_id,
+                                    ordinal=tool_ordinal,
+                                    tool_name=tc.name,
+                                    args_json=canonical_args_json,
+                                    approval_status=approval_status,
+                                    approval_id=approval_id,
+                                    exit_code=None,
+                                    duration_ms=0,
+                                    output_text=rejection_msg,
+                                    truncated=False,
+                                )
+                            else:
+                                await self._persist_tool_run(
+                                    turn_id=turn_id,
+                                    ordinal=tool_ordinal,
+                                    tool_name=tc.name,
+                                    args_json=canonical_args_json,
+                                    approval_status=approval_status,
+                                    approval_id=approval_id,
+                                    exit_code=None,
+                                    duration_ms=0,
+                                    output_text=rejection_msg,
+                                    truncated=False,
+                                )
                             messages.append(
                                 {
                                     "role": "tool",
@@ -1130,6 +1329,25 @@ class TurnOrchestrator:
                                     "content": structured,
                                 }
                             )
+                            if (
+                                active.backgrounded
+                                and active.background_task_id is not None
+                                and self._background_tasks is not None
+                            ):
+                                await self._background_tasks.continue_promoted_agent_task(
+                                    task_id=active.background_task_id,
+                                    title=(
+                                        active.background_task_title
+                                        or _derive_promoted_title(user_text)
+                                    ),
+                                    messages=messages,
+                                    started_monotonic=started_monotonic,
+                                    starting_iteration=iteration + 1,
+                                    starting_tool_ordinal=tool_ordinal,
+                                    initial_model_used=metrics.model_id,
+                                    pending_tool_calls=tool_calls[idx + 1 :],
+                                )
+                                return
                             continue
                         approval_status = "approved"
 
@@ -1154,18 +1372,37 @@ class TurnOrchestrator:
                         result = await self._execute_background_task_cancel(parsed_args)
                     else:
                         result = await self._tool_runner.execute(tc.name, parsed_args)
-                    await self._persist_tool_run(
-                        turn_id=turn_id,
-                        ordinal=tool_ordinal,
-                        tool_name=tc.name,
-                        args_json=canonical_args_json,
-                        approval_status=approval_status,
-                        approval_id=approval_id,
-                        exit_code=result.exit_code,
-                        duration_ms=result.duration_ms,
-                        output_text=result.db_output,
-                        truncated=result.truncated,
-                    )
+
+                    if (
+                        active.backgrounded
+                        and active.background_task_id is not None
+                        and self._background_tasks is not None
+                    ):
+                        await self._background_tasks.record_promoted_tool_run(
+                            task_id=active.background_task_id,
+                            ordinal=tool_ordinal,
+                            tool_name=tc.name,
+                            args_json=canonical_args_json,
+                            approval_status=approval_status,
+                            approval_id=approval_id,
+                            exit_code=result.exit_code,
+                            duration_ms=result.duration_ms,
+                            output_text=result.db_output,
+                            truncated=result.truncated,
+                        )
+                    else:
+                        await self._persist_tool_run(
+                            turn_id=turn_id,
+                            ordinal=tool_ordinal,
+                            tool_name=tc.name,
+                            args_json=canonical_args_json,
+                            approval_status=approval_status,
+                            approval_id=approval_id,
+                            exit_code=result.exit_code,
+                            duration_ms=result.duration_ms,
+                            output_text=result.db_output,
+                            truncated=result.truncated,
+                        )
                     messages.append(
                         {
                             "role": "tool",
@@ -1173,6 +1410,24 @@ class TurnOrchestrator:
                             "content": result.llm_output,
                         }
                     )
+                    if (
+                        active.backgrounded
+                        and active.background_task_id is not None
+                        and self._background_tasks is not None
+                    ):
+                        await self._background_tasks.continue_promoted_agent_task(
+                            task_id=active.background_task_id,
+                            title=(
+                                active.background_task_title or _derive_promoted_title(user_text)
+                            ),
+                            messages=messages,
+                            started_monotonic=started_monotonic,
+                            starting_iteration=iteration + 1,
+                            starting_tool_ordinal=tool_ordinal,
+                            initial_model_used=metrics.model_id,
+                            pending_tool_calls=tool_calls[idx + 1 :],
+                        )
+                        return
 
                 await self._set_stage(active, MascotState.THINKING, "Thinking...")
                 if iteration == MAX_TOOL_ITERATIONS - 1:
@@ -1246,6 +1501,21 @@ class TurnOrchestrator:
                 self._rolling_summary.schedule_check()
             self._schedule_reactive_followup_check()
         except asyncio.CancelledError:
+            if (
+                active.backgrounded
+                and active.background_task_id is not None
+                and self._background_tasks is not None
+            ):
+                await self._background_tasks.finalize_promoted_agent_task(
+                    task_id=active.background_task_id,
+                    status="cancelled",
+                    raw_output="",
+                    model_used=metrics.model_id,
+                    error_message="Background Task cancelled.",
+                    duration_ms=int((time.monotonic() - started_monotonic) * 1000),
+                    notify=False,
+                )
+                return
             await self._finish_turn_failure(
                 turn_id=turn_id,
                 started_monotonic=started_monotonic,
@@ -1258,6 +1528,21 @@ class TurnOrchestrator:
                 record_error=False,
             )
         except Exception as exc:
+            if (
+                active.backgrounded
+                and active.background_task_id is not None
+                and self._background_tasks is not None
+            ):
+                await self._background_tasks.finalize_promoted_agent_task(
+                    task_id=active.background_task_id,
+                    status="failed",
+                    raw_output="",
+                    model_used=metrics.model_id,
+                    error_message=str(exc) or type(exc).__name__,
+                    duration_ms=int((time.monotonic() - started_monotonic) * 1000),
+                    notify=True,
+                )
+                return
             await self._finish_turn_failure(
                 turn_id=turn_id,
                 started_monotonic=started_monotonic,
@@ -1274,7 +1559,7 @@ class TurnOrchestrator:
         self,
         *,
         turn_id: str,
-        db_status: Literal["completed", "cancelled", "error"],
+        db_status: Literal["completed", "cancelled", "error", "backgrounded"],
         completed_at: str,
         latency_ms: int,
         metrics: _TurnMetrics,

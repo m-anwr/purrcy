@@ -17,6 +17,7 @@ const props = withDefaults(
     stageText: string
     spriteUrl: string
     activeTurnId: string | null
+    canMoveToBackground?: boolean
     elapsedLabel?: string
     retryAvailable?: boolean
     actionLabel?: string
@@ -25,6 +26,7 @@ const props = withDefaults(
     activeBackgroundTasks?: BackgroundTaskSnapshot[]
   }>(),
   {
+    canMoveToBackground: false,
     elapsedLabel: '',
     retryAvailable: false,
     actionLabel: '',
@@ -36,6 +38,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   cancel: []
+  moveToBackground: []
   retry: []
   action: []
   approve: [approvalId: string]
@@ -210,6 +213,14 @@ const accentClasses = computed(() => {
             </div>
 
             <button
+              v-if="activeTurnId && canMoveToBackground"
+              type="button"
+              class="shrink-0 rounded-lg bg-primary/15 px-2.5 py-1.5 text-[11px] font-semibold text-primary ring-1 ring-primary/30 hover:bg-primary/25"
+              @click="emit('moveToBackground')"
+            >
+              Move to background
+            </button>
+            <button
               v-if="!hasApproval && retryAvailable"
               type="button"
               class="shrink-0 rounded-lg bg-error/15 px-3 py-1.5 text-xs font-semibold text-error ring-1 ring-error/40 hover:bg-error/25"
@@ -289,11 +300,20 @@ const accentClasses = computed(() => {
             </p>
 
             <div
-              v-if="!hasApproval && (retryAvailable || actionLabel)"
+              v-if="(activeTurnId && canMoveToBackground) || (!hasApproval && (retryAvailable || actionLabel))"
               class="mt-2.5 flex items-center justify-center gap-2"
             >
               <button
-                v-if="retryAvailable"
+                v-if="activeTurnId && canMoveToBackground"
+                type="button"
+                data-testid="move-to-background-btn"
+                class="rounded-lg bg-primary/15 px-3 py-1.5 text-xs font-semibold text-primary ring-1 ring-primary/30 hover:bg-primary/25"
+                @click="emit('moveToBackground')"
+              >
+                Move to background
+              </button>
+              <button
+                v-if="!hasApproval && retryAvailable"
                 type="button"
                 data-testid="stage-retry-btn"
                 class="rounded-lg bg-error/15 px-3.5 py-1.5 text-xs font-semibold text-error ring-1 ring-error/40 hover:bg-error/25"
@@ -302,7 +322,7 @@ const accentClasses = computed(() => {
                 Retry
               </button>
               <button
-                v-else-if="actionLabel"
+                v-else-if="!hasApproval && actionLabel"
                 type="button"
                 data-testid="stage-action-btn"
                 class="rounded-lg bg-warning/15 px-3.5 py-1.5 text-xs font-semibold text-warning ring-1 ring-warning/50 hover:bg-warning/25"
@@ -370,6 +390,15 @@ const accentClasses = computed(() => {
           >
             {{ elapsedLabel }}
           </span>
+          <button
+            v-if="activeTurnId && canMoveToBackground"
+            type="button"
+            data-testid="move-to-background-btn"
+            class="shrink-0 rounded-full bg-primary/15 px-2.5 py-0.5 text-[11px] font-semibold text-primary ring-1 ring-primary/30 hover:bg-primary/25"
+            @click="emit('moveToBackground')"
+          >
+            Move to background
+          </button>
           <button
             v-if="activeTurnId"
             type="button"
@@ -458,32 +487,43 @@ const accentClasses = computed(() => {
           >
             {{ elapsedLabel }}
           </span>
-          <button
-            v-if="activeTurnId && !hasApproval"
-            type="button"
-            class="ml-auto rounded-lg bg-elevated px-2.5 py-1 text-xs font-semibold text-default hover:bg-accented"
-            @click="emit('cancel')"
-          >
-            Stop
-          </button>
-          <button
-            v-else-if="!hasApproval && retryAvailable"
-            type="button"
-            data-testid="stage-retry-btn"
-            class="ml-auto rounded-lg bg-error/15 px-2.5 py-1 text-xs font-semibold text-error ring-1 ring-error/40 hover:bg-error/25"
-            @click="emit('retry')"
-          >
-            Retry
-          </button>
-          <button
-            v-else-if="!hasApproval && actionLabel"
-            type="button"
-            data-testid="stage-action-btn"
-            class="ml-auto rounded-lg bg-warning/15 px-2.5 py-1 text-xs font-semibold text-warning ring-1 ring-warning/50 hover:bg-warning/25"
-            @click="emit('action')"
-          >
-            {{ actionLabel }}
-          </button>
+          <div class="ml-auto flex shrink-0 items-center gap-1.5">
+            <button
+              v-if="activeTurnId && canMoveToBackground"
+              type="button"
+              data-testid="move-to-background-btn"
+              class="rounded-lg bg-primary/15 px-2.5 py-1 text-xs font-semibold text-primary ring-1 ring-primary/30 hover:bg-primary/25"
+              @click="emit('moveToBackground')"
+            >
+              Move to background
+            </button>
+            <button
+              v-if="activeTurnId && !hasApproval"
+              type="button"
+              class="rounded-lg bg-elevated px-2.5 py-1 text-xs font-semibold text-default hover:bg-accented"
+              @click="emit('cancel')"
+            >
+              Stop
+            </button>
+            <button
+              v-else-if="!hasApproval && retryAvailable"
+              type="button"
+              data-testid="stage-retry-btn"
+              class="rounded-lg bg-error/15 px-2.5 py-1 text-xs font-semibold text-error ring-1 ring-error/40 hover:bg-error/25"
+              @click="emit('retry')"
+            >
+              Retry
+            </button>
+            <button
+              v-else-if="!hasApproval && actionLabel"
+              type="button"
+              data-testid="stage-action-btn"
+              class="rounded-lg bg-warning/15 px-2.5 py-1 text-xs font-semibold text-warning ring-1 ring-warning/50 hover:bg-warning/25"
+              @click="emit('action')"
+            >
+              {{ actionLabel }}
+            </button>
+          </div>
         </div>
 
         <p class="m-0 text-sm font-medium text-highlighted">
@@ -598,32 +638,43 @@ const accentClasses = computed(() => {
           </p>
         </div>
 
-        <button
-          v-if="activeTurnId && !hasApproval"
-          type="button"
-          class="shrink-0 rounded-lg bg-elevated px-2.5 py-1 text-xs font-semibold text-default hover:bg-accented"
-          @click="emit('cancel')"
-        >
-          Stop
-        </button>
-        <button
-          v-else-if="!hasApproval && retryAvailable"
-          type="button"
-          data-testid="stage-retry-btn"
-          class="shrink-0 rounded-lg bg-error/15 px-2.5 py-1 text-xs font-semibold text-error ring-1 ring-error/40 hover:bg-error/25"
-          @click="emit('retry')"
-        >
-          Retry
-        </button>
-        <button
-          v-else-if="!hasApproval && actionLabel"
-          type="button"
-          data-testid="stage-action-btn"
-          class="shrink-0 rounded-lg bg-warning/15 px-2.5 py-1 text-xs font-semibold text-warning ring-1 ring-warning/50 hover:bg-warning/25"
-          @click="emit('action')"
-        >
-          {{ actionLabel }}
-        </button>
+        <div class="flex shrink-0 items-center gap-1.5">
+          <button
+            v-if="activeTurnId && canMoveToBackground"
+            type="button"
+            data-testid="move-to-background-btn"
+            class="shrink-0 rounded-lg bg-primary/15 px-2.5 py-1 text-xs font-semibold text-primary ring-1 ring-primary/30 hover:bg-primary/25"
+            @click="emit('moveToBackground')"
+          >
+            Move to background
+          </button>
+          <button
+            v-if="activeTurnId && !hasApproval"
+            type="button"
+            class="shrink-0 rounded-lg bg-elevated px-2.5 py-1 text-xs font-semibold text-default hover:bg-accented"
+            @click="emit('cancel')"
+          >
+            Stop
+          </button>
+          <button
+            v-else-if="!hasApproval && retryAvailable"
+            type="button"
+            data-testid="stage-retry-btn"
+            class="shrink-0 rounded-lg bg-error/15 px-2.5 py-1 text-xs font-semibold text-error ring-1 ring-error/40 hover:bg-error/25"
+            @click="emit('retry')"
+          >
+            Retry
+          </button>
+          <button
+            v-else-if="!hasApproval && actionLabel"
+            type="button"
+            data-testid="stage-action-btn"
+            class="shrink-0 rounded-lg bg-warning/15 px-2.5 py-1 text-xs font-semibold text-warning ring-1 ring-warning/50 hover:bg-warning/25"
+            @click="emit('action')"
+          >
+            {{ actionLabel }}
+          </button>
+        </div>
       </div>
 
       <ApprovalGateCard

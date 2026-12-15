@@ -607,6 +607,7 @@
             "background.cancel": "#/components/schemas/BackgroundCancelEvent",
             "ping": "#/components/schemas/PingEvent",
             "prompt.send": "#/components/schemas/PromptSendEvent",
+            "turn.background": "#/components/schemas/TurnBackgroundEvent",
             "turn.cancel": "#/components/schemas/TurnCancelEvent"
           },
           "propertyName": "type"
@@ -620,6 +621,9 @@
           },
           {
             "$ref": "#/components/schemas/TurnCancelEvent"
+          },
+          {
+            "$ref": "#/components/schemas/TurnBackgroundEvent"
           },
           {
             "$ref": "#/components/schemas/ApprovalRespondEvent"
@@ -2476,6 +2480,25 @@
           "ready"
         ],
         "title": "TunnelDiagnostics",
+        "type": "object"
+      },
+      "TurnBackgroundEvent": {
+        "properties": {
+          "turn_id": {
+            "title": "Turn Id",
+            "type": "string"
+          },
+          "type": {
+            "const": "turn.background",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "turn_id"
+        ],
+        "title": "TurnBackgroundEvent",
         "type": "object"
       },
       "TurnCancelEvent": {

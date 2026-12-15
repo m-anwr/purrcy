@@ -108,6 +108,7 @@ const {
   elapsedLabel,
   sendPrompt,
   cancelTurn,
+  backgroundTurn,
   cancelBackgroundTask,
   respondApproval,
   manualRetry,
@@ -400,12 +401,14 @@ const effectiveActiveBackgroundTasks = computed(() =>
         :stage-text="effectiveStageText"
         :sprite-url="effectiveSpriteUrl"
         :active-turn-id="activeTurnId"
+        :can-move-to-background="Boolean(activeTurnId && !streamingText)"
         :elapsed-label="elapsedLabel"
         :retry-available="effectiveRetryAvailable"
         :action-label="effectiveStageActionLabel"
         :pending-approvals="effectivePendingApprovals"
         :active-background-tasks="effectiveActiveBackgroundTasks"
         @cancel="cancelTurn"
+        @move-to-background="backgroundTurn"
         @cancel-background-task="cancelBackgroundTask"
         @inspect-background-task="openBackgroundTaskTrace"
         @retry="manualRetry"

@@ -460,6 +460,173 @@ class BackgroundTaskManager:
         )
         return snapshot
 
+    async def adopt_promoted_turn(
+        self,
+        *,
+        title: str,
+        brief: str,
+        origin_turn_id: str,
+        asyncio_task: asyncio.Task[None],
+        initial_status: Literal["running", "awaiting_approval"] = "running",
+        initial_progress_preview: str = "Thinking...",
+    ) -> BackgroundTaskSnapshot:
+        """Register an in-flight foreground Turn as a running background Agent Task."""
+        if self._llm_router is None:
+            raise ValueError("LLM router is not configured for Agent Tasks.")
+        if not self.has_capacity():
+            raise BackgroundTaskCapacityError(self.active_count(), self.max_concurrent)
+
+        cleaned_brief = brief.strip() or "Promoted foreground turn"
+        cleaned_title = title.strip() or cleaned_brief[:60]
+        task_id = f"bg_{uuid4().hex[:16]}"
+        now = _utc_now_iso()
+
+        await self._db.connection.execute(
+            """
+            INSERT INTO background_tasks (
+                id, kind, title, status, origin_turn_id, brief_or_command,
+                created_at, started_at
+            )
+            VALUES (?, 'agent', ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                task_id,
+                cleaned_title,
+                initial_status,
+                origin_turn_id,
+                cleaned_brief,
+                now,
+                now,
+            ),
+        )
+        await self._db.connection.execute(
+            """
+            UPDATE tool_runs
+            SET background_task_id = ?
+            WHERE turn_id = ? AND background_task_id IS NULL
+            """,
+            (task_id, origin_turn_id),
+        )
+        await self._db.connection.commit()
+
+        snapshot = BackgroundTaskSnapshot(
+            task_id=task_id,
+            kind="agent",
+            title=sanitize_text(cleaned_title),
+            status=initial_status,
+            origin_turn_id=origin_turn_id,
+            progress_preview=sanitize_text(initial_progress_preview),
+            created_at=now,
+            started_at=now,
+        )
+        self._active[task_id] = _RunningBackgroundTask(
+            snapshot=snapshot,
+            asyncio_task=asyncio_task,
+        )
+
+        if self._trace_logger is not None:
+            self._trace_logger.emit(
+                "background_task.started",
+                task_id=task_id,
+                kind="agent",
+                title=cleaned_title,
+                origin_turn_id=origin_turn_id,
+                promoted=True,
+            )
+
+        await self._broadcast_updated(snapshot)
+        return snapshot
+
+    async def update_promoted_task_snapshot(
+        self,
+        task_id: str,
+        *,
+        status: BackgroundTaskStatus | None = None,
+        progress_preview: str | None = None,
+        persist_status: bool = False,
+    ) -> None:
+        """Update status/progress for an in-flight promoted Turn."""
+        await self._update_task_snapshot(
+            task_id,
+            status=status,
+            progress_preview=progress_preview,
+            persist_status=persist_status,
+        )
+
+    async def record_promoted_tool_run(
+        self,
+        *,
+        task_id: str,
+        ordinal: int,
+        tool_name: str,
+        args_json: str,
+        approval_status: Literal["auto", "approved", "rejected", "expired"],
+        approval_id: str | None,
+        exit_code: int | None,
+        duration_ms: int,
+        output_text: str,
+        truncated: bool,
+    ) -> None:
+        """Persist a Tool Run completed by a promoted Turn under its Background Task."""
+        await self._persist_agent_tool_run(
+            task_id=task_id,
+            ordinal=ordinal,
+            tool_name=tool_name,
+            args_json=args_json,
+            approval_status=approval_status,
+            approval_id=approval_id,
+            exit_code=exit_code,
+            duration_ms=duration_ms,
+            output_text=output_text,
+            truncated=truncated,
+        )
+
+    async def continue_promoted_agent_task(
+        self,
+        *,
+        task_id: str,
+        title: str,
+        messages: list[dict[str, Any]],
+        started_monotonic: float,
+        starting_iteration: int = 0,
+        starting_tool_ordinal: int = 0,
+        initial_model_used: str | None = None,
+        pending_tool_calls: Sequence[LLMToolCall] | None = None,
+    ) -> None:
+        """Continue an already-promoted foreground Turn inside the Agent Task loop."""
+        await self._run_agent_loop(
+            task_id=task_id,
+            title=title,
+            messages=messages,
+            started_monotonic=started_monotonic,
+            starting_iteration=starting_iteration,
+            starting_tool_ordinal=starting_tool_ordinal,
+            initial_model_used=initial_model_used,
+            pending_tool_calls=pending_tool_calls,
+        )
+
+    async def finalize_promoted_agent_task(
+        self,
+        *,
+        task_id: str,
+        status: BackgroundTaskStatus,
+        raw_output: str,
+        model_used: str | None,
+        error_message: str | None,
+        duration_ms: int,
+        notify: bool,
+    ) -> None:
+        """Finalize a promoted Turn that finished, failed, or was cancelled before handoff."""
+        await self._finalize_agent_task(
+            task_id=task_id,
+            status=status,
+            raw_output=raw_output,
+            model_used=model_used,
+            error_message=error_message,
+            duration_ms=duration_ms,
+            notify=notify,
+        )
+
     async def _build_agent_initial_messages(
         self,
         *,
@@ -767,6 +934,181 @@ class BackgroundTaskManager:
             duration_ms=int((time.monotonic() - started) * 1000),
         )
 
+    async def _execute_agent_tool_calls(
+        self,
+        *,
+        task_id: str,
+        title: str,
+        tool_calls: Sequence[LLMToolCall],
+        messages: list[dict[str, Any]],
+        tool_ordinal: int,
+    ) -> int:
+        """Execute a batch of tool calls under Agent Task rules (depth-1, background gates)."""
+        for tc in tool_calls:
+            tool_ordinal += 1
+            try:
+                parsed_raw: Any = json.loads(tc.arguments) if tc.arguments.strip() else {}
+            except json.JSONDecodeError as exc:
+                err_text = f"Error: Invalid JSON arguments for {tc.name}: {exc}"
+                await self._persist_agent_tool_run(
+                    task_id=task_id,
+                    ordinal=tool_ordinal,
+                    tool_name=tc.name,
+                    args_json=tc.arguments,
+                    approval_status="auto",
+                    approval_id=None,
+                    exit_code=None,
+                    duration_ms=0,
+                    output_text=err_text,
+                    truncated=False,
+                )
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tc.call_id,
+                        "content": err_text,
+                    }
+                )
+                continue
+
+            parsed_args: dict[str, Any] = (
+                cast(dict[str, Any], parsed_raw) if isinstance(parsed_raw, dict) else {}
+            )
+            canonical_args_json = json.dumps(parsed_args, sort_keys=True)
+
+            # Depth-1 enforcement: Agent Tasks may never spawn nested Background Tasks
+            if tc.name in BACKGROUND_SPAWN_TOOL_NAMES:
+                denied_msg = "Error: Nested background task spawning is not allowed (max depth 1)."
+                await self._persist_agent_tool_run(
+                    task_id=task_id,
+                    ordinal=tool_ordinal,
+                    tool_name=tc.name,
+                    args_json=canonical_args_json,
+                    approval_status="auto",
+                    approval_id=None,
+                    exit_code=None,
+                    duration_ms=0,
+                    output_text=denied_msg,
+                    truncated=False,
+                )
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tc.call_id,
+                        "content": denied_msg,
+                    }
+                )
+                continue
+
+            needs_gate = self._tool_runner.needs_approval(tc.name, parsed_args)
+            approval_id: str | None = None
+            approval_status: Literal["auto", "approved", "rejected", "expired"] = "auto"
+
+            if needs_gate:
+                if self._approvals is None:
+                    rejection_msg = "Approval coordinator is unavailable."
+                    structured = json.dumps({"status": "rejected", "message": rejection_msg})
+                    await self._persist_agent_tool_run(
+                        task_id=task_id,
+                        ordinal=tool_ordinal,
+                        tool_name=tc.name,
+                        args_json=canonical_args_json,
+                        approval_status="rejected",
+                        approval_id=None,
+                        exit_code=None,
+                        duration_ms=0,
+                        output_text=rejection_msg,
+                        truncated=False,
+                    )
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc.call_id,
+                            "content": structured,
+                        }
+                    )
+                    continue
+
+                await self._update_task_snapshot(
+                    task_id,
+                    status="awaiting_approval",
+                    progress_preview=f"Waiting for approval: {tc.name}",
+                    persist_status=True,
+                )
+                approval_id, decision = await self._approvals.request_approval(
+                    source="background_task",
+                    turn_id=None,
+                    background_task_id=task_id,
+                    background_task_title=title,
+                    tool_name=tc.name,
+                    args=parsed_args,
+                    timeout_seconds=None,
+                )
+                await self._update_task_snapshot(
+                    task_id,
+                    status="running",
+                    progress_preview=_agent_tool_progress_label(tc.name),
+                    persist_status=True,
+                )
+                if decision in ("reject", "expired"):
+                    approval_status = "rejected" if decision == "reject" else "expired"
+                    rejection_msg = (
+                        "User rejected this action"
+                        if decision == "reject"
+                        else "User rejected this action (approval request expired)"
+                    )
+                    structured = json.dumps({"status": approval_status, "message": rejection_msg})
+                    await self._persist_agent_tool_run(
+                        task_id=task_id,
+                        ordinal=tool_ordinal,
+                        tool_name=tc.name,
+                        args_json=canonical_args_json,
+                        approval_status=approval_status,
+                        approval_id=approval_id,
+                        exit_code=None,
+                        duration_ms=0,
+                        output_text=rejection_msg,
+                        truncated=False,
+                    )
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc.call_id,
+                            "content": structured,
+                        }
+                    )
+                    continue
+                approval_status = "approved"
+
+            await self._update_task_snapshot(
+                task_id,
+                progress_preview=_agent_tool_progress_label(tc.name),
+            )
+            if tc.name in ("background_task_list", "background_task_inspect"):
+                result = await self._execute_agent_read_tool(tc.name, parsed_args)
+            else:
+                result = await self._tool_runner.execute(tc.name, parsed_args)
+            await self._persist_agent_tool_run(
+                task_id=task_id,
+                ordinal=tool_ordinal,
+                tool_name=tc.name,
+                args_json=canonical_args_json,
+                approval_status=approval_status,
+                approval_id=approval_id,
+                exit_code=result.exit_code,
+                duration_ms=result.duration_ms,
+                output_text=result.db_output,
+                truncated=result.truncated,
+            )
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": tc.call_id,
+                    "content": result.llm_output,
+                }
+            )
+        return tool_ordinal
+
     async def _run_agent_loop(
         self,
         *,
@@ -777,6 +1119,7 @@ class BackgroundTaskManager:
         starting_iteration: int = 0,
         starting_tool_ordinal: int = 0,
         initial_model_used: str | None = None,
+        pending_tool_calls: Sequence[LLMToolCall] | None = None,
     ) -> None:
         """Execute an Agent Task's LiteLLM + local tool loop (reusable for promoted Turns)."""
         max_iterations = self._config.background_tasks.agent_max_iterations
@@ -786,6 +1129,18 @@ class BackgroundTaskManager:
         hit_iteration_cap = False
 
         try:
+            if pending_tool_calls:
+                tool_ordinal = await self._execute_agent_tool_calls(
+                    task_id=task_id,
+                    title=title,
+                    tool_calls=pending_tool_calls,
+                    messages=messages,
+                    tool_ordinal=tool_ordinal,
+                )
+
+            if starting_iteration >= max_iterations:
+                hit_iteration_cap = True
+
             for iteration in range(starting_iteration, max_iterations):
                 await self._update_task_snapshot(task_id, progress_preview="Thinking...")
                 step_text, tool_calls, step_model = await self._agent_llm_step(
@@ -817,175 +1172,13 @@ class BackgroundTaskManager:
                     }
                 )
 
-                for tc in tool_calls:
-                    tool_ordinal += 1
-                    try:
-                        parsed_raw: Any = json.loads(tc.arguments) if tc.arguments.strip() else {}
-                    except json.JSONDecodeError as exc:
-                        err_text = f"Error: Invalid JSON arguments for {tc.name}: {exc}"
-                        await self._persist_agent_tool_run(
-                            task_id=task_id,
-                            ordinal=tool_ordinal,
-                            tool_name=tc.name,
-                            args_json=tc.arguments,
-                            approval_status="auto",
-                            approval_id=None,
-                            exit_code=None,
-                            duration_ms=0,
-                            output_text=err_text,
-                            truncated=False,
-                        )
-                        messages.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": tc.call_id,
-                                "content": err_text,
-                            }
-                        )
-                        continue
-
-                    parsed_args: dict[str, Any] = (
-                        cast(dict[str, Any], parsed_raw) if isinstance(parsed_raw, dict) else {}
-                    )
-                    canonical_args_json = json.dumps(parsed_args, sort_keys=True)
-
-                    # Depth-1 enforcement: Agent Tasks may never spawn nested Background Tasks
-                    if tc.name in BACKGROUND_SPAWN_TOOL_NAMES:
-                        denied_msg = (
-                            "Error: Nested background task spawning is not allowed (max depth 1)."
-                        )
-                        await self._persist_agent_tool_run(
-                            task_id=task_id,
-                            ordinal=tool_ordinal,
-                            tool_name=tc.name,
-                            args_json=canonical_args_json,
-                            approval_status="auto",
-                            approval_id=None,
-                            exit_code=None,
-                            duration_ms=0,
-                            output_text=denied_msg,
-                            truncated=False,
-                        )
-                        messages.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": tc.call_id,
-                                "content": denied_msg,
-                            }
-                        )
-                        continue
-
-                    needs_gate = self._tool_runner.needs_approval(tc.name, parsed_args)
-                    approval_id: str | None = None
-                    approval_status: Literal["auto", "approved", "rejected", "expired"] = "auto"
-
-                    if needs_gate:
-                        if self._approvals is None:
-                            rejection_msg = "Approval coordinator is unavailable."
-                            structured = json.dumps(
-                                {"status": "rejected", "message": rejection_msg}
-                            )
-                            await self._persist_agent_tool_run(
-                                task_id=task_id,
-                                ordinal=tool_ordinal,
-                                tool_name=tc.name,
-                                args_json=canonical_args_json,
-                                approval_status="rejected",
-                                approval_id=None,
-                                exit_code=None,
-                                duration_ms=0,
-                                output_text=rejection_msg,
-                                truncated=False,
-                            )
-                            messages.append(
-                                {
-                                    "role": "tool",
-                                    "tool_call_id": tc.call_id,
-                                    "content": structured,
-                                }
-                            )
-                            continue
-
-                        await self._update_task_snapshot(
-                            task_id,
-                            status="awaiting_approval",
-                            progress_preview=f"Waiting for approval: {tc.name}",
-                            persist_status=True,
-                        )
-                        approval_id, decision = await self._approvals.request_approval(
-                            source="background_task",
-                            turn_id=None,
-                            background_task_id=task_id,
-                            background_task_title=title,
-                            tool_name=tc.name,
-                            args=parsed_args,
-                            timeout_seconds=None,
-                        )
-                        await self._update_task_snapshot(
-                            task_id,
-                            status="running",
-                            progress_preview=_agent_tool_progress_label(tc.name),
-                            persist_status=True,
-                        )
-                        if decision in ("reject", "expired"):
-                            approval_status = "rejected" if decision == "reject" else "expired"
-                            rejection_msg = (
-                                "User rejected this action"
-                                if decision == "reject"
-                                else "User rejected this action (approval request expired)"
-                            )
-                            structured = json.dumps(
-                                {"status": approval_status, "message": rejection_msg}
-                            )
-                            await self._persist_agent_tool_run(
-                                task_id=task_id,
-                                ordinal=tool_ordinal,
-                                tool_name=tc.name,
-                                args_json=canonical_args_json,
-                                approval_status=approval_status,
-                                approval_id=approval_id,
-                                exit_code=None,
-                                duration_ms=0,
-                                output_text=rejection_msg,
-                                truncated=False,
-                            )
-                            messages.append(
-                                {
-                                    "role": "tool",
-                                    "tool_call_id": tc.call_id,
-                                    "content": structured,
-                                }
-                            )
-                            continue
-                        approval_status = "approved"
-
-                    await self._update_task_snapshot(
-                        task_id,
-                        progress_preview=_agent_tool_progress_label(tc.name),
-                    )
-                    if tc.name in ("background_task_list", "background_task_inspect"):
-                        result = await self._execute_agent_read_tool(tc.name, parsed_args)
-                    else:
-                        result = await self._tool_runner.execute(tc.name, parsed_args)
-                    await self._persist_agent_tool_run(
-                        task_id=task_id,
-                        ordinal=tool_ordinal,
-                        tool_name=tc.name,
-                        args_json=canonical_args_json,
-                        approval_status=approval_status,
-                        approval_id=approval_id,
-                        exit_code=result.exit_code,
-                        duration_ms=result.duration_ms,
-                        output_text=result.db_output,
-                        truncated=result.truncated,
-                    )
-                    messages.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": tc.call_id,
-                            "content": result.llm_output,
-                        }
-                    )
+                tool_ordinal = await self._execute_agent_tool_calls(
+                    task_id=task_id,
+                    title=title,
+                    tool_calls=tool_calls,
+                    messages=messages,
+                    tool_ordinal=tool_ordinal,
+                )
 
                 if iteration == max_iterations - 1:
                     hit_iteration_cap = True
