@@ -86,6 +86,8 @@ export class TimelineController {
   private lastError: TimelineErrorState | null = null
   private watchdogSlow = false
   private preWatchdogStageText: string | null = null
+  private preAlertMascotState: MascotState | null = null
+  private preAlertStageText: string | null = null
   private retryAvailable = false
   private pendingApprovals: PendingApprovalSnapshot[] = []
   private activeBackgroundTasks: BackgroundTaskSnapshot[] = []
@@ -231,6 +233,8 @@ export class TimelineController {
         this.stageText = event.stage_text
         this.startedAt = event.started_at
         this.stageVisible = true
+        this.preAlertMascotState = null
+        this.preAlertStageText = null
         if (event.mascot_state !== 'alert') {
           this.clearTurnApprovals(event.turn_id)
         }
@@ -314,6 +318,14 @@ export class TimelineController {
         this.completedTriggeredForTurn = null
         this.clearDozingTimer()
         this.clearWatchdogFlags(false)
+        if (
+          this.activeTurnId !== null
+          && this.mascotState !== 'alert'
+          && this.preAlertMascotState === null
+        ) {
+          this.preAlertMascotState = this.mascotState
+          this.preAlertStageText = this.stageText
+        }
         if (event.source !== 'background_task' && event.turn_id) {
           this.activeTurnId = event.turn_id
         }
@@ -352,8 +364,18 @@ export class TimelineController {
           (item) => item.approval_id !== event.approval_id,
         )
         if (this.pendingApprovals.length !== beforeLen) {
-          if (this.pendingApprovals.length === 0 && this.activeTurnId === null) {
-            this.applyIdleStageState(true)
+          if (this.pendingApprovals.length === 0) {
+            if (this.activeTurnId === null) {
+              this.preAlertMascotState = null
+              this.preAlertStageText = null
+              this.applyIdleStageState(true)
+            } else if (this.mascotState === 'alert') {
+              this.mascotState = this.preAlertMascotState ?? 'thinking'
+              this.stageText = this.preAlertStageText ?? 'Working...'
+              this.activeSpriteUrl = this.picker.pick(this.mascotState)
+              this.preAlertMascotState = null
+              this.preAlertStageText = null
+            }
           }
           this.emit()
         }
@@ -433,6 +455,8 @@ export class TimelineController {
     this.streamingText = ''
     this.startedAt = null
     this.completedTriggeredForTurn = null
+    this.preAlertMascotState = null
+    this.preAlertStageText = null
     this.clearTurnApprovals()
   }
 
