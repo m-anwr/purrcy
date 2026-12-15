@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 from starlette.testclient import TestClient
 
 from e2e_server import create_e2e_app
+from purrcy.llm import LLMStreamItem, LLMTextDelta
 
 
 def test_e2e_app_serves_health_and_test_hooks_excluded_from_openapi(tmp_path: Path) -> None:
@@ -67,3 +69,139 @@ def test_e2e_app_serves_health_and_test_hooks_excluded_from_openapi(tmp_path: Pa
         )
         assert verify.status_code == 200
         assert verify.json()["ok"] is True
+
+        # Gate release hook creates workspace gate file and rejects invalid names
+        gate_resp = client.post("/_e2e/gate/test-shell-1")
+        assert gate_resp.status_code == 200
+        assert gate_resp.json() == {"gate": "test-shell-1", "released": True}
+        gate_file = client.get("/_e2e/workspace-file", params={"path": "test-shell-1.gate"})
+        assert gate_file.status_code == 200
+        assert gate_file.json()["exists"] is True
+
+        bad_gate = client.post("/_e2e/gate/..bad")
+        assert bad_gate.status_code == 400
+
+
+async def test_fake_llm_router_background_task_scenarios() -> None:
+    import asyncio
+    import json
+
+    from e2e_server import FakeLLMRouter
+    from purrcy.llm import LLMTextDelta, LLMToolCall
+
+    router = FakeLLMRouter()
+
+    # 1. Shell Task spawn scenario
+    shell_items = [
+        item
+        async for item in router.stream_with_tools(
+            "chat",
+            [{"role": "user", "content": "[BG_SHELL_SPAWN:gate=sh1,title=Run build]"}],
+            [],
+        )
+    ]
+    shell_calls = [i for i in shell_items if isinstance(i, LLMToolCall)]
+    assert len(shell_calls) == 1
+    assert shell_calls[0].name == "background_shell_spawn"
+    shell_args = json.loads(shell_calls[0].arguments)
+    assert shell_args["title"] == "Run build"
+    assert "sh1.gate" in shell_args["command"]
+
+    # 2. Agent Task with mid-flight Approval Gate scenario
+    agent_items = [
+        item
+        async for item in router.stream_with_tools(
+            "chat",
+            [{"role": "user", "content": "[BG_AGENT_APPROVAL:title=Audit writer]"}],
+            [],
+        )
+    ]
+    agent_calls = [i for i in agent_items if isinstance(i, LLMToolCall)]
+    assert len(agent_calls) == 1
+    assert agent_calls[0].name == "background_agent_spawn"
+    agent_args = json.loads(agent_calls[0].arguments)
+    assert agent_args["title"] == "Audit writer"
+
+    brief_items = [
+        item
+        async for item in router.stream_with_tools(
+            "chat",
+            [{"role": "user", "content": agent_args["brief"]}],
+            [],
+        )
+    ]
+    brief_calls = [i for i in brief_items if isinstance(i, LLMToolCall)]
+    assert len(brief_calls) == 1
+    assert brief_calls[0].name == "file_write"
+
+    # 3. Coalesce spawn emits two Agent Tasks
+    coalesce_items = [
+        item
+        async for item in router.stream_with_tools(
+            "chat",
+            [{"role": "user", "content": "[BG_COALESCE_SPAWN]"}],
+            [],
+        )
+    ]
+    coalesce_calls = [i for i in coalesce_items if isinstance(i, LLMToolCall)]
+    assert len(coalesce_calls) == 2
+    assert all(c.name == "background_agent_spawn" for c in coalesce_calls)
+
+    # 4. Stream-gated scenario emits initial delta before awaiting gate
+    stream_gen = router.stream_with_tools(
+        "chat",
+        [{"role": "user", "content": "[STREAM_GATED:gate=st1] test"}],
+        [],
+    )
+    first_deltas: list[str] = []
+    async for item in stream_gen:
+        if isinstance(item, LLMTextDelta):
+            first_deltas.append(item.delta)
+            router.release_gate("st1")
+    assert len(first_deltas) == 2
+
+    # 5. Promote-gated scenario waits for gate before emitting any delta
+    promote_task = asyncio.create_task(
+        _collect_deltas(
+            router.stream_with_tools(
+                "chat",
+                [{"role": "user", "content": "[PROMOTE_GATED:gate=pr1] deep research"}],
+                [],
+            )
+        )
+    )
+    await asyncio.sleep(0.05)
+    assert not promote_task.done()
+    router.release_gate("pr1")
+    promote_text = await promote_task
+    assert "Promoted background task finished" in promote_text
+
+    # 6. Reactive follow-up update synthesizes all completed task titles
+    followup_text = await _collect_deltas(
+        router.stream_with_tools(
+            "chat",
+            [
+                {
+                    "role": "user",
+                    "content": (
+                        "[Background Task Completion Update]\n"
+                        "- Task: Coalesce Task Alpha (id=bgt_1, kind=agent, status=completed)\n"
+                        "  Summary: Finished Coalesce Task Alpha\n\n"
+                        "- Task: Coalesce Task Beta (id=bgt_2, kind=agent, status=completed)\n"
+                        "  Summary: Finished Coalesce Task Beta\n"
+                    ),
+                }
+            ],
+            [],
+        )
+    )
+    assert "Coalesce Task Alpha" in followup_text
+    assert "Coalesce Task Beta" in followup_text
+
+
+async def _collect_deltas(stream: AsyncIterator[LLMStreamItem]) -> str:
+    parts: list[str] = []
+    async for item in stream:
+        if isinstance(item, LLMTextDelta):
+            parts.append(item.delta)
+    return "".join(parts)
