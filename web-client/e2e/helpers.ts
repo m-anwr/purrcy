@@ -32,6 +32,38 @@ export async function readWorkspaceFile(
   return (await resp.json()) as { exists: boolean; content: string | null }
 }
 
+export async function releaseGate(request: APIRequestContext, name: string): Promise<void> {
+  const resp = await request.post(`${HOST_URL}/_e2e/gate/${encodeURIComponent(name)}`)
+  expect(resp.ok()).toBeTruthy()
+}
+
+export async function ensureProviderConfigured(request: APIRequestContext): Promise<void> {
+  const code = await requestPairingCode(request)
+  const pairResp = await request.post(`${HOST_URL}/api/auth/pair`, {
+    data: { code, device_name: 'E2E Bootstrap Device' },
+  })
+  expect(pairResp.ok()).toBeTruthy()
+  const { access_token: token } = (await pairResp.json()) as { access_token: string }
+  const headers = { Authorization: `Bearer ${token}` }
+
+  const listResp = await request.get(`${HOST_URL}/api/providers`, { headers })
+  expect(listResp.ok()).toBeTruthy()
+  const providers = (await listResp.json()) as Array<{ id: string }>
+  if (providers.length > 0) {
+    return
+  }
+
+  const createResp = await request.post(`${HOST_URL}/api/providers`, {
+    headers,
+    data: {
+      provider_type: 'openai',
+      name: 'OpenAI E2E',
+      api_key: 'sk-e2e-test-9999',
+    },
+  })
+  expect(createResp.ok()).toBeTruthy()
+}
+
 export async function pairViaDeepLink(
   page: Page,
   request: APIRequestContext,
