@@ -10,10 +10,12 @@ from fastapi import HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import TypeAdapter, ValidationError
 
 from purrcy.auth import AuthService, is_origin_allowed
+from purrcy.background_tasks import BackgroundTaskManager
 from purrcy.config import HostConfig
 from purrcy.contracts import (
     ApprovalRespondEvent,
     AuthHelloEvent,
+    BackgroundCancelEvent,
     ClientEvent,
     PingEvent,
     PongEvent,
@@ -89,6 +91,7 @@ async def handle_agent_websocket(websocket: WebSocket) -> None:
     auth: AuthService = websocket.app.state.auth
     ws_manager: ConnectionManager = websocket.app.state.ws_manager
     turns: TurnOrchestrator = websocket.app.state.turns
+    background_tasks: BackgroundTaskManager = websocket.app.state.background_tasks
     timeout: float = float(getattr(websocket.app.state, "ws_auth_timeout", WS_AUTH_TIMEOUT_SECONDS))
 
     try:
@@ -141,6 +144,8 @@ async def handle_agent_websocket(websocket: WebSocket) -> None:
                     approval_id=event.approval_id,
                     decision=event.decision,
                 )
+            elif isinstance(event, BackgroundCancelEvent):
+                await background_tasks.cancel_task(event.task_id)
     except WebSocketDisconnect:
         pass
     finally:

@@ -113,6 +113,52 @@ export type AuthHelloEvent = {
 };
 
 /**
+ * BackgroundCancelEvent
+ */
+export type BackgroundCancelEvent = {
+    /**
+     * Task Id
+     */
+    task_id: string;
+    /**
+     * Type
+     */
+    type: 'background.cancel';
+};
+
+/**
+ * BackgroundTaskCancelResponse
+ */
+export type BackgroundTaskCancelResponse = {
+    /**
+     * Cancelled
+     */
+    cancelled: boolean;
+    /**
+     * Status
+     */
+    status: 'running' | 'awaiting_approval' | 'completed' | 'failed' | 'cancelled' | 'timed_out' | 'interrupted';
+    /**
+     * Task Id
+     */
+    task_id: string;
+};
+
+/**
+ * BackgroundTaskListResponse
+ */
+export type BackgroundTaskListResponse = {
+    /**
+     * Tasks
+     */
+    tasks: Array<BackgroundTaskSnapshot>;
+    /**
+     * Total
+     */
+    total: number;
+};
+
+/**
  * BackgroundTaskSnapshot
  */
 export type BackgroundTaskSnapshot = {
@@ -167,6 +213,84 @@ export type BackgroundTaskSnapshot = {
 };
 
 /**
+ * BackgroundTaskTraceResponse
+ */
+export type BackgroundTaskTraceResponse = {
+    /**
+     * Brief Or Command
+     */
+    brief_or_command: string;
+    /**
+     * Completed At
+     */
+    completed_at?: string | null;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Error Message
+     */
+    error_message?: string | null;
+    /**
+     * Exit Code
+     */
+    exit_code?: number | null;
+    /**
+     * Kind
+     */
+    kind: 'agent' | 'shell';
+    /**
+     * Model Used
+     */
+    model_used?: string | null;
+    /**
+     * Origin Turn Id
+     */
+    origin_turn_id?: string | null;
+    /**
+     * Output Text
+     */
+    output_text?: string | null;
+    /**
+     * Progress Preview
+     */
+    progress_preview?: string;
+    /**
+     * Result Summary
+     */
+    result_summary?: string | null;
+    /**
+     * Started At
+     */
+    started_at?: string | null;
+    /**
+     * Status
+     */
+    status: 'running' | 'awaiting_approval' | 'completed' | 'failed' | 'cancelled' | 'timed_out' | 'interrupted';
+    /**
+     * Task Id
+     */
+    task_id: string;
+    /**
+     * Timeout Seconds
+     */
+    timeout_seconds?: number | null;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Tool Runs
+     */
+    tool_runs?: Array<ToolRunTraceItem>;
+    /**
+     * Working Dir
+     */
+    working_dir?: string | null;
+};
+
+/**
  * BackgroundUpdatedEvent
  */
 export type BackgroundUpdatedEvent = {
@@ -186,6 +310,8 @@ export type ClientEvent = ({
 } & TurnCancelEvent) | ({
     type: 'approval.respond';
 } & ApprovalRespondEvent) | ({
+    type: 'background.cancel';
+} & BackgroundCancelEvent) | ({
     type: 'ping';
 } & PingEvent);
 
@@ -1467,6 +1593,108 @@ export type RefreshTokensResponses = {
 };
 
 export type RefreshTokensResponse = RefreshTokensResponses[keyof RefreshTokensResponses];
+
+export type ListBackgroundTasksData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Limit
+         */
+        limit?: number;
+        /**
+         * Offset
+         */
+        offset?: number;
+        /**
+         * Status
+         */
+        status?: ('running' | 'awaiting_approval' | 'completed' | 'failed' | 'cancelled' | 'timed_out' | 'interrupted') | null;
+        /**
+         * Active Only
+         */
+        active_only?: boolean;
+    };
+    url: '/api/background-tasks';
+};
+
+export type ListBackgroundTasksErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ListBackgroundTasksError = ListBackgroundTasksErrors[keyof ListBackgroundTasksErrors];
+
+export type ListBackgroundTasksResponses = {
+    /**
+     * Successful Response
+     */
+    200: BackgroundTaskListResponse;
+};
+
+export type ListBackgroundTasksResponse = ListBackgroundTasksResponses[keyof ListBackgroundTasksResponses];
+
+export type GetBackgroundTaskTraceData = {
+    body?: never;
+    path: {
+        /**
+         * Task Id
+         */
+        task_id: string;
+    };
+    query?: never;
+    url: '/api/background-tasks/{task_id}';
+};
+
+export type GetBackgroundTaskTraceErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetBackgroundTaskTraceError = GetBackgroundTaskTraceErrors[keyof GetBackgroundTaskTraceErrors];
+
+export type GetBackgroundTaskTraceResponses = {
+    /**
+     * Successful Response
+     */
+    200: BackgroundTaskTraceResponse;
+};
+
+export type GetBackgroundTaskTraceResponse = GetBackgroundTaskTraceResponses[keyof GetBackgroundTaskTraceResponses];
+
+export type CancelBackgroundTaskData = {
+    body?: never;
+    path: {
+        /**
+         * Task Id
+         */
+        task_id: string;
+    };
+    query?: never;
+    url: '/api/background-tasks/{task_id}/cancel';
+};
+
+export type CancelBackgroundTaskErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CancelBackgroundTaskError = CancelBackgroundTaskErrors[keyof CancelBackgroundTaskErrors];
+
+export type CancelBackgroundTaskResponses = {
+    /**
+     * Successful Response
+     */
+    200: BackgroundTaskCancelResponse;
+};
+
+export type CancelBackgroundTaskResponse = CancelBackgroundTaskResponses[keyof CancelBackgroundTaskResponses];
 
 export type GetDiagnosticsData = {
     body?: never;

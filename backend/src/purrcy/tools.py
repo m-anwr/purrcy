@@ -28,9 +28,18 @@ BACKGROUND_SHELL_MAX_TIMEOUT_SECONDS = 7200
 MAX_TOOL_ITERATIONS = 10
 APPROVAL_TIMEOUT_SECONDS = 300.0  # 5 minutes
 
-READ_ONLY_TOOLS: frozenset[str] = frozenset({"file_read", "file_list", "turn_trace_read"})
+READ_ONLY_TOOLS: frozenset[str] = frozenset(
+    {
+        "file_read",
+        "file_list",
+        "turn_trace_read",
+        "background_task_list",
+        "background_task_inspect",
+    }
+)
+BACKGROUND_MANAGEMENT_TOOLS: frozenset[str] = frozenset({"background_task_cancel"})
 SIDE_EFFECT_TOOLS: frozenset[str] = frozenset({"file_write", "shell_run", "background_shell_spawn"})
-ALL_TOOL_NAMES: frozenset[str] = READ_ONLY_TOOLS | SIDE_EFFECT_TOOLS
+ALL_TOOL_NAMES: frozenset[str] = READ_ONLY_TOOLS | BACKGROUND_MANAGEMENT_TOOLS | SIDE_EFFECT_TOOLS
 
 _SHELL_METACHAR_RE = re.compile(r"[;&|`$><\n\r]")
 
@@ -229,7 +238,85 @@ BACKGROUND_SPAWN_TOOL_SCHEMAS: list[dict[str, Any]] = [
     },
 ]
 
-FOREGROUND_TOOL_SCHEMAS: list[dict[str, Any]] = [*TOOL_SCHEMAS, *BACKGROUND_SPAWN_TOOL_SCHEMAS]
+BACKGROUND_READ_TOOL_SCHEMAS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "background_task_list",
+            "description": (
+                "List active and recent Background Tasks with status, kind, elapsed time, and "
+                "progress summary. Read-only and runs autonomously."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 50,
+                        "description": "Maximum number of tasks to return (default 10, max 50).",
+                    },
+                    "active_only": {
+                        "type": "boolean",
+                        "description": "If true, return only currently running or waiting tasks.",
+                    },
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "background_task_inspect",
+            "description": (
+                "Inspect a specific Background Task's persisted sanitized diagnostic trace, "
+                "including brief or command, ordered Tool Runs, captured output, status, and "
+                "error details. Read-only and runs autonomously."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "task_id": {
+                        "type": "string",
+                        "description": "The Background Task ID (e.g. 'bg_...') to inspect.",
+                    },
+                },
+                "required": ["task_id"],
+            },
+        },
+    },
+]
+
+BACKGROUND_CANCEL_TOOL_SCHEMAS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "background_task_cancel",
+            "description": (
+                "Cancel an active Background Task by ID, cleanly terminating its subprocess "
+                "group if it is a Shell Task without affecting the current foreground Turn."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "task_id": {
+                        "type": "string",
+                        "description": "The Background Task ID (e.g. 'bg_...') to cancel.",
+                    },
+                },
+                "required": ["task_id"],
+            },
+        },
+    },
+]
+
+FOREGROUND_TOOL_SCHEMAS: list[dict[str, Any]] = [
+    *TOOL_SCHEMAS,
+    *BACKGROUND_SPAWN_TOOL_SCHEMAS,
+    *BACKGROUND_READ_TOOL_SCHEMAS,
+    *BACKGROUND_CANCEL_TOOL_SCHEMAS,
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -294,7 +381,7 @@ def is_shell_command_allowlisted(command: str, allowlist_prefixes: Sequence[str]
 
 def requires_approval(tool_name: str, args: dict[str, Any], config: ToolsConfig) -> bool:
     """Capability-tier Approval Gate policy: read-only auto-runs, side effects pause."""
-    if tool_name in READ_ONLY_TOOLS:
+    if tool_name in READ_ONLY_TOOLS or tool_name in BACKGROUND_MANAGEMENT_TOOLS:
         return False
     if tool_name in ("shell_run", "background_shell_spawn"):
         command = str(args.get("command", ""))

@@ -1,0 +1,331 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import type {
+  BackgroundTaskTraceResponse,
+  ToolRunTraceItem,
+} from '../types/generated/types.gen'
+import { formatLatencyMs, prettyPrintJson } from '../utils/tracesClient'
+
+const open = defineModel<boolean>('open', { default: false })
+
+const props = defineProps<{
+  taskId: string | null
+  fetchTrace: (taskId: string) => Promise<BackgroundTaskTraceResponse>
+}>()
+
+const emit = defineEmits<{
+  cancelTask: [taskId: string]
+}>()
+
+const trace = ref<BackgroundTaskTraceResponse | null>(null)
+const loading = ref(false)
+const errorMessage = ref<string | null>(null)
+const expandedToolRunIds = ref<Set<string>>(new Set())
+
+const isActive = computed(
+  () => trace.value?.status === 'running' || trace.value?.status === 'awaiting_approval',
+)
+
+const statusBadgeColor = computed(() => {
+  const status = trace.value?.status
+  if (status === 'completed') return 'success'
+  if (status === 'failed' || status === 'timed_out') return 'error'
+  if (status === 'cancelled' || status === 'interrupted' || status === 'awaiting_approval') {
+    return 'warning'
+  }
+  return 'primary'
+})
+
+function approvalBadgeColor(status: ToolRunTraceItem['approval_status']) {
+  if (status === 'approved') return 'success'
+  if (status === 'rejected' || status === 'expired') return 'error'
+  return 'neutral'
+}
+
+function isExpanded(toolRunId: string): boolean {
+  return expandedToolRunIds.value.has(toolRunId)
+}
+
+function toggleToolRun(toolRunId: string): void {
+  const next = new Set(expandedToolRunIds.value)
+  if (next.has(toolRunId)) {
+    next.delete(toolRunId)
+  } else {
+    next.add(toolRunId)
+  }
+  expandedToolRunIds.value = next
+}
+
+async function loadTrace(): Promise<void> {
+  if (!props.taskId) {
+    trace.value = null
+    errorMessage.value = null
+    return
+  }
+  loading.value = true
+  errorMessage.value = null
+  try {
+    trace.value = await props.fetchTrace(props.taskId)
+  } catch (err) {
+    errorMessage.value = err instanceof Error ? err.message : 'Unable to load Background Task trace'
+  } finally {
+    loading.value = false
+  }
+}
+
+watch(
+  () => [open.value, props.taskId] as const,
+  ([isOpen, nextTaskId], prev) => {
+    const prevTaskId = prev?.[1]
+    if (nextTaskId !== prevTaskId) {
+      expandedToolRunIds.value = new Set()
+      trace.value = null
+    }
+    if (isOpen && nextTaskId) {
+      void loadTrace()
+    }
+  },
+  { immediate: true },
+)
+</script>
+
+<template>
+  <USlideover
+    v-model:open="open"
+    title="Background Task Trace"
+    description="Sanitized diagnostic trace for this Background Task. Secrets are redacted."
+    :ui="{ content: 'w-full max-w-none sm:max-w-lg' }"
+  >
+    <template #body>
+      <div class="space-y-6">
+        <div class="flex items-center justify-between gap-2">
+          <p class="truncate font-mono text-xs text-muted">
+            {{ taskId ?? 'No Background Task selected' }}
+          </p>
+          <div class="flex items-center gap-2">
+            <UButton
+              v-if="trace && isActive"
+              size="xs"
+              color="error"
+              variant="soft"
+              data-testid="bg-trace-cancel-btn"
+              @click="emit('cancelTask', trace.task_id)"
+            >
+              Cancel task
+            </UButton>
+            <UButton
+              size="xs"
+              color="neutral"
+              variant="soft"
+              :loading="loading"
+              @click="loadTrace"
+            >
+              Refresh
+            </UButton>
+          </div>
+        </div>
+
+        <UAlert
+          v-if="errorMessage"
+          color="error"
+          variant="subtle"
+          title="Unable to load Background Task trace"
+          :description="errorMessage"
+        />
+
+        <div
+          v-else-if="loading && !trace"
+          class="rounded-xl border border-default bg-muted p-4 text-xs text-muted"
+        >
+          Loading Background Task trace…
+        </div>
+
+        <template v-else-if="trace">
+          <!-- Summary -->
+          <section class="space-y-3 rounded-xl border border-default bg-muted p-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h3 class="m-0 text-sm font-semibold text-highlighted">
+                {{ trace.title }}
+              </h3>
+              <div class="flex items-center gap-1.5">
+                <UBadge
+                  color="neutral"
+                  variant="subtle"
+                  size="xs"
+                >
+                  {{ trace.kind }}
+                </UBadge>
+                <UBadge
+                  :color="statusBadgeColor"
+                  variant="subtle"
+                  size="xs"
+                >
+                  {{ trace.status }}
+                </UBadge>
+              </div>
+            </div>
+
+            <div class="space-y-1">
+              <p class="text-[11px] font-medium text-muted">
+                {{ trace.kind === 'shell' ? 'Command' : 'Brief' }}
+              </p>
+              <pre class="max-h-36 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-default bg-default p-2 font-mono text-[11px] text-highlighted">{{ trace.brief_or_command }}</pre>
+            </div>
+
+            <dl class="grid grid-cols-2 gap-3 text-xs">
+              <div v-if="trace.working_dir" class="col-span-2 space-y-0.5">
+                <dt class="text-muted">
+                  Working directory
+                </dt>
+                <dd class="break-all font-mono text-default">
+                  {{ trace.working_dir }}
+                </dd>
+              </div>
+              <div v-if="trace.model_used" class="space-y-0.5">
+                <dt class="text-muted">
+                  Model
+                </dt>
+                <dd class="break-all font-mono text-default">
+                  {{ trace.model_used }}
+                </dd>
+              </div>
+              <div v-if="trace.exit_code !== null && trace.exit_code !== undefined" class="space-y-0.5">
+                <dt class="text-muted">
+                  Exit code
+                </dt>
+                <dd class="font-mono text-default">
+                  {{ trace.exit_code }}
+                </dd>
+              </div>
+              <div class="space-y-0.5">
+                <dt class="text-muted">
+                  Started
+                </dt>
+                <dd class="font-mono text-[11px] text-default">
+                  {{ trace.started_at ?? trace.created_at }}
+                </dd>
+              </div>
+              <div class="space-y-0.5">
+                <dt class="text-muted">
+                  Completed
+                </dt>
+                <dd class="font-mono text-[11px] text-default">
+                  {{ trace.completed_at ?? 'In progress' }}
+                </dd>
+              </div>
+            </dl>
+          </section>
+
+          <UAlert
+            v-if="trace.error_message"
+            color="error"
+            variant="subtle"
+            title="Task error"
+            :description="trace.error_message"
+          />
+
+          <!-- Captured output -->
+          <section class="space-y-2">
+            <h3 class="text-sm font-semibold text-highlighted">
+              Captured Output
+            </h3>
+            <pre class="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-default bg-muted p-3 font-mono text-[11px] text-highlighted">{{ trace.output_text || trace.progress_preview || '(no output yet)' }}</pre>
+          </section>
+
+          <!-- Ordered Tool Runs -->
+          <section class="space-y-3">
+            <div class="flex items-center justify-between">
+              <h3 class="text-sm font-semibold text-highlighted">
+                Tool Runs
+              </h3>
+              <span class="text-xs text-muted">
+                {{ trace.tool_runs?.length ?? 0 }}
+              </span>
+            </div>
+
+            <div
+              v-if="!trace.tool_runs || trace.tool_runs.length === 0"
+              class="rounded-xl border border-default bg-muted p-3 text-xs text-muted"
+            >
+              No Tool Runs recorded for this task.
+            </div>
+
+            <ul
+              v-else
+              class="space-y-2"
+            >
+              <li
+                v-for="run in trace.tool_runs"
+                :key="run.tool_run_id"
+                class="overflow-hidden rounded-xl border border-default bg-muted"
+              >
+                <button
+                  type="button"
+                  data-testid="bg-tool-run-toggle"
+                  :aria-expanded="isExpanded(run.tool_run_id)"
+                  class="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors hover:bg-elevated"
+                  @click="toggleToolRun(run.tool_run_id)"
+                >
+                  <div class="flex min-w-0 items-center gap-2">
+                    <span class="font-mono text-[11px] text-muted">
+                      #{{ run.ordinal }}
+                    </span>
+                    <span class="truncate font-mono text-xs font-semibold text-highlighted">
+                      {{ run.tool_name }}
+                    </span>
+                    <UBadge
+                      :color="approvalBadgeColor(run.approval_status)"
+                      variant="subtle"
+                      size="xs"
+                    >
+                      {{ run.approval_status }}
+                    </UBadge>
+                    <UBadge
+                      v-if="run.truncated"
+                      color="warning"
+                      variant="subtle"
+                      size="xs"
+                    >
+                      Truncated
+                    </UBadge>
+                  </div>
+
+                  <div class="flex shrink-0 items-center gap-2 font-mono text-[11px] text-muted">
+                    <span v-if="run.exit_code !== null && run.exit_code !== undefined">
+                      exit {{ run.exit_code }}
+                    </span>
+                    <span>
+                      {{ formatLatencyMs(run.duration_ms) }}
+                    </span>
+                    <span>
+                      {{ isExpanded(run.tool_run_id) ? '▾' : '▸' }}
+                    </span>
+                  </div>
+                </button>
+
+                <div
+                  v-if="isExpanded(run.tool_run_id)"
+                  class="space-y-3 border-t border-default bg-default p-3 text-xs"
+                >
+                  <div class="space-y-1">
+                    <p class="text-[11px] font-medium text-muted">
+                      Arguments
+                    </p>
+                    <pre class="max-h-48 overflow-auto rounded-lg border border-default bg-elevated p-2 font-mono text-[11px] text-highlighted">{{ prettyPrintJson(run.args_json) }}</pre>
+                  </div>
+
+                  <div class="space-y-1">
+                    <p class="text-[11px] font-medium text-muted">
+                      Output
+                    </p>
+                    <pre class="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-default bg-elevated p-2 font-mono text-[11px] text-highlighted">{{ run.output_text || '(empty)' }}</pre>
+                  </div>
+                </div>
+              </li>
+            </ul>
+          </section>
+        </template>
+      </div>
+    </template>
+  </USlideover>
+</template>
