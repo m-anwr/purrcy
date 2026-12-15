@@ -1,0 +1,229 @@
+"""Shared Approval Gate queue for foreground Turns and Background Tasks."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Any, Literal
+from uuid import uuid4
+
+from purrcy.contracts import (
+    ApprovalRequestEvent,
+    ApprovalResolvedEvent,
+    ApprovalSource,
+    PendingApprovalSnapshot,
+)
+from purrcy.tools import APPROVAL_TIMEOUT_SECONDS, build_approval_preview
+
+if TYPE_CHECKING:
+    from purrcy.ws import ConnectionManager
+
+ApprovalDecision = Literal["approve", "reject", "expired"]
+
+_UNSET: Any = object()
+
+
+@dataclass(slots=True)
+class _QueuedApproval:
+    snapshot: PendingApprovalSnapshot
+    future: asyncio.Future[ApprovalDecision]
+    expiry_timer: asyncio.TimerHandle | None = None
+
+
+class ApprovalCoordinator:
+    """Ordered queue of pending Approval Gates shared across Turns and Background Tasks.
+
+    Foreground Turn gates take display precedence over Background Task gates, with FIFO
+    ordering within each tier. Foreground gates auto-expire after the configured timeout
+    (default 5 minutes), while Background Task gates have ``expires_at=None`` and wait
+    until resolved, cancelled, or Host Node shutdown.
+    """
+
+    def __init__(
+        self,
+        ws_manager: ConnectionManager,
+        *,
+        default_turn_timeout_seconds: float = APPROVAL_TIMEOUT_SECONDS,
+    ) -> None:
+        self._ws_manager = ws_manager
+        self._default_turn_timeout_seconds = default_turn_timeout_seconds
+        self._queue: list[_QueuedApproval] = []
+
+    def pending_snapshots(self) -> list[PendingApprovalSnapshot]:
+        """Return queued Approval Gates with foreground Turn precedence, then FIFO."""
+        turn_gates = [entry.snapshot for entry in self._queue if entry.snapshot.source == "turn"]
+        bg_gates = [
+            entry.snapshot for entry in self._queue if entry.snapshot.source == "background_task"
+        ]
+        return [*turn_gates, *bg_gates]
+
+    def get_pending_for_turn(self, turn_id: str) -> PendingApprovalSnapshot | None:
+        """Return the active pending Approval Gate for a foreground Turn, if any."""
+        for entry in self._queue:
+            if entry.snapshot.source == "turn" and entry.snapshot.turn_id == turn_id:
+                return entry.snapshot
+        return None
+
+    async def request_approval(
+        self,
+        *,
+        source: ApprovalSource,
+        tool_name: str,
+        args: dict[str, Any],
+        turn_id: str | None = None,
+        background_task_id: str | None = None,
+        background_task_title: str | None = None,
+        timeout_seconds: float | None = _UNSET,
+    ) -> tuple[str, ApprovalDecision]:
+        """Enqueue an Approval Gate, broadcast approval.request, and await its decision."""
+        approval_id = f"apr_{uuid4().hex[:16]}"
+        action_summary, detail = build_approval_preview(tool_name, args)
+
+        effective_timeout: float | None
+        if timeout_seconds is _UNSET:
+            effective_timeout = self._default_turn_timeout_seconds if source == "turn" else None
+        else:
+            effective_timeout = timeout_seconds
+
+        expires_at: str | None = None
+        if effective_timeout is not None:
+            expires_at = (datetime.now(UTC) + timedelta(seconds=effective_timeout)).isoformat()
+
+        loop = asyncio.get_running_loop()
+        future: asyncio.Future[ApprovalDecision] = loop.create_future()
+        snapshot = PendingApprovalSnapshot(
+            approval_id=approval_id,
+            source=source,
+            turn_id=turn_id,
+            background_task_id=background_task_id,
+            background_task_title=background_task_title,
+            tool_name=tool_name,
+            action_summary=action_summary,
+            detail=detail,
+            expires_at=expires_at,
+        )
+        entry = _QueuedApproval(snapshot=snapshot, future=future)
+
+        if effective_timeout is not None:
+
+            def _on_timeout() -> None:
+                if not entry.future.done():
+                    entry.future.set_result("expired")
+
+            entry.expiry_timer = loop.call_later(effective_timeout, _on_timeout)
+
+        self._queue.append(entry)
+        await self._broadcast_request(entry.snapshot)
+
+        try:
+            decision = await future
+        except asyncio.CancelledError:
+            self._remove_entry(entry)
+            with contextlib.suppress(Exception):
+                await self._broadcast_resolved(entry.snapshot, "reject")
+            raise
+        finally:
+            self._remove_entry(entry)
+
+        await self._broadcast_resolved(entry.snapshot, decision)
+        return approval_id, decision
+
+    def respond(
+        self,
+        *,
+        approval_id: str,
+        decision: Literal["approve", "reject"],
+    ) -> bool:
+        """Resolve any pending Approval Gate by ID; the first Paired Device response wins."""
+        for entry in self._queue:
+            if entry.snapshot.approval_id == approval_id:
+                if entry.future.done():
+                    return False
+                if entry.expiry_timer is not None:
+                    entry.expiry_timer.cancel()
+                    entry.expiry_timer = None
+                entry.future.set_result(decision)
+                return True
+        return False
+
+    async def promote_to_background(
+        self,
+        approval_id: str,
+        *,
+        background_task_id: str,
+        background_task_title: str,
+    ) -> PendingApprovalSnapshot | None:
+        """Convert a pending foreground Approval Gate into a Background Task gate in place.
+
+        Cancels the foreground 5-minute expiry timer and clears ``expires_at`` without
+        cancelling the underlying ``asyncio.Future``.
+        """
+        for entry in self._queue:
+            if entry.snapshot.approval_id == approval_id:
+                if entry.future.done():
+                    return None
+                if entry.expiry_timer is not None:
+                    entry.expiry_timer.cancel()
+                    entry.expiry_timer = None
+                entry.snapshot = entry.snapshot.model_copy(
+                    update={
+                        "source": "background_task",
+                        "background_task_id": background_task_id,
+                        "background_task_title": background_task_title,
+                        "expires_at": None,
+                    }
+                )
+                await self._broadcast_request(entry.snapshot)
+                return entry.snapshot
+        return None
+
+    def shutdown(self) -> None:
+        """Cancel all pending expiry timers and reject unresolved gates on Host Node shutdown."""
+        entries = list(self._queue)
+        self._queue.clear()
+        for entry in entries:
+            if entry.expiry_timer is not None:
+                entry.expiry_timer.cancel()
+                entry.expiry_timer = None
+            if not entry.future.done():
+                entry.future.set_result("reject")
+
+    def _remove_entry(self, entry: _QueuedApproval) -> None:
+        if entry.expiry_timer is not None:
+            entry.expiry_timer.cancel()
+            entry.expiry_timer = None
+        if entry in self._queue:
+            self._queue.remove(entry)
+
+    async def _broadcast_request(self, snapshot: PendingApprovalSnapshot) -> None:
+        req_ev = ApprovalRequestEvent(
+            type="approval.request",
+            approval_id=snapshot.approval_id,
+            source=snapshot.source,
+            turn_id=snapshot.turn_id,
+            background_task_id=snapshot.background_task_id,
+            background_task_title=snapshot.background_task_title,
+            tool_name=snapshot.tool_name,
+            action_summary=snapshot.action_summary,
+            detail=snapshot.detail,
+            expires_at=snapshot.expires_at,
+        )
+        await self._ws_manager.broadcast_json(req_ev.model_dump(mode="json"))
+
+    async def _broadcast_resolved(
+        self,
+        snapshot: PendingApprovalSnapshot,
+        decision: ApprovalDecision,
+    ) -> None:
+        resolved_ev = ApprovalResolvedEvent(
+            type="approval.resolved",
+            approval_id=snapshot.approval_id,
+            decision=decision,
+            source=snapshot.source,
+            turn_id=snapshot.turn_id,
+            background_task_id=snapshot.background_task_id,
+            background_task_title=snapshot.background_task_title,
+        )
+        await self._ws_manager.broadcast_json(resolved_ev.model_dump(mode="json"))

@@ -30,7 +30,21 @@ export interface TimelineStateSnapshot {
   lastError: TimelineErrorState | null
   watchdogSlow: boolean
   retryAvailable: boolean
+  pendingApprovals: PendingApprovalSnapshot[]
   pendingApproval: PendingApprovalSnapshot | null
+}
+
+function orderPendingApprovals(approvals: PendingApprovalSnapshot[]): PendingApprovalSnapshot[] {
+  const turnGates: PendingApprovalSnapshot[] = []
+  const bgGates: PendingApprovalSnapshot[] = []
+  for (const gate of approvals) {
+    if (gate.source === 'background_task') {
+      bgGates.push(gate)
+    } else {
+      turnGates.push(gate)
+    }
+  }
+  return [...turnGates, ...bgGates]
 }
 
 export interface TimelineControllerOptions {
@@ -60,7 +74,7 @@ export class TimelineController {
   private watchdogSlow = false
   private preWatchdogStageText: string | null = null
   private retryAvailable = false
-  private pendingApproval: PendingApprovalSnapshot | null = null
+  private pendingApprovals: PendingApprovalSnapshot[] = []
 
   private completedTriggeredForTurn: string | null = null
   private completedTimer: ReturnType<typeof setTimeout> | null = null
@@ -87,7 +101,8 @@ export class TimelineController {
       lastError: this.lastError,
       watchdogSlow: this.watchdogSlow,
       retryAvailable: this.retryAvailable,
-      pendingApproval: this.pendingApproval,
+      pendingApprovals: [...this.pendingApprovals],
+      pendingApproval: this.pendingApprovals[0] ?? null,
     }
   }
 
@@ -164,6 +179,7 @@ export class TimelineController {
       case 'session.snapshot': {
         // Do not advance latestSeq here; latestSeq only advances from actually received
         // messages (mergeHistory / timeline.message) so failed history fetches can retry.
+        this.pendingApprovals = orderPendingApprovals(event.pending_approvals ?? [])
         if (event.turn_id) {
           this.clearCompletedTimer()
           this.clearDozingTimer()
@@ -173,7 +189,6 @@ export class TimelineController {
           this.mascotState = event.mascot_state ?? 'thinking'
           this.stageText = event.stage_text ?? 'Working...'
           this.stageVisible = true
-          this.pendingApproval = event.pending_approval ?? null
           this.activeSpriteUrl = this.picker.pick(this.mascotState)
           if (this.streamingText.length > 0) {
             this.triggerCompletedDismiss(event.turn_id)
@@ -181,7 +196,14 @@ export class TimelineController {
         } else {
           this.clearWatchdogFlags(false)
           this.clearActiveTurnState()
-          if (!this.retryAvailable) {
+          if (this.pendingApprovals.length > 0) {
+            this.clearCompletedTimer()
+            this.clearDozingTimer()
+            this.mascotState = 'alert'
+            this.stageText = 'Needs your approval'
+            this.stageVisible = true
+            this.activeSpriteUrl = this.picker.pick('alert')
+          } else if (!this.retryAvailable) {
             this.scheduleDozingTimer()
           }
         }
@@ -201,7 +223,7 @@ export class TimelineController {
         this.startedAt = event.started_at
         this.stageVisible = true
         if (event.mascot_state !== 'alert') {
-          this.pendingApproval = null
+          this.clearTurnApprovals(event.turn_id)
         }
         this.activeSpriteUrl = this.picker.pick(event.mascot_state)
         this.emit()
@@ -212,7 +234,7 @@ export class TimelineController {
         this.clearDozingTimer()
         this.clearWatchdogFlags(true)
         this.activeTurnId = event.turn_id
-        this.pendingApproval = null
+        this.clearTurnApprovals(event.turn_id)
         this.streamingText += event.delta
         if (this.completedTriggeredForTurn !== event.turn_id) {
           this.triggerCompletedDismiss(event.turn_id)
@@ -237,7 +259,16 @@ export class TimelineController {
         if (event.role === 'assistant') {
           this.clearWatchdogFlags(true)
           this.clearActiveTurnState()
-          this.scheduleDozingTimer()
+          if (this.pendingApprovals.length > 0) {
+            this.clearCompletedTimer()
+            this.clearDozingTimer()
+            this.mascotState = 'alert'
+            this.stageText = 'Needs your approval'
+            this.stageVisible = true
+            this.activeSpriteUrl = this.picker.pick('alert')
+          } else {
+            this.scheduleDozingTimer()
+          }
         }
         this.emit()
         return
@@ -257,7 +288,14 @@ export class TimelineController {
         this.clearCompletedTimer()
         this.clearActiveTurnState()
         if (event.code === 'turn_cancelled') {
-          this.stageVisible = false
+          if (this.pendingApprovals.length > 0) {
+            this.mascotState = 'alert'
+            this.stageText = 'Needs your approval'
+            this.stageVisible = true
+            this.activeSpriteUrl = this.picker.pick('alert')
+          } else {
+            this.stageVisible = false
+          }
         } else {
           this.mascotState = 'embarrassed'
           this.stageText = event.message
@@ -274,25 +312,48 @@ export class TimelineController {
         this.completedTriggeredForTurn = null
         this.clearDozingTimer()
         this.clearWatchdogFlags(false)
-        this.activeTurnId = event.turn_id
+        if (event.source !== 'background_task' && event.turn_id) {
+          this.activeTurnId = event.turn_id
+        }
         this.mascotState = 'alert'
         this.stageText = 'Needs your approval'
         this.stageVisible = true
-        this.pendingApproval = {
+        const nextGate: PendingApprovalSnapshot = {
           approval_id: event.approval_id,
-          turn_id: event.turn_id,
+          source: event.source ?? 'turn',
+          turn_id: event.turn_id ?? null,
+          background_task_id: event.background_task_id ?? null,
+          background_task_title: event.background_task_title ?? null,
           tool_name: event.tool_name,
           action_summary: event.action_summary,
           detail: event.detail,
+          expires_at: event.expires_at ?? null,
         }
+        const existingIdx = this.pendingApprovals.findIndex(
+          (item) => item.approval_id === event.approval_id,
+        )
+        const updated = [...this.pendingApprovals]
+        if (existingIdx >= 0) {
+          updated[existingIdx] = nextGate
+        } else {
+          updated.push(nextGate)
+        }
+        this.pendingApprovals = orderPendingApprovals(updated)
         this.activeSpriteUrl = this.picker.pick('alert')
         this.emit()
         return
       }
 
       case 'approval.resolved': {
-        if (this.pendingApproval?.approval_id === event.approval_id) {
-          this.pendingApproval = null
+        const beforeLen = this.pendingApprovals.length
+        this.pendingApprovals = this.pendingApprovals.filter(
+          (item) => item.approval_id !== event.approval_id,
+        )
+        if (this.pendingApprovals.length !== beforeLen) {
+          if (this.pendingApprovals.length === 0 && this.activeTurnId === null) {
+            this.stageVisible = false
+            this.scheduleDozingTimer()
+          }
           this.emit()
         }
         return
@@ -308,6 +369,7 @@ export class TimelineController {
     this.clearDozingTimer()
     this.messagesBySeq.clear()
     this.latestSeq = 0
+    this.pendingApprovals = []
     this.clearActiveTurnState()
     this.mascotState = 'greeting'
     this.stageText = 'Ready when you are.'
@@ -326,12 +388,24 @@ export class TimelineController {
     }
   }
 
+  private clearTurnApprovals(turnId?: string | null): void {
+    this.pendingApprovals = this.pendingApprovals.filter((item) => {
+      if (item.source === 'background_task') {
+        return true
+      }
+      if (turnId && item.turn_id && item.turn_id !== turnId) {
+        return true
+      }
+      return false
+    })
+  }
+
   private clearActiveTurnState(): void {
     this.activeTurnId = null
     this.streamingText = ''
     this.startedAt = null
     this.completedTriggeredForTurn = null
-    this.pendingApproval = null
+    this.clearTurnApprovals()
   }
 
   dispose(): void {
@@ -348,19 +422,26 @@ export class TimelineController {
     this.clearCompletedTimer()
     this.completedTimer = setTimeout(() => {
       this.completedTimer = null
-      this.stageVisible = false
+      if (this.pendingApprovals.length > 0) {
+        this.mascotState = 'alert'
+        this.stageText = 'Needs your approval'
+        this.stageVisible = true
+        this.activeSpriteUrl = this.picker.pick('alert')
+      } else {
+        this.stageVisible = false
+      }
       this.emit()
     }, COMPLETED_DISMISS_MS)
   }
 
   private scheduleDozingTimer(): void {
-    if (this.activeTurnId !== null) {
+    if (this.activeTurnId !== null || this.pendingApprovals.length > 0) {
       return
     }
     this.clearDozingTimer()
     this.dozingTimer = setTimeout(() => {
       this.dozingTimer = null
-      if (this.activeTurnId !== null) {
+      if (this.activeTurnId !== null || this.pendingApprovals.length > 0) {
         return
       }
       this.mascotState = 'dozing'

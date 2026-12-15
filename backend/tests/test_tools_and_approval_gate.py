@@ -277,15 +277,15 @@ class TestApprovalGateAndAllowlist:
                 )
                 assert alert_status["stage_text"] == "Needs your approval"
 
-                # A second Paired Device connecting mid-gate sees pending_approval in snapshot
+                # A second Paired Device connecting mid-gate sees pending_approvals in snapshot
                 with client.websocket_connect("/ws/agent") as ws2:
                     ws2.send_json({"type": "auth.hello", "token": token2})
                     snap2 = ws2.receive_json()
                     assert snap2["type"] == "session.snapshot"
                     assert snap2["mascot_state"] == "alert"
-                    assert snap2["pending_approval"] is not None
-                    assert snap2["pending_approval"]["approval_id"] == req["approval_id"]
-                    assert snap2["pending_approval"]["tool_name"] == "file_write"
+                    assert len(snap2["pending_approvals"]) == 1
+                    assert snap2["pending_approvals"][0]["approval_id"] == req["approval_id"]
+                    assert snap2["pending_approvals"][0]["tool_name"] == "file_write"
 
                     # Phone approves first; both devices receive approval.resolved
                     ws2.send_json(

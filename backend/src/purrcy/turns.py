@@ -13,13 +13,11 @@ from uuid import uuid4
 
 from fastapi import WebSocket
 
+from purrcy.approvals import ApprovalCoordinator
 from purrcy.config import HostConfig
 from purrcy.contracts import (
-    ApprovalRequestEvent,
-    ApprovalResolvedEvent,
     MascotState,
     MemoryEntryItem,
-    PendingApprovalSnapshot,
     SessionSnapshotEvent,
     StatusUpdateEvent,
     TimelineMessageEvent,
@@ -45,7 +43,6 @@ from purrcy.tools import (
     MAX_TOOL_ITERATIONS,
     TOOL_SCHEMAS,
     LocalToolRunner,
-    build_approval_preview,
 )
 from purrcy.traces import StructuredTraceLogger
 
@@ -73,12 +70,6 @@ _SYSTEM_PROMPT = (
     "home directory, not scoped to any single project folder). Read-only inspection runs "
     "autonomously; file writes and non-allowlisted shell commands pause for user approval."
 )
-
-
-@dataclass(slots=True)
-class _PendingApproval:
-    snapshot: PendingApprovalSnapshot
-    future: asyncio.Future[Literal["approve", "reject"]]
 
 
 @dataclass(slots=True)
@@ -118,7 +109,6 @@ class _ActiveTurn:
     stage_text: str
     started_at: str
     buffered_text: str = ""
-    pending_approval: _PendingApproval | None = None
     task: asyncio.Task[None] | None = None
 
 
@@ -173,6 +163,7 @@ class TurnOrchestrator:
         ws_manager: ConnectionManager,
         config: HostConfig | None = None,
         approval_timeout_seconds: float = APPROVAL_TIMEOUT_SECONDS,
+        approvals: ApprovalCoordinator | None = None,
         trace_logger: StructuredTraceLogger | None = None,
         rolling_summary: RollingSummaryService | None = None,
         tier2_store: Tier2MemoryStore | None = None,
@@ -183,6 +174,10 @@ class TurnOrchestrator:
         self._ws_manager = ws_manager
         self._config = config or HostConfig()
         self._approval_timeout_seconds = approval_timeout_seconds
+        self._approvals = approvals or ApprovalCoordinator(
+            ws_manager=ws_manager,
+            default_turn_timeout_seconds=approval_timeout_seconds,
+        )
         self._trace_logger = trace_logger
         self._rolling_summary = rolling_summary
         self._tier2_store = tier2_store
@@ -203,8 +198,13 @@ class TurnOrchestrator:
     async def build_snapshot(self) -> SessionSnapshotEvent:
         latest = await self.latest_seq()
         active = self._active
+        pending_approvals = self._approvals.pending_snapshots()
         if active is None:
-            return SessionSnapshotEvent(type="session.snapshot", latest_seq=latest)
+            return SessionSnapshotEvent(
+                type="session.snapshot",
+                latest_seq=latest,
+                pending_approvals=pending_approvals,
+            )
         return SessionSnapshotEvent(
             type="session.snapshot",
             latest_seq=latest,
@@ -212,9 +212,7 @@ class TurnOrchestrator:
             mascot_state=active.mascot_state,
             stage_text=active.stage_text,
             buffered_text=active.buffered_text,
-            pending_approval=(
-                None if active.pending_approval is None else active.pending_approval.snapshot
-            ),
+            pending_approvals=pending_approvals,
         )
 
     async def list_timeline(
@@ -371,15 +369,8 @@ class TurnOrchestrator:
         approval_id: str,
         decision: Literal["approve", "reject"],
     ) -> bool:
-        """Resolve an active Approval Gate; the first connected Paired Device response wins."""
-        active = self._active
-        if active is None or active.pending_approval is None:
-            return False
-        pending = active.pending_approval
-        if pending.snapshot.approval_id != approval_id or pending.future.done():
-            return False
-        pending.future.set_result(decision)
-        return True
+        """Resolve any pending Approval Gate; the first connected Paired Device response wins."""
+        return self._approvals.respond(approval_id=approval_id, decision=decision)
 
     async def cancel_turn(self, turn_id: str) -> bool:
         active = self._active
@@ -475,61 +466,15 @@ class TurnOrchestrator:
         tool_name: str,
         args: dict[str, Any],
     ) -> tuple[str, Literal["approve", "reject", "expired"]]:
-        """Pause Turn in Alert state, broadcast approval.request, and await decision or expiry."""
-        approval_id = f"apr_{uuid4().hex[:16]}"
-        action_summary, detail = build_approval_preview(tool_name, args)
-        loop = asyncio.get_running_loop()
-        future: asyncio.Future[Literal["approve", "reject"]] = loop.create_future()
-
-        snapshot = PendingApprovalSnapshot(
-            approval_id=approval_id,
+        """Pause Turn in Alert state, enqueue Approval Gate, and await decision or expiry."""
+        await self._set_stage(active, MascotState.ALERT, "Needs your approval")
+        return await self._approvals.request_approval(
+            source="turn",
             turn_id=active.turn_id,
             tool_name=tool_name,
-            action_summary=action_summary,
-            detail=detail,
+            args=args,
+            timeout_seconds=self._approval_timeout_seconds,
         )
-        pending = _PendingApproval(snapshot=snapshot, future=future)
-        active.pending_approval = pending
-        await self._set_stage(active, MascotState.ALERT, "Needs your approval")
-
-        req_ev = ApprovalRequestEvent(
-            type="approval.request",
-            approval_id=snapshot.approval_id,
-            turn_id=snapshot.turn_id,
-            tool_name=snapshot.tool_name,
-            action_summary=snapshot.action_summary,
-            detail=snapshot.detail,
-        )
-        await self._ws_manager.broadcast_json(req_ev.model_dump(mode="json"))
-
-        decision: Literal["approve", "reject", "expired"]
-        try:
-            decision = await asyncio.wait_for(future, timeout=self._approval_timeout_seconds)
-        except TimeoutError:
-            decision = "expired"
-        except asyncio.CancelledError:
-            if active.pending_approval is pending:
-                active.pending_approval = None
-            with contextlib.suppress(Exception):
-                await self._ws_manager.broadcast_json(
-                    ApprovalResolvedEvent(
-                        type="approval.resolved",
-                        approval_id=approval_id,
-                        decision="reject",
-                    ).model_dump(mode="json")
-                )
-            raise
-        finally:
-            if active.pending_approval is pending:
-                active.pending_approval = None
-
-        resolved_ev = ApprovalResolvedEvent(
-            type="approval.resolved",
-            approval_id=approval_id,
-            decision=decision,
-        )
-        await self._ws_manager.broadcast_json(resolved_ev.model_dump(mode="json"))
-        return approval_id, decision
 
     async def _persist_tool_run(
         self,

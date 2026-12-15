@@ -149,6 +149,7 @@ export function useTimeline(options: UseTimelineOptions = {}) {
     lastError: computed(() => snapshot.value.timeline.lastError),
     watchdogSlow: computed(() => snapshot.value.timeline.watchdogSlow),
     retryAvailable: computed(() => snapshot.value.timeline.retryAvailable),
+    pendingApprovals: computed(() => snapshot.value.timeline.pendingApprovals),
     pendingApproval: computed(() => snapshot.value.timeline.pendingApproval),
     connectionStatus: computed(() => snapshot.value.connectionStatus),
     isOffline: computed(() => snapshot.value.isOffline),

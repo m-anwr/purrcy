@@ -84,7 +84,7 @@ const {
   stageVisible,
   activeSpriteUrl,
   retryAvailable,
-  pendingApproval,
+  pendingApprovals,
   connectionStatus,
   isOffline,
   loadingHistory,
@@ -225,8 +225,8 @@ const effectiveStageActionLabel = computed(() =>
   !isDisconnected.value && showMissingProviderStage.value ? 'Configure provider' : '',
 )
 
-const effectivePendingApproval = computed(() =>
-  !isDisconnected.value && !showMissingProviderStage.value ? pendingApproval.value : null,
+const effectivePendingApprovals = computed(() =>
+  !isDisconnected.value && !showMissingProviderStage.value ? pendingApprovals.value : [],
 )
 </script>
 
@@ -382,7 +382,7 @@ const effectivePendingApproval = computed(() =>
         :elapsed-label="elapsedLabel"
         :retry-available="effectiveRetryAvailable"
         :action-label="effectiveStageActionLabel"
-        :pending-approval="effectivePendingApproval"
+        :pending-approvals="effectivePendingApprovals"
         @cancel="cancelTurn"
         @retry="manualRetry"
         @action="settingsOpen = true"
