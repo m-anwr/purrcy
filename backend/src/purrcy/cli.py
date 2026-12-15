@@ -14,7 +14,12 @@ import uvicorn
 
 from purrcy.admin_ipc import send_admin_request
 from purrcy.app import create_app
-from purrcy.config import load_or_create_config
+from purrcy.browser_runtime import (
+    inspect_browser_runtime,
+    install_browser_runtime,
+    reset_browser_profile,
+)
+from purrcy.config import load_config_readonly, load_or_create_config
 from purrcy.contracts import DiagnosticsResponse, export_contracts, validate_mascot_manifest
 from purrcy.ops import (
     install_systemd_service,
@@ -45,6 +50,33 @@ def _render_qr_terminal(url: str) -> str:
     buf = io.StringIO()
     qr.terminal(out=buf, compact=True)
     return buf.getvalue()
+
+
+def _query_live_browser_diagnostics(
+    sock_path: Path,
+) -> tuple[str | None, str | None]:
+    """Query running Host Node over admin.sock for live browser status and active lease owner."""
+    if not sock_path.exists():
+        return None, None
+    try:
+        resp = send_admin_request(sock_path, {"action": "diagnostics"}, timeout=2.0)
+    except Exception:
+        return None, None
+    if not resp.get("ok"):
+        return None, None
+    diag_raw = resp.get("diagnostics")
+    if not isinstance(diag_raw, dict):
+        return None, None
+    diag = cast(dict[str, Any], diag_raw)
+    browser_raw = diag.get("browser")
+    if not isinstance(browser_raw, dict):
+        return None, None
+    browser = cast(dict[str, Any], browser_raw)
+    status_val = browser.get("status")
+    owner_val = browser.get("active_lease_owner")
+    live_status = status_val if status_val in ("running", "handed_off") else None
+    lease_owner = str(owner_val) if isinstance(owner_val, str) and owner_val else None
+    return live_status, lease_owner
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -104,6 +136,35 @@ def main(argv: list[str] | None = None) -> int:
     revoke_parser = devices_sub.add_parser("revoke", help="Revoke a Paired Device by ID")
     revoke_parser.add_argument("device_id", type=str, help="Paired Device ID to revoke")
     devices_sub.add_parser("prune", help="Delete all revoked Paired Devices")
+
+    browser_parser = subparsers.add_parser(
+        "browser",
+        help="Manage Purrcy browser automation runtime and Browser Profile",
+    )
+    browser_sub = browser_parser.add_subparsers(dest="browser_command", required=True)
+    browser_sub.add_parser(
+        "install",
+        help="Install pinned @playwright/mcp and Playwright-managed Chromium under Purrcy data dir",
+    )
+    browser_status_parser = browser_sub.add_parser(
+        "status",
+        help="Inspect browser runtime readiness, versions, Browser Profile, and active lease",
+    )
+    browser_status_parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help="Print browser status as JSON",
+    )
+    browser_reset_parser = browser_sub.add_parser(
+        "reset-profile",
+        help="Wipe and recreate the dedicated Browser Profile directory (0700)",
+    )
+    browser_reset_parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Reset even if an active browser lease is currently held",
+    )
 
     export_parser = subparsers.add_parser(
         "export-contracts",
@@ -256,7 +317,67 @@ def main(argv: list[str] | None = None) -> int:
             f"  Memory queue: extraction_depth={diag.memory_queue.extraction_queue_depth}, "
             f"summarization_pending={diag.memory_queue.summarization_pending}"
         )
+        lease_suffix = (
+            f" [lease={diag.browser.active_lease_owner}]" if diag.browser.active_lease_owner else ""
+        )
+        print(
+            f"  Browser:      {diag.browser.status} (channel={diag.browser.channel}){lease_suffix}"
+        )
         return 0
+
+    if args.command == "browser":
+        paths = resolve_paths()
+        cfg = load_config_readonly(paths.config_file)
+
+        if args.browser_command == "install":
+            result = install_browser_runtime(paths, cfg)
+            if not result.ok:
+                print(f"Error: {result.message}", file=sys.stderr)
+                if result.hint:
+                    print(f"Hint: {result.hint}", file=sys.stderr)
+                return 1
+            print(result.message)
+            return 0
+
+        if args.browser_command == "status":
+            live_status_raw, lease_owner = _query_live_browser_diagnostics(paths.admin_sock)
+            live_status = live_status_raw if live_status_raw in ("running", "handed_off") else None
+            st = inspect_browser_runtime(
+                paths,
+                cfg,
+                active_lease_owner=lease_owner,
+                live_status=live_status,
+            )
+            if args.as_json:
+                print(json.dumps(st.to_dict(), indent=2, sort_keys=True))
+                return 0
+            print(f"Browser Automation: {st.status}")
+            print(f"  Channel:          {st.channel}")
+            print(f"  Node.js:          {st.node_version or '(not found)'}")
+            print(
+                f"  @playwright/mcp:  {st.installed_playwright_mcp_version or '(not installed)'} "
+                f"(pinned: {st.playwright_mcp_version})"
+            )
+            print(f"  Browser Profile:  {st.profile_dir} ({st.profile_size_bytes} bytes)")
+            print(f"  Active lease:     {st.active_lease_owner or 'none'}")
+            if st.install_hint:
+                print(f"  Hint:             {st.install_hint}")
+            return 0
+
+        if args.browser_command == "reset-profile":
+            _live_status, lease_owner = _query_live_browser_diagnostics(paths.admin_sock)
+            reset_res = reset_browser_profile(
+                paths,
+                force=bool(args.force),
+                active_lease_owner=lease_owner,
+            )
+            if not reset_res.ok:
+                print(f"Error: {reset_res.message}", file=sys.stderr)
+                return 1
+            print(reset_res.message)
+            return 0
+
+        return 1
 
     if args.command == "doctor":
         checks = run_doctor()

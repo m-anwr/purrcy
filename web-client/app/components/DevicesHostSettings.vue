@@ -79,6 +79,15 @@ function formatUptime(seconds: number): string {
   const remMins = mins % 60
   return `${hours}h ${remMins}m`
 }
+
+function browserStatusColor(
+  status: string,
+): 'success' | 'primary' | 'warning' | 'neutral' {
+  if (status === 'ready') return 'success'
+  if (status === 'running') return 'primary'
+  if (status === 'handed_off' || status === 'not_installed') return 'warning'
+  return 'neutral'
+}
 </script>
 
 <template>
@@ -227,6 +236,104 @@ function formatUptime(seconds: number): string {
             >
               {{ diagnostics.secret_store.error }}
             </p>
+          </div>
+
+          <div
+            v-if="diagnostics.browser"
+            class="rounded-lg border border-default bg-default p-2.5 sm:col-span-2"
+            data-testid="browser-diagnostics-card"
+          >
+            <dt class="text-muted">
+              Browser Automation
+            </dt>
+            <dd class="mt-1 flex flex-wrap items-center gap-1.5 font-medium text-default">
+              <UBadge
+                :color="browserStatusColor(diagnostics.browser.status)"
+                variant="subtle"
+                size="xs"
+              >
+                {{ diagnostics.browser.status }}
+              </UBadge>
+              <span class="font-mono text-[11px] text-muted">
+                channel: {{ diagnostics.browser.channel }}
+              </span>
+              <span
+                v-if="diagnostics.browser.active_lease_owner"
+                class="font-mono text-[11px] text-muted"
+              >
+                lease: {{ diagnostics.browser.active_lease_owner }}
+              </span>
+            </dd>
+            <p
+              v-if="diagnostics.browser.install_hint"
+              class="mt-1 text-[11px] text-warning"
+            >
+              {{ diagnostics.browser.install_hint }}
+            </p>
+            <details
+              class="group mt-2 rounded-md border border-default bg-muted/40"
+              data-testid="browser-origins-disclosure"
+            >
+              <summary
+                class="flex cursor-pointer list-none items-center justify-between gap-2 px-2 py-1 text-[11px] font-medium text-muted select-none hover:text-default [&::-webkit-details-marker]:hidden"
+              >
+                <span>
+                  Origin policy ({{ (diagnostics.browser.allowed_origins ?? []).length }} allowed,
+                  {{ (diagnostics.browser.blocked_origins ?? []).length }} blocked)
+                </span>
+                <span
+                  aria-hidden="true"
+                  class="text-[10px] transition-transform group-open:rotate-180"
+                >▾</span>
+              </summary>
+              <div class="space-y-1.5 border-t border-default p-2 text-[11px]">
+                <p class="text-muted">
+                  Read-only — configure under <code>[browser]</code> in <code>config.toml</code>.
+                </p>
+                <div>
+                  <span class="font-medium text-default">Allowed origins:</span>
+                  <span
+                    v-if="(diagnostics.browser.allowed_origins ?? []).length === 0"
+                    class="ml-1 text-muted"
+                  >
+                    None (prompt on first visit)
+                  </span>
+                  <ul
+                    v-else
+                    class="mt-0.5 space-y-0.5 font-mono text-muted"
+                  >
+                    <li
+                      v-for="origin in diagnostics.browser.allowed_origins"
+                      :key="`allow-${origin}`"
+                      class="truncate"
+                    >
+                      {{ origin }}
+                    </li>
+                  </ul>
+                </div>
+                <div>
+                  <span class="font-medium text-default">Blocked origins:</span>
+                  <span
+                    v-if="(diagnostics.browser.blocked_origins ?? []).length === 0"
+                    class="ml-1 text-muted"
+                  >
+                    None
+                  </span>
+                  <ul
+                    v-else
+                    class="mt-0.5 space-y-0.5 font-mono text-muted"
+                  >
+                    <li
+                      v-for="origin in diagnostics.browser.blocked_origins"
+                      :key="`block-${origin}`"
+                      class="truncate"
+                    >
+                      {{ origin }}
+                    </li>
+                  </ul>
+                </div>
+              </div>
+            </details>
           </div>
         </dl>
       </div>

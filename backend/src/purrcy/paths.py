@@ -51,6 +51,26 @@ class HostPaths:
         return self.cache_dir / "fastembed"
 
     @property
+    def browser_runtime_dir(self) -> Path:
+        return self.data_dir / "browser-runtime"
+
+    @property
+    def playwright_browsers_dir(self) -> Path:
+        return self.browser_runtime_dir / "browsers"
+
+    @property
+    def browser_profile_dir(self) -> Path:
+        return self.data_dir / "browser-profile"
+
+    @property
+    def browser_downloads_dir(self) -> Path:
+        return self.data_dir / "browser-downloads"
+
+    @property
+    def browser_traces_dir(self) -> Path:
+        return self.data_dir / "browser-traces"
+
+    @property
     def admin_sock(self) -> Path:
         if self.runtime_dir is not None:
             return self.runtime_dir / "admin.sock"

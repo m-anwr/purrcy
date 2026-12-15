@@ -72,6 +72,15 @@ class MemoryQueueDiagnostics(BaseModel):
     summarization_pending: bool = False
 
 
+class BrowserDiagnostics(BaseModel):
+    status: Literal["ready", "not_installed", "running", "handed_off", "disabled"]
+    channel: Literal["chromium", "chrome", "msedge"] = "chromium"
+    install_hint: str | None = None
+    active_lease_owner: str | None = None
+    allowed_origins: list[str] = Field(default_factory=list)
+    blocked_origins: list[str] = Field(default_factory=list)
+
+
 class DiagnosticsResponse(BaseModel):
     status: Literal["ok", "degraded"]
     version: str
@@ -84,6 +93,7 @@ class DiagnosticsResponse(BaseModel):
     secret_store: SecretStoreDiagnostics
     model: ModelDiagnostics
     memory_queue: MemoryQueueDiagnostics
+    browser: BrowserDiagnostics
 
 
 # --- Auth & Paired Device REST contracts ---

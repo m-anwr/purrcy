@@ -301,6 +301,36 @@ export type BackgroundUpdatedEvent = {
     type: 'background.updated';
 };
 
+/**
+ * BrowserDiagnostics
+ */
+export type BrowserDiagnostics = {
+    /**
+     * Active Lease Owner
+     */
+    active_lease_owner?: string | null;
+    /**
+     * Allowed Origins
+     */
+    allowed_origins?: Array<string>;
+    /**
+     * Blocked Origins
+     */
+    blocked_origins?: Array<string>;
+    /**
+     * Channel
+     */
+    channel?: 'chromium' | 'chrome' | 'msedge';
+    /**
+     * Install Hint
+     */
+    install_hint?: string | null;
+    /**
+     * Status
+     */
+    status: 'ready' | 'not_installed' | 'running' | 'handed_off' | 'disabled';
+};
+
 export type ClientEvent = ({
     type: 'auth.hello';
 } & AuthHelloEvent) | ({
@@ -373,6 +403,7 @@ export type DeviceRevokeResponse = {
  * DiagnosticsResponse
  */
 export type DiagnosticsResponse = {
+    browser: BrowserDiagnostics;
     embedder: EmbedderDiagnostics;
     memory_queue: MemoryQueueDiagnostics;
     model: ModelDiagnostics;
