@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Mapping
 from typing import Any, Literal
 
 from purrcy import PROTOCOL_VERSION, __version__
+from purrcy.browser_runtime import inspect_browser_runtime
 from purrcy.config import HostConfig
 from purrcy.contracts import (
+    BrowserDiagnostics,
     DatabaseDiagnostics,
     DiagnosticsResponse,
     EmbedderDiagnostics,
@@ -20,6 +23,7 @@ from purrcy.contracts import (
 from purrcy.db import Database
 from purrcy.deps import Embedder, SecretStore
 from purrcy.memory import RollingSummaryService
+from purrcy.paths import HostPaths
 from purrcy.providers import ProviderSettingsService
 from purrcy.secrets import SecretStoreError
 from purrcy.tier2_memory import (
@@ -48,6 +52,7 @@ async def collect_diagnostics(
     *,
     started_monotonic: float,
     config: HostConfig,
+    paths: HostPaths,
     db: Database,
     tier2_store: QdrantTier2MemoryStore | None,
     tier2_extractor: Tier2MemoryExtractor | None,
@@ -56,6 +61,9 @@ async def collect_diagnostics(
     secret_store: SecretStore,
     providers: ProviderSettingsService,
     tunnel_supervisor: TunnelSupervisor,
+    env: Mapping[str, str] | None = None,
+    browser_active_lease_owner: str | None = None,
+    browser_live_status: Literal["running", "handed_off"] | None = None,
 ) -> DiagnosticsResponse:
     """Gather full Host Node subsystem readiness for GET /api/diagnostics and admin.sock."""
     uptime_seconds = max(0, int(time.monotonic() - started_monotonic))
@@ -132,6 +140,23 @@ async def collect_diagnostics(
         summarization_pending=summarization_pending,
     )
 
+    # Browser automation diagnostics (optional subsystem; missing runtime does not degrade host)
+    browser_runtime = inspect_browser_runtime(
+        paths,
+        config,
+        env=env,
+        active_lease_owner=browser_active_lease_owner,
+        live_status=browser_live_status,
+    )
+    browser_diag = BrowserDiagnostics(
+        status=browser_runtime.status,
+        channel=browser_runtime.channel,
+        install_hint=browser_runtime.install_hint,
+        active_lease_owner=browser_runtime.active_lease_owner,
+        allowed_origins=list(config.browser.allowed_origins),
+        blocked_origins=list(config.browser.blocked_origins),
+    )
+
     tunnel_ok = tunnel_diag.provider == "none" or tunnel_diag.ready
     overall_ok = sqlite_diag.ready and qdrant_diag.ready and secret_diag.ready and tunnel_ok
     overall_status: Literal["ok", "degraded"] = "ok" if overall_ok else "degraded"
@@ -148,4 +173,5 @@ async def collect_diagnostics(
         secret_store=secret_diag,
         model=model_diag,
         memory_queue=memory_queue_diag,
+        browser=browser_diag,
     )

@@ -92,6 +92,14 @@ const SAMPLE_DIAGNOSTICS: DiagnosticsResponse = {
     extraction_queue_depth: 0,
     summarization_pending: false,
   },
+  browser: {
+    status: 'not_installed',
+    channel: 'chromium',
+    install_hint: "Run 'purrcy browser install' to install @playwright/mcp and Chromium.",
+    active_lease_owner: null,
+    allowed_origins: ['https://docs.python.org'],
+    blocked_origins: ['https://blocked.example'],
+  },
 }
 
 function seedPairedClient(fetchFn: typeof fetch): AuthClient {
@@ -341,5 +349,47 @@ describe('DevicesHostSettings component', () => {
     expect(clearBtn).toBeDefined()
     await clearBtn!.trigger('click')
     expect(onPruneRevoked).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders Browser Automation diagnostics card with status, channel, install hint, and origin policy disclosure', () => {
+    const wrapper = mount(DevicesHostSettings, {
+      props: {
+        activeHostUrl: 'https://old-cat.trycloudflare.com',
+        currentDeviceId: 'dev-active',
+        diagnostics: SAMPLE_DIAGNOSTICS,
+        loadingDiagnostics: false,
+        diagnosticsError: null,
+        devices: [],
+        loadingDevices: false,
+        revokingId: null,
+        devicesError: null,
+        onRefresh: vi.fn(),
+        onRevokeDevice: vi.fn(),
+        onUpdateHostUrl: vi.fn().mockResolvedValue({ ok: true }),
+        onDisconnectHost: vi.fn(),
+      },
+      global: {
+        stubs: {
+          UButton: UButtonStub,
+          UBadge: UBadgeStub,
+          UAlert: UAlertStub,
+          UInput: UInputStub,
+        },
+      },
+    })
+
+    const browserCard = wrapper.find('[data-testid="browser-diagnostics-card"]')
+    expect(browserCard.exists()).toBe(true)
+    expect(browserCard.text()).toContain('Browser Automation')
+    expect(browserCard.text()).toContain('not_installed')
+    expect(browserCard.text()).toContain('chromium')
+    expect(browserCard.text()).toContain('purrcy browser install')
+
+    const originsDisclosure = browserCard.find('[data-testid="browser-origins-disclosure"]')
+    expect(originsDisclosure.exists()).toBe(true)
+    expect(originsDisclosure.attributes('open')).toBeUndefined()
+    expect(originsDisclosure.text()).toContain('https://docs.python.org')
+    expect(originsDisclosure.text()).toContain('https://blocked.example')
+    expect(originsDisclosure.text()).toContain('config.toml')
   })
 })

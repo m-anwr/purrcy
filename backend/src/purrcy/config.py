@@ -55,6 +55,18 @@ agent_max_iterations = 25
 shell_default_timeout_seconds = 1800
 shell_max_timeout_seconds = 7200
 
+[browser]
+enabled = true
+# Options: "chromium", "chrome", "msedge"
+channel = "chromium"
+idle_timeout_minutes = 15
+# Empty uses <data_dir>/browser-downloads
+downloads_dir = ""
+allowed_origins = []
+blocked_origins = []
+trace_screenshot_retention_days = 7
+trace_screenshot_max_mb = 250
+
 [logging]
 level = "INFO"
 to_file = true
@@ -106,6 +118,17 @@ class BackgroundTasksConfig(BaseModel):
     shell_max_timeout_seconds: float = Field(default=7200.0, gt=0.0, le=86400.0)
 
 
+class BrowserConfig(BaseModel):
+    enabled: bool = True
+    channel: Literal["chromium", "chrome", "msedge"] = "chromium"
+    idle_timeout_minutes: int = Field(default=15, ge=1, le=240)
+    downloads_dir: str = ""
+    allowed_origins: list[str] = Field(default_factory=list)
+    blocked_origins: list[str] = Field(default_factory=list)
+    trace_screenshot_retention_days: int = Field(default=7, ge=1, le=365)
+    trace_screenshot_max_mb: int = Field(default=250, ge=10, le=10240)
+
+
 class LoggingConfig(BaseModel):
     level: str = "INFO"
     to_file: bool = True
@@ -119,6 +142,7 @@ class HostConfig(BaseModel):
     memory: MemoryConfig = Field(default_factory=MemoryConfig)
     tools: ToolsConfig = Field(default_factory=ToolsConfig)
     background_tasks: BackgroundTasksConfig = Field(default_factory=BackgroundTasksConfig)
+    browser: BrowserConfig = Field(default_factory=BrowserConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
 
 
@@ -153,6 +177,18 @@ _ENV_MAP: dict[str, tuple[str, str, type[Any]]] = {
         "shell_max_timeout_seconds",
         float,
     ),
+    "PURRCY_BROWSER_ENABLED": ("browser", "enabled", bool),
+    "PURRCY_BROWSER_CHANNEL": ("browser", "channel", str),
+    "PURRCY_BROWSER_IDLE_TIMEOUT_MINUTES": ("browser", "idle_timeout_minutes", int),
+    "PURRCY_BROWSER_DOWNLOADS_DIR": ("browser", "downloads_dir", str),
+    "PURRCY_BROWSER_ALLOWED_ORIGINS": ("browser", "allowed_origins", list),
+    "PURRCY_BROWSER_BLOCKED_ORIGINS": ("browser", "blocked_origins", list),
+    "PURRCY_BROWSER_TRACE_SCREENSHOT_RETENTION_DAYS": (
+        "browser",
+        "trace_screenshot_retention_days",
+        int,
+    ),
+    "PURRCY_BROWSER_TRACE_SCREENSHOT_MAX_MB": ("browser", "trace_screenshot_max_mb", int),
     "PURRCY_LOGGING_LEVEL": ("logging", "level", str),
     "PURRCY_LOGGING_TO_FILE": ("logging", "to_file", bool),
 }

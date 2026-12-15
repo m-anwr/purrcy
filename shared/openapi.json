@@ -599,6 +599,72 @@
         "title": "BackgroundUpdatedEvent",
         "type": "object"
       },
+      "BrowserDiagnostics": {
+        "properties": {
+          "active_lease_owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Lease Owner"
+          },
+          "allowed_origins": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Origins",
+            "type": "array"
+          },
+          "blocked_origins": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Blocked Origins",
+            "type": "array"
+          },
+          "channel": {
+            "default": "chromium",
+            "enum": [
+              "chromium",
+              "chrome",
+              "msedge"
+            ],
+            "title": "Channel",
+            "type": "string"
+          },
+          "install_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Install Hint"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "not_installed",
+              "running",
+              "handed_off",
+              "disabled"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "BrowserDiagnostics",
+        "type": "object"
+      },
       "ClientEvent": {
         "discriminator": {
           "mapping": {
@@ -714,6 +780,9 @@
       },
       "DiagnosticsResponse": {
         "properties": {
+          "browser": {
+            "$ref": "#/components/schemas/BrowserDiagnostics"
+          },
           "embedder": {
             "$ref": "#/components/schemas/EmbedderDiagnostics"
           },
@@ -767,7 +836,8 @@
           "embedder",
           "secret_store",
           "model",
-          "memory_queue"
+          "memory_queue",
+          "browser"
         ],
         "title": "DiagnosticsResponse",
         "type": "object"

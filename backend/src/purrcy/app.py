@@ -241,6 +241,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 return await collect_diagnostics(
                     started_monotonic=started_monotonic,
                     config=config,
+                    paths=paths,
                     db=db,
                     tier2_store=tier2_store,
                     tier2_extractor=tier2_extractor,
@@ -249,6 +250,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                     secret_store=resolved_deps.secret_store,
                     providers=providers,
                     tunnel_supervisor=tunnel_supervisor,
+                    env=resolved_deps.env,
                 )
 
             admin_server = AdminSocketServer(
