@@ -205,9 +205,11 @@ BACKGROUND_SPAWN_TOOL_SCHEMAS: list[dict[str, Any]] = [
             "description": (
                 "Launch an autonomous background Agent Task (independent LLM and tool-calling "
                 "loop) to handle multi-step research, file inspection, or coding off the "
-                "Timeline so foreground conversation can continue immediately. Auto-approved "
-                "at spawn time; any write or non-allowlisted shell tool the Agent Task invokes "
-                "mid-flight will pause for user approval."
+                "Timeline so foreground conversation can continue immediately. When it finishes, "
+                "the Host Node automatically wakes you up with a reactive follow-up Turn "
+                "containing its result so you can update the user. Auto-approved at spawn time; "
+                "any write or non-allowlisted shell tool the Agent Task invokes mid-flight will "
+                "pause for user approval."
             ),
             "parameters": {
                 "type": "object",
@@ -250,10 +252,13 @@ BACKGROUND_SPAWN_TOOL_SCHEMAS: list[dict[str, Any]] = [
         "function": {
             "name": "background_shell_spawn",
             "description": (
-                "Launch a long-running local shell command as a detached Background Task "
-                "(Shell Task) so foreground conversation can continue immediately. Supports a "
-                "higher timeout than shell_run (default 1800s / 30 min). Subject to the same "
-                "Approval Gate and shell allowlist before launch."
+                "Launch a long-running local shell command, timer, or wait as a detached "
+                "Background Task (Shell Task) so foreground conversation can continue "
+                "immediately—prefer this over manually detaching commands in shell_run. When "
+                "the command exits, the Host Node automatically wakes you up with a reactive "
+                "follow-up Turn containing its exit status and output so you can notify the "
+                "user. Supports a higher timeout than shell_run (default 1800s / 30 min). "
+                "Subject to the same Approval Gate and shell allowlist before launch."
             ),
             "parameters": {
                 "type": "object",

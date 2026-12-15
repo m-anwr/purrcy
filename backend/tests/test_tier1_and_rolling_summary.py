@@ -543,3 +543,64 @@ def test_rolling_summary_enforces_token_bound_on_oversized_llm_output(tmp_path: 
         from purrcy.memory import SUMMARY_TARGET_MAX_TOKENS, estimate_tokens
 
         assert estimate_tokens(summary_text) <= SUMMARY_TARGET_MAX_TOKENS + 2
+
+
+def test_tier1_context_preserves_all_assistant_messages_of_split_turn(tmp_path: Path) -> None:
+    """When a prior Turn split into pre-gate and post-gate assistant bubbles, Tier 1 context
+    must preserve both assistant messages in chronological order."""
+    router = _CapturingLLMRouter(default_reply="Got it.")
+    app = create_app(deps=_deps(tmp_path, router))
+
+    with TestClient(app) as client:
+        assert client.portal is not None
+        _pair_device(client, app)
+
+        async def _seed_split_turn() -> None:
+            db = app.state.db
+            await db.connection.execute(
+                "INSERT INTO turns (turn_id, status, started_at, completed_at) "
+                "VALUES ('turn_split', 'completed', '2026-12-15T12:41:00Z', '2026-12-15T12:47:00Z')"
+            )
+            await db.connection.execute(
+                "INSERT INTO timeline_messages "
+                "(message_id, turn_id, role, content, client_msg_id, created_at) "
+                "VALUES ('m_u1', 'turn_split', 'user', 'Launch timer', 'c_u1', "
+                "'2026-12-15T12:41:00Z')"
+            )
+            await db.connection.execute(
+                "INSERT INTO timeline_messages "
+                "(message_id, turn_id, role, content, client_msg_id, created_at) "
+                "VALUES ('m_a1', 'turn_split', 'assistant', 'Launching now.', NULL, "
+                "'2026-12-15T12:41:01Z')"
+            )
+            await db.connection.execute(
+                "INSERT INTO timeline_messages "
+                "(message_id, turn_id, role, content, client_msg_id, created_at) "
+                "VALUES ('m_a2', 'turn_split', 'assistant', 'Approval expired.', NULL, "
+                "'2026-12-15T12:47:00Z')"
+            )
+            await db.connection.execute(
+                "INSERT INTO turns (turn_id, status, started_at) "
+                "VALUES ('turn_next', 'running', '2026-12-15T12:48:00Z')"
+            )
+            await db.connection.execute(
+                "INSERT INTO timeline_messages "
+                "(message_id, turn_id, role, content, client_msg_id, created_at) "
+                "VALUES ('m_u2', 'turn_next', 'user', 'Try again', 'c_u2', '2026-12-15T12:48:00Z')"
+            )
+            await db.connection.commit()
+
+        client.portal.call(_seed_split_turn)
+        from purrcy.memory import Tier1ContextAssembler
+
+        assembler = Tier1ContextAssembler(app.state.db, app.state.config)
+        result = client.portal.call(
+            lambda: assembler.assemble(
+                active_turn_id="turn_next",
+                system_prompt="System",
+                tool_schemas=[],
+            )
+        )
+        asst_msgs = [m["content"] for m in result.messages if m["role"] == "assistant"]
+        assert len(asst_msgs) == 1
+        assert asst_msgs[0] == "Launching now.\n\nApproval expired."

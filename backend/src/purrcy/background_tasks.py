@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import os
 import signal
 import time
@@ -46,6 +47,8 @@ from purrcy.tools import (
     truncate_head_tail,
 )
 from purrcy.traces import StructuredTraceLogger, sanitize_text
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from purrcy.ws import ConnectionManager
@@ -1279,7 +1282,7 @@ class BackgroundTaskManager:
         """Persist terminal state, pop active handle, broadcast, log, and notify."""
         completed_at = _utc_now_iso()
 
-        with contextlib.suppress(Exception):
+        try:
             await self._db.connection.execute(
                 """
                 UPDATE background_tasks
@@ -1323,6 +1326,8 @@ class BackgroundTaskManager:
                     ),
                 )
             await self._db.connection.commit()
+        except Exception:
+            logger.exception("Failed to persist terminal state for Background Task %s", task_id)
 
         running_entry = self._active.pop(task_id, None)
         if running_entry is not None:
@@ -1354,8 +1359,12 @@ class BackgroundTaskManager:
             self._trace_logger.emit("background_task.finished", **log_fields)
 
         if notify and self._on_task_finished is not None:
-            with contextlib.suppress(Exception):
+            try:
                 await self._on_task_finished()
+            except Exception:
+                logger.exception(
+                    "Failed to trigger completion callback for Background Task %s", task_id
+                )
 
     async def _finalize_agent_task(
         self,

@@ -501,7 +501,7 @@ export class RealtimeSession {
 
       case 'timeline.message': {
         this.controller.applyServerEvent(event)
-        if (event.role === 'assistant') {
+        if (event.role === 'assistant' && event.is_final !== false) {
           this.pendingPrompt = null
           this.disarmWatchdog()
         }

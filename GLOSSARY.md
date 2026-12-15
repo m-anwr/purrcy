@@ -25,7 +25,7 @@ An explicit pause before a potentially destructive or external local action wher
 _Avoid_: Confirmation modal, permission dialog, safety prompt
 
 **Turn**:
-A single interactive execution cycle on the **Timeline**, from an incoming user prompt through any tool work or **Approval Gate** pauses to the final assistant response.
+A single interactive execution cycle on the **Timeline**, from an incoming user prompt (or reactive **Background Task** wakeup) through any **Tool Runs** and **Approval Gate** pauses, producing one or more assistant messages—splitting into a separate message whenever an **Approval Gate** opens.
 _Avoid_: Request, job, thread, exchange
 
 **Status Event**:

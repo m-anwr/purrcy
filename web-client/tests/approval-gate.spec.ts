@@ -292,6 +292,114 @@ describe('RealtimeSession Approval Gate Queue & Watchdog', () => {
 
     session.dispose()
   })
+
+  it('commits intermediate pre-gate timeline.message (is_final=false) without ending the active Turn', () => {
+    vi.useFakeTimers()
+    let activeWs: MockWebSocket | null = null
+    const session = new RealtimeSession({
+      getHostUrl: () => 'http://127.0.0.1:8787',
+      getAccessToken: () => 'jwt-token',
+      refreshAccessToken: async () => false,
+      authorizedFetch: async () =>
+        new Response(JSON.stringify({ messages: [], latest_seq: 0, has_more: false }), {
+          status: 200,
+        }),
+      createWebSocket: () => {
+        activeWs = new MockWebSocket()
+        return activeWs
+      },
+    })
+
+    session.connect()
+    activeWs!.emitOpen()
+    activeWs!.emitServerEvent({
+      type: 'session.snapshot',
+      latest_seq: 0,
+      pending_approvals: [],
+    })
+
+    session.sendPrompt('Yes launch the timer')
+    activeWs!.emitServerEvent({
+      type: 'token.delta',
+      turn_id: 'turn_split_1',
+      delta: 'Launching for real this time.',
+    })
+    expect(session.getState().timeline.streamingText).toBe('Launching for real this time.')
+
+    // Intermediate pre-gate message commits to Timeline, clears streamingText, keeps Turn active
+    activeWs!.emitServerEvent({
+      type: 'timeline.message',
+      seq: 2,
+      message_id: 'msg_pre_1',
+      turn_id: 'turn_split_1',
+      role: 'assistant',
+      content: 'Launching for real this time.',
+      created_at: '2026-12-15T12:41:01Z',
+      client_msg_id: null,
+      is_final: false,
+    })
+
+    const midState = session.getState().timeline
+    expect(midState.activeTurnId).toBe('turn_split_1')
+    expect(midState.streamingText).toBe('')
+    expect(midState.messages.map((m) => m.content)).toEqual(['Launching for real this time.'])
+
+    // Approval Gate opens and expires
+    activeWs!.emitServerEvent({
+      type: 'status.update',
+      turn_id: 'turn_split_1',
+      mascot_state: 'alert',
+      stage_text: 'Needs your approval',
+      started_at: '2026-12-15T12:41:00Z',
+    })
+    activeWs!.emitServerEvent({
+      type: 'approval.request',
+      approval_id: 'apr_split_1',
+      source: 'turn',
+      turn_id: 'turn_split_1',
+      background_task_id: null,
+      background_task_title: null,
+      tool_name: 'shell_run',
+      action_summary: 'Run shell command: sleep 120',
+      detail: '$ sleep 120',
+      expires_at: '2026-12-15T12:46:01Z',
+    })
+    activeWs!.emitServerEvent({
+      type: 'approval.resolved',
+      approval_id: 'apr_split_1',
+      decision: 'expired',
+      source: 'turn',
+      turn_id: 'turn_split_1',
+    })
+
+    // Post-expiry message streams and finalizes the Turn
+    activeWs!.emitServerEvent({
+      type: 'token.delta',
+      turn_id: 'turn_split_1',
+      delta: 'Approval expired.',
+    })
+    activeWs!.emitServerEvent({
+      type: 'timeline.message',
+      seq: 3,
+      message_id: 'msg_post_1',
+      turn_id: 'turn_split_1',
+      role: 'assistant',
+      content: 'Approval expired.',
+      created_at: '2026-12-15T12:47:00Z',
+      client_msg_id: null,
+      is_final: true,
+    })
+
+    const finalState = session.getState().timeline
+    expect(finalState.activeTurnId).toBeNull()
+    expect(finalState.streamingText).toBe('')
+    expect(finalState.messages.map((m) => m.content)).toEqual([
+      'Launching for real this time.',
+      'Approval expired.',
+    ])
+
+    session.dispose()
+  })
 })
 
 describe('FloatingStatusStage inline Approval Gate UI', () => {

@@ -6,7 +6,7 @@ import asyncio
 import contextlib
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import uuid4
@@ -78,10 +78,14 @@ _SYSTEM_PROMPT = (
     "Workstation tools: Your local tools operate across the user's computer (defaulting to their "
     "home directory, not scoped to any single project folder). Read-only inspection runs "
     "autonomously; file writes and non-allowlisted shell commands pause for user approval. "
-    "For long-running commands like test suites, builds, or scripts, use background_shell_spawn "
-    "so the user can keep chatting immediately while the command runs in the background. "
+    "For long-running commands, timers, waits, test suites, builds, or scripts, use "
+    "background_shell_spawn instead of manually detaching processes inside shell_run so the user "
+    "can keep chatting immediately while the command runs in the background. "
     "For multi-step research, file inspection, or coding work that should run asynchronously "
-    "off the Timeline, use background_agent_spawn with a short title and focused handoff brief."
+    "off the Timeline, use background_agent_spawn with a short title and focused handoff brief. "
+    "Whenever a Background Task (background_shell_spawn or background_agent_spawn) finishes, "
+    "the Host Node automatically wakes you up with a reactive follow-up Turn containing its "
+    "result so you can notify the user on the Timeline."
 )
 
 
@@ -115,6 +119,10 @@ class _TurnMetrics:
         }
 
 
+def _empty_str_list() -> list[str]:
+    return []
+
+
 @dataclass(slots=True)
 class _ActiveTurn:
     turn_id: str
@@ -124,6 +132,7 @@ class _ActiveTurn:
     user_text: str = ""
     started_monotonic: float = 0.0
     buffered_text: str = ""
+    committed_assistant_segments: list[str] = field(default_factory=_empty_str_list)
     has_emitted_delta: bool = False
     backgrounded: bool = False
     background_task_id: str | None = None
@@ -179,7 +188,9 @@ def _row_to_timeline_item(row: Any) -> TimelineMessageItem:
     )
 
 
-def _item_to_ws_event(item: TimelineMessageItem) -> TimelineMessageEvent:
+def _item_to_ws_event(
+    item: TimelineMessageItem, *, is_final: bool = True
+) -> TimelineMessageEvent:
     return TimelineMessageEvent(
         type="timeline.message",
         seq=item.seq,
@@ -189,6 +200,7 @@ def _item_to_ws_event(item: TimelineMessageItem) -> TimelineMessageEvent:
         content=item.content,
         created_at=item.created_at,
         client_msg_id=item.client_msg_id,
+        is_final=is_final,
     )
 
 
@@ -336,10 +348,20 @@ class TurnOrchestrator:
                 # Idempotent replay: return persisted user message and assistant reply if present
                 await sender.send_json(_item_to_ws_event(existing_user).model_dump(mode="json"))
                 if existing_user.turn_id is not None:
-                    existing_assistant = await self._find_assistant_for_turn(existing_user.turn_id)
-                    if existing_assistant is not None:
+                    existing_assistants = await self._find_assistants_for_turn(
+                        existing_user.turn_id
+                    )
+                    turn_still_active = (
+                        self._active is not None
+                        and self._active.turn_id == existing_user.turn_id
+                    )
+                    for idx, existing_assistant in enumerate(existing_assistants):
+                        is_last = idx == len(existing_assistants) - 1
                         await sender.send_json(
-                            _item_to_ws_event(existing_assistant).model_dump(mode="json")
+                            _item_to_ws_event(
+                                existing_assistant,
+                                is_final=is_last and not turn_still_active,
+                            ).model_dump(mode="json")
                         )
                 return
 
@@ -361,10 +383,6 @@ class TurnOrchestrator:
                 injected_notifications = (
                     await self._background_tasks.list_undelivered_notifications()
                 )
-                if injected_notifications:
-                    await self._background_tasks.mark_notifications_delivered(
-                        [item.task_id for item in injected_notifications]
-                    )
 
             turn_id = f"turn_{uuid4().hex[:16]}"
             started_at = _utc_now_iso()
@@ -562,9 +580,6 @@ class TurnOrchestrator:
                     if self._followup_recheck_needed:
                         continue
                     return
-                await self._background_tasks.mark_notifications_delivered(
-                    [item.task_id for item in undelivered]
-                )
 
                 turn_id = f"turn_{uuid4().hex[:16]}"
                 started_at = _utc_now_iso()
@@ -888,6 +903,26 @@ class TurnOrchestrator:
         )
         return package_tool_output(payload, ok=True, exit_code=0, started_monotonic=started)
 
+    async def _flush_buffered_assistant_message(self, active: _ActiveTurn) -> None:
+        """Persist and broadcast any pre-gate buffered assistant text as an intermediate message."""
+        if active.backgrounded or not active.buffered_text.strip():
+            return
+        content = active.buffered_text
+        created_at = _utc_now_iso()
+        item = await self._insert_message(
+            turn_id=active.turn_id,
+            role="assistant",
+            content=content,
+            client_msg_id=None,
+            created_at=created_at,
+        )
+        await self._db.connection.commit()
+        active.committed_assistant_segments.append(content)
+        active.buffered_text = ""
+        await self._ws_manager.broadcast_json(
+            _item_to_ws_event(item, is_final=False).model_dump(mode="json")
+        )
+
     async def _await_approval(
         self,
         *,
@@ -896,6 +931,7 @@ class TurnOrchestrator:
         args: dict[str, Any],
     ) -> tuple[str, Literal["approve", "reject", "expired"]]:
         """Pause Turn in Alert state, enqueue Approval Gate, and await decision or expiry."""
+        await self._flush_buffered_assistant_message(active)
         await self._set_stage(active, MascotState.ALERT, "Needs your approval")
         return await self._approvals.request_approval(
             source="turn",
@@ -1371,6 +1407,11 @@ class TurnOrchestrator:
                 metrics=metrics,
                 memory_trace_json=memory_trace_json,
             )
+            delivered_notifications = injected_notifications or reactive_notifications
+            if delivered_notifications and self._background_tasks is not None:
+                await self._background_tasks.mark_notifications_delivered(
+                    [item.task_id for item in delivered_notifications]
+                )
 
             if self._trace_logger is not None:
                 self._trace_logger.emit(
@@ -1386,10 +1427,15 @@ class TurnOrchestrator:
                 _item_to_ws_event(assistant_item).model_dump(mode="json")
             )
             if self._tier2_extractor is not None:
+                full_assistant_text = "\n\n".join(
+                    seg
+                    for seg in (*active.committed_assistant_segments, active.buffered_text)
+                    if seg.strip()
+                )
                 self._tier2_extractor.enqueue(
                     turn_id=turn_id,
                     user_text=effective_context_text,
-                    assistant_text=active.buffered_text,
+                    assistant_text=full_assistant_text,
                 )
             if self._rolling_summary is not None:
                 self._rolling_summary.schedule_check()
@@ -1420,6 +1466,7 @@ class TurnOrchestrator:
                 message="Turn cancelled.",
                 retryable=False,
                 record_error=False,
+                schedule_followup=not bool(reactive_notifications),
             )
         except Exception as exc:
             if (
@@ -1447,6 +1494,7 @@ class TurnOrchestrator:
                 message=str(exc) or "LLM request failed.",
                 retryable=True,
                 record_error=True,
+                schedule_followup=not bool(reactive_notifications),
             )
 
     async def _persist_turn_final_state(
@@ -1506,6 +1554,7 @@ class TurnOrchestrator:
         retryable: bool,
         record_error: bool,
         memory_trace_json: str | None = None,
+        schedule_followup: bool = True,
     ) -> None:
         completed_at = _utc_now_iso()
         latency_ms = int((time.monotonic() - started_monotonic) * 1000)
@@ -1541,7 +1590,8 @@ class TurnOrchestrator:
         )
         with contextlib.suppress(Exception):
             await self._ws_manager.broadcast_json(err_ev.model_dump(mode="json"))
-        self._schedule_reactive_followup_check()
+        if schedule_followup:
+            self._schedule_reactive_followup_check()
 
     def _clear_active_state(self, turn_id: str) -> None:
         if self._active is not None and self._active.turn_id == turn_id:
@@ -1591,17 +1641,16 @@ class TurnOrchestrator:
         await cursor.close()
         return None if row is None else _row_to_timeline_item(row)
 
-    async def _find_assistant_for_turn(self, turn_id: str) -> TimelineMessageItem | None:
+    async def _find_assistants_for_turn(self, turn_id: str) -> list[TimelineMessageItem]:
         cursor = await self._db.connection.execute(
             """
             SELECT seq, message_id, turn_id, role, content, client_msg_id, created_at
             FROM timeline_messages
             WHERE turn_id = ? AND role = 'assistant'
             ORDER BY seq ASC
-            LIMIT 1
             """,
             (turn_id,),
         )
-        row = await cursor.fetchone()
+        rows = await cursor.fetchall()
         await cursor.close()
-        return None if row is None else _row_to_timeline_item(row)
+        return [_row_to_timeline_item(row) for row in rows]

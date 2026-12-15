@@ -1110,3 +1110,148 @@ class TestReactiveFollowupTurns:
             ).fetchone()
             conn2.close()
             assert row is not None and row[0] is not None
+
+
+def test_background_task_prompt_and_tool_schemas_document_automatic_wakeup(
+    tmp_path: Path,
+) -> None:
+    """System prompt and spawn tool descriptions must tell the LLM that Background Tasks
+    automatically wake it up with a follow-up Turn on completion, and not to manually detach
+    in shell_run."""
+    llm = _ScriptedToolLLMRouter(steps=[[LLMTextDelta(delta="Got it.")]])
+    app = create_app(_deps(tmp_path / "home", llm))
+    with TestClient(app) as client:
+        token = _pair_device(client, app, "Test Device")
+        with client.websocket_connect("/ws/agent") as ws:
+            ws.send_json({"type": "auth.hello", "token": token})
+            ws.receive_json()
+
+            ws.send_json(
+                {
+                    "type": "prompt.send",
+                    "client_msg_id": "msg_prompt_docs_1",
+                    "text": "Hi",
+                }
+            )
+            _recv_until(
+                ws,
+                lambda ev: (
+                    ev.get("type") == "timeline.message" and ev.get("role") == "assistant"
+                ),
+            )
+
+    assert llm.recorded_messages
+    system_prompt = str(llm.recorded_messages[0][0]["content"]).lower()
+    assert "automatically" in system_prompt and "follow-up" in system_prompt
+    assert "shell_run" in system_prompt
+
+    tools_by_name = {
+        t["function"]["name"]: t["function"]["description"].lower()
+        for t in llm.recorded_tools[0]
+    }
+    shell_desc = tools_by_name["background_shell_spawn"]
+    agent_desc = tools_by_name["background_agent_spawn"]
+    assert "automatically" in shell_desc and "follow-up" in shell_desc
+    assert "automatically" in agent_desc and "follow-up" in agent_desc
+
+
+def test_failed_reactive_followup_preserves_undelivered_notification_for_next_turn(
+    tmp_path: Path,
+) -> None:
+    """If the reactive follow-up Turn errors before persisting a reply, the Background Task
+    notification remains undelivered (and does not infinite-loop), so the user's next Turn
+    still receives the completed task result."""
+
+    class _FailOnceReactiveLLMRouter(_ScriptedToolLLMRouter):
+        def __init__(self, steps: list[list[LLMStreamItem]]) -> None:
+            super().__init__(steps)
+            self.failed_reactive_once = False
+
+        async def stream_with_tools(
+            self,
+            role: str,
+            messages: list[dict[str, Any]],
+            tools: list[dict[str, Any]],
+        ) -> AsyncIterator[LLMStreamItem]:
+            self.recorded_messages.append([dict(m) for m in messages])
+            self.recorded_tools.append(list(tools))
+            step = self._steps.pop(0)
+            if not step and not self.failed_reactive_once:
+                self.failed_reactive_once = True
+                raise RuntimeError("transient LLM outage")
+            for item in step:
+                yield item
+
+    llm = _FailOnceReactiveLLMRouter(
+        steps=[
+            # Turn 1 step 1: spawn a quick allowlisted Shell Task
+            [
+                LLMToolCall(
+                    call_id="call_shell_err_1",
+                    name="background_shell_spawn",
+                    arguments=json.dumps({"title": "Egg timer", "command": "echo timer-done"}),
+                )
+            ],
+            # Turn 1 step 2: confirm launch
+            [LLMTextDelta(delta="Timer started!")],
+            # Reactive follow-up Turn: empty marker triggers transient RuntimeError
+            [],
+            # User's next Turn: should receive the preserved Egg timer notification
+            [LLMTextDelta(delta="Your egg timer finished earlier!")],
+        ]
+    )
+    app = create_app(
+        _deps(
+            tmp_path / "home",
+            llm,
+            working_dir=tmp_path,
+            allowlist_prefixes=["echo"],
+        )
+    )
+    with TestClient(app) as client:
+        token = _pair_device(client, app, "Test Device")
+        with client.websocket_connect("/ws/agent") as ws:
+            ws.send_json({"type": "auth.hello", "token": token})
+            ws.receive_json()
+
+            ws.send_json(
+                {
+                    "type": "prompt.send",
+                    "client_msg_id": "msg_fail_reactive_1",
+                    "text": "Start an egg timer",
+                }
+            )
+            # Wait for initial assistant reply, then the reactive Turn error
+            _recv_until(
+                ws,
+                lambda ev: (
+                    ev.get("type") == "timeline.message" and ev.get("role") == "assistant"
+                ),
+            )
+            err_events = _recv_until(ws, lambda ev: ev.get("type") == "turn.error")
+            assert err_events[-1]["type"] == "turn.error"
+
+            # Briefly wait to prove it does NOT spin retrying the failed reactive turn
+            time.sleep(0.1)
+            assert len(llm.recorded_messages) == 3
+
+            # Next user prompt should receive the preserved notification
+            ws.send_json(
+                {
+                    "type": "prompt.send",
+                    "client_msg_id": "msg_fail_reactive_2",
+                    "text": "Any updates?",
+                }
+            )
+            reply_events = _recv_until(
+                ws,
+                lambda ev: (
+                    ev.get("type") == "timeline.message" and ev.get("role") == "assistant"
+                ),
+            )
+            assert reply_events[-1]["content"] == "Your egg timer finished earlier!"
+
+    # Verify the preserved Shell Task result was injected into the user's follow-up Turn
+    next_turn_prompt = "\n".join(str(m.get("content", "")) for m in llm.recorded_messages[3])
+    assert "Egg timer" in next_turn_prompt
+    assert "timer-done" in next_turn_prompt

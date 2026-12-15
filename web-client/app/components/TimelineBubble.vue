@@ -2,12 +2,19 @@
 import { computed, ref } from 'vue'
 import { renderSafeMarkdown } from '../utils/markdown'
 
-const props = defineProps<{
-  role: 'user' | 'assistant'
-  content: string
-  createdAt: string
-  turnId?: string | null
-}>()
+const props = withDefaults(
+  defineProps<{
+    role: 'user' | 'assistant'
+    content: string
+    createdAt: string
+    turnId?: string | null
+    showInspectTrace?: boolean
+  }>(),
+  {
+    turnId: null,
+    showInspectTrace: true,
+  },
+)
 
 const emit = defineEmits<{
   inspectTrace: [turnId: string]
@@ -17,7 +24,9 @@ const actionsRevealed = ref(false)
 
 const authorLabel = computed(() => (props.role === 'user' ? 'You' : 'Purrcy'))
 
-const canInspectTrace = computed(() => props.role === 'assistant' && Boolean(props.turnId))
+const canInspectTrace = computed(
+  () => props.role === 'assistant' && Boolean(props.turnId) && props.showInspectTrace,
+)
 
 const renderedHtml = computed(() => renderSafeMarkdown(props.content))
 

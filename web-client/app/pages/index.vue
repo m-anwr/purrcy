@@ -10,6 +10,7 @@ import {
   shouldShowMissingProviderGuard,
 } from '~/utils/providersClient'
 import { fetchBackgroundTaskTrace, fetchTurnTrace } from '~/utils/tracesClient'
+import { getInspectableAssistantSeqs } from '~/utils/timeline'
 
 const { $pwa } = useNuxtApp()
 const { client, activeHostUrl, pairedDevice } = useAuth()
@@ -132,6 +133,19 @@ const {
       void refreshModelSettings()
     }
   },
+})
+
+const inspectableAssistantSeqs = computed(() =>
+  getInspectableAssistantSeqs(messages.value, activeTurnId.value),
+)
+
+const canMoveToBackground = computed(() => {
+  if (!activeTurnId.value || streamingText.value) {
+    return false
+  }
+  return !messages.value.some(
+    (msg) => msg.role === 'assistant' && msg.turn_id === activeTurnId.value,
+  )
 })
 
 function scrollToBottom(): void {
@@ -379,6 +393,7 @@ const effectiveActiveBackgroundTasks = computed(() =>
           :content="msg.content"
           :created-at="msg.created_at"
           :turn-id="msg.turn_id"
+          :show-inspect-trace="inspectableAssistantSeqs.has(msg.seq)"
           @inspect-trace="openTurnTrace"
         />
 
@@ -401,7 +416,7 @@ const effectiveActiveBackgroundTasks = computed(() =>
         :stage-text="effectiveStageText"
         :sprite-url="effectiveSpriteUrl"
         :active-turn-id="activeTurnId"
-        :can-move-to-background="Boolean(activeTurnId && !streamingText)"
+        :can-move-to-background="canMoveToBackground"
         :elapsed-label="elapsedLabel"
         :retry-available="effectiveRetryAvailable"
         :action-label="effectiveStageActionLabel"

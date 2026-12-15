@@ -105,39 +105,45 @@ def _pair_completed_turns(
     min_assistant_seq: int | None = None,
 ) -> list[CompletedTurnPair]:
     """Group timeline_messages rows into atomic (user, assistant) CompletedTurnPairs."""
-    grouped: dict[str, dict[str, tuple[int, str]]] = {}
+    grouped_user: dict[str, tuple[int, str]] = {}
+    grouped_assistant: dict[str, list[tuple[int, str]]] = {}
     order: list[str] = []
+    seen: set[str] = set()
     for row in rows:
         tid = str(row["turn_id"])
         role = str(row["role"])
         seq = int(row["seq"])
         content = str(row["content"])
-        if tid not in grouped:
-            grouped[tid] = {}
+        if tid not in seen:
+            seen.add(tid)
             order.append(tid)
-        if role not in grouped[tid]:
-            grouped[tid][role] = (seq, content)
+        if role == "user":
+            if tid not in grouped_user:
+                grouped_user[tid] = (seq, content)
+        elif role == "assistant":
+            grouped_assistant.setdefault(tid, []).append((seq, content))
 
     turns: list[CompletedTurnPair] = []
     for tid in order:
-        pair = grouped[tid]
-        if "assistant" in pair:
-            asst_seq, asst_content = pair["assistant"]
-            if min_assistant_seq is not None and asst_seq <= min_assistant_seq:
-                continue
-            if "user" in pair:
-                user_seq, user_content = pair["user"]
-            else:
-                user_seq, user_content = asst_seq, ""
-            turns.append(
-                CompletedTurnPair(
-                    turn_id=tid,
-                    user_seq=user_seq,
-                    assistant_seq=asst_seq,
-                    user_content=user_content,
-                    assistant_content=asst_content,
-                )
+        asst_rows = grouped_assistant.get(tid)
+        if not asst_rows:
+            continue
+        asst_rows.sort(key=lambda item: item[0])
+        asst_seq = asst_rows[-1][0]
+        if min_assistant_seq is not None and asst_seq <= min_assistant_seq:
+            continue
+        non_empty = [text for _, text in asst_rows if text]
+        asst_content = "\n\n".join(non_empty) if non_empty else asst_rows[-1][1]
+        user_seq, user_content = grouped_user.get(tid, (asst_seq, ""))
+        turns.append(
+            CompletedTurnPair(
+                turn_id=tid,
+                user_seq=user_seq,
+                assistant_seq=asst_seq,
+                user_content=user_content,
+                assistant_content=asst_content,
             )
+        )
     return turns
 
 

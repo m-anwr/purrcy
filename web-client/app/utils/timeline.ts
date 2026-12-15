@@ -70,6 +70,26 @@ export interface TimelineControllerOptions {
  * Manages monotonic seq deduplication, 1.2s Completed dismissal on first token.delta,
  * and 5-minute local Dozing transition with auto-hide.
  */
+export function getInspectableAssistantSeqs(
+  messages: readonly TimelineMessageItem[],
+  activeTurnId: string | null,
+): Set<number> {
+  const latestSeqByTurn = new Map<string, number>()
+  for (const msg of messages) {
+    if (msg.role !== 'assistant' || !msg.turn_id) {
+      continue
+    }
+    if (activeTurnId && msg.turn_id === activeTurnId) {
+      continue
+    }
+    const prev = latestSeqByTurn.get(msg.turn_id)
+    if (prev === undefined || msg.seq > prev) {
+      latestSeqByTurn.set(msg.turn_id, msg.seq)
+    }
+  }
+  return new Set(latestSeqByTurn.values())
+}
+
 export class TimelineController {
   private readonly messagesBySeq = new Map<number, TimelineMessageItem>()
   private readonly picker: MascotFramePicker
@@ -270,17 +290,21 @@ export class TimelineController {
           this.latestSeq = event.seq
         }
         if (event.role === 'assistant') {
-          this.clearWatchdogFlags(true)
-          this.clearActiveTurnState()
-          if (this.pendingApprovals.length > 0) {
-            this.clearCompletedTimer()
-            this.clearDozingTimer()
-            this.mascotState = 'alert'
-            this.stageText = 'Needs your approval'
-            this.stageVisible = true
-            this.activeSpriteUrl = this.picker.pick('alert')
-          } else if (this.completedTimer === null) {
-            this.applyIdleStageState()
+          if (event.is_final === false) {
+            this.streamingText = ''
+          } else {
+            this.clearWatchdogFlags(true)
+            this.clearActiveTurnState()
+            if (this.pendingApprovals.length > 0) {
+              this.clearCompletedTimer()
+              this.clearDozingTimer()
+              this.mascotState = 'alert'
+              this.stageText = 'Needs your approval'
+              this.stageVisible = true
+              this.activeSpriteUrl = this.picker.pick('alert')
+            } else if (this.completedTimer === null) {
+              this.applyIdleStageState()
+            }
           }
         }
         this.emit()

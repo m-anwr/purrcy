@@ -690,6 +690,11 @@
           "title": "Created At",
           "type": "string"
         },
+        "is_final": {
+          "default": true,
+          "title": "Is Final",
+          "type": "boolean"
+        },
         "message_id": {
           "title": "Message Id",
           "type": "string"

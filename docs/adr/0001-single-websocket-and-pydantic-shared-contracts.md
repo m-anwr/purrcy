@@ -11,4 +11,5 @@ Purrcy v1 uses a single WebSocket (`/ws/agent`) for all real-time bidirectional 
 ## Consequences
 
 - Client and server share one ordered event stream per connection, so the first `token.delta` deterministically triggers the `completed` (1.2s) **Floating Status Stage** dismissal.
+- A single **Turn** may emit intermediate assistant `timeline.message` events (with `is_final: false`) when buffered text is finalized before an **Approval Gate** opens; clients only clear active **Turn** state when a final (`is_final: true`) assistant `timeline.message` arrives.
 - A CI/export check must verify that committed `/shared/` schemas stay in sync with the backend Pydantic v2 models.

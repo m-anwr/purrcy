@@ -191,4 +191,79 @@ describe('Turn Trace Timeline integration & debug drawer', () => {
     expect(wrapper.text()).toContain('approved')
     expect(wrapper.text()).toContain('Truncated')
   })
+
+  it('shows Inspect trace only on the final assistant bubble of a completed multi-bubble Turn', async () => {
+    const { getInspectableAssistantSeqs } = await import('../app/utils/timeline')
+    const controller = new TimelineController()
+    controller.applyServerEvent({
+      type: 'timeline.message',
+      seq: 1,
+      message_id: 'm_u1',
+      turn_id: 'turn_split',
+      role: 'user',
+      content: 'Launch timer',
+      created_at: '2026-12-15T12:41:00Z',
+      client_msg_id: 'c_1',
+    })
+    controller.applyServerEvent({
+      type: 'token.delta',
+      turn_id: 'turn_split',
+      delta: 'Launching now.',
+    })
+    controller.applyServerEvent({
+      type: 'timeline.message',
+      seq: 2,
+      message_id: 'm_a1',
+      turn_id: 'turn_split',
+      role: 'assistant',
+      content: 'Launching now.',
+      created_at: '2026-12-15T12:41:01Z',
+      is_final: false,
+    })
+
+    // While turn_split is still active, neither bubble is inspectable yet
+    const midState = controller.getState()
+    expect(
+      getInspectableAssistantSeqs(midState.messages, midState.activeTurnId).has(2),
+    ).toBe(false)
+
+    // Once the final bubble arrives, only seq 3 (the final assistant bubble) is inspectable
+    controller.applyServerEvent({
+      type: 'timeline.message',
+      seq: 3,
+      message_id: 'm_a2',
+      turn_id: 'turn_split',
+      role: 'assistant',
+      content: 'Approval expired.',
+      created_at: '2026-12-15T12:47:00Z',
+      is_final: true,
+    })
+
+    const finalState = controller.getState()
+    const inspectable = getInspectableAssistantSeqs(finalState.messages, finalState.activeTurnId)
+    expect(inspectable.has(2)).toBe(false)
+    expect(inspectable.has(3)).toBe(true)
+
+    const preBubble = mount(TimelineBubble, {
+      props: {
+        role: 'assistant',
+        content: 'Launching now.',
+        createdAt: '2026-12-15T12:41:01Z',
+        turnId: 'turn_split',
+        showInspectTrace: inspectable.has(2),
+      },
+    })
+    expect(preBubble.find('[data-testid="inspect-trace-btn"]').exists()).toBe(false)
+
+    const postBubble = mount(TimelineBubble, {
+      props: {
+        role: 'assistant',
+        content: 'Approval expired.',
+        createdAt: '2026-12-15T12:47:00Z',
+        turnId: 'turn_split',
+        showInspectTrace: inspectable.has(3),
+      },
+    })
+    expect(postBubble.find('[data-testid="inspect-trace-btn"]').exists()).toBe(true)
+  })
 })

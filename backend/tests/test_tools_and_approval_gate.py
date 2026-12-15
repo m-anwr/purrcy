@@ -549,6 +549,145 @@ class TestApprovalGateAndAllowlist:
                 )
                 assert rest[-1]["code"] == "turn_cancelled"
 
+    def test_approval_gate_splits_pre_gate_and_post_expiry_into_separate_timeline_messages(
+        self, tmp_path: Path
+    ) -> None:
+        workdir = tmp_path / "workspace"
+        workdir.mkdir()
+
+        llm = _ScriptedToolLLMRouter(
+            steps=[
+                [
+                    LLMTextDelta(delta="Launching for real this time."),
+                    LLMToolCall(
+                        call_id="call_timer_1",
+                        name="shell_run",
+                        arguments=json.dumps({"command": "echo start"}),
+                    ),
+                ],
+                [LLMTextDelta(delta="That didn't go through — approval expired.")],
+            ]
+        )
+        app = create_app(
+            deps=_deps(
+                tmp_path / "home",
+                llm,
+                working_dir=workdir,
+                approval_timeout_seconds=0.15,
+            )
+        )
+
+        with TestClient(app) as raw_client:
+            client: Any = cast(Any, raw_client)
+            token = _pair_device(client, app, "Mobile")
+
+            with client.websocket_connect("/ws/agent") as ws:
+                ws.send_json({"type": "auth.hello", "token": token})
+                ws.receive_json()
+
+                ws.send_json(
+                    {
+                        "type": "prompt.send",
+                        "client_msg_id": "split-exp-1",
+                        "text": "Yes launch the timer",
+                    }
+                )
+                events = _recv_until(
+                    ws,
+                    lambda e: (
+                        e["type"] == "timeline.message"
+                        and e["role"] == "assistant"
+                        and e.get("is_final", True) is True
+                    ),
+                )
+
+                assistant_events = [
+                    e
+                    for e in events
+                    if e["type"] == "timeline.message" and e["role"] == "assistant"
+                ]
+                assert len(assistant_events) == 2
+                assert assistant_events[0]["content"] == "Launching for real this time."
+                assert assistant_events[0]["is_final"] is False
+                assert (
+                    assistant_events[1]["content"]
+                    == "That didn't go through — approval expired."
+                )
+                assert assistant_events[1]["is_final"] is True
+                assert assistant_events[0]["turn_id"] == assistant_events[1]["turn_id"]
+
+                # Intermediate message must arrive before approval.request
+                first_asst_idx = events.index(assistant_events[0])
+                gate_idx = next(
+                    i for i, e in enumerate(events) if e["type"] == "approval.request"
+                )
+                assert first_asst_idx < gate_idx
+
+            # REST /api/timeline returns both assistant messages in order
+            resp = client.get(
+                "/api/timeline",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            assert resp.status_code == 200
+            asst_msgs = [m for m in resp.json()["messages"] if m["role"] == "assistant"]
+            assert [m["content"] for m in asst_msgs] == [
+                "Launching for real this time.",
+                "That didn't go through — approval expired.",
+            ]
+
+    def test_auto_approved_tool_does_not_split_timeline_message(self, tmp_path: Path) -> None:
+        workdir = tmp_path / "workspace"
+        workdir.mkdir()
+        (workdir / "note.txt").write_text("hello", encoding="utf-8")
+
+        llm = _ScriptedToolLLMRouter(
+            steps=[
+                [
+                    LLMTextDelta(delta="Let me check that file."),
+                    LLMToolCall(
+                        call_id="call_read_1",
+                        name="file_read",
+                        arguments=json.dumps({"path": "note.txt"}),
+                    ),
+                ],
+                [LLMTextDelta(delta="It says hello.")],
+            ]
+        )
+        app = create_app(deps=_deps(tmp_path / "home", llm, working_dir=workdir))
+
+        with TestClient(app) as raw_client:
+            client: Any = cast(Any, raw_client)
+            token = _pair_device(client, app, "Mobile")
+
+            with client.websocket_connect("/ws/agent") as ws:
+                ws.send_json({"type": "auth.hello", "token": token})
+                ws.receive_json()
+
+                ws.send_json(
+                    {
+                        "type": "prompt.send",
+                        "client_msg_id": "no-split-1",
+                        "text": "Read note.txt",
+                    }
+                )
+                events = _recv_until(
+                    ws,
+                    lambda e: (
+                        e["type"] == "timeline.message"
+                        and e["role"] == "assistant"
+                        and e.get("is_final", True) is True
+                    ),
+                )
+
+                assistant_events = [
+                    e
+                    for e in events
+                    if e["type"] == "timeline.message" and e["role"] == "assistant"
+                ]
+                assert len(assistant_events) == 1
+                assert assistant_events[0]["is_final"] is True
+                assert assistant_events[0]["content"] == "Let me check that file.\n\nIt says hello."
+
 
 class TestExecutionGuardrails:
     def test_shell_timeout_kills_process_group(self, tmp_path: Path) -> None:

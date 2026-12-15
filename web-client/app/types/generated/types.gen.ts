@@ -1147,6 +1147,10 @@ export type TimelineMessageEvent = {
      */
     created_at: string;
     /**
+     * Is Final
+     */
+    is_final?: boolean;
+    /**
      * Message Id
      */
     message_id: string;

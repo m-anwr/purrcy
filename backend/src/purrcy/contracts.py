@@ -495,6 +495,7 @@ class TimelineMessageEvent(BaseModel):
     content: str
     created_at: str
     client_msg_id: str | None = None
+    is_final: bool = True
 
 
 class ApprovalRequestEvent(PendingApprovalSnapshot):
