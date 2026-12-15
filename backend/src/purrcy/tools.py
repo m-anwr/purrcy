@@ -23,11 +23,13 @@ LLM_OUTPUT_MAX_BYTES = 16 * 1024  # 16 KB head+tail returned to LLM
 DB_OUTPUT_MAX_BYTES = 64 * 1024  # 64 KB retained in tool_runs table
 SHELL_DEFAULT_TIMEOUT_SECONDS = 30
 SHELL_MAX_TIMEOUT_SECONDS = 120
+BACKGROUND_SHELL_DEFAULT_TIMEOUT_SECONDS = 1800
+BACKGROUND_SHELL_MAX_TIMEOUT_SECONDS = 7200
 MAX_TOOL_ITERATIONS = 10
 APPROVAL_TIMEOUT_SECONDS = 300.0  # 5 minutes
 
 READ_ONLY_TOOLS: frozenset[str] = frozenset({"file_read", "file_list", "turn_trace_read"})
-SIDE_EFFECT_TOOLS: frozenset[str] = frozenset({"file_write", "shell_run"})
+SIDE_EFFECT_TOOLS: frozenset[str] = frozenset({"file_write", "shell_run", "background_shell_spawn"})
 ALL_TOOL_NAMES: frozenset[str] = READ_ONLY_TOOLS | SIDE_EFFECT_TOOLS
 
 _SHELL_METACHAR_RE = re.compile(r"[;&|`$><\n\r]")
@@ -180,6 +182,55 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
     },
 ]
 
+BACKGROUND_SPAWN_TOOL_SCHEMAS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "background_shell_spawn",
+            "description": (
+                "Launch a long-running local shell command as a detached Background Task "
+                "(Shell Task) so foreground conversation can continue immediately. Supports a "
+                "higher timeout than shell_run (default 1800s / 30 min). Subject to the same "
+                "Approval Gate and shell allowlist before launch."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {
+                        "type": "string",
+                        "description": (
+                            "Short human-readable title shown on the Floating Status Stage "
+                            "(e.g. 'Run pytest suite')."
+                        ),
+                    },
+                    "command": {
+                        "type": "string",
+                        "description": "The shell command to execute in the background.",
+                    },
+                    "working_dir": {
+                        "type": "string",
+                        "description": (
+                            "Optional working directory (absolute or relative to the default "
+                            "working directory)."
+                        ),
+                    },
+                    "timeout_seconds": {
+                        "type": "number",
+                        "minimum": 1,
+                        "maximum": BACKGROUND_SHELL_MAX_TIMEOUT_SECONDS,
+                        "description": (
+                            "Optional execution timeout in seconds (default 1800, max 7200)."
+                        ),
+                    },
+                },
+                "required": ["title", "command"],
+            },
+        },
+    },
+]
+
+FOREGROUND_TOOL_SCHEMAS: list[dict[str, Any]] = [*TOOL_SCHEMAS, *BACKGROUND_SPAWN_TOOL_SCHEMAS]
+
 
 @dataclass(frozen=True, slots=True)
 class ToolExecutionResult:
@@ -245,7 +296,7 @@ def requires_approval(tool_name: str, args: dict[str, Any], config: ToolsConfig)
     """Capability-tier Approval Gate policy: read-only auto-runs, side effects pause."""
     if tool_name in READ_ONLY_TOOLS:
         return False
-    if tool_name == "shell_run":
+    if tool_name in ("shell_run", "background_shell_spawn"):
         command = str(args.get("command", ""))
         return not is_shell_command_allowlisted(command, config.shell_allowlist_prefixes)
     return True
@@ -253,10 +304,17 @@ def requires_approval(tool_name: str, args: dict[str, Any], config: ToolsConfig)
 
 def build_approval_preview(tool_name: str, args: dict[str, Any]) -> tuple[str, str]:
     """Build (action_summary, monospace_detail) for the Floating Status Stage Approval Gate."""
-    if tool_name == "shell_run":
+    if tool_name in ("shell_run", "background_shell_spawn"):
         command = str(args.get("command", "")).strip()
         working_dir = str(args.get("working_dir", "")).strip()
-        summary = f"Run shell command: {command[:80]}" if command else "Run shell command"
+        title = str(args.get("title", "")).strip()
+        if tool_name == "background_shell_spawn":
+            prefix = (
+                f"Run background shell task ({title})" if title else "Run background shell task"
+            )
+            summary = f"{prefix}: {command[:80]}" if command else prefix
+        else:
+            summary = f"Run shell command: {command[:80]}" if command else "Run shell command"
         lines = [f"$ {command}"]
         if working_dir:
             lines.insert(0, f"cwd: {working_dir}")

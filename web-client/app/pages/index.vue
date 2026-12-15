@@ -85,6 +85,7 @@ const {
   activeSpriteUrl,
   retryAvailable,
   pendingApprovals,
+  activeBackgroundTasks,
   connectionStatus,
   isOffline,
   loadingHistory,
@@ -227,6 +228,10 @@ const effectiveStageActionLabel = computed(() =>
 
 const effectivePendingApprovals = computed(() =>
   !isDisconnected.value && !showMissingProviderStage.value ? pendingApprovals.value : [],
+)
+
+const effectiveActiveBackgroundTasks = computed(() =>
+  !isDisconnected.value && !showMissingProviderStage.value ? activeBackgroundTasks.value : [],
 )
 </script>
 
@@ -383,6 +388,7 @@ const effectivePendingApprovals = computed(() =>
         :retry-available="effectiveRetryAvailable"
         :action-label="effectiveStageActionLabel"
         :pending-approvals="effectivePendingApprovals"
+        :active-background-tasks="effectiveActiveBackgroundTasks"
         @cancel="cancelTurn"
         @retry="manualRetry"
         @action="settingsOpen = true"

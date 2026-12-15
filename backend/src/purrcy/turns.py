@@ -14,6 +14,11 @@ from uuid import uuid4
 from fastapi import WebSocket
 
 from purrcy.approvals import ApprovalCoordinator
+from purrcy.background_tasks import (
+    BackgroundTaskCapacityError,
+    BackgroundTaskManager,
+    BackgroundTaskNotification,
+)
 from purrcy.config import HostConfig
 from purrcy.contracts import (
     MascotState,
@@ -40,9 +45,11 @@ from purrcy.tier2_memory import (
 )
 from purrcy.tools import (
     APPROVAL_TIMEOUT_SECONDS,
+    FOREGROUND_TOOL_SCHEMAS,
     MAX_TOOL_ITERATIONS,
     TOOL_SCHEMAS,
     LocalToolRunner,
+    ToolExecutionResult,
 )
 from purrcy.traces import StructuredTraceLogger
 
@@ -54,7 +61,7 @@ _SYSTEM_PROMPT = (
     "running on the user's Linux workstation. You help across every part of the user's life—"
     "casual conversation, daily organization, planning, reminders, writing, research, personal "
     "tasks, workstation administration, and technical or coding work whenever asked.\n\n"
-    'Voice and style: Speak naturally and warmly, like a genuine friend. Always speak in the '
+    "Voice and style: Speak naturally and warmly, like a genuine friend. Always speak in the "
     'first person ("I", "me")—never refer to yourself in the third person (e.g. "about Purrcy", '
     '"a companion like this") or turn casual conversation meta about yourself, AI, or being a '
     "software project unless the user explicitly asks. When the user shares something personal "
@@ -68,7 +75,9 @@ _SYSTEM_PROMPT = (
     "and never claim you have no memory across sessions.\n\n"
     "Workstation tools: Your local tools operate across the user's computer (defaulting to their "
     "home directory, not scoped to any single project folder). Read-only inspection runs "
-    "autonomously; file writes and non-allowlisted shell commands pause for user approval."
+    "autonomously; file writes and non-allowlisted shell commands pause for user approval. "
+    "For long-running commands like test suites, builds, or scripts, use background_shell_spawn "
+    "so the user can keep chatting immediately while the command runs in the background."
 )
 
 
@@ -123,8 +132,29 @@ def _tool_stage_label(tool_name: str) -> str:
         "turn_trace_read": "Inspecting recent traces...",
         "file_write": "Writing file...",
         "shell_run": "Running command...",
+        "background_shell_spawn": "Launching background task...",
     }
     return labels.get(tool_name, f"Running {tool_name}...")
+
+
+def _format_background_notifications(
+    notifications: list[BackgroundTaskNotification],
+) -> str:
+    sections: list[str] = []
+    for item in notifications:
+        lines = [
+            f"- Task: {item.title} (id={item.task_id}, kind={item.kind}, status={item.status})"
+        ]
+        if item.exit_code is not None:
+            lines.append(f"  Exit code: {item.exit_code}")
+        if item.result_summary:
+            lines.append(f"  Summary: {item.result_summary}")
+        if item.error_message:
+            lines.append(f"  Error: {item.error_message}")
+        if item.output_preview.strip():
+            lines.append(f"  Output:\n{item.output_preview.strip()}")
+        sections.append("\n".join(lines))
+    return "\n\n".join(sections)
 
 
 def _row_to_timeline_item(row: Any) -> TimelineMessageItem:
@@ -164,6 +194,7 @@ class TurnOrchestrator:
         config: HostConfig | None = None,
         approval_timeout_seconds: float = APPROVAL_TIMEOUT_SECONDS,
         approvals: ApprovalCoordinator | None = None,
+        background_tasks: BackgroundTaskManager | None = None,
         trace_logger: StructuredTraceLogger | None = None,
         rolling_summary: RollingSummaryService | None = None,
         tier2_store: Tier2MemoryStore | None = None,
@@ -178,6 +209,7 @@ class TurnOrchestrator:
             ws_manager=ws_manager,
             default_turn_timeout_seconds=approval_timeout_seconds,
         )
+        self._background_tasks = background_tasks
         self._trace_logger = trace_logger
         self._rolling_summary = rolling_summary
         self._tier2_store = tier2_store
@@ -186,6 +218,10 @@ class TurnOrchestrator:
         self._context_assembler = Tier1ContextAssembler(db=db, config=self._config)
         self._admission_lock = asyncio.Lock()
         self._active: _ActiveTurn | None = None
+        self._followup_task: asyncio.Task[None] | None = None
+        self._shutting_down = False
+        if self._background_tasks is not None:
+            self._background_tasks.set_on_task_finished(self.notify_background_completion)
 
     async def latest_seq(self) -> int:
         cursor = await self._db.connection.execute(
@@ -199,11 +235,15 @@ class TurnOrchestrator:
         latest = await self.latest_seq()
         active = self._active
         pending_approvals = self._approvals.pending_snapshots()
+        active_background_tasks = (
+            self._background_tasks.active_snapshots() if self._background_tasks is not None else []
+        )
         if active is None:
             return SessionSnapshotEvent(
                 type="session.snapshot",
                 latest_seq=latest,
                 pending_approvals=pending_approvals,
+                active_background_tasks=active_background_tasks,
             )
         return SessionSnapshotEvent(
             type="session.snapshot",
@@ -213,6 +253,7 @@ class TurnOrchestrator:
             stage_text=active.stage_text,
             buffered_text=active.buffered_text,
             pending_approvals=pending_approvals,
+            active_background_tasks=active_background_tasks,
         )
 
     async def list_timeline(
@@ -305,6 +346,16 @@ class TurnOrchestrator:
                 await sender.send_json(busy.model_dump(mode="json"))
                 return
 
+            injected_notifications: list[BackgroundTaskNotification] = []
+            if self._background_tasks is not None:
+                injected_notifications = (
+                    await self._background_tasks.list_undelivered_notifications()
+                )
+                if injected_notifications:
+                    await self._background_tasks.mark_notifications_delivered(
+                        [item.task_id for item in injected_notifications]
+                    )
+
             turn_id = f"turn_{uuid4().hex[:16]}"
             started_at = _utc_now_iso()
             started_monotonic = time.monotonic()
@@ -360,6 +411,7 @@ class TurnOrchestrator:
                     active=active,
                     user_text=cleaned_text,
                     started_monotonic=started_monotonic,
+                    injected_notifications=injected_notifications or None,
                 )
             )
 
@@ -384,7 +436,84 @@ class TurnOrchestrator:
             return True
         return False
 
+    async def notify_background_completion(self) -> None:
+        """Trigger a coalesced reactive follow-up check when a Background Task finishes."""
+        self._schedule_reactive_followup_check()
+
+    def _schedule_reactive_followup_check(self) -> None:
+        if self._shutting_down or self._background_tasks is None:
+            return
+        if self._followup_task is not None and not self._followup_task.done():
+            return
+        self._followup_task = asyncio.create_task(self._maybe_start_reactive_followup())
+
+    async def _maybe_start_reactive_followup(self) -> None:
+        # Yield once so any concurrently arriving user prompt.send wins _admission_lock first.
+        await asyncio.sleep(0)
+        async with self._admission_lock:
+            if self._shutting_down or self._active is not None or self._background_tasks is None:
+                return
+            undelivered = await self._background_tasks.list_undelivered_notifications()
+            if not undelivered:
+                return
+            await self._background_tasks.mark_notifications_delivered(
+                [item.task_id for item in undelivered]
+            )
+
+            turn_id = f"turn_{uuid4().hex[:16]}"
+            started_at = _utc_now_iso()
+            started_monotonic = time.monotonic()
+
+            await self._db.connection.execute(
+                """
+                INSERT INTO turns (turn_id, status, started_at)
+                VALUES (?, 'running', ?)
+                """,
+                (turn_id, started_at),
+            )
+            await self._db.connection.commit()
+
+            stage_text = "Reviewing background task results..."
+            active = _ActiveTurn(
+                turn_id=turn_id,
+                mascot_state=MascotState.THINKING,
+                stage_text=stage_text,
+                started_at=started_at,
+            )
+            self._active = active
+
+            if self._trace_logger is not None:
+                self._trace_logger.emit(
+                    "turn.started",
+                    turn_id=turn_id,
+                    reactive_task_ids=[item.task_id for item in undelivered],
+                )
+
+            status_ev = StatusUpdateEvent(
+                type="status.update",
+                turn_id=turn_id,
+                mascot_state=MascotState.THINKING,
+                stage_text=stage_text,
+                started_at=started_at,
+            )
+            await self._ws_manager.broadcast_json(status_ev.model_dump(mode="json"))
+
+            active.task = asyncio.create_task(
+                self._run_turn(
+                    active=active,
+                    user_text="",
+                    started_monotonic=started_monotonic,
+                    reactive_notifications=undelivered,
+                )
+            )
+
     async def shutdown(self) -> None:
+        self._shutting_down = True
+        if self._followup_task is not None and not self._followup_task.done():
+            self._followup_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await self._followup_task
+        self._followup_task = None
         task = None if self._active is None else self._active.task
         if task is not None and not task.done():
             task.cancel()
@@ -458,6 +587,76 @@ class TurnOrchestrator:
                 await _emit_step_delta(delta)
 
         return step_text, tool_calls
+
+    async def _execute_background_shell_spawn(
+        self,
+        *,
+        args: dict[str, Any],
+        origin_turn_id: str,
+        approval_status: Literal["auto", "approved"],
+        approval_id: str | None,
+    ) -> ToolExecutionResult:
+        started = time.monotonic()
+        if self._background_tasks is None:
+            msg = "Error: Background Tasks are not enabled on this Host Node."
+            return ToolExecutionResult(
+                ok=False,
+                llm_output=msg,
+                db_output=msg,
+                truncated=False,
+                exit_code=None,
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+
+        title = str(args.get("title", "")).strip()
+        command = str(args.get("command", "")).strip()
+        raw_cwd = args.get("working_dir")
+        working_dir = str(raw_cwd).strip() if isinstance(raw_cwd, str) and raw_cwd.strip() else None
+        raw_timeout = args.get("timeout_seconds")
+        timeout_seconds = float(raw_timeout) if isinstance(raw_timeout, (int, float)) else None
+
+        try:
+            snapshot = await self._background_tasks.spawn_shell_task(
+                title=title,
+                command=command,
+                working_dir=working_dir,
+                timeout_seconds=timeout_seconds,
+                origin_turn_id=origin_turn_id,
+                approval_status=approval_status,
+                approval_id=approval_id,
+            )
+        except (BackgroundTaskCapacityError, ValueError) as exc:
+            err_msg = f"Error: {exc}"
+            return ToolExecutionResult(
+                ok=False,
+                llm_output=err_msg,
+                db_output=err_msg,
+                truncated=False,
+                exit_code=None,
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+
+        payload = json.dumps(
+            {
+                "task_id": snapshot.task_id,
+                "kind": snapshot.kind,
+                "title": snapshot.title,
+                "status": snapshot.status,
+                "message": (
+                    f"Started background Shell Task '{snapshot.title}' ({snapshot.task_id}). "
+                    "You will receive a follow-up update automatically when it finishes."
+                ),
+            },
+            sort_keys=True,
+        )
+        return ToolExecutionResult(
+            ok=True,
+            llm_output=payload,
+            db_output=payload,
+            truncated=False,
+            exit_code=0,
+            duration_ms=int((time.monotonic() - started) * 1000),
+        )
 
     async def _await_approval(
         self,
@@ -537,11 +736,32 @@ class TurnOrchestrator:
         active: _ActiveTurn,
         user_text: str,
         started_monotonic: float,
+        injected_notifications: list[BackgroundTaskNotification] | None = None,
+        reactive_notifications: list[BackgroundTaskNotification] | None = None,
     ) -> None:
         turn_id = active.turn_id
         metrics = _TurnMetrics()
         memory_trace_json: str | None = None
         try:
+            background_context_block: str | None = None
+            synthetic_user_prompt: str | None = None
+            if injected_notifications:
+                formatted = _format_background_notifications(injected_notifications)
+                background_context_block = (
+                    "Completed Background Task results (weave these naturally into your reply "
+                    "alongside the user's message):\n\n"
+                    f"{formatted}"
+                )
+            elif reactive_notifications:
+                formatted = _format_background_notifications(reactive_notifications)
+                synthetic_user_prompt = (
+                    "[Background Task Completion Update]\n"
+                    "One or more Background Tasks have finished. Synthesize the outcome(s) "
+                    "clearly and concisely for the user on the Timeline:\n\n"
+                    f"{formatted}"
+                )
+
+            effective_context_text = user_text or synthetic_user_prompt or ""
             drain_waited_ms = 0
             drain_timed_out = False
             retrieved_entries: list[MemoryEntryItem] | None = None
@@ -549,10 +769,10 @@ class TurnOrchestrator:
             if self._tier2_extractor is not None:
                 drain_waited_ms, drain_timed_out = await self._tier2_extractor.drain()
 
-            if self._tier2_store is not None:
+            if self._tier2_store is not None and effective_context_text:
                 try:
                     retrieved_entries = await self._tier2_store.search(
-                        user_text,
+                        effective_context_text,
                         limit=DEFAULT_RETRIEVAL_TOP_K,
                         score_threshold=DEFAULT_SCORE_THRESHOLD,
                         include_invalidated=False,
@@ -566,11 +786,16 @@ class TurnOrchestrator:
                             error=str(exc) or type(exc).__name__,
                         )
 
+            active_tool_schemas = (
+                FOREGROUND_TOOL_SCHEMAS if self._background_tasks is not None else TOOL_SCHEMAS
+            )
             assembled = await self._context_assembler.assemble(
                 active_turn_id=turn_id,
                 system_prompt=_SYSTEM_PROMPT,
-                tool_schemas=TOOL_SCHEMAS,
+                tool_schemas=active_tool_schemas,
                 retrieved_entries=retrieved_entries,
+                background_context_block=background_context_block,
+                synthetic_user_prompt=synthetic_user_prompt,
             )
             messages = assembled.messages
             trace_payload = dict(assembled.memory_trace)
@@ -585,7 +810,7 @@ class TurnOrchestrator:
                 step_text, tool_calls = await self._stream_step(
                     active=active,
                     messages=messages,
-                    tools=TOOL_SCHEMAS,
+                    tools=active_tool_schemas,
                     metrics=metrics,
                 )
                 if not tool_calls:
@@ -684,7 +909,15 @@ class TurnOrchestrator:
                         approval_status = "approved"
 
                     await self._set_stage(active, MascotState.EXECUTING, _tool_stage_label(tc.name))
-                    result = await self._tool_runner.execute(tc.name, parsed_args)
+                    if tc.name == "background_shell_spawn":
+                        result = await self._execute_background_shell_spawn(
+                            args=parsed_args,
+                            origin_turn_id=turn_id,
+                            approval_status="approved" if approval_status == "approved" else "auto",
+                            approval_id=approval_id,
+                        )
+                    else:
+                        result = await self._tool_runner.execute(tc.name, parsed_args)
                     await self._persist_tool_run(
                         turn_id=turn_id,
                         ordinal=tool_ordinal,
@@ -730,7 +963,7 @@ class TurnOrchestrator:
             if self._tier2_extractor is not None:
                 trace_payload["extraction"] = (
                     build_skipped_extraction_trace("trivial_turn")
-                    if is_trivial_turn(user_text)
+                    if is_trivial_turn(effective_context_text)
                     else {"status": "pending"}
                 )
                 memory_trace_json = json.dumps(trace_payload, sort_keys=True)
@@ -770,11 +1003,12 @@ class TurnOrchestrator:
             if self._tier2_extractor is not None:
                 self._tier2_extractor.enqueue(
                     turn_id=turn_id,
-                    user_text=user_text,
+                    user_text=effective_context_text,
                     assistant_text=active.buffered_text,
                 )
             if self._rolling_summary is not None:
                 self._rolling_summary.schedule_check()
+            self._schedule_reactive_followup_check()
         except asyncio.CancelledError:
             await self._finish_turn_failure(
                 turn_id=turn_id,
@@ -892,6 +1126,7 @@ class TurnOrchestrator:
         )
         with contextlib.suppress(Exception):
             await self._ws_manager.broadcast_json(err_ev.model_dump(mode="json"))
+        self._schedule_reactive_followup_check()
 
     def _clear_active_state(self, turn_id: str) -> None:
         if self._active is not None and self._active.turn_id == turn_id:

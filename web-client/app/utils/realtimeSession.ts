@@ -496,6 +496,11 @@ export class RealtimeSession {
         return
       }
 
+      case 'background.updated': {
+        this.controller.applyServerEvent(event)
+        return
+      }
+
       case 'settings.updated': {
         this.options.onSettingsUpdated?.(event.scope)
         return

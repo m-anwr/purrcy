@@ -121,11 +121,14 @@ def _pair_completed_turns(
     turns: list[CompletedTurnPair] = []
     for tid in order:
         pair = grouped[tid]
-        if "user" in pair and "assistant" in pair:
-            user_seq, user_content = pair["user"]
+        if "assistant" in pair:
             asst_seq, asst_content = pair["assistant"]
             if min_assistant_seq is not None and asst_seq <= min_assistant_seq:
                 continue
+            if "user" in pair:
+                user_seq, user_content = pair["user"]
+            else:
+                user_seq, user_content = asst_seq, ""
             turns.append(
                 CompletedTurnPair(
                     turn_id=tid,
@@ -200,7 +203,7 @@ class Tier1ContextAssembler:
             SELECT m.seq, m.turn_id, m.role, m.content
             FROM timeline_messages m
             INNER JOIN turns t ON t.turn_id = m.turn_id
-            WHERE t.status = 'completed'
+            WHERE t.status IN ('completed', 'backgrounded')
               AND m.turn_id != ?
             ORDER BY m.seq DESC
             """,
@@ -233,6 +236,8 @@ class Tier1ContextAssembler:
         tool_schemas: list[dict[str, Any]],
         tier2_memories: list[str] | None = None,
         retrieved_entries: list[MemoryEntryItem] | None = None,
+        background_context_block: str | None = None,
+        synthetic_user_prompt: str | None = None,
     ) -> ContextAssemblyResult:
         """Assemble cache-friendly messages and Tier 1 memory trace for the active Turn."""
         model_id = await self._resolve_active_chat_model()
@@ -240,6 +245,8 @@ class Tier1ContextAssembler:
 
         rolling_summary = await self._load_rolling_summary_text()
         active_user_content = await self._load_active_user_content(active_turn_id)
+        effective_user_prompt = active_user_content or (synthetic_user_prompt or "").strip()
+        cleaned_bg_context = (background_context_block or "").strip()
 
         prefix_messages: list[dict[str, Any]] = [
             {"role": "system", "content": system_prompt},
@@ -277,9 +284,14 @@ class Tier1ContextAssembler:
             if tool_schemas
             else 0
         )
+        bg_context_tokens = (
+            estimate_tokens(cleaned_bg_context, model_id) + _PER_MESSAGE_TOKEN_OVERHEAD
+            if cleaned_bg_context
+            else 0
+        )
         active_user_tokens = (
-            estimate_tokens(active_user_content, model_id) + _PER_MESSAGE_TOKEN_OVERHEAD
-            if active_user_content
+            estimate_tokens(effective_user_prompt, model_id) + _PER_MESSAGE_TOKEN_OVERHEAD
+            if effective_user_prompt
             else 0
         )
         response_headroom = min(DEFAULT_RESPONSE_HEADROOM_TOKENS, max_input_tokens // 4)
@@ -289,6 +301,7 @@ class Tier1ContextAssembler:
             + summary_tokens
             + tier2_tokens
             + tool_schema_tokens
+            + bg_context_tokens
             + active_user_tokens
             + response_headroom
         )
@@ -302,10 +315,11 @@ class Tier1ContextAssembler:
         used_tier1_tokens = 0
 
         for turn in completed_desc:
+            msg_count = 2 if turn.user_content else 1
             turn_tokens = (
-                estimate_tokens(turn.user_content, model_id)
+                (estimate_tokens(turn.user_content, model_id) if turn.user_content else 0)
                 + estimate_tokens(turn.assistant_content, model_id)
-                + 2 * _PER_MESSAGE_TOKEN_OVERHEAD
+                + msg_count * _PER_MESSAGE_TOKEN_OVERHEAD
             )
             if (
                 len(selected_desc) >= MIN_RETAINED_TURNS
@@ -317,12 +331,15 @@ class Tier1ContextAssembler:
 
         history_messages: list[dict[str, Any]] = []
         for turn in reversed(selected_desc):
-            history_messages.append({"role": "user", "content": turn.user_content})
+            if turn.user_content:
+                history_messages.append({"role": "user", "content": turn.user_content})
             history_messages.append({"role": "assistant", "content": turn.assistant_content})
 
         messages = [*prefix_messages, *history_messages]
-        if active_user_content:
-            messages.append({"role": "user", "content": active_user_content})
+        if cleaned_bg_context:
+            messages.append({"role": "system", "content": cleaned_bg_context})
+        if effective_user_prompt:
+            messages.append({"role": "user", "content": effective_user_prompt})
 
         retrieved_trace: list[Any]
         if retrieved_entries is not None:
@@ -356,7 +373,8 @@ def _utc_now_iso() -> str:
 def _format_chunk_transcript(turns: list[CompletedTurnPair]) -> str:
     lines: list[str] = []
     for idx, turn in enumerate(turns, start=1):
-        lines.append(f"Turn {idx} User: {turn.user_content}")
+        if turn.user_content:
+            lines.append(f"Turn {idx} User: {turn.user_content}")
         lines.append(f"Turn {idx} Assistant: {turn.assistant_content}")
     return "\n".join(lines)
 
@@ -501,7 +519,7 @@ class RollingSummaryService:
             SELECT COALESCE(MAX(m.seq), 0) AS max_seq
             FROM timeline_messages m
             INNER JOIN turns t ON t.turn_id = m.turn_id
-            WHERE t.status = 'completed' AND m.role = 'assistant'
+            WHERE t.status IN ('completed', 'backgrounded') AND m.role = 'assistant'
             """
         )
         row = await cursor.fetchone()
@@ -516,12 +534,12 @@ class RollingSummaryService:
             SELECT m.seq, m.turn_id, m.role, m.content
             FROM timeline_messages m
             INNER JOIN turns t ON t.turn_id = m.turn_id
-            WHERE t.status = 'completed'
+            WHERE t.status IN ('completed', 'backgrounded')
               AND m.turn_id IN (
                   SELECT m2.turn_id
                   FROM timeline_messages m2
                   INNER JOIN turns t2 ON t2.turn_id = m2.turn_id
-                  WHERE t2.status = 'completed'
+                  WHERE t2.status IN ('completed', 'backgrounded')
                     AND m2.role = 'assistant'
                     AND m2.seq > ?
               )

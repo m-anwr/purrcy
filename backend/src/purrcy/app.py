@@ -25,6 +25,7 @@ from purrcy.auth import (
     is_origin_allowed,
     resolve_client_ip,
 )
+from purrcy.background_tasks import BackgroundTaskManager
 from purrcy.config import HostConfig, load_config_readonly, load_or_create_config
 from purrcy.contracts import (
     DeviceListResponse,
@@ -114,6 +115,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
         tunnel_supervisor: TunnelSupervisor | None = None
         turns: TurnOrchestrator | None = None
         approvals: ApprovalCoordinator | None = None
+        background_tasks: BackgroundTaskManager | None = None
         rolling_summary: RollingSummaryService | None = None
         tier2_store: QdrantTier2MemoryStore | None = None
         tier2_extractor: Tier2MemoryExtractor | None = None
@@ -184,6 +186,13 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 ws_manager=ws_manager,
                 default_turn_timeout_seconds=resolved_deps.approval_timeout_seconds,
             )
+            background_tasks = BackgroundTaskManager(
+                db=db,
+                ws_manager=ws_manager,
+                config=config,
+                trace_logger=trace_logger,
+            )
+            await background_tasks.reconcile_interrupted_on_startup()
             turns = TurnOrchestrator(
                 db=db,
                 llm_router=resolved_deps.llm_router,
@@ -191,6 +200,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 config=config,
                 approval_timeout_seconds=resolved_deps.approval_timeout_seconds,
                 approvals=approvals,
+                background_tasks=background_tasks,
                 trace_logger=trace_logger,
                 rolling_summary=rolling_summary,
                 tier2_store=tier2_store,
@@ -249,6 +259,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             app.state.db = db
             app.state.auth = auth
             app.state.approvals = approvals
+            app.state.background_tasks = background_tasks
             app.state.turns = turns
             app.state.rolling_summary = rolling_summary
             app.state.tier2_store = tier2_store
@@ -281,6 +292,8 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             try:
                 if turns is not None:
                     await turns.shutdown()
+                if background_tasks is not None:
+                    await background_tasks.shutdown()
                 if approvals is not None:
                     approvals.shutdown()
             finally:

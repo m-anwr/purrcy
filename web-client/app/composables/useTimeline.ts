@@ -151,6 +151,7 @@ export function useTimeline(options: UseTimelineOptions = {}) {
     retryAvailable: computed(() => snapshot.value.timeline.retryAvailable),
     pendingApprovals: computed(() => snapshot.value.timeline.pendingApprovals),
     pendingApproval: computed(() => snapshot.value.timeline.pendingApproval),
+    activeBackgroundTasks: computed(() => snapshot.value.timeline.activeBackgroundTasks),
     connectionStatus: computed(() => snapshot.value.connectionStatus),
     isOffline: computed(() => snapshot.value.isOffline),
     loadingHistory: computed(() => snapshot.value.loadingHistory),

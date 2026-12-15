@@ -112,6 +112,71 @@ export type AuthHelloEvent = {
     type: 'auth.hello';
 };
 
+/**
+ * BackgroundTaskSnapshot
+ */
+export type BackgroundTaskSnapshot = {
+    /**
+     * Completed At
+     */
+    completed_at?: string | null;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Error Message
+     */
+    error_message?: string | null;
+    /**
+     * Exit Code
+     */
+    exit_code?: number | null;
+    /**
+     * Kind
+     */
+    kind: 'agent' | 'shell';
+    /**
+     * Origin Turn Id
+     */
+    origin_turn_id?: string | null;
+    /**
+     * Progress Preview
+     */
+    progress_preview?: string;
+    /**
+     * Result Summary
+     */
+    result_summary?: string | null;
+    /**
+     * Started At
+     */
+    started_at?: string | null;
+    /**
+     * Status
+     */
+    status: 'running' | 'awaiting_approval' | 'completed' | 'failed' | 'cancelled' | 'timed_out' | 'interrupted';
+    /**
+     * Task Id
+     */
+    task_id: string;
+    /**
+     * Title
+     */
+    title: string;
+};
+
+/**
+ * BackgroundUpdatedEvent
+ */
+export type BackgroundUpdatedEvent = {
+    task: BackgroundTaskSnapshot;
+    /**
+     * Type
+     */
+    type: 'background.updated';
+};
+
 export type ClientEvent = ({
     type: 'auth.hello';
 } & AuthHelloEvent) | ({
@@ -856,6 +921,8 @@ export type ServerEvent = ({
 } & ApprovalRequestEvent) | ({
     type: 'approval.resolved';
 } & ApprovalResolvedEvent) | ({
+    type: 'background.updated';
+} & BackgroundUpdatedEvent) | ({
     type: 'turn.error';
 } & TurnErrorEvent) | ({
     type: 'pong';
@@ -867,6 +934,10 @@ export type ServerEvent = ({
  * SessionSnapshotEvent
  */
 export type SessionSnapshotEvent = {
+    /**
+     * Active Background Tasks
+     */
+    active_background_tasks?: Array<BackgroundTaskSnapshot>;
     /**
      * Buffered Text
      */
@@ -1246,7 +1317,7 @@ export type TurnTraceResponse = {
     /**
      * Status
      */
-    status: 'running' | 'completed' | 'cancelled' | 'error';
+    status: 'running' | 'completed' | 'cancelled' | 'error' | 'backgrounded';
     /**
      * Tool Runs
      */

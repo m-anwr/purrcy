@@ -212,6 +212,147 @@
       "title": "AuthHelloEvent",
       "type": "object"
     },
+    "BackgroundTaskSnapshot": {
+      "properties": {
+        "completed_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Completed At"
+        },
+        "created_at": {
+          "title": "Created At",
+          "type": "string"
+        },
+        "error_message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error Message"
+        },
+        "exit_code": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Exit Code"
+        },
+        "kind": {
+          "enum": [
+            "agent",
+            "shell"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "origin_turn_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Origin Turn Id"
+        },
+        "progress_preview": {
+          "default": "",
+          "title": "Progress Preview",
+          "type": "string"
+        },
+        "result_summary": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Result Summary"
+        },
+        "started_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Started At"
+        },
+        "status": {
+          "enum": [
+            "running",
+            "awaiting_approval",
+            "completed",
+            "failed",
+            "cancelled",
+            "timed_out",
+            "interrupted"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "task_id": {
+          "title": "Task Id",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "task_id",
+        "kind",
+        "title",
+        "status",
+        "created_at"
+      ],
+      "title": "BackgroundTaskSnapshot",
+      "type": "object"
+    },
+    "BackgroundUpdatedEvent": {
+      "properties": {
+        "task": {
+          "$ref": "#/$defs/BackgroundTaskSnapshot"
+        },
+        "type": {
+          "const": "background.updated",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "task"
+      ],
+      "title": "BackgroundUpdatedEvent",
+      "type": "object"
+    },
     "MascotState": {
       "enum": [
         "greeting",
@@ -374,6 +515,13 @@
     },
     "SessionSnapshotEvent": {
       "properties": {
+        "active_background_tasks": {
+          "items": {
+            "$ref": "#/$defs/BackgroundTaskSnapshot"
+          },
+          "title": "Active Background Tasks",
+          "type": "array"
+        },
         "buffered_text": {
           "anyOf": [
             {
@@ -691,6 +839,7 @@
         "mapping": {
           "approval.request": "#/$defs/ApprovalRequestEvent",
           "approval.resolved": "#/$defs/ApprovalResolvedEvent",
+          "background.updated": "#/$defs/BackgroundUpdatedEvent",
           "pong": "#/$defs/PongEvent",
           "session.snapshot": "#/$defs/SessionSnapshotEvent",
           "settings.updated": "#/$defs/SettingsUpdatedEvent",
@@ -719,6 +868,9 @@
         },
         {
           "$ref": "#/$defs/ApprovalResolvedEvent"
+        },
+        {
+          "$ref": "#/$defs/BackgroundUpdatedEvent"
         },
         {
           "$ref": "#/$defs/TurnErrorEvent"

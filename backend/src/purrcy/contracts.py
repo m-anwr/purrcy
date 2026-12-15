@@ -170,7 +170,7 @@ def _empty_tool_run_list() -> list[ToolRunTraceItem]:
 
 class TurnTraceResponse(BaseModel):
     turn_id: str
-    status: Literal["running", "completed", "cancelled", "error"]
+    status: Literal["running", "completed", "cancelled", "error", "backgrounded"]
     started_at: str
     completed_at: str | None = None
     model_provider: str | None = None
@@ -362,6 +362,35 @@ ClientEvent = Annotated[
 
 
 ApprovalSource = Literal["turn", "background_task"]
+BackgroundTaskKind = Literal["agent", "shell"]
+BackgroundTaskStatus = Literal[
+    "running",
+    "awaiting_approval",
+    "completed",
+    "failed",
+    "cancelled",
+    "timed_out",
+    "interrupted",
+]
+
+
+class BackgroundTaskSnapshot(BaseModel):
+    task_id: str
+    kind: BackgroundTaskKind
+    title: str
+    status: BackgroundTaskStatus
+    origin_turn_id: str | None = None
+    progress_preview: str = ""
+    result_summary: str | None = None
+    exit_code: int | None = None
+    error_message: str | None = None
+    created_at: str
+    started_at: str | None = None
+    completed_at: str | None = None
+
+
+def _empty_background_task_list() -> list[BackgroundTaskSnapshot]:
+    return []
 
 
 class PendingApprovalSnapshot(BaseModel):
@@ -389,6 +418,9 @@ class SessionSnapshotEvent(BaseModel):
     buffered_text: str | None = None
     pending_approvals: list[PendingApprovalSnapshot] = Field(
         default_factory=_empty_pending_approval_list
+    )
+    active_background_tasks: list[BackgroundTaskSnapshot] = Field(
+        default_factory=_empty_background_task_list
     )
 
 
@@ -444,6 +476,11 @@ class PongEvent(BaseModel):
     ts: int
 
 
+class BackgroundUpdatedEvent(BaseModel):
+    type: Literal["background.updated"]
+    task: BackgroundTaskSnapshot
+
+
 class SettingsUpdatedEvent(BaseModel):
     type: Literal["settings.updated"]
     scope: Literal["providers", "model"]
@@ -456,6 +493,7 @@ ServerEvent = Annotated[
     | TimelineMessageEvent
     | ApprovalRequestEvent
     | ApprovalResolvedEvent
+    | BackgroundUpdatedEvent
     | TurnErrorEvent
     | PongEvent
     | SettingsUpdatedEvent,
