@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
 from purrcy.llm import LiteLLMRouter, LLMStreamItem
+from purrcy.mcp_client import McpClientManagerProtocol
 from purrcy.providers import HttpProviderDiscoveryClient, ProviderDiscoveryClient
 
 
@@ -237,6 +238,7 @@ class HostNodeDeps:
     env: Mapping[str, str] | None = None
     provider_discovery: ProviderDiscoveryClient | None = None
     approval_timeout_seconds: float = 300.0
+    mcp_client_manager: McpClientManagerProtocol | None = None
 
 
 def build_production_deps(env: Mapping[str, str] | None = None) -> HostNodeDeps:

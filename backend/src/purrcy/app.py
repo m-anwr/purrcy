@@ -63,11 +63,19 @@ from purrcy.db import Database
 from purrcy.deps import HostNodeDeps, build_production_deps
 from purrcy.diagnostics import collect_diagnostics
 from purrcy.lock import InstanceLock
+from purrcy.mcp_client import (
+    PLAYWRIGHT_SERVER_NAME,
+    BrowserLeaseManager,
+    McpClientManager,
+    McpClientManagerProtocol,
+    build_playwright_server_config,
+)
 from purrcy.memory import RollingSummaryService
 from purrcy.paths import HostPaths, resolve_paths
 from purrcy.providers import ProviderSettingsService
 from purrcy.secrets import SecretStoreError
 from purrcy.tier2_memory import QdrantTier2MemoryStore, Tier2MemoryExtractor, Tier2MemoryStore
+from purrcy.tools import LocalToolRunner
 from purrcy.traces import StructuredTraceLogger, TurnTraceService
 from purrcy.tunnels import TunnelSupervisor
 from purrcy.turns import TurnOrchestrator
@@ -120,6 +128,8 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
         turns: TurnOrchestrator | None = None
         approvals: ApprovalCoordinator | None = None
         background_tasks: BackgroundTaskManager | None = None
+        mcp_client: McpClientManagerProtocol | None = None
+        browser_lease: BrowserLeaseManager | None = None
         rolling_summary: RollingSummaryService | None = None
         tier2_store: QdrantTier2MemoryStore | None = None
         tier2_extractor: Tier2MemoryExtractor | None = None
@@ -186,6 +196,20 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             if callable(getattr(resolved_deps.embedder, "warmup", None)):
                 warmup_task = asyncio.create_task(_warmup_embedder())
 
+            mcp_client = resolved_deps.mcp_client_manager or McpClientManager()
+            if config.browser.enabled and not mcp_client.is_registered(PLAYWRIGHT_SERVER_NAME):
+                pw_cfg = build_playwright_server_config(paths, config, env=resolved_deps.env)
+                if pw_cfg is not None:
+                    mcp_client.register_server(pw_cfg)
+            browser_lease = BrowserLeaseManager()
+            tool_runner = LocalToolRunner(
+                db=db,
+                config=config.tools,
+                mcp_client=mcp_client,
+                browser_lease=browser_lease,
+                browser_config=config.browser,
+            )
+
             approvals = ApprovalCoordinator(
                 ws_manager=ws_manager,
                 default_turn_timeout_seconds=resolved_deps.approval_timeout_seconds,
@@ -197,6 +221,8 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 llm_router=resolved_deps.llm_router,
                 approvals=approvals,
                 tier2_store=tier2_store,
+                tool_runner=tool_runner,
+                browser_lease=browser_lease,
                 trace_logger=trace_logger,
             )
             await background_tasks.reconcile_interrupted_on_startup()
@@ -208,6 +234,8 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 approval_timeout_seconds=resolved_deps.approval_timeout_seconds,
                 approvals=approvals,
                 background_tasks=background_tasks,
+                tool_runner=tool_runner,
+                browser_lease=browser_lease,
                 trace_logger=trace_logger,
                 rolling_summary=rolling_summary,
                 tier2_store=tier2_store,
@@ -251,6 +279,10 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                     providers=providers,
                     tunnel_supervisor=tunnel_supervisor,
                     env=resolved_deps.env,
+                    browser_active_lease_owner=browser_lease.active_owner,
+                    browser_live_status=(
+                        "running" if mcp_client.is_running(PLAYWRIGHT_SERVER_NAME) else None
+                    ),
                 )
 
             admin_server = AdminSocketServer(
@@ -270,6 +302,8 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             app.state.approvals = approvals
             app.state.background_tasks = background_tasks
             app.state.turns = turns
+            app.state.mcp_client = mcp_client
+            app.state.browser_lease = browser_lease
             app.state.rolling_summary = rolling_summary
             app.state.tier2_store = tier2_store
             app.state.tier2_extractor = tier2_extractor
@@ -305,6 +339,8 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                     await background_tasks.shutdown()
                 if approvals is not None:
                     approvals.shutdown()
+                if mcp_client is not None:
+                    await mcp_client.shutdown()
             finally:
                 if tier2_extractor is not None:
                     await tier2_extractor.shutdown(drain_timeout=5.0)

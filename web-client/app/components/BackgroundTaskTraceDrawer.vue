@@ -266,28 +266,37 @@ watch(
                   class="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors hover:bg-elevated"
                   @click="toggleToolRun(run.tool_run_id)"
                 >
-                  <div class="flex min-w-0 items-center gap-2">
-                    <span class="font-mono text-[11px] text-muted">
-                      #{{ run.ordinal }}
-                    </span>
-                    <span class="truncate font-mono text-xs font-semibold text-highlighted">
-                      {{ run.tool_name }}
-                    </span>
-                    <UBadge
-                      :color="approvalBadgeColor(run.approval_status)"
-                      variant="subtle"
-                      size="xs"
+                  <div class="flex min-w-0 flex-col gap-0.5">
+                    <div class="flex min-w-0 items-center gap-2">
+                      <span class="font-mono text-[11px] text-muted">
+                        #{{ run.ordinal }}
+                      </span>
+                      <span class="truncate font-mono text-xs font-semibold text-highlighted">
+                        {{ run.tool_name }}
+                      </span>
+                      <UBadge
+                        :color="approvalBadgeColor(run.approval_status)"
+                        variant="subtle"
+                        size="xs"
+                      >
+                        {{ run.approval_status }}
+                      </UBadge>
+                      <UBadge
+                        v-if="run.truncated"
+                        color="warning"
+                        variant="subtle"
+                        size="xs"
+                      >
+                        Truncated
+                      </UBadge>
+                    </div>
+                    <p
+                      v-if="run.browser_meta?.action_label"
+                      data-testid="bg-tool-run-browser-subtitle"
+                      class="truncate text-[11px] text-muted"
                     >
-                      {{ run.approval_status }}
-                    </UBadge>
-                    <UBadge
-                      v-if="run.truncated"
-                      color="warning"
-                      variant="subtle"
-                      size="xs"
-                    >
-                      Truncated
-                    </UBadge>
+                      {{ run.browser_meta.action_label }}
+                    </p>
                   </div>
 
                   <div class="flex shrink-0 items-center gap-2 font-mono text-[11px] text-muted">
@@ -307,6 +316,25 @@ watch(
                   v-if="isExpanded(run.tool_run_id)"
                   class="space-y-3 border-t border-default bg-default p-3 text-xs"
                 >
+                  <div
+                    v-if="run.browser_meta && (run.browser_meta.redacted_url || run.browser_meta.page_title)"
+                    data-testid="bg-tool-run-browser-meta"
+                    class="space-y-0.5 rounded-lg border border-default bg-muted px-2.5 py-2 text-[11px]"
+                  >
+                    <p
+                      v-if="run.browser_meta.page_title"
+                      class="font-medium text-highlighted"
+                    >
+                      {{ run.browser_meta.page_title }}
+                    </p>
+                    <p
+                      v-if="run.browser_meta.redacted_url"
+                      class="break-all font-mono text-muted"
+                    >
+                      {{ run.browser_meta.redacted_url }}
+                    </p>
+                  </div>
+
                   <div class="space-y-1">
                     <p class="text-[11px] font-medium text-muted">
                       Arguments
