@@ -41,7 +41,7 @@ jobs:
         run: uv run --directory backend pyright
 
       - name: Fast test tier (offline)
-        run: uv run --directory backend pytest -m "not slow and not live"
+        run: uv run --directory backend pytest -m "not slow and not live and not browser"
 
       - name: Cache fastembed model (BAAI/bge-small-en-v1.5)
         uses: actions/cache@v4
@@ -164,3 +164,51 @@ jobs:
           name: playwright-test-results
           path: web-client/test-results/
           retention-days: 7
+
+  browser-integration:
+    name: Real @playwright/mcp Integration (offline)
+    runs-on: ubuntu-latest
+    env:
+      PURRCY_HOME: ${{ runner.temp }}/purrcy-browser-home
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "backend/uv.lock"
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install backend dependencies
+        run: uv sync --directory backend --frozen --all-groups
+
+      - name: Cache @playwright/mcp runtime and Playwright Chromium
+        id: browser-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.PURRCY_HOME }}/browser-runtime
+          key: purrcy-browser-runtime-${{ runner.os }}-${{ hashFiles('backend/src/purrcy/browser_runtime.py') }}
+
+      - name: Provision @playwright/mcp and Chromium
+        if: steps.browser-cache.outputs.cache-hit != 'true'
+        run: uv run --directory backend purrcy browser install
+
+      - name: Install Chromium system dependencies on Linux
+        run: |
+          PW_BIN="${PURRCY_HOME}/browser-runtime/node_modules/.bin/playwright"
+          if [ ! -x "$PW_BIN" ]; then
+            PW_BIN="${PURRCY_HOME}/browser-runtime/node_modules/.bin/playwright-core"
+          fi
+          sudo "$PW_BIN" install-deps chromium
+
+      - name: Verify browser runtime status
+        run: uv run --directory backend purrcy browser status --json
+
+      - name: Run offline real-browser integration suite
+        run: uv run --directory backend pytest -m browser -v

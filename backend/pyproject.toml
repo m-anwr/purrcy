@@ -46,6 +46,7 @@ testpaths = ["tests"]
 markers = [
     "slow: real-embedding integration tests",
     "live: opt-in live provider or tunnel smoke tests",
+    "browser: offline real-@playwright/mcp headless Chromium integration tests",
 ]
 
 [tool.ruff]

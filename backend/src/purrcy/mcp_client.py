@@ -153,12 +153,8 @@ def build_playwright_mcp_args(paths: HostPaths, config: HostConfig) -> list[str]
         str(paths.browser_profile_dir),
         "--output-dir",
         str(downloads_dir),
-        "--idle-timeout",
-        str(config.browser.idle_timeout_minutes),
-        "--redact-url-params",
-        ",".join(DEFAULT_REDACTED_URL_PARAMS),
     ]
-    if config.browser.channel in ("chrome", "msedge"):
+    if config.browser.channel in ("chromium", "chrome", "msedge"):
         args.extend(["--browser", config.browser.channel])
     return args
 
