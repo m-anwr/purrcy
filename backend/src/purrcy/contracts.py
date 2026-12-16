@@ -369,6 +369,15 @@ class ApprovalRespondEvent(BaseModel):
     decision: Literal["approve", "reject"]
 
 
+HandoffAction = Literal["open_workstation", "resume", "cancel"]
+
+
+class HandoffActionEvent(BaseModel):
+    type: Literal["handoff.action"]
+    approval_id: str
+    action: HandoffAction
+
+
 class BackgroundCancelEvent(BaseModel):
     type: Literal["background.cancel"]
     task_id: str
@@ -385,6 +394,7 @@ ClientEvent = Annotated[
     | TurnCancelEvent
     | TurnBackgroundEvent
     | ApprovalRespondEvent
+    | HandoffActionEvent
     | BackgroundCancelEvent
     | PingEvent,
     Field(discriminator="type"),
@@ -458,8 +468,13 @@ class BackgroundTaskCancelResponse(BaseModel):
     status: BackgroundTaskStatus
 
 
+ApprovalKind = Literal["approval", "browser_handoff"]
+HandoffState = Literal["waiting", "handed_off"]
+
+
 class PendingApprovalSnapshot(BaseModel):
     approval_id: str
+    kind: ApprovalKind = "approval"
     source: ApprovalSource = "turn"
     turn_id: str | None = None
     background_task_id: str | None = None
@@ -468,6 +483,8 @@ class PendingApprovalSnapshot(BaseModel):
     action_summary: str
     detail: str
     expires_at: str | None = None
+    handoff_state: HandoffState | None = None
+    handoff_error: str | None = None
 
 
 def _empty_pending_approval_list() -> list[PendingApprovalSnapshot]:

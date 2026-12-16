@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import io
 import json
 import sys
@@ -14,6 +15,7 @@ import uvicorn
 
 from purrcy.admin_ipc import send_admin_request
 from purrcy.app import create_app
+from purrcy.browser_handoff import run_browser_login
 from purrcy.browser_runtime import (
     inspect_browser_runtime,
     install_browser_runtime,
@@ -164,6 +166,16 @@ def main(argv: list[str] | None = None) -> int:
         "--force",
         action="store_true",
         help="Reset even if an active browser lease is currently held",
+    )
+    browser_login_parser = browser_sub.add_parser(
+        "login",
+        help="Open a headed workstation browser on Purrcy's dedicated Browser Profile to sign in",
+    )
+    browser_login_parser.add_argument(
+        "url",
+        nargs="?",
+        default=None,
+        help="Optional starting URL to open in the headed browser window",
     )
 
     export_parser = subparsers.add_parser(
@@ -375,6 +387,14 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Error: {reset_res.message}", file=sys.stderr)
                 return 1
             print(reset_res.message)
+            return 0
+
+        if args.browser_command == "login":
+            login_res = asyncio.run(run_browser_login(paths, cfg, url=args.url))
+            if not login_res.ok:
+                print(f"Error: {login_res.message}", file=sys.stderr)
+                return 1
+            print(login_res.message)
             return 0
 
         return 1

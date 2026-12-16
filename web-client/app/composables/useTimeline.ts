@@ -163,6 +163,10 @@ export function useTimeline(options: UseTimelineOptions = {}) {
     cancelBackgroundTask: (taskId: string) => session.cancelBackgroundTask(taskId),
     respondApproval: (approvalId: string, decision: 'approve' | 'reject') =>
       session.respondApproval(approvalId, decision),
+    sendHandoffAction: (
+      approvalId: string,
+      action: 'open_workstation' | 'resume' | 'cancel',
+    ) => session.sendHandoffAction(approvalId, action),
     retryStalledTurn: () => session.retryStalledTurn(),
     manualRetry: () => session.manualRetry(),
     loadOlder: () => session.loadOlder(),

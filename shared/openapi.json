@@ -51,6 +51,43 @@
             "default": null,
             "title": "Expires At"
           },
+          "handoff_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Handoff Error"
+          },
+          "handoff_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "waiting",
+                  "handed_off"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Handoff State"
+          },
+          "kind": {
+            "default": "approval",
+            "enum": [
+              "approval",
+              "browser_handoff"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
           "source": {
             "default": "turn",
             "enum": [
@@ -710,6 +747,7 @@
             "approval.respond": "#/components/schemas/ApprovalRespondEvent",
             "auth.hello": "#/components/schemas/AuthHelloEvent",
             "background.cancel": "#/components/schemas/BackgroundCancelEvent",
+            "handoff.action": "#/components/schemas/HandoffActionEvent",
             "ping": "#/components/schemas/PingEvent",
             "prompt.send": "#/components/schemas/PromptSendEvent",
             "turn.background": "#/components/schemas/TurnBackgroundEvent",
@@ -732,6 +770,9 @@
           },
           {
             "$ref": "#/components/schemas/ApprovalRespondEvent"
+          },
+          {
+            "$ref": "#/components/schemas/HandoffActionEvent"
           },
           {
             "$ref": "#/components/schemas/BackgroundCancelEvent"
@@ -941,6 +982,35 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HandoffActionEvent": {
+        "properties": {
+          "action": {
+            "enum": [
+              "open_workstation",
+              "resume",
+              "cancel"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "approval_id": {
+            "title": "Approval Id",
+            "type": "string"
+          },
+          "type": {
+            "const": "handoff.action",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "approval_id",
+          "action"
+        ],
+        "title": "HandoffActionEvent",
         "type": "object"
       },
       "HealthResponse": {
@@ -1464,6 +1534,43 @@
             ],
             "default": null,
             "title": "Expires At"
+          },
+          "handoff_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Handoff Error"
+          },
+          "handoff_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "waiting",
+                  "handed_off"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Handoff State"
+          },
+          "kind": {
+            "default": "approval",
+            "enum": [
+              "approval",
+              "browser_handoff"
+            ],
+            "title": "Kind",
+            "type": "string"
           },
           "source": {
             "default": "turn",

@@ -112,6 +112,7 @@ const {
   backgroundTurn,
   cancelBackgroundTask,
   respondApproval,
+  sendHandoffAction,
   manualRetry,
   loadOlder,
 } = useTimeline({
@@ -425,6 +426,7 @@ const effectiveActiveBackgroundTasks = computed(() =>
         @action="settingsOpen = true"
         @approve="(id) => respondApproval(id, 'approve')"
         @reject="(id) => respondApproval(id, 'reject')"
+        @handoff-action="(id, action) => sendHandoffAction(id, action)"
       />
     </div>
 

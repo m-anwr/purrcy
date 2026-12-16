@@ -17,6 +17,7 @@ from purrcy.contracts import (
     AuthHelloEvent,
     BackgroundCancelEvent,
     ClientEvent,
+    HandoffActionEvent,
     PingEvent,
     PongEvent,
     PromptSendEvent,
@@ -146,6 +147,11 @@ async def handle_agent_websocket(websocket: WebSocket) -> None:
                 await turns.respond_approval(
                     approval_id=event.approval_id,
                     decision=event.decision,
+                )
+            elif isinstance(event, HandoffActionEvent):
+                await turns.handle_handoff_action(
+                    approval_id=event.approval_id,
+                    action=event.action,
                 )
             elif isinstance(event, BackgroundCancelEvent):
                 await background_tasks.cancel_task(event.task_id)
