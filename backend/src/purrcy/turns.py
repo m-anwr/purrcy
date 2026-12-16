@@ -1072,7 +1072,7 @@ class TurnOrchestrator:
         metrics: _TurnMetrics,
         remaining_tool_calls: list[LLMToolCall],
     ) -> bool:
-        """Execute a browser_request_human_handoff tool call.
+        """Execute a browser_request_handoff tool call.
 
         Returns True if the turn was promoted to a background task and the caller
         should return immediately.

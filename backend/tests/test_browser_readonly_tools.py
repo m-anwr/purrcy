@@ -134,6 +134,52 @@ class TestReadOnlyBrowserToolExecution:
         finally:
             await db.close()
 
+    async def test_post_action_browser_tool_snapshot_uses_24kb_cap_and_truncation_hint(
+        self, tmp_path: Path
+    ) -> None:
+        db = await _open_db(tmp_path)
+        try:
+            fake_mcp = FakeMcpClientManager()
+            lease = BrowserLeaseManager()
+            big_body = "B" * (40 * 1024)  # 40 KB (> 24 KB snapshot cap, < 64 KB DB cap)
+            raw_post_action = (
+                "### Ran Playwright code\n"
+                "await page.getByRole('button', { name: 'Submit' }).click();\n"
+                "### Page\n"
+                "- Page URL: https://docs.example.com/submitted\n"
+                "- Page Title: Submitted\n"
+                f"- Page Snapshot:\n```yaml\n{big_body}\nEND_POST_ACTION\n```"
+            )
+            fake_mcp.set_tool_result(
+                PLAYWRIGHT_SERVER_NAME,
+                "browser_click",
+                McpToolCallResult(text=raw_post_action),
+            )
+            runner = LocalToolRunner(
+                db=db,
+                config=ToolsConfig(),
+                mcp_client=fake_mcp,
+                browser_lease=lease,
+                browser_config=BrowserConfig(allowed_origins=["https://docs.example.com"]),
+            )
+
+            res = await runner.execute(
+                "browser_click", {"ref": "e1"}, lease_owner="turn:t_click"
+            )
+            assert res.ok
+            assert res.truncated is True
+            # 24 KB cap + truncation hint (rather than 16 KB generic cap without hint)
+            assert "Snapshot truncated at 24 KB" in res.llm_output
+            assert "browser_find" in res.llm_output
+            assert "END_POST_ACTION" in res.llm_output
+            llm_bytes = len(res.llm_output.encode("utf-8"))
+            assert llm_bytes > 20 * 1024
+            assert llm_bytes < BROWSER_SNAPSHOT_LLM_MAX_BYTES + 1024
+            # DB output preserves > 35 KB
+            assert len(res.db_output.encode("utf-8")) > 35 * 1024
+        finally:
+            await db.close()
+
     async def test_lease_contention_returns_structured_browser_busy_error(
         self, tmp_path: Path
     ) -> None:
@@ -215,3 +261,68 @@ class TestInLoopSnapshotPruning:
         assert "<untrusted_web_content" in tool_msgs[2]
         assert "site4.example.com/page4" in tool_msgs[3]
         assert "<untrusted_web_content" in tool_msgs[3]
+
+    def test_prunes_older_post_action_snapshots_across_browser_tools_retaining_latest_two(
+        self,
+    ) -> None:
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "fill and submit form"},
+        ]
+        steps = [
+            ("call_nav", "browser_navigate", "https://app.example.com/step1", True),
+            ("call_console", "browser_console_messages", None, False),
+            ("call_click", "browser_click", "https://app.example.com/step2", True),
+            ("call_type", "browser_type", "https://app.example.com/step3", True),
+            ("call_fill", "browser_fill_form", "https://app.example.com/step4", True),
+        ]
+        for call_id, tool_name, url, has_snapshot in steps:
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": call_id,
+                            "type": "function",
+                            "function": {"name": tool_name, "arguments": "{}"},
+                        }
+                    ],
+                }
+            )
+            if has_snapshot:
+                content = (
+                    f'<untrusted_web_content origin="https://app.example.com">\n'
+                    f"- Page URL: {url}\n"
+                    "- Page Snapshot:\n```yaml\n"
+                    + ("y" * 2048)
+                    + "\n```\n</untrusted_web_content>"
+                )
+            else:
+                content = (
+                    '<untrusted_web_content origin="https://app.example.com">\n'
+                    "[info] Console log entry\n"
+                    "</untrusted_web_content>"
+                )
+            messages.append({"role": "tool", "tool_call_id": call_id, "content": content})
+
+        pruned = prune_stale_browser_snapshots(messages, keep_latest=2)
+        assert pruned == 2
+
+        by_id = {m["tool_call_id"]: m["content"] for m in messages if m["role"] == "tool"}
+        # Oldest two post-action snapshots compacted to 1-line stubs
+        assert by_id["call_nav"].startswith(
+            "[Earlier snapshot of https://app.example.com/step1 omitted"
+        )
+        assert "\n" not in by_id["call_nav"]
+        assert by_id["call_click"].startswith(
+            "[Earlier snapshot of https://app.example.com/step2 omitted"
+        )
+        assert "\n" not in by_id["call_click"]
+        # Non-snapshot tool output untouched
+        assert "Console log entry" in by_id["call_console"]
+        # Latest two post-action snapshots kept verbatim
+        assert "app.example.com/step3" in by_id["call_type"]
+        assert "<untrusted_web_content" in by_id["call_type"]
+        assert "app.example.com/step4" in by_id["call_fill"]
+        assert "<untrusted_web_content" in by_id["call_fill"]

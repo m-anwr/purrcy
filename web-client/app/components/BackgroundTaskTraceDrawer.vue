@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import BrowserScreenshotLightbox from './BrowserScreenshotLightbox.vue'
+import BrowserTraceRunDetails from './BrowserTraceRunDetails.vue'
 import { useTraceScreenshots } from '../composables/useTraceScreenshots'
 import type {
   BackgroundTaskTraceResponse,
@@ -346,71 +348,12 @@ watch(
                   v-if="isExpanded(run.tool_run_id)"
                   class="space-y-3 border-t border-default bg-default p-3 text-xs"
                 >
-                  <div
-                    v-if="run.browser_meta && (run.browser_meta.redacted_url || run.browser_meta.page_title)"
-                    data-testid="bg-tool-run-browser-meta"
-                    class="space-y-0.5 rounded-lg border border-default bg-muted px-2.5 py-2 text-[11px]"
-                  >
-                    <p
-                      v-if="run.browser_meta.page_title"
-                      class="font-medium text-highlighted"
-                    >
-                      {{ run.browser_meta.page_title }}
-                    </p>
-                    <p
-                      v-if="run.browser_meta.redacted_url"
-                      class="break-all font-mono text-muted"
-                    >
-                      {{ run.browser_meta.redacted_url }}
-                    </p>
-                  </div>
-
-                  <div
-                    v-if="run.screenshot"
-                    data-testid="tool-run-screenshot-section"
-                    class="space-y-1.5"
-                  >
-                    <p class="text-[11px] font-medium text-muted">
-                      Screenshot ({{ run.screenshot.width }}×{{ run.screenshot.height }})
-                    </p>
-                    <div
-                      v-if="screenshotStates[run.tool_run_id]?.status === 'loading'"
-                      class="rounded-lg border border-default bg-muted px-3 py-2 text-[11px] text-muted"
-                    >
-                      Loading screenshot…
-                    </div>
-                    <button
-                      v-else-if="screenshotStates[run.tool_run_id]?.status === 'ready' && screenshotStates[run.tool_run_id]?.objectUrl"
-                      type="button"
-                      data-testid="tool-run-screenshot-thumb-btn"
-                      class="block overflow-hidden rounded-lg border border-default bg-elevated transition hover:opacity-90"
-                      @click="openLightbox(
-                        screenshotStates[run.tool_run_id]!.objectUrl!,
-                        run.browser_meta?.page_title || run.tool_name,
-                        run.browser_meta?.redacted_url || `${run.screenshot.width}×${run.screenshot.height}`,
-                      )"
-                    >
-                      <img
-                        data-testid="tool-run-screenshot-thumb"
-                        :src="screenshotStates[run.tool_run_id]!.objectUrl!"
-                        :alt="run.browser_meta?.page_title || 'Browser screenshot'"
-                        class="max-h-48 w-full object-contain"
-                      >
-                    </button>
-                    <div
-                      v-else-if="screenshotStates[run.tool_run_id]?.status === 'error'"
-                      class="rounded-lg border border-default bg-muted px-3 py-2 text-[11px] text-error"
-                    >
-                      {{ screenshotStates[run.tool_run_id]?.error }}
-                    </div>
-                    <div
-                      v-else
-                      data-testid="tool-run-screenshot-expired"
-                      class="rounded-lg border border-dashed border-default bg-muted px-3 py-2 text-[11px] text-muted"
-                    >
-                      Screenshot expired
-                    </div>
-                  </div>
+                  <BrowserTraceRunDetails
+                    :run="run"
+                    :screenshot-state="screenshotStates[run.tool_run_id]"
+                    meta-test-id="bg-tool-run-browser-meta"
+                    @open-lightbox="openLightbox"
+                  />
 
                   <div class="space-y-1">
                     <p class="text-[11px] font-medium text-muted">
@@ -432,33 +375,10 @@ watch(
         </template>
       </div>
 
-      <div
-        v-if="lightbox"
-        data-testid="screenshot-lightbox"
-        class="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4"
-        @click.self="closeLightbox"
-      >
-        <div class="relative flex max-h-full max-w-5xl flex-col gap-2 rounded-xl border border-default bg-default p-3 shadow-2xl">
-          <div class="flex items-center justify-between gap-4">
-            <p class="truncate font-mono text-xs text-muted">
-              {{ lightbox.caption }}
-            </p>
-            <button
-              type="button"
-              data-testid="screenshot-lightbox-close"
-              class="rounded-md border border-default bg-muted px-2 py-1 text-xs font-medium text-default hover:bg-elevated"
-              @click="closeLightbox"
-            >
-              Close
-            </button>
-          </div>
-          <img
-            :src="lightbox.url"
-            :alt="lightbox.alt"
-            class="max-h-[80vh] max-w-full rounded-lg object-contain"
-          >
-        </div>
-      </div>
+      <BrowserScreenshotLightbox
+        :lightbox="lightbox"
+        @close="closeLightbox"
+      />
     </template>
   </USlideover>
 </template>

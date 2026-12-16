@@ -263,6 +263,113 @@ class TestToolSchemaTranslationAndStripping:
         assert not mgr.is_running("playwright")
         assert closes == 2
 
+    async def test_real_manager_idle_timeout_shuts_down_and_defers_while_lease_active(
+        self,
+    ) -> None:
+        """Host-side idle timer shuts down idle MCP subprocess and defers while lease is held."""
+        import asyncio
+
+        starts = 0
+        closes = 0
+
+        class _StubSession:
+            def __init__(self) -> None:
+                self.closed = False
+
+            async def list_tools(self) -> list[McpToolDefinition]:
+                return [
+                    McpToolDefinition(
+                        name="browser_snapshot",
+                        description="Snapshot",
+                        input_schema={"type": "object", "properties": {}},
+                    )
+                ]
+
+            async def call_tool(self, name: str, arguments: dict[str, Any]) -> McpToolCallResult:
+                return McpToolCallResult(text=f"ok:{name}")
+
+            async def close(self) -> None:
+                nonlocal closes
+                if not self.closed:
+                    self.closed = True
+                    closes += 1
+
+        async def _connector(cfg: McpServerConfig) -> Any:
+            nonlocal starts
+            starts += 1
+            return _StubSession()
+
+        lease = BrowserLeaseManager()
+        mgr = McpClientManager(
+            session_connector=_connector,
+            idle_timeout_seconds=0.05,
+            browser_lease=lease,
+        )
+        mgr.register_server(
+            McpServerConfig(
+                name="playwright",
+                command="playwright-mcp",
+                args=["--headless"],
+            )
+        )
+
+        # Acquire lease before starting session -> idle timeout must defer while lease is active
+        assert lease.acquire("turn:active") is True
+        res = await mgr.call_tool("playwright", "browser_snapshot", {})
+        assert res.text == "ok:browser_snapshot"
+        assert mgr.is_running("playwright")
+        assert starts == 1
+
+        # Wait longer than idle timeout while lease is still held -> must stay running
+        await asyncio.sleep(0.09)
+        assert mgr.is_running("playwright")
+        assert closes == 0
+
+        # Release lease -> resets timer, then shuts down after idle timeout elapses
+        assert lease.release("turn:active") is True
+        await asyncio.sleep(0.09)
+        assert not mgr.is_running("playwright")
+        assert closes == 1
+
+        # Calling again restarts lazily
+        res2 = await mgr.call_tool("playwright", "browser_snapshot", {})
+        assert res2.text == "ok:browser_snapshot"
+        assert mgr.is_running("playwright")
+        assert starts == 2
+
+        await mgr.shutdown()
+        assert not mgr.is_running("playwright")
+        assert closes == 2
+
+    async def test_real_manager_idle_timeout_disabled_when_non_positive(self) -> None:
+        """Non-positive idle_timeout_seconds disables host-side idle shutdown."""
+        import asyncio
+
+        closes = 0
+
+        class _StubSession:
+            async def list_tools(self) -> list[McpToolDefinition]:
+                return []
+
+            async def call_tool(self, name: str, arguments: dict[str, Any]) -> McpToolCallResult:
+                return McpToolCallResult(text="ok")
+
+            async def close(self) -> None:
+                nonlocal closes
+                closes += 1
+
+        async def _connector(cfg: McpServerConfig) -> Any:
+            return _StubSession()
+
+        mgr = McpClientManager(session_connector=_connector, idle_timeout_seconds=0)
+        mgr.register_server(McpServerConfig(name="playwright", command="pw", args=["--headless"]))
+        await mgr.call_tool("playwright", "browser_snapshot", {})
+        await asyncio.sleep(0.05)
+        assert mgr.is_running("playwright")
+        assert closes == 0
+        await mgr.shutdown()
+        assert closes == 1
+
 
 class TestBrowserLeaseManager:
     def test_exclusive_acquire_reentrant_contention_transfer_and_release(self) -> None:
