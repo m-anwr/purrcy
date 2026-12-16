@@ -288,7 +288,7 @@ function handleSubmit(): void {
     return
   }
   const text = draft.value.trim()
-  if (!text || imagesUploading.value) {
+  if ((!text && readyAttachmentIds.value.length === 0) || imagesUploading.value) {
     return
   }
   if (composerImages.value.some(i => i.status === 'error')) {
@@ -664,7 +664,7 @@ const effectiveActiveBackgroundTasks = computed(() =>
             !pairedDevice
               || composerBlockedByMissingProvider
               || connectionStatus !== 'connected'
-              || !draft.trim()
+              || (!draft.trim() && readyAttachmentIds.length === 0)
               || imagesUploading
           "
         >

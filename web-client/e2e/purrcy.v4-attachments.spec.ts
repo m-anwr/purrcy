@@ -35,6 +35,37 @@ test.describe.serial('Image attachments', () => {
     await page.getByTestId('screenshot-lightbox-close').click()
     await expect(page.getByTestId('screenshot-lightbox')).toBeHidden()
   })
+
+  test('sends an image-only message without typing any text', async ({ page, request }) => {
+    await ensureProviderConfigured(request)
+    await pairViaDeepLink(page, request, 'Image Only Device')
+
+    const sendBtn = page.getByRole('button', { name: 'Send', exact: true })
+    await expect(sendBtn).toBeDisabled()
+
+    await page.getByTestId('composer-file-input').setInputFiles({
+      name: 'only-image.png',
+      mimeType: 'image/png',
+      buffer: PNG,
+    })
+    await expect(page.getByTestId('composer-image')).toHaveCount(1)
+    await expect(sendBtn).toBeEnabled({ timeout: 15_000 })
+
+    const assistantCountBefore = await page.locator('article[data-role="assistant"]').count()
+    await sendBtn.click()
+
+    await expect(page.getByTestId('composer-image')).toHaveCount(0)
+    const userBubble = page.locator('article[data-role="user"]').last()
+    const thumb = userBubble.getByTestId('bubble-attachments').getByTestId('attachment-thumb')
+    await expect(thumb).toBeVisible({ timeout: 15_000 })
+    await expect(thumb.locator('img')).toBeVisible()
+    await expect(userBubble.locator('p[data-role="user"]')).toHaveCount(0)
+
+    await expect(page.locator('article[data-role="assistant"]')).toHaveCount(
+      assistantCountBefore + 1,
+      { timeout: 15_000 },
+    )
+  })
 })
 
 test.describe.serial('Markdown rendering', () => {
