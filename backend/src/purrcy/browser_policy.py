@@ -6,7 +6,7 @@ import ipaddress
 import json
 import os
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -43,6 +43,7 @@ HIGH_RISK_BROWSER_TOOLS: frozenset[str] = frozenset(
         "browser_network_request",
     }
 )
+WEB_TAINT_RISK_BADGE = "Web-tainted"
 
 _REDACTED_URL_PARAM_SET: frozenset[str] = frozenset(DEFAULT_REDACTED_URL_PARAMS)
 
@@ -134,10 +135,14 @@ def _empty_origin_set() -> set[str]:
 
 @dataclass(slots=True)
 class BrowserExecutionContext:
-    """Per-Turn or per-Agent-Task browser origin and site-interaction grant state."""
+    """Per-Turn or per-Agent-Task browser origin, site-interaction grant, and web-taint state."""
 
     approved_origins: set[str] = field(default_factory=_empty_origin_set)
     approved_interaction_origins: set[str] = field(default_factory=_empty_origin_set)
+    web_tainted: bool = False
+
+    def mark_web_tainted(self) -> None:
+        self.web_tainted = True
 
     def grant_navigation_origin(self, raw_url_or_origin: str) -> str | None:
         norm = normalize_origin(raw_url_or_origin)
@@ -383,6 +388,131 @@ def check_credential_upload_path(
                 "is unconditionally blocked."
             )
     return None
+
+
+def is_path_in_browser_downloads(
+    raw_path: str | Path,
+    *,
+    downloads_dir: Path | None,
+    default_working_dir: Path | None = None,
+    allow_root_dir: bool = False,
+) -> bool:
+    """Return True iff raw_path canonically resolves inside Purrcy's browser-downloads dir."""
+    if downloads_dir is None:
+        return False
+    raw_str = str(raw_path).strip()
+    if not raw_str:
+        return False
+    try:
+        canonical_root = downloads_dir.expanduser().resolve()
+        candidate = Path(raw_str).expanduser()
+        if not candidate.is_absolute():
+            base = default_working_dir if default_working_dir is not None else Path.cwd()
+            candidate = base / candidate
+        resolved = candidate.resolve()
+    except OSError:
+        return False
+    if not resolved.is_relative_to(canonical_root):
+        return False
+    return allow_root_dir or resolved != canonical_root
+
+
+@dataclass(frozen=True, slots=True)
+class BrowserDownloadRecord:
+    """Metadata for a file saved into Purrcy's configured browser-downloads directory."""
+
+    path: str
+    filename: str
+    byte_size: int
+
+
+def snapshot_downloads_dir(downloads_dir: Path | None) -> dict[Path, tuple[int, int]]:
+    """Capture a lightweight (mtime_ns, size) snapshot of regular files in downloads_dir."""
+    if downloads_dir is None:
+        return {}
+    try:
+        canonical_root = downloads_dir.expanduser().resolve()
+        if not canonical_root.is_dir():
+            return {}
+        snapshot: dict[Path, tuple[int, int]] = {}
+        for entry in canonical_root.rglob("*"):
+            try:
+                if entry.is_symlink() or not entry.is_file():
+                    continue
+                resolved = entry.resolve()
+                if not resolved.is_relative_to(canonical_root):
+                    continue
+                stat = resolved.stat()
+                snapshot[resolved] = (stat.st_mtime_ns, stat.st_size)
+            except OSError:
+                continue
+        return snapshot
+    except OSError:
+        return {}
+
+
+def detect_browser_downloads(
+    *,
+    downloads_dir: Path | None,
+    before_snapshot: Mapping[Path, tuple[int, int]],
+    raw_output_text: str,
+) -> list[BrowserDownloadRecord]:
+    """Detect files downloaded during a browser tool call with path, filename, and byte size."""
+    if downloads_dir is None:
+        return []
+    try:
+        canonical_root = downloads_dir.expanduser().resolve()
+    except OSError:
+        return []
+
+    after_snapshot = snapshot_downloads_dir(canonical_root)
+    detected: dict[Path, BrowserDownloadRecord] = {}
+
+    for path, (mtime_ns, size) in after_snapshot.items():
+        prev = before_snapshot.get(path)
+        if prev is None or prev != (mtime_ns, size):
+            detected[path] = BrowserDownloadRecord(
+                path=str(path),
+                filename=path.name,
+                byte_size=size,
+            )
+
+    if raw_output_text:
+        for path, (_, size) in after_snapshot.items():
+            if path not in detected and str(path) in raw_output_text:
+                detected[path] = BrowserDownloadRecord(
+                    path=str(path),
+                    filename=path.name,
+                    byte_size=size,
+                )
+
+    return sorted(detected.values(), key=lambda rec: rec.path)
+
+
+def format_browser_downloads_summary(records: Sequence[BrowserDownloadRecord]) -> str:
+    """Format detected browser downloads with exact path, filename, and byte size."""
+    if not records:
+        return ""
+    lines = ["Downloaded files:"]
+    for rec in records:
+        lines.append(
+            f"- filename: {rec.filename} | path: {rec.path} | byte_size: {rec.byte_size} bytes"
+        )
+    return "\n".join(lines)
+
+
+def is_safe_downloads_glob(raw_glob: object) -> bool:
+    """Return False if a file_list glob pattern could traverse outside the target directory."""
+    if raw_glob is None:
+        return True
+    if not isinstance(raw_glob, str):
+        return False
+    pattern = raw_glob.strip()
+    if not pattern:
+        return True
+    if pattern.startswith(("/", "\\", "~")):
+        return False
+    return ".." not in Path(pattern).parts
 
 
 def parse_snapshot_refs(snapshot_text: str) -> dict[str, str]:

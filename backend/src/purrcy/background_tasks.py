@@ -115,6 +115,7 @@ class BackgroundTaskNotification:
     exit_code: int | None
     error_message: str | None
     completed_at: str
+    web_tainted: bool = False
 
 
 @dataclass(slots=True)
@@ -552,6 +553,7 @@ class BackgroundTaskManager:
         asyncio_task: asyncio.Task[None],
         initial_status: Literal["running", "awaiting_approval"] = "running",
         initial_progress_preview: str = "Thinking...",
+        web_tainted: bool = False,
     ) -> BackgroundTaskSnapshot:
         """Register an in-flight foreground Turn as a running background Agent Task."""
         if self._llm_router is None:
@@ -568,9 +570,9 @@ class BackgroundTaskManager:
             """
             INSERT INTO background_tasks (
                 id, kind, title, status, origin_turn_id, brief_or_command,
-                created_at, started_at
+                web_tainted, created_at, started_at
             )
-            VALUES (?, 'agent', ?, ?, ?, ?, ?, ?)
+            VALUES (?, 'agent', ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 task_id,
@@ -578,6 +580,7 @@ class BackgroundTaskManager:
                 initial_status,
                 origin_turn_id,
                 cleaned_brief,
+                int(web_tainted),
                 now,
                 now,
             ),
@@ -711,6 +714,7 @@ class BackgroundTaskManager:
         error_message: str | None,
         duration_ms: int,
         notify: bool,
+        web_tainted: bool = False,
     ) -> None:
         """Finalize a promoted Turn that finished, failed, or was cancelled before handoff."""
         if self._shutting_down and status == "cancelled":
@@ -723,6 +727,7 @@ class BackgroundTaskManager:
             error_message=error_message,
             duration_ms=duration_ms,
             notify=notify,
+            web_tainted=web_tainted,
         )
 
     async def _build_agent_initial_messages(
@@ -1202,11 +1207,15 @@ class BackgroundTaskManager:
                     )
                     continue
 
+                was_tainted_h = browser_context.web_tainted
                 result = await self._tool_runner.resume_after_browser_handoff(
                     raw_url,
                     lease_owner=f"task:{task_id}",
                     started=handoff_started,
+                    browser_context=browser_context,
                 )
+                if not was_tainted_h and browser_context.web_tainted:
+                    await self._mark_task_web_tainted(task_id)
                 browser_meta_json = (
                     result.browser_meta.model_dump_json()
                     if result.browser_meta is not None
@@ -1290,7 +1299,9 @@ class BackgroundTaskManager:
                     )
                     continue
 
-                preview = self._tool_runner.build_approval_request(tc.name, parsed_args)
+                preview = self._tool_runner.build_approval_request(
+                    tc.name, parsed_args, browser_context=browser_context
+                )
                 await self._update_task_snapshot(
                     task_id,
                     status="awaiting_approval",
@@ -1416,6 +1427,7 @@ class BackgroundTaskManager:
             if tc.name in ("background_task_list", "background_task_inspect"):
                 result = await self.execute_read_tool(tc.name, parsed_args)
             else:
+                was_tainted = browser_context.web_tainted
                 result = await self._tool_runner.execute(
                     tc.name,
                     parsed_args,
@@ -1426,6 +1438,8 @@ class BackgroundTaskManager:
                     tool_run_id=tool_run_id,
                     active_llm_role=llm_role,
                 )
+                if not was_tainted and browser_context.web_tainted:
+                    await self._mark_task_web_tainted(task_id)
             browser_meta_json = (
                 result.browser_meta.model_dump_json() if result.browser_meta is not None else None
             )
@@ -1586,6 +1600,7 @@ class BackgroundTaskManager:
                 error_message=None,
                 duration_ms=int((time.monotonic() - started_monotonic) * 1000),
                 notify=True,
+                web_tainted=effective_browser_context.web_tainted,
             )
         except asyncio.CancelledError:
             cancel_status, cancel_error = self._cancellation_outcome()
@@ -1597,6 +1612,7 @@ class BackgroundTaskManager:
                 error_message=cancel_error,
                 duration_ms=int((time.monotonic() - started_monotonic) * 1000),
                 notify=False,
+                web_tainted=effective_browser_context.web_tainted,
             )
         except Exception as exc:
             await self._finalize_agent_task(
@@ -1607,7 +1623,16 @@ class BackgroundTaskManager:
                 error_message=str(exc) or type(exc).__name__,
                 duration_ms=int((time.monotonic() - started_monotonic) * 1000),
                 notify=True,
+                web_tainted=effective_browser_context.web_tainted,
             )
+
+    async def _mark_task_web_tainted(self, task_id: str) -> None:
+        """Persist web_tainted = 1 on background_tasks as soon as taint activates."""
+        await self._db.connection.execute(
+            "UPDATE background_tasks SET web_tainted = 1 WHERE id = ?",
+            (task_id,),
+        )
+        await self._db.connection.commit()
 
     async def _finalize_terminal_task(
         self,
@@ -1624,6 +1649,7 @@ class BackgroundTaskManager:
         model_used: str | None = None,
         exit_code: int | None = None,
         tool_run_update: tuple[str, bool] | None = None,
+        web_tainted: bool = False,
     ) -> None:
         """Persist terminal state, pop active handle, broadcast, log, and notify."""
         if self._browser_lease is not None:
@@ -1640,6 +1666,7 @@ class BackgroundTaskManager:
                     output_text = ?,
                     exit_code = COALESCE(?, exit_code),
                     error_message = ?,
+                    web_tainted = MAX(web_tainted, ?),
                     completed_at = ?
                 WHERE id = ?
                 """,
@@ -1650,6 +1677,7 @@ class BackgroundTaskManager:
                     db_output,
                     exit_code,
                     sanitized_error,
+                    int(web_tainted),
                     completed_at,
                     task_id,
                 ),
@@ -1728,6 +1756,7 @@ class BackgroundTaskManager:
         error_message: str | None,
         duration_ms: int,
         notify: bool,
+        web_tainted: bool = False,
     ) -> None:
         sanitized_output = sanitize_text(raw_output)
         db_output, _ = truncate_head_tail(sanitized_output, DB_OUTPUT_MAX_BYTES)
@@ -1748,6 +1777,7 @@ class BackgroundTaskManager:
             duration_ms=duration_ms,
             notify=notify,
             model_used=model_used,
+            web_tainted=web_tainted,
         )
 
     async def list_tasks(
@@ -1952,7 +1982,7 @@ class BackgroundTaskManager:
         cursor = await self._db.connection.execute(
             f"""
             SELECT id, kind, title, status, result_summary, output_text,
-                   exit_code, error_message, completed_at
+                   exit_code, error_message, completed_at, web_tainted
             FROM background_tasks
             WHERE status IN ({placeholders})
               AND notification_delivered_at IS NULL
@@ -1984,6 +2014,7 @@ class BackgroundTaskManager:
                         None if row["error_message"] is None else str(row["error_message"])
                     ),
                     completed_at=("" if row["completed_at"] is None else str(row["completed_at"])),
+                    web_tainted=bool(row["web_tainted"]),
                 )
             )
         return notifications

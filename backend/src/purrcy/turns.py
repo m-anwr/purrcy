@@ -427,6 +427,7 @@ class TurnOrchestrator:
             initial_stage_text = (
                 "Searching context..." if self._tier2_store is not None else "Thinking..."
             )
+            initial_web_tainted = any(item.web_tainted for item in injected_notifications)
             active = _ActiveTurn(
                 turn_id=turn_id,
                 mascot_state=MascotState.THINKING,
@@ -434,6 +435,7 @@ class TurnOrchestrator:
                 started_at=started_at,
                 user_text=cleaned_text,
                 started_monotonic=started_monotonic,
+                browser_context=BrowserExecutionContext(web_tainted=initial_web_tainted),
             )
             self._active = active
 
@@ -530,6 +532,7 @@ class TurnOrchestrator:
                     asyncio_task=active.task,
                     initial_status=initial_status,
                     initial_progress_preview=active.stage_text,
+                    web_tainted=active.browser_context.web_tainted,
                 )
             except (BackgroundTaskCapacityError, ValueError):
                 active.backgrounded = False
@@ -630,6 +633,7 @@ class TurnOrchestrator:
                 await self._db.connection.commit()
 
                 stage_text = "Reviewing background task results..."
+                initial_web_tainted = any(item.web_tainted for item in undelivered)
                 active = _ActiveTurn(
                     turn_id=turn_id,
                     mascot_state=MascotState.THINKING,
@@ -637,6 +641,7 @@ class TurnOrchestrator:
                     started_at=started_at,
                     user_text="Background task follow-up",
                     started_monotonic=started_monotonic,
+                    browser_context=BrowserExecutionContext(web_tainted=initial_web_tainted),
                 )
                 self._active = active
 
@@ -1211,6 +1216,7 @@ class TurnOrchestrator:
             raw_url,
             lease_owner=resumed_lease_owner,
             started=handoff_started,
+            browser_context=active.browser_context,
         )
         browser_meta_json = (
             result.browser_meta.model_dump_json() if result.browser_meta is not None else None
@@ -1365,6 +1371,7 @@ class TurnOrchestrator:
                     starting_iteration=0,
                     starting_tool_ordinal=tool_ordinal,
                     initial_model_used=metrics.model_id,
+                    browser_context=active.browser_context,
                 )
                 return
 
@@ -1390,6 +1397,7 @@ class TurnOrchestrator:
                             error_message=None,
                             duration_ms=int((time.monotonic() - started_monotonic) * 1000),
                             notify=True,
+                            web_tainted=active.browser_context.web_tainted,
                         )
                         return
                     messages.append(
@@ -1418,6 +1426,7 @@ class TurnOrchestrator:
                         starting_tool_ordinal=tool_ordinal,
                         initial_model_used=metrics.model_id,
                         pending_tool_calls=tool_calls,
+                        browser_context=active.browser_context,
                     )
                     return
 
@@ -1544,7 +1553,9 @@ class TurnOrchestrator:
                     approval_status: Literal["auto", "approved", "rejected", "expired"] = "auto"
 
                     if needs_gate:
-                        preview = self._tool_runner.build_approval_request(tc.name, parsed_args)
+                        preview = self._tool_runner.build_approval_request(
+                            tc.name, parsed_args, browser_context=active.browser_context
+                        )
                         approval_id, decision = await self._await_approval(
                             active=active,
                             tool_name=tc.name,
@@ -1884,6 +1895,7 @@ class TurnOrchestrator:
                     error_message="Background Task cancelled.",
                     duration_ms=int((time.monotonic() - started_monotonic) * 1000),
                     notify=False,
+                    web_tainted=active.browser_context.web_tainted,
                 )
                 return
             await self._finish_turn_failure(
@@ -1912,6 +1924,7 @@ class TurnOrchestrator:
                     error_message=str(exc) or type(exc).__name__,
                     duration_ms=int((time.monotonic() - started_monotonic) * 1000),
                     notify=True,
+                    web_tainted=active.browser_context.web_tainted,
                 )
                 return
             await self._finish_turn_failure(
