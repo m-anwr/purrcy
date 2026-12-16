@@ -689,6 +689,43 @@ describe('RealtimeSession watchdog, keepalives, backoff, and smart retry', () =>
 
     session.dispose()
   })
+
+  it('allows sendPrompt with empty/whitespace text when attachmentIds are provided and rejects empty without attachments', () => {
+    const sockets: FakeWebSocket[] = []
+    const session = new RealtimeSession({
+      getHostUrl: () => 'https://host.example',
+      getAccessToken: () => 'tok-1',
+      refreshAccessToken: async () => false,
+      authorizedFetch: async () =>
+        makeTimelineResponse({ messages: [], latest_seq: 0, has_more: false }),
+      createWebSocket: (url) => {
+        const ws = new FakeWebSocket(url)
+        sockets.push(ws)
+        return ws
+      },
+      generateId: () => 'cmsg-img-only',
+    })
+
+    session.connect()
+    const ws = sockets[0]!
+    ws.open()
+    ws.receive({ type: 'session.snapshot', latest_seq: 0 })
+
+    expect(session.sendPrompt('   ', [])).toBe(false)
+    expect(ws.sent.filter((e) => e.type === 'prompt.send')).toHaveLength(0)
+
+    expect(session.sendPrompt('   ', ['att_1'])).toBe(true)
+    expect(ws.sent.filter((e) => e.type === 'prompt.send')).toEqual([
+      {
+        type: 'prompt.send',
+        client_msg_id: 'cmsg-img-only',
+        text: '',
+        attachment_ids: ['att_1'],
+      },
+    ])
+
+    session.dispose()
+  })
 })
 
 describe('FloatingStatusStage compact collapse and inline Retry control', () => {

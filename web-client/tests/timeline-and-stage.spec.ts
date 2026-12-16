@@ -297,6 +297,53 @@ describe('TimelineBubble', () => {
     })
 
     expect(wrapper.find('[data-testid="bubble-attachments"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="bubble-attachments"]').classes()).toContain('mb-2')
     expect(wrapper.findAll('[data-testid="attachment-thumb"]')).toHaveLength(1)
+  })
+
+  it('omits empty text block and bottom attachment margin for image-only user bubbles', () => {
+    const wrapper = mount(TimelineBubble, {
+      props: {
+        role: 'user',
+        content: '',
+        createdAt: '2026-12-14T00:05:00Z',
+        attachments: [{ attachment_id: 'att_1', width: 64, height: 32 }],
+        loadAttachment: () => Promise.resolve(null),
+      },
+      global: {
+        stubs: {
+          ...global.stubs,
+          AttachmentThumb: { template: '<button data-testid="attachment-thumb" />' },
+        },
+      },
+    })
+
+    const attWrap = wrapper.find('[data-testid="bubble-attachments"]')
+    expect(attWrap.exists()).toBe(true)
+    expect(attWrap.classes()).not.toContain('mb-2')
+    expect(wrapper.find('p[data-role="user"]').exists()).toBe(false)
+  })
+
+  it('omits empty Markdown block and bottom attachment margin for image-only assistant bubbles', () => {
+    const wrapper = mount(TimelineBubble, {
+      props: {
+        role: 'assistant',
+        content: '',
+        createdAt: '2026-12-14T00:05:00Z',
+        attachments: [{ attachment_id: 'att_2', width: 64, height: 32 }],
+        loadAttachment: () => Promise.resolve(null),
+      },
+      global: {
+        stubs: {
+          ...global.stubs,
+          AttachmentThumb: { template: '<button data-testid="attachment-thumb" />' },
+        },
+      },
+    })
+
+    const attWrap = wrapper.find('[data-testid="bubble-attachments"]')
+    expect(attWrap.exists()).toBe(true)
+    expect(attWrap.classes()).not.toContain('mb-2')
+    expect(wrapper.find('[data-testid="md"]').exists()).toBe(false)
   })
 })

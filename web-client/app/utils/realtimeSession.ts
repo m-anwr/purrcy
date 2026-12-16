@@ -294,7 +294,7 @@ export class RealtimeSession {
 
   sendPrompt(text: string, attachmentIds: string[] = []): boolean {
     const trimmed = text.trim()
-    if (!trimmed) {
+    if (!trimmed && attachmentIds.length === 0) {
       return false
     }
     const clientMsgId = this.generateId()
