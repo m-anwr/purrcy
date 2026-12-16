@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol, cast, runtime_checkable
@@ -40,6 +40,7 @@ logger = logging.getLogger(__name__)
 
 _MODEL_ROUTING_SETTINGS_KEY = "model_routing"
 _PROVIDER_INSTANCES_SETTINGS_KEY = "provider_instances"
+_VISION_CAPABILITIES_SETTINGS_KEY = "model_capabilities"
 _MODEL_CACHE_TTL_SECONDS = 300.0
 _MAX_REGISTRY_MODELS = 150
 
@@ -119,6 +120,22 @@ def _normalize_model_id(provider_type: ProviderType, raw_id: str) -> str:
 
 def _utc_now_iso() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def _reported_vision_support(item: Mapping[str, Any]) -> bool | None:
+    """Read provider-reported image support from a model listing entry.
+
+    OpenRouter exposes the accepted input modalities per model
+    (``architecture.input_modalities``); entries without that metadata stay
+    unknown so LiteLLM's registry can decide instead.
+    """
+    architecture = cast(dict[str, Any] | None, item.get("architecture"))
+    if not isinstance(architecture, dict):
+        return None
+    raw_modalities = cast(list[Any], architecture.get("input_modalities"))
+    if not raw_modalities:
+        return None
+    return any(str(modality).strip().lower() == "image" for modality in raw_modalities)
 
 
 def list_registry_models(
@@ -275,7 +292,13 @@ class HttpProviderDiscoveryClient:
                 continue
             full_id = _normalize_model_id(provider_id, raw_id)
             label = str(typed_item.get("display_name") or typed_item.get("name") or raw_id)
-            options.append(ModelOption(id=full_id, label=label))
+            options.append(
+                ModelOption(
+                    id=full_id,
+                    label=label,
+                    supports_vision=_reported_vision_support(typed_item),
+                )
+            )
         return sorted(options, key=lambda opt: opt.id)
 
     async def verify(
@@ -337,6 +360,8 @@ class ProviderSettingsService:
         self._on_settings_updated = on_settings_updated
         self._cache_ttl = cache_ttl_seconds
         self._model_cache: dict[tuple[str, str], _CacheEntry] = {}
+        self._vision_capabilities: dict[str, bool] = {}
+        self._openrouter_models_cache: tuple[float, list[ModelOption]] | None = None
 
     async def initialize(self) -> None:
         """Seed SQLite model routing from static TOML defaults on first boot and sync router."""
@@ -357,10 +382,147 @@ class ProviderSettingsService:
             }
             await self._write_setting(_MODEL_ROUTING_SETTINGS_KEY, seeded)
 
+        self._vision_capabilities = await self._read_vision_capabilities()
+        self._register_capability_prober()
+
         try:
             await self.sync_router()
         except SecretStoreError as exc:
             logger.warning("Skipping initial router key sync (%s): %s", exc.code, exc.message)
+
+    def _register_capability_prober(self) -> None:
+        """Let the router learn provider-reported capabilities for unknown models."""
+        setter = getattr(self._llm_router, "set_vision_capability_prober", None)
+        if callable(setter):
+            setter(self._probe_vision_capabilities)
+
+    async def _read_vision_capabilities(self) -> dict[str, bool]:
+        stored = await self._read_setting(_VISION_CAPABILITIES_SETTINGS_KEY)
+        if stored is None:
+            return {}
+        data, _ = stored
+        raw = data.get("models", {})
+        if not isinstance(raw, dict):
+            return {}
+        capabilities: dict[str, bool] = {}
+        for model_id, value in cast(dict[Any, Any], raw).items():
+            cleaned = str(model_id).strip()
+            if cleaned and isinstance(value, bool):
+                capabilities[cleaned] = value
+        return capabilities
+
+    async def _write_vision_capabilities(self, capabilities: Mapping[str, bool]) -> bool:
+        """Persist provider-reported vision capabilities; returns True when anything changed."""
+        merged = {**self._vision_capabilities, **capabilities}
+        if merged == self._vision_capabilities:
+            return False
+        self._vision_capabilities = merged
+        await self._write_setting(
+            _VISION_CAPABILITIES_SETTINGS_KEY, {"models": dict(sorted(merged.items()))}
+        )
+        return True
+
+    async def _probe_vision_capabilities(self, model_ids: Sequence[str]) -> dict[str, bool]:
+        """Learn provider-reported vision capabilities for the given model IDs."""
+        results: dict[str, bool] = {}
+        by_provider: dict[str, list[str]] = {}
+        for model_id in model_ids:
+            cleaned = model_id.strip()
+            if not cleaned or "/" not in cleaned:
+                continue
+            provider_type = cleaned.split("/", 1)[0].strip().lower()
+            if provider_type not in _PROVIDER_TYPE_MAP:
+                continue
+            by_provider.setdefault(provider_type, []).append(cleaned)
+
+        for provider_type, models in by_provider.items():
+            if provider_type == "openrouter":
+                options = await self._list_openrouter_models()
+                for model_id in models:
+                    for option in options:
+                        if option.id == model_id and option.supports_vision is not None:
+                            results[model_id] = option.supports_vision
+            elif provider_type == "ollama":
+                for model_id in models:
+                    capability = await self._probe_ollama_vision(model_id)
+                    if capability is not None:
+                        results[model_id] = capability
+
+        if results:
+            await self._write_vision_capabilities(results)
+        return results
+
+    async def _list_openrouter_models(self) -> list[ModelOption]:
+        """Fetch the OpenRouter model list (cached) with provider-reported capabilities."""
+        now = time.monotonic()
+        cached = self._openrouter_models_cache
+        if cached is not None and cached[0] > now:
+            return cached[1]
+
+        instances = await self._read_instances()
+        record = next((rec for rec in instances if rec.provider_type == "openrouter"), None)
+        if record is None:
+            return []
+        spec = _PROVIDER_TYPE_MAP["openrouter"]
+        api_key = self._get_stored_key(record.id)
+        if api_key is None:
+            return []
+        base_url = record.base_url or spec.default_base_url
+        try:
+            models = await self._discovery.list_models(
+                "openrouter",
+                api_key=api_key,
+                base_url=base_url,
+            )
+        except Exception as exc:
+            logger.warning("OpenRouter model capability lookup failed: %s", exc)
+            return []
+        self._openrouter_models_cache = (now + self._cache_ttl, models)
+        return models
+
+    async def _learn_configured_capabilities(
+        self,
+        roles: ModelRoleRouting,
+        fallbacks: Sequence[str],
+    ) -> None:
+        """Learn provider-reported capabilities for every configured model."""
+        candidates: list[str] = []
+        role_values = [
+            roles.chat,
+            roles.utility,
+            roles.summarization,
+            roles.memory_extraction,
+            roles.browser,
+            roles.vision,
+        ]
+        for value in role_values:
+            if isinstance(value, str) and value.strip():
+                candidates.append(value.strip())
+        candidates.extend(fb.strip() for fb in fallbacks if fb.strip())
+        if not candidates:
+            return
+        await self._probe_vision_capabilities(list(dict.fromkeys(candidates)))
+
+    async def _probe_ollama_vision(self, model_id: str) -> bool | None:
+        """Ask a local Ollama server whether the model accepts image inputs."""
+        name = model_id.split("/", 1)[1] if "/" in model_id else model_id
+        instances = await self._read_instances()
+        record = next((rec for rec in instances if rec.provider_type == "ollama"), None)
+        spec = _PROVIDER_TYPE_MAP["ollama"]
+        base_url = (record.base_url if record else None) or spec.default_base_url or ""
+        if not base_url:
+            return None
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                resp = await client.post(f"{base_url.rstrip('/')}/api/show", json={"model": name})
+                resp.raise_for_status()
+                data = cast(dict[str, Any], resp.json())
+        except Exception:
+            return None
+        capabilities = cast(list[Any], data.get("capabilities"))
+        if not capabilities:
+            return None
+        return any(str(capability).strip().lower() == "vision" for capability in capabilities)
 
     async def _read_setting(self, key: str) -> tuple[dict[str, Any], str] | None:
         cursor = await self._db.connection.execute(
@@ -711,6 +873,7 @@ class ProviderSettingsService:
                             label=m.label,
                             provider_id=instance_id,
                             provider_name=provider_name,
+                            supports_vision=m.supports_vision,
                         )
                         for m in live_models
                     ]
@@ -718,6 +881,11 @@ class ProviderSettingsService:
                         models=list(tagged),
                         expires_at=now + self._cache_ttl,
                     )
+                    reported = {
+                        m.id: m.supports_vision for m in tagged if m.supports_vision is not None
+                    }
+                    if await self._write_vision_capabilities(reported):
+                        await self.sync_router()
                     return ProviderModelsResponse(
                         provider_id=instance_id,
                         provider_type=provider_type,
@@ -873,6 +1041,7 @@ class ProviderSettingsService:
         }
         updated_at = await self._write_setting(_MODEL_ROUTING_SETTINGS_KEY, payload)
 
+        await self._learn_configured_capabilities(cleaned_roles, cleaned_fallbacks)
         await self.sync_router()
         await self._emit_updated("model")
         return ModelSettingsResponse(
@@ -930,6 +1099,7 @@ class ProviderSettingsService:
                 fallback_providers=tuple(settings.fallback_providers),
                 instance_api_keys=instance_api_keys,
                 instance_base_urls=instance_base_urls,
+                vision_capabilities=dict(self._vision_capabilities),
             )
         )
 

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
 from purrcy.config import HostConfig, load_config_readonly
@@ -19,6 +19,10 @@ MODEL_ROLES: tuple[str, ...] = (
 )
 
 RouterFactory = Callable[[list[dict[str, Any]], list[dict[str, list[str]]]], Any]
+
+# Async hook used to learn provider-reported capabilities for models LiteLLM
+# does not know (e.g. a newer OpenRouter model ID).
+VisionCapabilityProber = Callable[[Sequence[str]], Awaitable[Mapping[str, bool]]]
 
 
 def _empty_str_dict() -> dict[str, str]:
@@ -63,6 +67,7 @@ class RouterConfig:
     fallback_providers: tuple[str | None, ...] = ()
     instance_api_keys: Mapping[str, str] = field(default_factory=_empty_str_dict)
     instance_base_urls: Mapping[str, str] = field(default_factory=_empty_str_dict)
+    vision_capabilities: Mapping[str, bool] = field(default_factory=dict)  # pyright: ignore[reportUnknownVariableType]
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,6 +146,60 @@ def model_supports_vision(model_id: str | None) -> bool:
         return bool(litellm.supports_vision(model=model_id.strip()))
     except Exception:
         return False
+
+
+def _registry_knows_model(model_id: str) -> bool:
+    """Return True when LiteLLM's registry has an entry for the model (vision support or not)."""
+    import litellm
+
+    known = cast(dict[str, Any], litellm.model_cost)  # pyright: ignore[reportUnknownMemberType]
+    if model_id in known:
+        return True
+    if "/" not in model_id:
+        return False
+    prefix, bare = model_id.split("/", 1)
+    provider_models = litellm.models_by_provider.get(prefix.lower())
+    if provider_models is None:
+        return False
+    return bare in provider_models or f"{prefix}/{bare}" in provider_models
+
+
+def registry_vision_capability(model_id: str | None) -> bool | None:
+    """Tri-state vision capability from LiteLLM's registry.
+
+    Returns True/False when the registry knows the model, and None when the
+    registry has no entry for it (unknown capability, e.g. a newer model ID or a
+    provider-specific model name that LiteLLM does not track).
+    """
+    if not model_id or not model_id.strip():
+        return None
+    cleaned = model_id.strip()
+    if model_supports_vision(cleaned):
+        return True
+    try:
+        return False if _registry_knows_model(cleaned) else None
+    except Exception:
+        return None
+
+
+def resolve_vision_capability(
+    model_id: str | None,
+    reported: Mapping[str, bool] | None = None,
+) -> bool | None:
+    """Resolve a model's vision capability.
+
+    Provider-reported capabilities (e.g. OpenRouter's ``input_modalities``) are
+    authoritative; otherwise LiteLLM's registry decides, and unknown models stay
+    unknown (``None``) instead of being assumed text-only.
+    """
+    if not model_id or not model_id.strip():
+        return None
+    cleaned = model_id.strip()
+    if reported:
+        value = reported.get(cleaned)
+        if isinstance(value, bool):
+            return value
+    return registry_vision_capability(cleaned)
 
 
 def _is_fallback_model(
@@ -237,6 +296,8 @@ class LiteLLMRouter:
         self._router_factory: RouterFactory = router_factory or _default_router_factory
         self._configured: RouterConfig | None = None
         self._snapshot: _RouterSnapshot | None = None
+        self._capability_prober: VisionCapabilityProber | None = None
+        self._probed_models: set[str] = set()
 
     def _resolve_boot_config(self) -> HostConfig:
         if self._config is not None:
@@ -361,6 +422,53 @@ class LiteLLMRouter:
             raw = self._snapshot.config.roles.get(role, "")
             return bool(raw.strip())
         return False
+
+    def _reported_vision_capabilities(self) -> Mapping[str, bool]:
+        if self._configured is not None:
+            return self._configured.vision_capabilities
+        if self._snapshot is not None:
+            return self._snapshot.config.vision_capabilities
+        return {}
+
+    def vision_capability(self, model_id: str | None) -> bool | None:
+        """Tri-state vision capability of a model: True, False, or None when unknown.
+
+        Provider-reported capabilities win over LiteLLM's registry, which does
+        not know newer or provider-specific model IDs (e.g. an OpenRouter model
+        that has been released after the installed LiteLLM version).
+        """
+        return resolve_vision_capability(model_id, self._reported_vision_capabilities())
+
+    def supports_vision(self, model_id: str | None) -> bool:
+        """Return True only when the model is known to accept image inputs."""
+        return self.vision_capability(model_id) is True
+
+    def set_vision_capability_prober(self, prober: VisionCapabilityProber | None) -> None:
+        """Register an async hook that learns provider-reported capabilities."""
+        self._capability_prober = prober
+
+    async def ensure_vision_capability(self, model_ids: Sequence[str]) -> None:
+        """Learn provider-reported vision capabilities for models without provider data."""
+        if self._capability_prober is None:
+            return
+        reported = self._reported_vision_capabilities()
+        candidates = [
+            model_id
+            for model_id in dict.fromkeys(m for m in model_ids if m)
+            if model_id not in reported and model_id not in self._probed_models
+        ]
+        if not candidates:
+            return
+        try:
+            probed = await self._capability_prober(candidates)
+        except Exception:
+            return
+        if not probed:
+            return
+        self._probed_models.update(probed.keys())
+        merged = {**reported, **probed}
+        if self._configured is not None:
+            self.configure(replace(self._configured, vision_capabilities=merged))
 
     async def complete(self, role: str, messages: list[dict[str, Any]]) -> str:
         snapshot = self._acquire_snapshot()

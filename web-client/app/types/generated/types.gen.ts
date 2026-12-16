@@ -705,6 +705,10 @@ export type ModelOption = {
      * Provider Name
      */
     provider_name?: string | null;
+    /**
+     * Supports Vision
+     */
+    supports_vision?: boolean | null;
 };
 
 /**

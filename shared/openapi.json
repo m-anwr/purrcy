@@ -1338,6 +1338,17 @@
               }
             ],
             "title": "Provider Name"
+          },
+          "supports_vision": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supports Vision"
           }
         },
         "required": [

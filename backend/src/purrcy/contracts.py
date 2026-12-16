@@ -321,6 +321,7 @@ class ModelOption(BaseModel):
     label: str
     provider_id: str | None = None
     provider_name: str | None = None
+    supports_vision: bool | None = None
 
 
 class ProviderModelsResponse(BaseModel):

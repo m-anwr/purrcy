@@ -262,6 +262,13 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <span
+            v-if="opt.supports_vision"
+            class="shrink-0 rounded bg-elevated px-1.5 py-0.5 text-[10px] font-medium text-primary"
+            title="This model accepts image inputs"
+          >
+            vision
+          </span>
+          <span
             v-if="opt.provider_name"
             class="shrink-0 rounded bg-elevated px-1.5 py-0.5 text-[10px] text-toned"
           >

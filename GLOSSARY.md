@@ -79,3 +79,7 @@ _Avoid_: Interactive takeover, manual override, remote browser session
 **Attachment**:
 An image carried by a **Timeline** message (up to 4 per message; JPEG/PNG/WebP/GIF)—added by the user through an authenticated HTTP upload, or attached by Purrcy itself with the `attach_image` tool—normalized, stored on the **Host Node** until the user deletes it, and shown as thumbnails on every **Paired Device**. Only the **Turn** it belongs to receives the pixels in model context; later **Turns** see a text placeholder.
 _Avoid_: Upload, file, media, picture
+
+**Vision Capability**:
+A model's ability to accept image inputs, resolved as one of three states—supports images, text-only, or unknown. The **Host Node** prefers what the provider reports about the model (e.g. OpenRouter's accepted input modalities) and falls back to LiteLLM's model registry; a model it has never heard of stays unknown instead of being assumed text-only, so a newer model release is not blocked by a stale registry.
+_Avoid_: Vision support, image support, multimodal flag

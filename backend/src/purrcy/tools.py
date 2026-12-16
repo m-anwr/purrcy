@@ -51,7 +51,7 @@ from purrcy.browser_screenshots import (
 from purrcy.config import BrowserConfig, ToolsConfig
 from purrcy.contracts import BrowserToolRunMeta
 from purrcy.db import Database
-from purrcy.llm import model_supports_vision
+from purrcy.llm import registry_vision_capability
 from purrcy.mcp_client import (
     PLAYWRIGHT_SERVER_NAME,
     BrowserLeaseManager,
@@ -1957,6 +1957,34 @@ class LocalToolRunner:
             return bool(checker(role))
         return False
 
+    def _vision_capability(self, model_id: str | None) -> bool | None:
+        """Tri-state vision capability of a model (True/False/None when unknown)."""
+        if self._llm_router is None:
+            return registry_vision_capability(model_id)
+        getter = getattr(self._llm_router, "vision_capability", None)
+        if callable(getter):
+            try:
+                value = getter(model_id)
+            except Exception:
+                value = None
+            if isinstance(value, bool):
+                return value
+        return registry_vision_capability(model_id)
+
+    async def _ensure_vision_capability(self, model_ids: list[str | None]) -> None:
+        """Let the router learn provider-reported capabilities for unknown models."""
+        if self._llm_router is None:
+            return
+        ensurer = getattr(self._llm_router, "ensure_vision_capability", None)
+        if not callable(ensurer):
+            return
+        try:
+            await cast(Callable[[Sequence[str]], Awaitable[None]], ensurer)(
+                [m for m in model_ids if m]
+            )
+        except Exception:
+            return
+
     async def _execute_browser_take_screenshot(
         self,
         args: dict[str, Any],
@@ -2104,16 +2132,18 @@ class LocalToolRunner:
         vision_model = self._resolve_router_model("vision")
         has_vision_override = self._has_explicit_role_override("vision")
 
-        active_supports_vision = model_supports_vision(active_model)
+        await self._ensure_vision_capability([active_model, vision_model])
+        active_capability = self._vision_capability(active_model)
         # Treat an explicitly configured vision role override as vision-capable
-        vision_supports_vision = has_vision_override or model_supports_vision(vision_model)
+        vision_capability = self._vision_capability(vision_model)
+        vision_supports_vision = has_vision_override or vision_capability is True
         dedicated_vision = has_vision_override and (
             vision_model is not None and vision_model != active_model
         )
 
         # 3-way routing rule:
         # 1. Dedicated vision override OR non-vision active model with vision-capable vision role
-        if dedicated_vision or (not active_supports_vision and vision_supports_vision):
+        if dedicated_vision or (active_capability is not True and vision_supports_vision):
             vision_prompt = question or (
                 "Provide a concise, factual description of the visible webpage layout, key UI "
                 "elements, charts, text, and controls shown in this screenshot."
@@ -2168,7 +2198,7 @@ class LocalToolRunner:
             )
 
         # 2. Vision-capable active model with unset vision -> direct role="user" attachment
-        if active_supports_vision:
+        if active_capability is True:
             summary = (
                 f"Captured {'full-page' if full_page else 'viewport'} JPEG screenshot "
                 f"({width}x{height}, {size_kb} KB) of {effective_url or 'active page'}. "

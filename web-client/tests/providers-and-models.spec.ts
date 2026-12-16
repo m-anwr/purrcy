@@ -287,6 +287,53 @@ describe('ModelsProvidersSettings component', () => {
       fallback_providers: ['prov_or2'],
     })
   })
+
+  it('marks vision-capable models in the model dropdown', async () => {
+    const wrapper = mount(ModelsProvidersSettings, {
+      props: {
+        providers: SAMPLE_PROVIDERS,
+        providerTypes: SAMPLE_PROVIDER_TYPES,
+        modelSettings: SAMPLE_SETTINGS,
+        modelsCache: {
+          prov_or1: {
+            source: 'live',
+            warning: null,
+            models: [
+              {
+                id: 'openrouter/deepseek/deepseek-v4.1-flash',
+                label: 'deepseek/deepseek-v4.1-flash',
+                provider_id: 'prov_or1',
+                provider_name: 'OpenRouter 1',
+                supports_vision: true,
+              },
+              {
+                id: 'openrouter/vendor/text-only',
+                label: 'vendor/text-only',
+                provider_id: 'prov_or1',
+                provider_name: 'OpenRouter 1',
+                supports_vision: false,
+              },
+            ],
+          },
+        },
+        loadingModels: false,
+        onCreateProvider: vi.fn(async () => SAMPLE_PROVIDERS[0]!),
+        onSaveKey: vi.fn(async () => SAMPLE_PROVIDERS[0]!),
+        onDeleteKey: vi.fn(async () => {}),
+        onVerifyDraft: vi.fn(async () => ({ ok: true, message: '', model_count: 0 })),
+        onVerify: vi.fn(async () => ({ ok: true, message: '', model_count: 0 })),
+        onLoadModels: vi.fn(async () => {}),
+        onSaveModelSettings: vi.fn(async () => {}),
+      },
+    })
+
+    await wrapper.get('[data-testid="chat-model-select-trigger"]').trigger('click')
+    const options = wrapper.findAll('[data-testid="chat-model-select-dropdown"] [role="option"]')
+    const visionOption = options.find((opt) => opt.text().includes('deepseek-v4.1-flash'))
+    const textOnlyOption = options.find((opt) => opt.text().includes('vendor/text-only'))
+    expect(visionOption?.text()).toContain('vision')
+    expect(textOnlyOption?.text()).not.toContain('vision')
+  })
 })
 
 describe('RealtimeSession settings.updated sync', () => {

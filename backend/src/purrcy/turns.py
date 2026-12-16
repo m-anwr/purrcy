@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import time
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -50,7 +51,12 @@ from purrcy.contracts import (
 )
 from purrcy.db import Database
 from purrcy.deps import LLMRouter, ToolCapableLLMRouter
-from purrcy.llm import LLMStepMetadata, LLMTextDelta, LLMToolCall, model_supports_vision
+from purrcy.llm import (
+    LLMStepMetadata,
+    LLMTextDelta,
+    LLMToolCall,
+    registry_vision_capability,
+)
 from purrcy.mcp_client import BrowserLeaseManager
 from purrcy.memory import RollingSummaryService, Tier1ContextAssembler
 from purrcy.tier2_memory import (
@@ -551,20 +557,55 @@ class TurnOrchestrator:
         has_vision_override = bool(checker("vision")) if callable(checker) else False
         chat_model = _model("chat")
         vision_model = _model("vision")
-        # Routing rule (ADR-0007): an explicitly configured vision role wins; otherwise
-        # the chat role is used when it can see images (the vision role inherits chat
-        # when unset, per ADR-0003); a vision-capable vision role is the last resort.
-        if has_vision_override and model_supports_vision(vision_model):
+        await self._ensure_vision_capability([chat_model, vision_model])
+        chat_capability = self._vision_capability(chat_model)
+        vision_capability = self._vision_capability(vision_model)
+        # Routing rule (ADR-0007): an explicitly configured vision role wins unless the
+        # provider reports that it cannot see images; otherwise the chat role is used when
+        # it can see images (the vision role inherits chat when unset, per ADR-0003); a
+        # vision-capable vision role is the last resort.
+        if has_vision_override and vision_capability is not False:
             return "vision"
-        if model_supports_vision(chat_model):
+        if chat_capability is True:
             return "chat"
-        if model_supports_vision(vision_model):
+        if vision_capability is True:
             return "vision"
+        if chat_capability is None:
+            return _reject(
+                "vision_unavailable",
+                f"Could not confirm that the chat model ({chat_model or 'unset'}) accepts "
+                "images. Open Settings to refresh the model list, or configure a "
+                "vision-capable model.",
+            )
         return _reject(
             "vision_unavailable",
-            "No configured model supports images. "
+            f"No configured model supports images (chat model: {chat_model or 'unset'}). "
             "Configure a vision-capable model in Settings.",
         )
+
+    def _vision_capability(self, model_id: str | None) -> bool | None:
+        """Tri-state vision capability of a model (True/False/None when unknown)."""
+        getter = getattr(self._llm_router, "vision_capability", None)
+        if callable(getter):
+            try:
+                value = getter(model_id)
+            except Exception:
+                value = None
+            if isinstance(value, bool):
+                return value
+        return registry_vision_capability(model_id)
+
+    async def _ensure_vision_capability(self, model_ids: list[str | None]) -> None:
+        """Let the router learn provider-reported capabilities for unknown models."""
+        ensurer = getattr(self._llm_router, "ensure_vision_capability", None)
+        if not callable(ensurer):
+            return
+        try:
+            await cast(Callable[[Sequence[str]], Awaitable[None]], ensurer)(
+                [m for m in model_ids if m]
+            )
+        except Exception:
+            return
 
     async def respond_approval(
         self,
