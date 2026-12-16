@@ -11,6 +11,10 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any, Literal, cast
 
+from purrcy.browser_screenshots import (
+    parse_screenshot_meta_json,
+    prune_browser_trace_screenshots,
+)
 from purrcy.contracts import BrowserToolRunMeta, ToolRunTraceItem, TurnTraceResponse
 from purrcy.db import Database
 
@@ -175,9 +179,16 @@ class TurnTraceService:
         self,
         db: Database,
         trace_logger: StructuredTraceLogger | None = None,
+        *,
+        browser_traces_dir: Path | None = None,
+        screenshot_retention_days: int = 7,
+        screenshot_max_mb: int = 250,
     ) -> None:
         self._db = db
         self._logger = trace_logger
+        self._browser_traces_dir = browser_traces_dir
+        self._screenshot_retention_days = screenshot_retention_days
+        self._screenshot_max_mb = screenshot_max_mb
 
     async def get_trace(self, turn_id: str) -> TurnTraceResponse | None:
         """Fetch a single sanitized Turn Trace with its ordered Tool Runs."""
@@ -220,7 +231,8 @@ class TurnTraceService:
         tr_cursor = await self._db.connection.execute(
             """
             SELECT tool_run_id, ordinal, tool_name, args_json, approval_status, approval_id,
-                   exit_code, duration_ms, output_text, truncated, created_at, browser_meta_json
+                   exit_code, duration_ms, output_text, truncated, created_at, browser_meta_json,
+                   screenshot_meta_json
             FROM tool_runs
             WHERE turn_id = ?
             ORDER BY ordinal ASC
@@ -249,6 +261,11 @@ class TurnTraceService:
                 truncated=bool(tr["truncated"]),
                 created_at=str(tr["created_at"]),
                 browser_meta=parse_browser_meta_json(tr["browser_meta_json"]),
+                screenshot=parse_screenshot_meta_json(
+                    tr["screenshot_meta_json"],
+                    tool_run_id=str(tr["tool_run_id"]),
+                    traces_dir=self._browser_traces_dir,
+                ),
             )
             for tr in tool_rows
         ]
@@ -288,10 +305,26 @@ class TurnTraceService:
         Returns the number of turns whose trace data was pruned. When ``retention_days <= 0``,
         traces are kept forever and ``0`` is returned.
         """
+        reference = now if now is not None else datetime.now(UTC)
+
+        if self._browser_traces_dir is not None:
+            pruned_screenshots = prune_browser_trace_screenshots(
+                self._browser_traces_dir,
+                retention_days=self._screenshot_retention_days,
+                max_mb=self._screenshot_max_mb,
+                now=reference,
+            )
+            if pruned_screenshots > 0 and self._logger is not None:
+                self._logger.emit(
+                    "browser_screenshots.pruned",
+                    pruned_count=pruned_screenshots,
+                    retention_days=self._screenshot_retention_days,
+                    max_mb=self._screenshot_max_mb,
+                )
+
         if retention_days <= 0:
             return 0
 
-        reference = now if now is not None else datetime.now(UTC)
         cutoff = (reference - timedelta(days=retention_days)).isoformat()
 
         cursor = await self._db.connection.execute(

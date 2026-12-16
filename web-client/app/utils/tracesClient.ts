@@ -96,6 +96,32 @@ export async function cancelBackgroundTaskRest(
   return (await response.json()) as BackgroundTaskCancelResponse
 }
 
+export type TraceScreenshotFetchResult =
+  | { status: 'ok'; blob: Blob }
+  | { status: 'expired' }
+
+export async function fetchTraceScreenshot(
+  authorizedFetch: AuthorizedFetchFn,
+  hostUrl: string,
+  toolRunId: string,
+): Promise<TraceScreenshotFetchResult> {
+  const response = await authorizedFetch(
+    hostUrl,
+    `/api/browser/traces/${encodeURIComponent(toolRunId)}/screenshot`,
+    {
+      method: 'GET',
+      headers: { Accept: 'image/*' },
+    },
+  )
+  if (response.status === 404 || response.status === 410) {
+    return { status: 'expired' }
+  }
+  if (!response.ok) {
+    throw new Error(`Failed to load screenshot (${response.status})`)
+  }
+  return { status: 'ok', blob: await response.blob() }
+}
+
 export function formatLatencyMs(latencyMs: number | null | undefined): string {
   if (typeof latencyMs !== 'number' || Number.isNaN(latencyMs)) {
     return '—'

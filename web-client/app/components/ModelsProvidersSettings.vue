@@ -54,6 +54,10 @@ const summarizationModelId = ref('')
 const summarizationProviderId = ref<string | null>(null)
 const memoryExtractionModelId = ref('')
 const memoryExtractionProviderId = ref<string | null>(null)
+const browserModelId = ref('')
+const browserProviderId = ref<string | null>(null)
+const visionModelId = ref('')
+const visionProviderId = ref<string | null>(null)
 
 const fallbackEntries = ref<FallbackEntry[]>([])
 const savingModel = ref(false)
@@ -137,6 +141,12 @@ function syncFromSettings(settings: ModelSettingsResponse | null): void {
 
   memoryExtractionModelId.value = settings.roles.memory_extraction ?? ''
   memoryExtractionProviderId.value = settings.role_providers?.memory_extraction ?? null
+
+  browserModelId.value = settings.roles.browser ?? ''
+  browserProviderId.value = settings.role_providers?.browser ?? null
+
+  visionModelId.value = settings.roles.vision ?? ''
+  visionProviderId.value = settings.role_providers?.vision ?? null
 
   fallbackEntries.value = settings.fallback_models.map((modelId, idx) => ({
     modelId,
@@ -284,6 +294,12 @@ async function handleSaveModelSettings(): Promise<void> {
     if (memoryExtractionModelId.value.trim() && memoryExtractionProviderId.value) {
       roleProviders.memory_extraction = memoryExtractionProviderId.value
     }
+    if (browserModelId.value.trim() && browserProviderId.value) {
+      roleProviders.browser = browserProviderId.value
+    }
+    if (visionModelId.value.trim() && visionProviderId.value) {
+      roleProviders.vision = visionProviderId.value
+    }
 
     await props.onSaveModelSettings({
       roles: {
@@ -291,6 +307,8 @@ async function handleSaveModelSettings(): Promise<void> {
         utility: utilityModelId.value.trim() || null,
         summarization: summarizationModelId.value.trim() || null,
         memory_extraction: memoryExtractionModelId.value.trim() || null,
+        browser: browserModelId.value.trim() || null,
+        vision: visionModelId.value.trim() || null,
       },
       role_providers: roleProviders,
       fallback_models: fallbackEntries.value.map((e) => e.modelId),
@@ -564,6 +582,38 @@ async function handleSaveModelSettings(): Promise<void> {
                 :placeholder="`Inherit chat (${chatModelId || 'unset'})`"
                 test-id="role-override-memory-extraction"
                 @select="(sel) => { memoryExtractionProviderId = sel.providerId }"
+              />
+            </div>
+
+            <div class="space-y-1">
+              <label class="block text-[11px] font-medium text-default">
+                Browser agent model override
+              </label>
+              <ModelSearchSelect
+                v-model="browserModelId"
+                :provider-id="browserProviderId"
+                :options="allConfiguredModels"
+                :loading="loadingModels"
+                clearable
+                :placeholder="`Inherit chat (${chatModelId || 'unset'})`"
+                test-id="role-override-browser"
+                @select="(sel) => { browserProviderId = sel.providerId }"
+              />
+            </div>
+
+            <div class="space-y-1">
+              <label class="block text-[11px] font-medium text-default">
+                Vision model override
+              </label>
+              <ModelSearchSelect
+                v-model="visionModelId"
+                :provider-id="visionProviderId"
+                :options="allConfiguredModels"
+                :loading="loadingModels"
+                clearable
+                :placeholder="`Inherit chat (${chatModelId || 'unset'})`"
+                test-id="role-override-vision"
+                @select="(sel) => { visionProviderId = sel.providerId }"
               />
             </div>
           </div>

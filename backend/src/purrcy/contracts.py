@@ -166,6 +166,14 @@ class BrowserToolRunMeta(BaseModel):
     action_label: str | None = None
 
 
+class ScreenshotTraceMeta(BaseModel):
+    path_id: str
+    width: int
+    height: int
+    byte_size: int
+    available: bool
+
+
 class ToolRunTraceItem(BaseModel):
     tool_run_id: str
     ordinal: int
@@ -179,6 +187,7 @@ class ToolRunTraceItem(BaseModel):
     truncated: bool = False
     created_at: str
     browser_meta: BrowserToolRunMeta | None = None
+    screenshot: ScreenshotTraceMeta | None = None
 
 
 def _empty_tool_run_list() -> list[ToolRunTraceItem]:
@@ -317,6 +326,8 @@ class ModelRoleRouting(BaseModel):
     utility: str | None = None
     summarization: str | None = None
     memory_extraction: str | None = None
+    browser: str | None = None
+    vision: str | None = None
 
 
 def _empty_optional_str_list() -> list[str | None]:

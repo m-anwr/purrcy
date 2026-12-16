@@ -9,7 +9,14 @@ from typing import Any, cast
 from purrcy.config import HostConfig, load_config_readonly
 from purrcy.paths import resolve_paths
 
-MODEL_ROLES: tuple[str, ...] = ("chat", "utility", "summarization", "memory_extraction")
+MODEL_ROLES: tuple[str, ...] = (
+    "chat",
+    "utility",
+    "summarization",
+    "memory_extraction",
+    "browser",
+    "vision",
+)
 
 RouterFactory = Callable[[list[dict[str, Any]], list[dict[str, list[str]]]], Any]
 
@@ -122,6 +129,18 @@ def _strip_provider_prefix(model_id: str) -> str:
     if "/" in cleaned:
         return cleaned.split("/", 1)[1]
     return cleaned
+
+
+def model_supports_vision(model_id: str | None) -> bool:
+    """Return True if LiteLLM's model capability registry reports vision support for model_id."""
+    if not model_id or not model_id.strip():
+        return False
+    try:
+        import litellm
+
+        return bool(litellm.supports_vision(model=model_id.strip()))
+    except Exception:
+        return False
 
 
 def _is_fallback_model(
@@ -322,6 +341,26 @@ class LiteLLMRouter:
 
     def _resolve_role_name(self, role: str, snapshot: _RouterSnapshot) -> str:
         return role if role in snapshot.effective_roles else "chat"
+
+    def effective_model_for_role(self, role: str) -> str | None:
+        """Return the resolved model ID for a role (inheriting chat when unset), or None."""
+        try:
+            snapshot = self._acquire_snapshot()
+        except Exception:
+            return None
+        resolved_role = self._resolve_role_name(role, snapshot)
+        model = snapshot.effective_roles.get(resolved_role, "").strip()
+        return model or None
+
+    def has_explicit_role_override(self, role: str) -> bool:
+        """Return True when the given role has an explicit non-empty model override configured."""
+        if self._configured is not None:
+            raw = self._configured.roles.get(role, "")
+            return bool(raw.strip())
+        if self._snapshot is not None:
+            raw = self._snapshot.config.roles.get(role, "")
+            return bool(raw.strip())
+        return False
 
     async def complete(self, role: str, messages: list[dict[str, Any]]) -> str:
         snapshot = self._acquire_snapshot()

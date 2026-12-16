@@ -1,14 +1,29 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useTraceScreenshots } from '../composables/useTraceScreenshots'
 import type { ToolRunTraceItem, TurnTraceResponse } from '../types/generated/types.gen'
-import { formatLatencyMs, prettyPrintJson } from '../utils/tracesClient'
+import {
+  formatLatencyMs,
+  prettyPrintJson,
+  type TraceScreenshotFetchResult,
+} from '../utils/tracesClient'
 
 const open = defineModel<boolean>('open', { default: false })
 
 const props = defineProps<{
   turnId: string | null
   fetchTrace: (turnId: string) => Promise<TurnTraceResponse>
+  fetchScreenshot?: (toolRunId: string) => Promise<TraceScreenshotFetchResult>
 }>()
+
+const {
+  states: screenshotStates,
+  lightbox,
+  ensureLoaded: ensureScreenshotLoaded,
+  revokeAll: revokeScreenshots,
+  openLightbox,
+  closeLightbox,
+} = useTraceScreenshots(() => props.fetchScreenshot)
 
 const trace = ref<TurnTraceResponse | null>(null)
 const loading = ref(false)
@@ -133,12 +148,15 @@ function isExpanded(toolRunId: string): boolean {
   return expandedToolRunIds.value.has(toolRunId)
 }
 
-function toggleToolRun(toolRunId: string): void {
+function toggleToolRun(run: ToolRunTraceItem): void {
   const next = new Set(expandedToolRunIds.value)
-  if (next.has(toolRunId)) {
-    next.delete(toolRunId)
+  if (next.has(run.tool_run_id)) {
+    next.delete(run.tool_run_id)
   } else {
-    next.add(toolRunId)
+    next.add(run.tool_run_id)
+    if (run.screenshot) {
+      void ensureScreenshotLoaded(run)
+    }
   }
   expandedToolRunIds.value = next
 }
@@ -164,7 +182,11 @@ watch(
   () => [open.value, props.turnId] as const,
   ([isOpen, nextTurnId], prev) => {
     const prevTurnId = prev?.[1]
+    if (!isOpen) {
+      revokeScreenshots()
+    }
     if (nextTurnId !== prevTurnId) {
+      revokeScreenshots()
       expandedToolRunIds.value = new Set()
       trace.value = null
     }
@@ -352,7 +374,7 @@ watch(
                   data-testid="tool-run-toggle"
                   :aria-expanded="isExpanded(run.tool_run_id)"
                   class="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors hover:bg-elevated"
-                  @click="toggleToolRun(run.tool_run_id)"
+                  @click="toggleToolRun(run)"
                 >
                   <div class="flex min-w-0 flex-col gap-0.5">
                     <div class="flex min-w-0 items-center gap-2">
@@ -361,6 +383,14 @@ watch(
                       </span>
                       <span class="truncate font-mono text-xs font-semibold text-highlighted">
                         {{ run.tool_name }}
+                      </span>
+                      <span
+                        v-if="run.screenshot"
+                        data-testid="tool-run-screenshot-badge"
+                        title="Includes screenshot"
+                        class="inline-flex shrink-0 items-center rounded bg-elevated px-1.5 py-0.5 text-[10px] text-muted"
+                      >
+                        📷
                       </span>
                       <UBadge
                         :color="approvalBadgeColor(run.approval_status)"
@@ -422,6 +452,53 @@ watch(
                     >
                       {{ run.browser_meta.redacted_url }}
                     </p>
+                  </div>
+
+                  <div
+                    v-if="run.screenshot"
+                    data-testid="tool-run-screenshot-section"
+                    class="space-y-1.5"
+                  >
+                    <p class="text-[11px] font-medium text-muted">
+                      Screenshot ({{ run.screenshot.width }}×{{ run.screenshot.height }})
+                    </p>
+                    <div
+                      v-if="screenshotStates[run.tool_run_id]?.status === 'loading'"
+                      class="rounded-lg border border-default bg-muted px-3 py-2 text-[11px] text-muted"
+                    >
+                      Loading screenshot…
+                    </div>
+                    <button
+                      v-else-if="screenshotStates[run.tool_run_id]?.status === 'ready' && screenshotStates[run.tool_run_id]?.objectUrl"
+                      type="button"
+                      data-testid="tool-run-screenshot-thumb-btn"
+                      class="block overflow-hidden rounded-lg border border-default bg-elevated transition hover:opacity-90"
+                      @click="openLightbox(
+                        screenshotStates[run.tool_run_id]!.objectUrl!,
+                        run.browser_meta?.page_title || run.tool_name,
+                        run.browser_meta?.redacted_url || `${run.screenshot.width}×${run.screenshot.height}`,
+                      )"
+                    >
+                      <img
+                        data-testid="tool-run-screenshot-thumb"
+                        :src="screenshotStates[run.tool_run_id]!.objectUrl!"
+                        :alt="run.browser_meta?.page_title || 'Browser screenshot'"
+                        class="max-h-48 w-full object-contain"
+                      >
+                    </button>
+                    <div
+                      v-else-if="screenshotStates[run.tool_run_id]?.status === 'error'"
+                      class="rounded-lg border border-default bg-muted px-3 py-2 text-[11px] text-error"
+                    >
+                      {{ screenshotStates[run.tool_run_id]?.error }}
+                    </div>
+                    <div
+                      v-else
+                      data-testid="tool-run-screenshot-expired"
+                      class="rounded-lg border border-dashed border-default bg-muted px-3 py-2 text-[11px] text-muted"
+                    >
+                      Screenshot expired
+                    </div>
                   </div>
 
                   <div class="space-y-1">
@@ -668,4 +745,32 @@ watch(
       </div>
     </template>
   </USlideover>
+
+  <div
+    v-if="lightbox"
+    data-testid="screenshot-lightbox"
+    class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+    @click.self="closeLightbox"
+  >
+    <div class="relative flex max-h-full max-w-5xl flex-col gap-2 rounded-xl border border-default bg-default p-3 shadow-2xl">
+      <div class="flex items-center justify-between gap-4">
+        <p class="truncate font-mono text-xs text-muted">
+          {{ lightbox.caption }}
+        </p>
+        <button
+          type="button"
+          data-testid="screenshot-lightbox-close"
+          class="rounded-md border border-default bg-muted px-2 py-1 text-xs font-medium text-default hover:bg-elevated"
+          @click="closeLightbox"
+        >
+          Close
+        </button>
+      </div>
+      <img
+        :src="lightbox.url"
+        :alt="lightbox.alt"
+        class="max-h-[80vh] max-w-full rounded-lg object-contain"
+      >
+    </div>
+  </div>
 </template>

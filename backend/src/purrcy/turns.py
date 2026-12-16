@@ -52,6 +52,8 @@ from purrcy.tools import (
     TOOL_SCHEMAS,
     LocalToolRunner,
     ToolExecutionResult,
+    build_screenshot_user_message,
+    prune_stale_browser_screenshots,
     prune_stale_browser_snapshots,
     tool_stage_label,
 )
@@ -822,6 +824,13 @@ class TurnOrchestrator:
         include_rolling_summary = bool(raw_summary) if isinstance(raw_summary, bool) else True
         raw_recent = args.get("include_recent_timeline", False)
         include_recent_timeline = bool(raw_recent) if isinstance(raw_recent, bool) else False
+        raw_role_hint = args.get("role_hint")
+        role_hint: Literal["chat", "browser"] | None = (
+            cast(Literal["chat", "browser"], raw_role_hint.strip().lower())
+            if isinstance(raw_role_hint, str)
+            and raw_role_hint.strip().lower() in ("chat", "browser")
+            else None
+        )
 
         try:
             snapshot = await self._background_tasks.spawn_agent_task(
@@ -830,6 +839,7 @@ class TurnOrchestrator:
                 origin_turn_id=origin_turn_id,
                 include_rolling_summary=include_rolling_summary,
                 include_recent_timeline=include_recent_timeline,
+                role_hint=role_hint,
             )
         except (BackgroundTaskCapacityError, ValueError) as exc:
             err_msg = f"Error: {exc}"
@@ -966,20 +976,23 @@ class TurnOrchestrator:
         output_text: str,
         truncated: bool,
         browser_meta_json: str | None = None,
+        screenshot_meta_json: str | None = None,
+        tool_run_id: str | None = None,
     ) -> None:
-        tool_run_id = f"tr_{uuid4().hex[:16]}"
+        resolved_run_id = tool_run_id or f"tr_{uuid4().hex[:16]}"
         sanitized_meta = None if browser_meta_json is None else sanitize_text(browser_meta_json)
         await self._db.connection.execute(
             """
             INSERT INTO tool_runs (
                 tool_run_id, turn_id, ordinal, tool_name, args_json,
                 approval_status, approval_id, exit_code, duration_ms,
-                output_text, truncated, created_at, browser_meta_json
+                output_text, truncated, created_at, browser_meta_json,
+                screenshot_meta_json
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                tool_run_id,
+                resolved_run_id,
                 turn_id,
                 ordinal,
                 tool_name,
@@ -992,6 +1005,7 @@ class TurnOrchestrator:
                 int(truncated),
                 _utc_now_iso(),
                 sanitized_meta,
+                screenshot_meta_json,
             ),
         )
         await self._db.connection.commit()
@@ -999,7 +1013,7 @@ class TurnOrchestrator:
             self._trace_logger.emit(
                 "tool_run.recorded",
                 turn_id=turn_id,
-                tool_run_id=tool_run_id,
+                tool_run_id=resolved_run_id,
                 ordinal=ordinal,
                 tool_name=tool_name,
                 args_json=args_json,
@@ -1106,6 +1120,7 @@ class TurnOrchestrator:
                 return
 
             for iteration in range(MAX_TOOL_ITERATIONS):
+                prune_stale_browser_screenshots(messages)
                 step_text, tool_calls = await self._stream_step(
                     active=active,
                     messages=messages,
@@ -1311,6 +1326,12 @@ class TurnOrchestrator:
                         if active.backgrounded and active.background_task_id is not None
                         else f"turn:{turn_id}"
                     )
+                    execution_id = (
+                        active.background_task_id
+                        if active.backgrounded and active.background_task_id is not None
+                        else turn_id
+                    )
+                    tool_run_id = f"tr_{uuid4().hex[:16]}"
                     if tc.name == "background_shell_spawn":
                         result = await self._execute_background_shell_spawn(
                             args=parsed_args,
@@ -1332,6 +1353,9 @@ class TurnOrchestrator:
                             tc.name,
                             parsed_args,
                             lease_owner=lease_owner,
+                            execution_id=execution_id,
+                            tool_run_id=tool_run_id,
+                            active_llm_role="chat",
                         )
 
                     browser_meta_json = (
@@ -1356,6 +1380,8 @@ class TurnOrchestrator:
                             output_text=result.db_output,
                             truncated=result.truncated,
                             browser_meta_json=browser_meta_json,
+                            screenshot_meta_json=result.screenshot_meta_json,
+                            tool_run_id=tool_run_id,
                         )
                     else:
                         await self._persist_tool_run(
@@ -1370,6 +1396,8 @@ class TurnOrchestrator:
                             output_text=result.db_output,
                             truncated=result.truncated,
                             browser_meta_json=browser_meta_json,
+                            screenshot_meta_json=result.screenshot_meta_json,
+                            tool_run_id=tool_run_id,
                         )
                     messages.append(
                         {
@@ -1378,6 +1406,14 @@ class TurnOrchestrator:
                             "content": result.llm_output,
                         }
                     )
+                    if result.attached_image_data_url is not None:
+                        messages.append(
+                            build_screenshot_user_message(
+                                result.attached_image_data_url,
+                                redacted_url=result.attached_image_url,
+                                dimensions=result.attached_image_dimensions,
+                            )
+                        )
                     if tc.name == "browser_snapshot":
                         prune_stale_browser_snapshots(messages, keep_latest=2)
                     if (

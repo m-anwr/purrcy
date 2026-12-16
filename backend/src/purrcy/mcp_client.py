@@ -78,11 +78,20 @@ class McpToolDefinition:
 
 
 @dataclass(frozen=True, slots=True)
+class McpImagePayload:
+    """Base64-encoded image returned by an MCP tool call."""
+
+    data_base64: str
+    mime_type: str = "image/jpeg"
+
+
+@dataclass(frozen=True, slots=True)
 class McpToolCallResult:
     """Normalized result returned by an MCP tool invocation."""
 
     text: str
     is_error: bool = False
+    images: tuple[McpImagePayload, ...] = ()
 
 
 def _empty_str_list() -> list[str]:
@@ -199,18 +208,51 @@ def _extract_mcp_result_text(result: Any) -> McpToolCallResult:
     content: Any = getattr(result, "content", None)
     if isinstance(content, list):
         parts: list[str] = []
+        images: list[McpImagePayload] = []
         for raw_item in cast(list[Any], content):
             if isinstance(raw_item, mcp_types.TextContent):
                 parts.append(raw_item.text)
+            elif isinstance(raw_item, mcp_types.ImageContent):
+                mime_attr: Any = getattr(raw_item, "mime_type", None) or getattr(
+                    raw_item, "mimeType", None
+                )
+                images.append(
+                    McpImagePayload(
+                        data_base64=raw_item.data,
+                        mime_type=str(mime_attr) if mime_attr else "image/jpeg",
+                    )
+                )
             elif getattr(raw_item, "type", None) == "text":
                 text_val: Any = getattr(raw_item, "text", None)
                 if isinstance(text_val, str):
                     parts.append(text_val)
+            elif getattr(raw_item, "type", None) == "image":
+                data_val: Any = getattr(raw_item, "data", None)
+                mime_val: Any = getattr(raw_item, "mimeType", None) or getattr(
+                    raw_item, "mime_type", None
+                )
+                if isinstance(data_val, str) and data_val:
+                    images.append(
+                        McpImagePayload(
+                            data_base64=data_val,
+                            mime_type=str(mime_val) if mime_val else "image/jpeg",
+                        )
+                    )
             elif isinstance(raw_item, dict):
                 item_dict = cast(dict[str, Any], raw_item)
                 if item_dict.get("type") == "text":
                     parts.append(str(item_dict.get("text", "")))
-        return McpToolCallResult(text="\n".join(parts), is_error=is_error)
+                elif item_dict.get("type") == "image":
+                    data_str = item_dict.get("data")
+                    if isinstance(data_str, str) and data_str:
+                        mime_str = item_dict.get("mimeType") or item_dict.get("mime_type")
+                        images.append(
+                            McpImagePayload(
+                                data_base64=data_str,
+                                mime_type=str(mime_str) if mime_str else "image/jpeg",
+                            )
+                        )
+        return McpToolCallResult(text="\n".join(parts), is_error=is_error, images=tuple(images))
     return McpToolCallResult(text=str(result), is_error=is_error)
 
 
