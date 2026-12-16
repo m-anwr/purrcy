@@ -10,7 +10,7 @@ import re
 import shlex
 import signal
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -21,6 +21,20 @@ from purrcy.browser_handoff import (
     HeadedBrowserLauncher,
     HeadedBrowserProcess,
     ProductionHeadedBrowserLauncher,
+)
+from purrcy.browser_policy import (
+    HIGH_RISK_BROWSER_TOOLS,
+    NAVIGATION_BROWSER_TOOLS,
+    STANDARD_UI_BROWSER_TOOLS,
+    BrowserApprovalPreview,
+    BrowserExecutionContext,
+    build_browser_approval_preview,
+    check_credential_upload_path,
+    evaluate_navigation_url,
+    normalize_origin,
+    parse_snapshot_refs,
+    redact_browser_output,
+    redact_browser_tool_args,
 )
 from purrcy.config import BrowserConfig, ToolsConfig
 from purrcy.contracts import BrowserToolRunMeta
@@ -75,10 +89,16 @@ BACKGROUND_SPAWN_TOOL_NAMES: frozenset[str] = frozenset(
     {"background_agent_spawn", "background_shell_spawn"}
 )
 BROWSER_HANDOFF_TOOL_NAME = "browser_request_handoff"
+ALL_BROWSER_TOOLS: frozenset[str] = (
+    READ_ONLY_BROWSER_TOOLS
+    | NAVIGATION_BROWSER_TOOLS
+    | STANDARD_UI_BROWSER_TOOLS
+    | HIGH_RISK_BROWSER_TOOLS
+)
 ALL_TOOL_NAMES: frozenset[str] = (
     AUTO_APPROVED_TOOLS
     | SIDE_EFFECT_TOOLS
-    | READ_ONLY_BROWSER_TOOLS
+    | ALL_BROWSER_TOOLS
     | frozenset({BROWSER_HANDOFF_TOOL_NAME})
 )
 
@@ -507,19 +527,24 @@ READ_ONLY_BROWSER_TOOL_SCHEMAS: list[dict[str, Any]] = [
         "function": {
             "name": "browser_tabs",
             "description": (
-                "List, select, or close open browser tabs (list/select/close run autonomously)."
+                "List, select, close, or create browser tabs (list/select/close run autonomously; "
+                "create requires approval)."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["list", "select", "close"],
+                        "enum": ["list", "select", "close", "create"],
                         "description": "Tab operation to perform.",
                     },
                     "index": {
                         "type": "integer",
                         "description": "Zero-based tab index for select or close.",
+                    },
+                    "url": {
+                        "type": "string",
+                        "description": "Optional URL when creating a new tab.",
                     },
                 },
                 "required": ["action"],
@@ -556,6 +581,241 @@ READ_ONLY_BROWSER_TOOL_SCHEMAS: list[dict[str, Any]] = [
             "parameters": {"type": "object", "properties": {}, "required": []},
         },
     },
+]
+
+GATED_BROWSER_TOOL_SCHEMAS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_navigate",
+            "description": (
+                "Navigate the active browser tab to an http:// or https:// URL. "
+                "Unapproved origins pause for per-origin user approval."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string", "description": "Destination http(s) URL."},
+                },
+                "required": ["url"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_navigate_back",
+            "description": "Navigate back in browser history. Requires approval.",
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_click",
+            "description": "Click an element on the active browser page by ARIA ref.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "ref": {"type": "string", "description": "Element ref from browser_snapshot."},
+                    "element": {"type": "string", "description": "Human-readable element label."},
+                },
+                "required": ["ref"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_type",
+            "description": "Type text into an input element on the active browser page.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "ref": {"type": "string", "description": "Element ref from browser_snapshot."},
+                    "element": {"type": "string", "description": "Human-readable element label."},
+                    "text": {"type": "string", "description": "Text to type."},
+                    "submit": {"type": "boolean", "description": "Whether to submit after typing."},
+                },
+                "required": ["ref", "text"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_fill_form",
+            "description": "Fill multiple form fields on the active browser page.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "fields": {
+                        "type": "array",
+                        "items": {"type": "object"},
+                        "description": "Form fields with name, type, ref, and value.",
+                    },
+                },
+                "required": ["fields"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_select_option",
+            "description": "Select option(s) in a dropdown element on the active browser page.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "ref": {"type": "string", "description": "Element ref from browser_snapshot."},
+                    "element": {"type": "string", "description": "Human-readable element label."},
+                    "values": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Option values to select.",
+                    },
+                },
+                "required": ["ref", "values"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_hover",
+            "description": "Hover over an element on the active browser page.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "ref": {"type": "string", "description": "Element ref from browser_snapshot."},
+                    "element": {"type": "string", "description": "Human-readable element label."},
+                },
+                "required": ["ref"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_drag",
+            "description": "Drag an element onto another element on the active browser page.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "startRef": {"type": "string", "description": "Source element ref."},
+                    "endRef": {"type": "string", "description": "Target element ref."},
+                },
+                "required": ["startRef", "endRef"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_drop",
+            "description": "Drop a dragged element onto a target element on the active page.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "startRef": {"type": "string", "description": "Source element ref."},
+                    "endRef": {"type": "string", "description": "Target element ref."},
+                },
+                "required": ["startRef", "endRef"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_press_key",
+            "description": "Press a keyboard key on the active browser page.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string", "description": "Key name (e.g. 'Enter', 'Escape')."},
+                },
+                "required": ["key"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_evaluate",
+            "description": (
+                "Evaluate JavaScript in the active page context. High-risk; always requires "
+                "one-shot user approval."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "function": {"type": "string", "description": "JavaScript function to run."},
+                },
+                "required": ["function"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_file_upload",
+            "description": (
+                "Upload local file(s) into a file chooser on the active page. High-risk; "
+                "always requires one-shot user approval and blocks credential paths."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "paths": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Local file path(s) to upload.",
+                    },
+                },
+                "required": ["paths"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_handle_dialog",
+            "description": (
+                "Accept or dismiss a browser alert/confirm/prompt dialog. High-risk; always "
+                "requires one-shot user approval."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "accept": {"type": "boolean", "description": "Whether to accept the dialog."},
+                    "promptText": {"type": "string", "description": "Optional prompt response."},
+                },
+                "required": ["accept"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_network_request",
+            "description": (
+                "Inspect full headers and body of a single browser network request. High-risk; "
+                "always requires one-shot user approval."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string", "description": "Request URL or identifier."},
+                },
+                "required": [],
+            },
+        },
+    },
+]
+
+ALL_BROWSER_TOOL_SCHEMAS: list[dict[str, Any]] = [
+    *READ_ONLY_BROWSER_TOOL_SCHEMAS,
+    *GATED_BROWSER_TOOL_SCHEMAS,
 ]
 
 AGENT_TASK_TOOL_SCHEMAS: list[dict[str, Any]] = [
@@ -687,6 +947,20 @@ _BROWSER_STAGE_TEMPLATES: dict[str, str] = {
     "browser_console_messages": "Reading console on {host}…",
     "browser_network_requests": "Inspecting network on {host}…",
     "browser_request_handoff": "Waiting for browser handoff on {host}…",
+    "browser_navigate": "Opening {host}…",
+    "browser_navigate_back": "Navigating back on {host}…",
+    "browser_click": "Clicking on {host}…",
+    "browser_type": "Typing on {host}…",
+    "browser_fill_form": "Filling form on {host}…",
+    "browser_select_option": "Selecting option on {host}…",
+    "browser_hover": "Hovering on {host}…",
+    "browser_drag": "Dragging on {host}…",
+    "browser_drop": "Dropping on {host}…",
+    "browser_press_key": "Pressing key on {host}…",
+    "browser_evaluate": "Running script on {host}…",
+    "browser_file_upload": "Uploading file to {host}…",
+    "browser_handle_dialog": "Handling dialog on {host}…",
+    "browser_network_request": "Inspecting request on {host}…",
 }
 
 
@@ -882,7 +1156,7 @@ def _signal_process_group(pid: int, sig: signal.Signals) -> None:
 
 
 class LocalToolRunner:
-    """Executes local workstation and read-only browser tools with bounded output and timeouts."""
+    """Executes local workstation and browser tools with bounded output, policy, and timeouts."""
 
     def __init__(
         self,
@@ -894,6 +1168,7 @@ class LocalToolRunner:
         browser_config: BrowserConfig | None = None,
         headed_browser_launcher: HeadedBrowserLauncher | None = None,
         paths: HostPaths | None = None,
+        host_paths: HostPaths | None = None,
         env: Mapping[str, str] | None = None,
     ) -> None:
         self._db = db
@@ -904,14 +1179,21 @@ class LocalToolRunner:
         self._headed_browser_launcher: HeadedBrowserLauncher = (
             headed_browser_launcher or ProductionHeadedBrowserLauncher()
         )
-        self._paths = paths
+        resolved_paths = paths or host_paths
+        self._paths = resolved_paths
+        self._host_paths = resolved_paths
         self._env = env
         self._active_browser_url: str | None = None
         self._active_browser_title: str | None = None
+        self._latest_snapshot_refs: dict[str, str] = {}
 
     @property
     def active_browser_url(self) -> str | None:
         return self._active_browser_url
+
+    @property
+    def latest_snapshot_refs(self) -> dict[str, str]:
+        return dict(self._latest_snapshot_refs)
 
     @property
     def browser_enabled(self) -> bool:
@@ -921,7 +1203,7 @@ class LocalToolRunner:
         if self.browser_enabled:
             return [
                 *FOREGROUND_TOOL_SCHEMAS,
-                *READ_ONLY_BROWSER_TOOL_SCHEMAS,
+                *ALL_BROWSER_TOOL_SCHEMAS,
                 BROWSER_HANDOFF_TOOL_SCHEMA,
             ]
         return list(FOREGROUND_TOOL_SCHEMAS)
@@ -930,7 +1212,7 @@ class LocalToolRunner:
         if self.browser_enabled:
             return [
                 *AGENT_TASK_TOOL_SCHEMAS,
-                *READ_ONLY_BROWSER_TOOL_SCHEMAS,
+                *ALL_BROWSER_TOOL_SCHEMAS,
                 BROWSER_HANDOFF_TOOL_SCHEMA,
             ]
         return list(AGENT_TASK_TOOL_SCHEMAS)
@@ -948,8 +1230,121 @@ class LocalToolRunner:
             return candidate
         return (self.default_working_dir / candidate).resolve()
 
-    def needs_approval(self, tool_name: str, args: dict[str, Any]) -> bool:
+    def check_pre_approval_block(self, tool_name: str, args: dict[str, Any]) -> str | None:
+        """Return a structured JSON error if tool_name + args is unconditionally hard-blocked."""
+        if tool_name == "browser_navigate":
+            raw_url = str(args.get("url", "")).strip()
+            decision = evaluate_navigation_url(raw_url, self._browser_config)
+            if decision.status == "hard_block":
+                return json.dumps(
+                    {
+                        "error": "blocked_origin",
+                        "origin": decision.origin,
+                        "message": decision.reason or "Navigation target is blocked.",
+                    }
+                )
+        elif tool_name == "browser_tabs":
+            action = str(args.get("action", "list")).strip().lower()
+            raw_url = args.get("url")
+            if action in ("create", "new") and isinstance(raw_url, str) and raw_url.strip():
+                decision = evaluate_navigation_url(raw_url, self._browser_config)
+                if decision.status == "hard_block":
+                    return json.dumps(
+                        {
+                            "error": "blocked_origin",
+                            "origin": decision.origin,
+                            "message": decision.reason or "Navigation target is blocked.",
+                        }
+                    )
+        elif tool_name == "browser_file_upload":
+            raw_paths = args.get("paths")
+            candidates: list[str] = []
+            if isinstance(raw_paths, list):
+                candidates = [str(p) for p in cast(list[Any], raw_paths)]
+            elif isinstance(raw_paths, str) and raw_paths.strip():
+                candidates = [raw_paths]
+            for raw_p in candidates:
+                resolved = self._resolve_path(raw_p)
+                reason = check_credential_upload_path(resolved, host_paths=self._host_paths)
+                if reason is not None:
+                    return json.dumps(
+                        {
+                            "error": "blocked_credential_path",
+                            "path": str(resolved),
+                            "message": reason,
+                        }
+                    )
+        return None
+
+    def needs_approval(
+        self,
+        tool_name: str,
+        args: dict[str, Any],
+        *,
+        browser_context: BrowserExecutionContext | None = None,
+    ) -> bool:
+        if tool_name in HIGH_RISK_BROWSER_TOOLS:
+            return True
+        if tool_name in STANDARD_UI_BROWSER_TOOLS:
+            active_origin = normalize_origin(self._active_browser_url or "")
+            return not (
+                active_origin
+                and browser_context is not None
+                and active_origin in browser_context.approved_interaction_origins
+            )
+        if tool_name == "browser_navigate":
+            raw_url = str(args.get("url", "")).strip()
+            decision = evaluate_navigation_url(
+                raw_url,
+                self._browser_config,
+                approved_origins=(
+                    browser_context.approved_origins if browser_context is not None else None
+                ),
+            )
+            return decision.status == "require_approval"
+        if tool_name == "browser_navigate_back":
+            return True
+        if tool_name == "browser_tabs":
+            action = str(args.get("action", "list")).strip().lower()
+            if action not in ("create", "new"):
+                return False
+            raw_url = args.get("url")
+            if isinstance(raw_url, str) and raw_url.strip():
+                decision = evaluate_navigation_url(
+                    raw_url,
+                    self._browser_config,
+                    approved_origins=(
+                        browser_context.approved_origins if browser_context is not None else None
+                    ),
+                )
+                return decision.status == "require_approval"
+            return True
         return requires_approval(tool_name, args, self._config)
+
+    def build_approval_request(
+        self, tool_name: str, args: dict[str, Any]
+    ) -> BrowserApprovalPreview:
+        """Build Approval Gate preview metadata including site-grant label and risk badge."""
+        if tool_name in ALL_BROWSER_TOOLS:
+            return build_browser_approval_preview(
+                tool_name,
+                args,
+                active_url=self._active_browser_url,
+                ref_map=self._latest_snapshot_refs,
+            )
+        summary, detail = build_approval_preview(tool_name, args)
+        return BrowserApprovalPreview(
+            action_summary=summary,
+            detail=detail,
+            grant_scope_label=None,
+            risk_badge=None,
+        )
+
+    def redact_args_for_trace(self, tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
+        """Mask sensitive browser inputs and query params before persisting args_json."""
+        if tool_name in ALL_BROWSER_TOOLS:
+            return redact_browser_tool_args(tool_name, args, ref_map=self._latest_snapshot_refs)
+        return args
 
     async def execute(
         self,
@@ -957,6 +1352,9 @@ class LocalToolRunner:
         args: dict[str, Any],
         *,
         lease_owner: str | None = None,
+        browser_context: BrowserExecutionContext | None = None,
+        request_redirect_approval: Callable[[BrowserApprovalPreview], Awaitable[bool]]
+        | None = None,
     ) -> ToolExecutionResult:
         started = time.monotonic()
         if tool_name == "file_read":
@@ -969,12 +1367,14 @@ class LocalToolRunner:
             return await self._file_write(args, started)
         if tool_name == "shell_run":
             return await self._shell_run(args, started)
-        if tool_name in READ_ONLY_BROWSER_TOOLS:
+        if tool_name in ALL_BROWSER_TOOLS:
             return await self._execute_browser_tool(
                 tool_name,
                 args,
                 started=started,
                 lease_owner=lease_owner,
+                browser_context=browser_context,
+                request_redirect_approval=request_redirect_approval,
             )
 
         duration_ms = int((time.monotonic() - started) * 1000)
@@ -995,6 +1395,8 @@ class LocalToolRunner:
         *,
         started: float,
         lease_owner: str | None,
+        browser_context: BrowserExecutionContext | None,
+        request_redirect_approval: Callable[[BrowserApprovalPreview], Awaitable[bool]] | None,
     ) -> ToolExecutionResult:
         if not self._browser_config.enabled:
             return self._package_output(
@@ -1007,6 +1409,15 @@ class LocalToolRunner:
             return self._package_output(
                 "Error: Browser automation runtime is not installed. "
                 "Run 'purrcy browser install' on the Host Node.",
+                ok=False,
+                exit_code=None,
+                started=started,
+            )
+
+        pre_block = self.check_pre_approval_block(tool_name, args)
+        if pre_block is not None:
+            return self._package_output(
+                pre_block,
                 ok=False,
                 exit_code=None,
                 started=started,
@@ -1044,15 +1455,112 @@ class LocalToolRunner:
 
         raw_text = mcp_result.text
         parsed_url, parsed_title = _extract_page_url_and_title(raw_text)
+
+        # Post-redirect enforcement on navigation & interactive browser tools
+        is_post_redirect_checked = (
+            tool_name in NAVIGATION_BROWSER_TOOLS
+            or tool_name in STANDARD_UI_BROWSER_TOOLS
+            or tool_name in HIGH_RISK_BROWSER_TOOLS
+            or (
+                tool_name == "browser_tabs"
+                and str(args.get("action", "")).strip().lower() in ("create", "new")
+            )
+        )
+        if is_post_redirect_checked and parsed_url:
+            landing = evaluate_navigation_url(
+                parsed_url,
+                self._browser_config,
+                approved_origins=(
+                    browser_context.approved_origins if browser_context is not None else None
+                ),
+                allow_about_blank=True,
+            )
+            if landing.status == "hard_block":
+                with contextlib.suppress(Exception):
+                    await self._mcp_client.call_tool(
+                        PLAYWRIGHT_SERVER_NAME,
+                        "browser_navigate",
+                        {"url": "about:blank"},
+                    )
+                self._active_browser_url = None
+                self._active_browser_title = None
+                self._latest_snapshot_refs.clear()
+                err_payload = json.dumps(
+                    {
+                        "error": "blocked_origin_redirect",
+                        "origin": landing.origin,
+                        "message": landing.reason
+                        or "Redirected to a blocked origin; browser reset to about:blank.",
+                    }
+                )
+                return self._package_output(
+                    err_payload,
+                    ok=False,
+                    exit_code=None,
+                    started=started,
+                )
+            if landing.status == "require_approval":
+                redacted_landing = redact_url(parsed_url)
+                redirect_preview = BrowserApprovalPreview(
+                    action_summary=(
+                        f"Allow redirect to {landing.host}"
+                        if landing.host
+                        else "Allow browser redirect"
+                    ),
+                    detail=(f"origin: {landing.origin or 'unknown'}\nurl: {redacted_landing}"),
+                    grant_scope_label=None,
+                    risk_badge=None,
+                )
+                approved = False
+                if request_redirect_approval is not None:
+                    approved = await request_redirect_approval(redirect_preview)
+                if approved:
+                    if browser_context is not None and landing.origin:
+                        browser_context.grant_navigation_origin(landing.origin)
+                else:
+                    try:
+                        await self._mcp_client.call_tool(
+                            PLAYWRIGHT_SERVER_NAME,
+                            "browser_navigate_back",
+                            {},
+                        )
+                    except Exception:
+                        with contextlib.suppress(Exception):
+                            await self._mcp_client.call_tool(
+                                PLAYWRIGHT_SERVER_NAME,
+                                "browser_navigate",
+                                {"url": "about:blank"},
+                            )
+                    err_payload = json.dumps(
+                        {
+                            "error": "redirect_rejected",
+                            "origin": landing.origin,
+                            "message": (
+                                f"Redirect to unapproved origin '{landing.origin}' was rejected."
+                            ),
+                        }
+                    )
+                    return self._package_output(
+                        err_payload,
+                        ok=False,
+                        exit_code=None,
+                        started=started,
+                    )
+
         if tool_name == "browser_close":
             self._active_browser_url = None
             self._active_browser_title = None
+            self._latest_snapshot_refs.clear()
         else:
             if parsed_url:
                 self._active_browser_url = redact_url(parsed_url)
             if parsed_title:
                 self._active_browser_title = parsed_title
+            new_refs = parse_snapshot_refs(raw_text)
+            if new_refs:
+                self._latest_snapshot_refs = new_refs
 
+        redacted_text = redact_browser_output(tool_name, raw_text)
         effective_url = redact_url(parsed_url) if parsed_url else self._active_browser_url
         effective_title = parsed_title or self._active_browser_title
         action_label = tool_stage_label(tool_name, args=args, active_url=effective_url)
@@ -1063,13 +1571,15 @@ class LocalToolRunner:
         )
 
         duration_ms = int((time.monotonic() - started) * 1000)
-        db_output, db_truncated = truncate_head_tail(raw_text, DB_OUTPUT_MAX_BYTES)
+        db_output, db_truncated = truncate_head_tail(redacted_text, DB_OUTPUT_MAX_BYTES)
         if tool_name == "browser_snapshot":
-            llm_body, llm_truncated = truncate_head_tail(raw_text, BROWSER_SNAPSHOT_LLM_MAX_BYTES)
+            llm_body, llm_truncated = truncate_head_tail(
+                redacted_text, BROWSER_SNAPSHOT_LLM_MAX_BYTES
+            )
             if llm_truncated:
                 llm_body = f"{llm_body}{_SNAPSHOT_TRUNCATION_HINT}"
         else:
-            llm_body, llm_truncated = truncate_head_tail(raw_text, LLM_OUTPUT_MAX_BYTES)
+            llm_body, llm_truncated = truncate_head_tail(redacted_text, LLM_OUTPUT_MAX_BYTES)
 
         origin = extract_url_origin(effective_url)
         wrapped_llm_output = wrap_untrusted_web_content(llm_body, origin=origin)

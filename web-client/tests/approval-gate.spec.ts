@@ -107,6 +107,8 @@ describe('RealtimeSession Approval Gate Queue & Watchdog', () => {
         expires_at: '2026-12-14T12:05:00Z',
         handoff_state: null,
         handoff_error: null,
+        grant_scope_label: null,
+        risk_badge: null,
       },
     ])
     expect(gateState.timeline.pendingApproval?.approval_id).toBe('apr_1')

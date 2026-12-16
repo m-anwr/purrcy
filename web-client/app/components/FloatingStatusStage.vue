@@ -42,6 +42,7 @@ const emit = defineEmits<{
   retry: []
   action: []
   approve: [approvalId: string]
+  approveSiteTask: [approvalId: string]
   reject: [approvalId: string]
   handoffAction: [approvalId: string, action: 'open_workstation' | 'resume' | 'cancel']
   cancelBackgroundTask: [taskId: string]
@@ -338,6 +339,7 @@ const accentClasses = computed(() => {
             v-if="activeApproval"
             :approval="activeApproval"
             @approve="emit('approve', $event)"
+            @approve-site-task="emit('approveSiteTask', $event)"
             @reject="emit('reject', $event)"
             @handoff-action="(id, action) => emit('handoffAction', id, action)"
           />
@@ -538,6 +540,7 @@ const accentClasses = computed(() => {
           show-summary
           class="pt-0.5"
           @approve="emit('approve', $event)"
+          @approve-site-task="emit('approveSiteTask', $event)"
           @reject="emit('reject', $event)"
           @handoff-action="(id, action) => emit('handoffAction', id, action)"
         />
@@ -685,6 +688,7 @@ const accentClasses = computed(() => {
         :approval="activeApproval"
         class="pb-1"
         @approve="emit('approve', $event)"
+        @approve-site-task="emit('approveSiteTask', $event)"
         @reject="emit('reject', $event)"
         @handoff-action="(id, action) => emit('handoffAction', id, action)"
       />

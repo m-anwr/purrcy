@@ -17,6 +17,11 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import uuid4
 
 from purrcy.approvals import ApprovalCoordinator
+from purrcy.browser_policy import (
+    STANDARD_UI_BROWSER_TOOLS,
+    BrowserApprovalPreview,
+    BrowserExecutionContext,
+)
 from purrcy.config import HostConfig
 from purrcy.contracts import (
     BackgroundTaskKind,
@@ -635,6 +640,7 @@ class BackgroundTaskManager:
         starting_tool_ordinal: int = 0,
         initial_model_used: str | None = None,
         pending_tool_calls: Sequence[LLMToolCall] | None = None,
+        browser_context: BrowserExecutionContext | None = None,
     ) -> None:
         """Continue an already-promoted foreground Turn inside the Agent Task loop."""
         await self._run_agent_loop(
@@ -646,6 +652,7 @@ class BackgroundTaskManager:
             starting_tool_ordinal=starting_tool_ordinal,
             initial_model_used=initial_model_used,
             pending_tool_calls=pending_tool_calls,
+            browser_context=browser_context,
         )
 
     def _cancellation_outcome(self) -> tuple[BackgroundTaskStatus, str]:
@@ -983,6 +990,7 @@ class BackgroundTaskManager:
         tool_calls: Sequence[LLMToolCall],
         messages: list[dict[str, Any]],
         tool_ordinal: int,
+        browser_context: BrowserExecutionContext,
     ) -> int:
         """Execute a batch of tool calls under Agent Task rules (depth-1, background gates)."""
         for tc in tool_calls:
@@ -1015,7 +1023,8 @@ class BackgroundTaskManager:
             parsed_args: dict[str, Any] = (
                 cast(dict[str, Any], parsed_raw) if isinstance(parsed_raw, dict) else {}
             )
-            canonical_args_json = json.dumps(parsed_args, sort_keys=True)
+            redacted_args = self._tool_runner.redact_args_for_trace(tc.name, parsed_args)
+            canonical_args_json = json.dumps(redacted_args, sort_keys=True)
 
             # Depth-1 enforcement: Agent Tasks may never spawn nested Background Tasks
             if tc.name in BACKGROUND_SPAWN_TOOL_NAMES:
@@ -1176,7 +1185,34 @@ class BackgroundTaskManager:
                 )
                 continue
 
-            needs_gate = self._tool_runner.needs_approval(tc.name, parsed_args)
+            pre_block = self._tool_runner.check_pre_approval_block(tc.name, parsed_args)
+            if pre_block is not None:
+                await self._persist_agent_tool_run(
+                    task_id=task_id,
+                    ordinal=tool_ordinal,
+                    tool_name=tc.name,
+                    args_json=canonical_args_json,
+                    approval_status="auto",
+                    approval_id=None,
+                    exit_code=None,
+                    duration_ms=0,
+                    output_text=pre_block,
+                    truncated=False,
+                )
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tc.call_id,
+                        "content": pre_block,
+                    }
+                )
+                continue
+
+            needs_gate = self._tool_runner.needs_approval(
+                tc.name,
+                parsed_args,
+                browser_context=browser_context,
+            )
             approval_id: str | None = None
             approval_status: Literal["auto", "approved", "rejected", "expired"] = "auto"
 
@@ -1205,6 +1241,7 @@ class BackgroundTaskManager:
                     )
                     continue
 
+                preview = self._tool_runner.build_approval_request(tc.name, parsed_args)
                 await self._update_task_snapshot(
                     task_id,
                     status="awaiting_approval",
@@ -1219,11 +1256,19 @@ class BackgroundTaskManager:
                     tool_name=tc.name,
                     args=parsed_args,
                     timeout_seconds=None,
+                    action_summary=preview.action_summary,
+                    detail=preview.detail,
+                    grant_scope_label=preview.grant_scope_label,
+                    risk_badge=preview.risk_badge,
                 )
                 await self._update_task_snapshot(
                     task_id,
                     status="running",
-                    progress_preview=tool_stage_label(tc.name),
+                    progress_preview=tool_stage_label(
+                        tc.name,
+                        args=parsed_args,
+                        active_url=self._tool_runner.active_browser_url,
+                    ),
                     persist_status=True,
                 )
                 if decision in ("reject", "expired"):
@@ -1255,6 +1300,21 @@ class BackgroundTaskManager:
                     )
                     continue
                 approval_status = "approved"
+                if tc.name == "browser_navigate" or (
+                    tc.name == "browser_tabs"
+                    and str(parsed_args.get("action", "")).strip().lower() in ("create", "new")
+                ):
+                    raw_nav_url = parsed_args.get("url")
+                    if isinstance(raw_nav_url, str) and raw_nav_url.strip():
+                        browser_context.grant_navigation_origin(raw_nav_url)
+                elif (
+                    decision == "approve_site_task"
+                    and tc.name in STANDARD_UI_BROWSER_TOOLS
+                    and self._tool_runner.active_browser_url
+                ):
+                    browser_context.grant_site_interaction_origin(
+                        self._tool_runner.active_browser_url
+                    )
 
             await self._update_task_snapshot(
                 task_id,
@@ -1264,6 +1324,45 @@ class BackgroundTaskManager:
                     active_url=self._tool_runner.active_browser_url,
                 ),
             )
+
+            async def _request_agent_redirect_approval(
+                redirect_preview: BrowserApprovalPreview,
+                _tool_name: str = tc.name,
+                _args: dict[str, Any] = parsed_args,
+            ) -> bool:
+                if self._approvals is None:
+                    return False
+                await self._update_task_snapshot(
+                    task_id,
+                    status="awaiting_approval",
+                    progress_preview=redirect_preview.action_summary,
+                    persist_status=True,
+                )
+                _, redir_decision = await self._approvals.request_approval(
+                    source="background_task",
+                    turn_id=None,
+                    background_task_id=task_id,
+                    background_task_title=title,
+                    tool_name=_tool_name,
+                    args=_args,
+                    timeout_seconds=None,
+                    action_summary=redirect_preview.action_summary,
+                    detail=redirect_preview.detail,
+                    grant_scope_label=redirect_preview.grant_scope_label,
+                    risk_badge=redirect_preview.risk_badge,
+                )
+                await self._update_task_snapshot(
+                    task_id,
+                    status="running",
+                    progress_preview=tool_stage_label(
+                        _tool_name,
+                        args=_args,
+                        active_url=self._tool_runner.active_browser_url,
+                    ),
+                    persist_status=True,
+                )
+                return redir_decision in ("approve", "approve_site_task")
+
             if tc.name in ("background_task_list", "background_task_inspect"):
                 result = await self.execute_read_tool(tc.name, parsed_args)
             else:
@@ -1271,6 +1370,8 @@ class BackgroundTaskManager:
                     tc.name,
                     parsed_args,
                     lease_owner=f"task:{task_id}",
+                    browser_context=browser_context,
+                    request_redirect_approval=_request_agent_redirect_approval,
                 )
             browser_meta_json = (
                 result.browser_meta.model_dump_json() if result.browser_meta is not None else None
@@ -1310,6 +1411,7 @@ class BackgroundTaskManager:
         starting_tool_ordinal: int = 0,
         initial_model_used: str | None = None,
         pending_tool_calls: Sequence[LLMToolCall] | None = None,
+        browser_context: BrowserExecutionContext | None = None,
     ) -> None:
         """Execute an Agent Task's LiteLLM + local tool loop (reusable for promoted Turns)."""
         max_iterations = self._config.background_tasks.agent_max_iterations
@@ -1317,6 +1419,9 @@ class BackgroundTaskManager:
         model_used: str | None = initial_model_used
         final_text = ""
         hit_iteration_cap = False
+        effective_browser_context = (
+            browser_context if browser_context is not None else BrowserExecutionContext()
+        )
 
         try:
             if pending_tool_calls:
@@ -1326,6 +1431,7 @@ class BackgroundTaskManager:
                     tool_calls=pending_tool_calls,
                     messages=messages,
                     tool_ordinal=tool_ordinal,
+                    browser_context=effective_browser_context,
                 )
 
             if starting_iteration >= max_iterations:
@@ -1368,6 +1474,7 @@ class BackgroundTaskManager:
                     tool_calls=tool_calls,
                     messages=messages,
                     tool_ordinal=tool_ordinal,
+                    browser_context=effective_browser_context,
                 )
 
                 if iteration == max_iterations - 1:

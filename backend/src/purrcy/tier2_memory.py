@@ -54,9 +54,13 @@ _MEMORY_SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (
         re.compile(
             r"(?i)((?:api[_ -]?key|access[_ -]?token|refresh[_ -]?token|auth[_ -]?token|"
-            r"secret[_ -]?key|secret|password|passwd|passphrase|token|authorization)"
-            r"\s*(?:[:=]|is)\s*['\"]?)([^\s'\",;}{]{6,})"
+            r"secret[_ -]?key|secret|password|passwd|passphrase|token|authorization|"
+            r"session[_ -]?id|sid)\s*(?:[:=]|is)\s*['\"]?)([^\s'\",;}{]{6,})"
         ),
+        r"\1[REDACTED]",
+    ),
+    (
+        re.compile(r"(?i)((?:set-)?cookie\s*[:=]\s*)[^\n\r;\"'}]+"),
         r"\1[REDACTED]",
     ),
 )
@@ -96,7 +100,8 @@ contradicts it or asks to forget it.
 - NOOP: No durable personal memory change is needed.
 
 Strict rules:
-1. NEVER extract API keys, passwords, passphrases, Bearer tokens, private keys, or raw secrets.
+1. NEVER extract API keys, passwords, passphrases, cookies, session tokens, auth tokens, \
+Bearer tokens, private keys, or raw secrets.
 2. Categories must be one of: "fact", "preference", "project", "person", "rule".
 3. Keep each Memory Entry concise, atomic, and written in third-person ("User ...").
 4. Return ONLY valid JSON with the exact schema:
@@ -104,6 +109,8 @@ Strict rules:
 "text": "optional-memory-text", "category": "fact|preference|project|person|rule", \
 "reason": "brief explanation"}]}
 """
+
+EXTRACTION_SYSTEM_PROMPT = _EXTRACTION_SYSTEM_PROMPT
 
 
 def _utc_now_iso() -> str:

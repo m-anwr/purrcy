@@ -23,7 +23,7 @@ from purrcy.tools import APPROVAL_TIMEOUT_SECONDS, build_approval_preview
 if TYPE_CHECKING:
     from purrcy.ws import ConnectionManager
 
-ApprovalDecision = Literal["approve", "reject", "expired"]
+ApprovalDecision = Literal["approve", "approve_site_task", "reject", "expired"]
 
 _UNSET: Any = object()
 
@@ -92,10 +92,17 @@ class ApprovalCoordinator:
         background_task_id: str | None = None,
         background_task_title: str | None = None,
         timeout_seconds: float | None = _UNSET,
+        action_summary: str | None = None,
+        detail: str | None = None,
+        grant_scope_label: str | None = None,
+        risk_badge: str | None = None,
     ) -> tuple[str, ApprovalDecision]:
         """Enqueue an Approval Gate, broadcast approval.request, and await its decision."""
         approval_id = f"apr_{uuid4().hex[:16]}"
-        action_summary, detail = build_approval_preview(tool_name, args)
+        if action_summary is None or detail is None:
+            default_summary, default_detail = build_approval_preview(tool_name, args)
+            action_summary = default_summary if action_summary is None else action_summary
+            detail = default_detail if detail is None else detail
 
         effective_timeout: float | None
         if timeout_seconds is _UNSET:
@@ -119,6 +126,8 @@ class ApprovalCoordinator:
             action_summary=action_summary,
             detail=detail,
             expires_at=expires_at,
+            grant_scope_label=grant_scope_label,
+            risk_badge=risk_badge,
         )
         entry = _QueuedApproval(snapshot=snapshot, future=future)
 
@@ -317,7 +326,7 @@ class ApprovalCoordinator:
         self,
         *,
         approval_id: str,
-        decision: Literal["approve", "reject"],
+        decision: Literal["approve", "approve_site_task", "reject"],
     ) -> bool:
         """Resolve any pending Approval Gate by ID; the first Paired Device response wins."""
         for entry in self._queue:
@@ -327,7 +336,10 @@ class ApprovalCoordinator:
                 if entry.expiry_timer is not None:
                     entry.expiry_timer.cancel()
                     entry.expiry_timer = None
-                entry.future.set_result(decision)
+                effective_decision: ApprovalDecision = decision
+                if decision == "approve_site_task" and entry.snapshot.grant_scope_label is None:
+                    effective_decision = "approve"
+                entry.future.set_result(effective_decision)
                 return True
         return False
 
@@ -395,6 +407,8 @@ class ApprovalCoordinator:
             expires_at=snapshot.expires_at,
             handoff_state=snapshot.handoff_state,
             handoff_error=snapshot.handoff_error,
+            grant_scope_label=snapshot.grant_scope_label,
+            risk_badge=snapshot.risk_badge,
         )
         await self._ws_manager.broadcast_json(req_ev.model_dump(mode="json"))
 

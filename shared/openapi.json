@@ -51,6 +51,18 @@
             "default": null,
             "title": "Expires At"
           },
+          "grant_scope_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Grant Scope Label"
+          },
           "handoff_error": {
             "anyOf": [
               {
@@ -87,6 +99,18 @@
             ],
             "title": "Kind",
             "type": "string"
+          },
+          "risk_badge": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Risk Badge"
           },
           "source": {
             "default": "turn",
@@ -162,6 +186,7 @@
           "decision": {
             "enum": [
               "approve",
+              "approve_site_task",
               "reject",
               "expired"
             ],
@@ -212,6 +237,7 @@
           "decision": {
             "enum": [
               "approve",
+              "approve_site_task",
               "reject"
             ],
             "title": "Decision",
@@ -1535,6 +1561,18 @@
             "default": null,
             "title": "Expires At"
           },
+          "grant_scope_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Grant Scope Label"
+          },
           "handoff_error": {
             "anyOf": [
               {
@@ -1571,6 +1609,18 @@
             ],
             "title": "Kind",
             "type": "string"
+          },
+          "risk_badge": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Risk Badge"
           },
           "source": {
             "default": "turn",

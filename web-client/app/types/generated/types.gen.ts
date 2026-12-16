@@ -29,6 +29,10 @@ export type ApprovalRequestEvent = {
      */
     expires_at?: string | null;
     /**
+     * Grant Scope Label
+     */
+    grant_scope_label?: string | null;
+    /**
      * Handoff Error
      */
     handoff_error?: string | null;
@@ -40,6 +44,10 @@ export type ApprovalRequestEvent = {
      * Kind
      */
     kind?: 'approval' | 'browser_handoff';
+    /**
+     * Risk Badge
+     */
+    risk_badge?: string | null;
     /**
      * Source
      */
@@ -77,7 +85,7 @@ export type ApprovalResolvedEvent = {
     /**
      * Decision
      */
-    decision: 'approve' | 'reject' | 'expired';
+    decision: 'approve' | 'approve_site_task' | 'reject' | 'expired';
     /**
      * Source
      */
@@ -103,7 +111,7 @@ export type ApprovalRespondEvent = {
     /**
      * Decision
      */
-    decision: 'approve' | 'reject';
+    decision: 'approve' | 'approve_site_task' | 'reject';
     /**
      * Type
      */
@@ -810,6 +818,10 @@ export type PendingApprovalSnapshot = {
      */
     expires_at?: string | null;
     /**
+     * Grant Scope Label
+     */
+    grant_scope_label?: string | null;
+    /**
      * Handoff Error
      */
     handoff_error?: string | null;
@@ -821,6 +833,10 @@ export type PendingApprovalSnapshot = {
      * Kind
      */
     kind?: 'approval' | 'browser_handoff';
+    /**
+     * Risk Badge
+     */
+    risk_badge?: string | null;
     /**
      * Source
      */

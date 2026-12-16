@@ -388,6 +388,8 @@ export class TimelineController {
           expires_at: event.expires_at ?? null,
           handoff_state: event.handoff_state ?? null,
           handoff_error: event.handoff_error ?? null,
+          grant_scope_label: event.grant_scope_label ?? null,
+          risk_badge: event.risk_badge ?? null,
         }
         const existingIdx = this.pendingApprovals.findIndex(
           (item) => item.approval_id === event.approval_id,
