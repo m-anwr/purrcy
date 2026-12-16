@@ -473,6 +473,8 @@ class TestModelRoutingAndHotRebuild:
                 "utility": "openai/gpt-4o",
                 "summarization": "openai/gpt-4o",
                 "memory_extraction": "openai/gpt-4o",
+                "browser": "openai/gpt-4o",
+                "vision": "openai/gpt-4o",
             }
             assert seeded_body["fallback_models"] == ["anthropic/claude-3-5-sonnet-20241022"]
 
@@ -509,6 +511,8 @@ class TestModelRoutingAndHotRebuild:
                     "utility": "openai/gpt-4o-mini",
                     "summarization": "openai/custom-my-model",
                     "memory_extraction": "openai/custom-my-model",
+                    "browser": "openai/custom-my-model",
+                    "vision": "openai/custom-my-model",
                 }
                 assert upd_body["fallback_models"] == [
                     "anthropic/claude-3-5-sonnet-20241022",

@@ -335,7 +335,10 @@ export class RealtimeSession {
     })
   }
 
-  respondApproval(approvalId: string, decision: 'approve' | 'reject'): boolean {
+  respondApproval(
+    approvalId: string,
+    decision: 'approve' | 'approve_site_task' | 'reject',
+  ): boolean {
     if (!approvalId) {
       return false
     }
@@ -343,6 +346,20 @@ export class RealtimeSession {
       type: 'approval.respond',
       approval_id: approvalId,
       decision,
+    })
+  }
+
+  sendHandoffAction(
+    approvalId: string,
+    action: 'open_workstation' | 'resume' | 'cancel',
+  ): boolean {
+    if (!approvalId) {
+      return false
+    }
+    return this.sendWsEvent({
+      type: 'handoff.action',
+      approval_id: approvalId,
+      action,
     })
   }
 

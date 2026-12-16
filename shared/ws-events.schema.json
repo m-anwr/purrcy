@@ -50,6 +50,67 @@
           "default": null,
           "title": "Expires At"
         },
+        "grant_scope_label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Grant Scope Label"
+        },
+        "handoff_error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Handoff Error"
+        },
+        "handoff_state": {
+          "anyOf": [
+            {
+              "enum": [
+                "waiting",
+                "handed_off"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Handoff State"
+        },
+        "kind": {
+          "default": "approval",
+          "enum": [
+            "approval",
+            "browser_handoff"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "risk_badge": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Risk Badge"
+        },
         "source": {
           "default": "turn",
           "enum": [
@@ -124,6 +185,7 @@
         "decision": {
           "enum": [
             "approve",
+            "approve_site_task",
             "reject",
             "expired"
           ],
@@ -174,6 +236,7 @@
         "decision": {
           "enum": [
             "approve",
+            "approve_site_task",
             "reject"
           ],
           "title": "Decision",
@@ -372,6 +435,35 @@
       "title": "BackgroundUpdatedEvent",
       "type": "object"
     },
+    "HandoffActionEvent": {
+      "properties": {
+        "action": {
+          "enum": [
+            "open_workstation",
+            "resume",
+            "cancel"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "approval_id": {
+          "title": "Approval Id",
+          "type": "string"
+        },
+        "type": {
+          "const": "handoff.action",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "approval_id",
+        "action"
+      ],
+      "title": "HandoffActionEvent",
+      "type": "object"
+    },
     "MascotState": {
       "enum": [
         "greeting",
@@ -434,6 +526,67 @@
           ],
           "default": null,
           "title": "Expires At"
+        },
+        "grant_scope_label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Grant Scope Label"
+        },
+        "handoff_error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Handoff Error"
+        },
+        "handoff_state": {
+          "anyOf": [
+            {
+              "enum": [
+                "waiting",
+                "handed_off"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Handoff State"
+        },
+        "kind": {
+          "default": "approval",
+          "enum": [
+            "approval",
+            "browser_handoff"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "risk_badge": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Risk Badge"
         },
         "source": {
           "default": "turn",
@@ -853,6 +1006,7 @@
           "approval.respond": "#/$defs/ApprovalRespondEvent",
           "auth.hello": "#/$defs/AuthHelloEvent",
           "background.cancel": "#/$defs/BackgroundCancelEvent",
+          "handoff.action": "#/$defs/HandoffActionEvent",
           "ping": "#/$defs/PingEvent",
           "prompt.send": "#/$defs/PromptSendEvent",
           "turn.background": "#/$defs/TurnBackgroundEvent",
@@ -875,6 +1029,9 @@
         },
         {
           "$ref": "#/$defs/ApprovalRespondEvent"
+        },
+        {
+          "$ref": "#/$defs/HandoffActionEvent"
         },
         {
           "$ref": "#/$defs/BackgroundCancelEvent"

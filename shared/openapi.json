@@ -51,6 +51,67 @@
             "default": null,
             "title": "Expires At"
           },
+          "grant_scope_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Grant Scope Label"
+          },
+          "handoff_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Handoff Error"
+          },
+          "handoff_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "waiting",
+                  "handed_off"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Handoff State"
+          },
+          "kind": {
+            "default": "approval",
+            "enum": [
+              "approval",
+              "browser_handoff"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "risk_badge": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Risk Badge"
+          },
           "source": {
             "default": "turn",
             "enum": [
@@ -125,6 +186,7 @@
           "decision": {
             "enum": [
               "approve",
+              "approve_site_task",
               "reject",
               "expired"
             ],
@@ -175,6 +237,7 @@
           "decision": {
             "enum": [
               "approve",
+              "approve_site_task",
               "reject"
             ],
             "title": "Decision",
@@ -599,12 +662,118 @@
         "title": "BackgroundUpdatedEvent",
         "type": "object"
       },
+      "BrowserDiagnostics": {
+        "properties": {
+          "active_lease_owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Lease Owner"
+          },
+          "allowed_origins": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Origins",
+            "type": "array"
+          },
+          "blocked_origins": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Blocked Origins",
+            "type": "array"
+          },
+          "channel": {
+            "default": "chromium",
+            "enum": [
+              "chromium",
+              "chrome",
+              "msedge"
+            ],
+            "title": "Channel",
+            "type": "string"
+          },
+          "install_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Install Hint"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "not_installed",
+              "running",
+              "handed_off",
+              "disabled"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "BrowserDiagnostics",
+        "type": "object"
+      },
+      "BrowserToolRunMeta": {
+        "properties": {
+          "action_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Label"
+          },
+          "page_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Title"
+          },
+          "redacted_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Redacted Url"
+          }
+        },
+        "title": "BrowserToolRunMeta",
+        "type": "object"
+      },
       "ClientEvent": {
         "discriminator": {
           "mapping": {
             "approval.respond": "#/components/schemas/ApprovalRespondEvent",
             "auth.hello": "#/components/schemas/AuthHelloEvent",
             "background.cancel": "#/components/schemas/BackgroundCancelEvent",
+            "handoff.action": "#/components/schemas/HandoffActionEvent",
             "ping": "#/components/schemas/PingEvent",
             "prompt.send": "#/components/schemas/PromptSendEvent",
             "turn.background": "#/components/schemas/TurnBackgroundEvent",
@@ -627,6 +796,9 @@
           },
           {
             "$ref": "#/components/schemas/ApprovalRespondEvent"
+          },
+          {
+            "$ref": "#/components/schemas/HandoffActionEvent"
           },
           {
             "$ref": "#/components/schemas/BackgroundCancelEvent"
@@ -714,6 +886,9 @@
       },
       "DiagnosticsResponse": {
         "properties": {
+          "browser": {
+            "$ref": "#/components/schemas/BrowserDiagnostics"
+          },
           "embedder": {
             "$ref": "#/components/schemas/EmbedderDiagnostics"
           },
@@ -767,7 +942,8 @@
           "embedder",
           "secret_store",
           "model",
-          "memory_queue"
+          "memory_queue",
+          "browser"
         ],
         "title": "DiagnosticsResponse",
         "type": "object"
@@ -832,6 +1008,35 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HandoffActionEvent": {
+        "properties": {
+          "action": {
+            "enum": [
+              "open_workstation",
+              "resume",
+              "cancel"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "approval_id": {
+            "title": "Approval Id",
+            "type": "string"
+          },
+          "type": {
+            "const": "handoff.action",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "approval_id",
+          "action"
+        ],
+        "title": "HandoffActionEvent",
         "type": "object"
       },
       "HealthResponse": {
@@ -1103,6 +1308,17 @@
       "ModelRoleRouting": {
         "additionalProperties": true,
         "properties": {
+          "browser": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Browser"
+          },
           "chat": {
             "default": "",
             "title": "Chat",
@@ -1140,6 +1356,17 @@
               }
             ],
             "title": "Utility"
+          },
+          "vision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vision"
           }
         },
         "title": "ModelRoleRouting",
@@ -1355,6 +1582,67 @@
             ],
             "default": null,
             "title": "Expires At"
+          },
+          "grant_scope_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Grant Scope Label"
+          },
+          "handoff_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Handoff Error"
+          },
+          "handoff_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "waiting",
+                  "handed_off"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Handoff State"
+          },
+          "kind": {
+            "default": "approval",
+            "enum": [
+              "approval",
+              "browser_handoff"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "risk_badge": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Risk Badge"
           },
           "source": {
             "default": "turn",
@@ -1886,6 +2174,39 @@
         "title": "RollingSummaryResponse",
         "type": "object"
       },
+      "ScreenshotTraceMeta": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "byte_size": {
+            "title": "Byte Size",
+            "type": "integer"
+          },
+          "height": {
+            "title": "Height",
+            "type": "integer"
+          },
+          "path_id": {
+            "title": "Path Id",
+            "type": "string"
+          },
+          "width": {
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path_id",
+          "width",
+          "height",
+          "byte_size",
+          "available"
+        ],
+        "title": "ScreenshotTraceMeta",
+        "type": "object"
+      },
       "SecretStoreDiagnostics": {
         "properties": {
           "backend": {
@@ -2347,6 +2668,16 @@
             "title": "Args Json",
             "type": "string"
           },
+          "browser_meta": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrowserToolRunMeta"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "created_at": {
             "title": "Created At",
             "type": "string"
@@ -2387,6 +2718,16 @@
               }
             ],
             "title": "Output Text"
+          },
+          "screenshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScreenshotTraceMeta"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "tool_name": {
             "title": "Tool Name",
@@ -3130,6 +3471,58 @@
         "summary": "Cancel Background Task",
         "tags": [
           "background-tasks"
+        ]
+      }
+    },
+    "/api/browser/traces/{tool_run_id}/screenshot": {
+      "get": {
+        "operationId": "getBrowserTraceScreenshot",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tool_run_id",
+            "required": true,
+            "schema": {
+              "title": "Tool Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "image/jpeg": {}
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Screenshot not found."
+          },
+          "410": {
+            "description": "Screenshot expired or pruned."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Browser Trace Screenshot",
+        "tags": [
+          "traces"
         ]
       }
     },

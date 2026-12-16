@@ -26,6 +26,11 @@ from purrcy.auth import (
     resolve_client_ip,
 )
 from purrcy.background_tasks import BackgroundTaskManager
+from purrcy.browser_handoff import CLI_LOGIN_LEASE_OWNER, ProductionHeadedBrowserLauncher
+from purrcy.browser_screenshots import (
+    parse_stored_screenshot_meta,
+    resolve_screenshot_file,
+)
 from purrcy.config import HostConfig, load_config_readonly, load_or_create_config
 from purrcy.contracts import (
     BackgroundTaskCancelResponse,
@@ -63,11 +68,19 @@ from purrcy.db import Database
 from purrcy.deps import HostNodeDeps, build_production_deps
 from purrcy.diagnostics import collect_diagnostics
 from purrcy.lock import InstanceLock
+from purrcy.mcp_client import (
+    PLAYWRIGHT_SERVER_NAME,
+    BrowserLeaseManager,
+    McpClientManager,
+    McpClientManagerProtocol,
+    build_playwright_server_config,
+)
 from purrcy.memory import RollingSummaryService
 from purrcy.paths import HostPaths, resolve_paths
 from purrcy.providers import ProviderSettingsService
 from purrcy.secrets import SecretStoreError
 from purrcy.tier2_memory import QdrantTier2MemoryStore, Tier2MemoryExtractor, Tier2MemoryStore
+from purrcy.tools import LocalToolRunner
 from purrcy.traces import StructuredTraceLogger, TurnTraceService
 from purrcy.tunnels import TunnelSupervisor
 from purrcy.turns import TurnOrchestrator
@@ -120,6 +133,8 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
         turns: TurnOrchestrator | None = None
         approvals: ApprovalCoordinator | None = None
         background_tasks: BackgroundTaskManager | None = None
+        mcp_client: McpClientManagerProtocol | None = None
+        browser_lease: BrowserLeaseManager | None = None
         rolling_summary: RollingSummaryService | None = None
         tier2_store: QdrantTier2MemoryStore | None = None
         tier2_extractor: Tier2MemoryExtractor | None = None
@@ -135,7 +150,13 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 to_file=config.logging.to_file,
                 level=config.logging.level,
             )
-            traces = TurnTraceService(db=db, trace_logger=trace_logger)
+            traces = TurnTraceService(
+                db=db,
+                trace_logger=trace_logger,
+                browser_traces_dir=paths.browser_traces_dir,
+                screenshot_retention_days=config.browser.trace_screenshot_retention_days,
+                screenshot_max_mb=config.browser.trace_screenshot_max_mb,
+            )
             await traces.prune_expired_traces(config.memory.trace_retention_days)
 
             async def _retention_loop() -> None:
@@ -144,7 +165,10 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                     with suppress(Exception):
                         await traces.prune_expired_traces(config.memory.trace_retention_days)
 
-            if config.memory.trace_retention_days > 0:
+            if (
+                config.memory.trace_retention_days > 0
+                or config.browser.trace_screenshot_retention_days > 0
+            ):
                 retention_task = asyncio.create_task(_retention_loop())
 
             auth = AuthService(
@@ -186,6 +210,31 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             if callable(getattr(resolved_deps.embedder, "warmup", None)):
                 warmup_task = asyncio.create_task(_warmup_embedder())
 
+            browser_lease = BrowserLeaseManager()
+            mcp_client = resolved_deps.mcp_client_manager or McpClientManager(
+                browser_config=config.browser,
+                browser_lease=browser_lease,
+            )
+            if config.browser.enabled and not mcp_client.is_registered(PLAYWRIGHT_SERVER_NAME):
+                pw_cfg = build_playwright_server_config(paths, config, env=resolved_deps.env)
+                if pw_cfg is not None:
+                    mcp_client.register_server(pw_cfg)
+            headed_browser_launcher = (
+                resolved_deps.headed_browser_launcher or ProductionHeadedBrowserLauncher()
+            )
+            tool_runner = LocalToolRunner(
+                db=db,
+                config=config.tools,
+                mcp_client=mcp_client,
+                browser_lease=browser_lease,
+                browser_config=config.browser,
+                browser_traces_dir=paths.browser_traces_dir,
+                llm_router=resolved_deps.llm_router,
+                headed_browser_launcher=headed_browser_launcher,
+                paths=paths,
+                env=resolved_deps.env,
+            )
+
             approvals = ApprovalCoordinator(
                 ws_manager=ws_manager,
                 default_turn_timeout_seconds=resolved_deps.approval_timeout_seconds,
@@ -197,6 +246,9 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 llm_router=resolved_deps.llm_router,
                 approvals=approvals,
                 tier2_store=tier2_store,
+                tool_runner=tool_runner,
+                browser_lease=browser_lease,
+                browser_traces_dir=paths.browser_traces_dir,
                 trace_logger=trace_logger,
             )
             await background_tasks.reconcile_interrupted_on_startup()
@@ -208,6 +260,8 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 approval_timeout_seconds=resolved_deps.approval_timeout_seconds,
                 approvals=approvals,
                 background_tasks=background_tasks,
+                tool_runner=tool_runner,
+                browser_lease=browser_lease,
                 trace_logger=trace_logger,
                 rolling_summary=rolling_summary,
                 tier2_store=tier2_store,
@@ -241,6 +295,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 return await collect_diagnostics(
                     started_monotonic=started_monotonic,
                     config=config,
+                    paths=paths,
                     db=db,
                     tier2_store=tier2_store,
                     tier2_extractor=tier2_extractor,
@@ -249,7 +304,36 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                     secret_store=resolved_deps.secret_store,
                     providers=providers,
                     tunnel_supervisor=tunnel_supervisor,
+                    env=resolved_deps.env,
+                    browser_active_lease_owner=browser_lease.active_owner,
+                    browser_live_status=(
+                        "handed_off"
+                        if (
+                            approvals.has_active_headed_handoff
+                            or browser_lease.active_owner == CLI_LOGIN_LEASE_OWNER
+                        )
+                        else ("running" if mcp_client.is_running(PLAYWRIGHT_SERVER_NAME) else None)
+                    ),
                 )
+
+            async def _acquire_browser_lease(owner: str, stop_headless: bool) -> dict[str, Any]:
+                if not browser_lease.acquire(owner):
+                    active_owner = browser_lease.active_owner or "unknown"
+                    return {
+                        "ok": False,
+                        "error": (
+                            f"Browser is currently in use by '{active_owner}'. "
+                            "Wait for it to finish before running 'purrcy browser login'."
+                        ),
+                        "active_owner": active_owner,
+                    }
+                if stop_headless and mcp_client.is_running(PLAYWRIGHT_SERVER_NAME):
+                    await mcp_client.close_server(PLAYWRIGHT_SERVER_NAME)
+                return {"ok": True, "owner": owner}
+
+            async def _release_browser_lease(owner: str) -> dict[str, Any]:
+                released = browser_lease.release(owner)
+                return {"ok": True, "released": released}
 
             admin_server = AdminSocketServer(
                 sock_path=paths.admin_sock,
@@ -257,6 +341,8 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 config=config,
                 tunnel_provider=resolved_deps.tunnel_provider,
                 get_diagnostics=_get_diagnostics,
+                acquire_browser_lease=_acquire_browser_lease,
+                release_browser_lease=_release_browser_lease,
             )
             await admin_server.start()
 
@@ -268,6 +354,8 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             app.state.approvals = approvals
             app.state.background_tasks = background_tasks
             app.state.turns = turns
+            app.state.mcp_client = mcp_client
+            app.state.browser_lease = browser_lease
             app.state.rolling_summary = rolling_summary
             app.state.tier2_store = tier2_store
             app.state.tier2_extractor = tier2_extractor
@@ -303,6 +391,8 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                     await background_tasks.shutdown()
                 if approvals is not None:
                     approvals.shutdown()
+                if mcp_client is not None:
+                    await mcp_client.shutdown()
             finally:
                 if tier2_extractor is not None:
                     await tier2_extractor.shutdown(drain_timeout=5.0)
@@ -512,6 +602,53 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 detail="Turn Trace not found.",
             )
         return trace
+
+    @app.get(
+        "/api/browser/traces/{tool_run_id}/screenshot",
+        operation_id="getBrowserTraceScreenshot",
+        tags=["traces"],
+        responses={
+            200: {"content": {"image/jpeg": {}}},
+            404: {"description": "Screenshot not found."},
+            410: {"description": "Screenshot expired or pruned."},
+        },
+    )
+    async def get_browser_trace_screenshot(
+        tool_run_id: str,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> Response:
+        db: Database = request.app.state.db
+        paths: HostPaths = request.app.state.paths
+        cursor = await db.connection.execute(
+            "SELECT screenshot_meta_json FROM tool_runs WHERE tool_run_id = ?",
+            (tool_run_id,),
+        )
+        row = await cursor.fetchone()
+        await cursor.close()
+        if row is None or row["screenshot_meta_json"] is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Screenshot not found.",
+            )
+        meta = parse_stored_screenshot_meta(row["screenshot_meta_json"])
+        if meta is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Screenshot metadata is invalid.",
+            )
+        file_path = resolve_screenshot_file(paths.browser_traces_dir, meta.relative_path)
+        if file_path is None or not file_path.is_file():
+            raise HTTPException(
+                status_code=status.HTTP_410_GONE,
+                detail="Screenshot expired or pruned.",
+            )
+        data = await asyncio.to_thread(file_path.read_bytes)
+        return Response(
+            content=data,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "private, no-store"},
+        )
 
     @app.get(
         "/api/background-tasks",

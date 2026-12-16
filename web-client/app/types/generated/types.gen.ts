@@ -29,6 +29,26 @@ export type ApprovalRequestEvent = {
      */
     expires_at?: string | null;
     /**
+     * Grant Scope Label
+     */
+    grant_scope_label?: string | null;
+    /**
+     * Handoff Error
+     */
+    handoff_error?: string | null;
+    /**
+     * Handoff State
+     */
+    handoff_state?: ('waiting' | 'handed_off') | null;
+    /**
+     * Kind
+     */
+    kind?: 'approval' | 'browser_handoff';
+    /**
+     * Risk Badge
+     */
+    risk_badge?: string | null;
+    /**
      * Source
      */
     source?: 'turn' | 'background_task';
@@ -65,7 +85,7 @@ export type ApprovalResolvedEvent = {
     /**
      * Decision
      */
-    decision: 'approve' | 'reject' | 'expired';
+    decision: 'approve' | 'approve_site_task' | 'reject' | 'expired';
     /**
      * Source
      */
@@ -91,7 +111,7 @@ export type ApprovalRespondEvent = {
     /**
      * Decision
      */
-    decision: 'approve' | 'reject';
+    decision: 'approve' | 'approve_site_task' | 'reject';
     /**
      * Type
      */
@@ -301,6 +321,54 @@ export type BackgroundUpdatedEvent = {
     type: 'background.updated';
 };
 
+/**
+ * BrowserDiagnostics
+ */
+export type BrowserDiagnostics = {
+    /**
+     * Active Lease Owner
+     */
+    active_lease_owner?: string | null;
+    /**
+     * Allowed Origins
+     */
+    allowed_origins?: Array<string>;
+    /**
+     * Blocked Origins
+     */
+    blocked_origins?: Array<string>;
+    /**
+     * Channel
+     */
+    channel?: 'chromium' | 'chrome' | 'msedge';
+    /**
+     * Install Hint
+     */
+    install_hint?: string | null;
+    /**
+     * Status
+     */
+    status: 'ready' | 'not_installed' | 'running' | 'handed_off' | 'disabled';
+};
+
+/**
+ * BrowserToolRunMeta
+ */
+export type BrowserToolRunMeta = {
+    /**
+     * Action Label
+     */
+    action_label?: string | null;
+    /**
+     * Page Title
+     */
+    page_title?: string | null;
+    /**
+     * Redacted Url
+     */
+    redacted_url?: string | null;
+};
+
 export type ClientEvent = ({
     type: 'auth.hello';
 } & AuthHelloEvent) | ({
@@ -312,6 +380,8 @@ export type ClientEvent = ({
 } & TurnBackgroundEvent) | ({
     type: 'approval.respond';
 } & ApprovalRespondEvent) | ({
+    type: 'handoff.action';
+} & HandoffActionEvent) | ({
     type: 'background.cancel';
 } & BackgroundCancelEvent) | ({
     type: 'ping';
@@ -373,6 +443,7 @@ export type DeviceRevokeResponse = {
  * DiagnosticsResponse
  */
 export type DiagnosticsResponse = {
+    browser: BrowserDiagnostics;
     embedder: EmbedderDiagnostics;
     memory_queue: MemoryQueueDiagnostics;
     model: ModelDiagnostics;
@@ -432,6 +503,24 @@ export type HttpValidationError = {
      * Detail
      */
     detail?: Array<ValidationError>;
+};
+
+/**
+ * HandoffActionEvent
+ */
+export type HandoffActionEvent = {
+    /**
+     * Action
+     */
+    action: 'open_workstation' | 'resume' | 'cancel';
+    /**
+     * Approval Id
+     */
+    approval_id: string;
+    /**
+     * Type
+     */
+    type: 'handoff.action';
 };
 
 /**
@@ -590,6 +679,10 @@ export type ModelOption = {
  */
 export type ModelRoleRouting = {
     /**
+     * Browser
+     */
+    browser?: string | null;
+    /**
      * Chat
      */
     chat?: string;
@@ -605,7 +698,11 @@ export type ModelRoleRouting = {
      * Utility
      */
     utility?: string | null;
-    [key: string]: unknown | string | (string | null) | (string | null) | (string | null) | undefined;
+    /**
+     * Vision
+     */
+    vision?: string | null;
+    [key: string]: unknown | (string | null) | string | (string | null) | (string | null) | (string | null) | (string | null) | undefined;
 };
 
 /**
@@ -728,6 +825,26 @@ export type PendingApprovalSnapshot = {
      * Expires At
      */
     expires_at?: string | null;
+    /**
+     * Grant Scope Label
+     */
+    grant_scope_label?: string | null;
+    /**
+     * Handoff Error
+     */
+    handoff_error?: string | null;
+    /**
+     * Handoff State
+     */
+    handoff_state?: ('waiting' | 'handed_off') | null;
+    /**
+     * Kind
+     */
+    kind?: 'approval' | 'browser_handoff';
+    /**
+     * Risk Badge
+     */
+    risk_badge?: string | null;
     /**
      * Source
      */
@@ -1019,6 +1136,32 @@ export type RollingSummaryResponse = {
 };
 
 /**
+ * ScreenshotTraceMeta
+ */
+export type ScreenshotTraceMeta = {
+    /**
+     * Available
+     */
+    available: boolean;
+    /**
+     * Byte Size
+     */
+    byte_size: number;
+    /**
+     * Height
+     */
+    height: number;
+    /**
+     * Path Id
+     */
+    path_id: string;
+    /**
+     * Width
+     */
+    width: number;
+};
+
+/**
  * SecretStoreDiagnostics
  */
 export type SecretStoreDiagnostics = {
@@ -1288,6 +1431,7 @@ export type ToolRunTraceItem = {
      * Args Json
      */
     args_json: string;
+    browser_meta?: BrowserToolRunMeta | null;
     /**
      * Created At
      */
@@ -1308,6 +1452,7 @@ export type ToolRunTraceItem = {
      * Output Text
      */
     output_text?: string | null;
+    screenshot?: ScreenshotTraceMeta | null;
     /**
      * Tool Name
      */
@@ -1715,6 +1860,42 @@ export type CancelBackgroundTaskResponses = {
 };
 
 export type CancelBackgroundTaskResponse = CancelBackgroundTaskResponses[keyof CancelBackgroundTaskResponses];
+
+export type GetBrowserTraceScreenshotData = {
+    body?: never;
+    path: {
+        /**
+         * Tool Run Id
+         */
+        tool_run_id: string;
+    };
+    query?: never;
+    url: '/api/browser/traces/{tool_run_id}/screenshot';
+};
+
+export type GetBrowserTraceScreenshotErrors = {
+    /**
+     * Screenshot not found.
+     */
+    404: unknown;
+    /**
+     * Screenshot expired or pruned.
+     */
+    410: unknown;
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetBrowserTraceScreenshotError = GetBrowserTraceScreenshotErrors[keyof GetBrowserTraceScreenshotErrors];
+
+export type GetBrowserTraceScreenshotResponses = {
+    /**
+     * Successful Response
+     */
+    200: unknown;
+};
 
 export type GetDiagnosticsData = {
     body?: never;

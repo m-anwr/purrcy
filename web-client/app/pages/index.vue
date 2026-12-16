@@ -9,7 +9,11 @@ import {
   isComposerBlockedByProvider,
   shouldShowMissingProviderGuard,
 } from '~/utils/providersClient'
-import { fetchBackgroundTaskTrace, fetchTurnTrace } from '~/utils/tracesClient'
+import {
+  fetchBackgroundTaskTrace,
+  fetchTraceScreenshot,
+  fetchTurnTrace,
+} from '~/utils/tracesClient'
 import { canMoveTurnToBackground, getInspectableAssistantSeqs } from '~/utils/timeline'
 
 const { $pwa } = useNuxtApp()
@@ -54,6 +58,14 @@ function loadBackgroundTaskTrace(taskId: string) {
     (hostUrl, path, init) => client.authorizedFetch(hostUrl, path, init),
     activeHostUrl.value,
     taskId,
+  )
+}
+
+function loadTraceScreenshot(toolRunId: string) {
+  return fetchTraceScreenshot(
+    (hostUrl, path, init) => client.authorizedFetch(hostUrl, path, init),
+    activeHostUrl.value,
+    toolRunId,
   )
 }
 
@@ -112,6 +124,7 @@ const {
   backgroundTurn,
   cancelBackgroundTask,
   respondApproval,
+  sendHandoffAction,
   manualRetry,
   loadOlder,
 } = useTimeline({
@@ -424,7 +437,9 @@ const effectiveActiveBackgroundTasks = computed(() =>
         @retry="manualRetry"
         @action="settingsOpen = true"
         @approve="(id) => respondApproval(id, 'approve')"
+        @approve-site-task="(id) => respondApproval(id, 'approve_site_task')"
         @reject="(id) => respondApproval(id, 'reject')"
+        @handoff-action="(id, action) => sendHandoffAction(id, action)"
       />
     </div>
 
@@ -491,11 +506,13 @@ const effectiveActiveBackgroundTasks = computed(() =>
       v-model:open="traceDrawerOpen"
       :turn-id="inspectedTurnId"
       :fetch-trace="loadTurnTrace"
+      :fetch-screenshot="loadTraceScreenshot"
     />
     <BackgroundTaskTraceDrawer
       v-model:open="bgTraceDrawerOpen"
       :task-id="inspectedBackgroundTaskId"
       :fetch-trace="loadBackgroundTaskTrace"
+      :fetch-screenshot="loadTraceScreenshot"
       @cancel-task="cancelBackgroundTask"
     />
   </main>

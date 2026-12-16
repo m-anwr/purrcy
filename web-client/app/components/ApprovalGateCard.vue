@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { PendingApprovalSnapshot } from '../types/generated/types.gen'
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     approval: PendingApprovalSnapshot
     showSummary?: boolean
@@ -13,8 +14,15 @@ withDefaults(
 
 const emit = defineEmits<{
   approve: [approvalId: string]
+  approveSiteTask: [approvalId: string]
   reject: [approvalId: string]
+  handoffAction: [approvalId: string, action: 'open_workstation' | 'resume' | 'cancel']
 }>()
+
+const isBrowserHandoff = computed(() => props.approval.kind === 'browser_handoff')
+const isHandedOff = computed(
+  () => isBrowserHandoff.value && props.approval.handoff_state === 'handed_off',
+)
 </script>
 
 <template>
@@ -22,34 +30,137 @@ const emit = defineEmits<{
     data-testid="approval-gate-card"
     class="flex w-full flex-col gap-2"
   >
-    <p
-      v-if="showSummary"
-      data-testid="approval-summary"
-      class="m-0 text-xs text-warning"
-    >
-      {{ approval.action_summary }}
-    </p>
-    <pre
-      data-testid="approval-detail"
-      class="m-0 max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-warning/40 bg-default/90 p-2 font-mono text-[11px] leading-relaxed text-default"
-    >{{ approval.detail }}</pre>
-    <div class="flex items-center justify-end gap-2">
-      <button
-        type="button"
-        data-testid="approval-reject-btn"
-        class="rounded-lg bg-elevated px-3 py-1.5 text-xs font-semibold text-default ring-1 ring-accented hover:bg-accented"
-        @click="emit('reject', approval.approval_id)"
+    <template v-if="isBrowserHandoff">
+      <template v-if="isHandedOff">
+        <p
+          data-testid="handoff-waiting-status"
+          class="m-0 text-xs font-medium text-warning"
+        >
+          Waiting in workstation browser…
+        </p>
+        <p
+          data-testid="handoff-reason"
+          class="m-0 text-xs text-muted"
+        >
+          {{ approval.action_summary }}
+        </p>
+        <div class="flex items-center justify-end gap-2">
+          <button
+            type="button"
+            data-testid="handoff-cancel-btn"
+            class="rounded-lg bg-elevated px-3 py-1.5 text-xs font-semibold text-default ring-1 ring-accented hover:bg-accented"
+            @click="emit('handoffAction', approval.approval_id, 'cancel')"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            data-testid="handoff-resume-btn"
+            class="rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-inverted ring-1 ring-primary/50 hover:opacity-90"
+            @click="emit('handoffAction', approval.approval_id, 'resume')"
+          >
+            Resume
+          </button>
+        </div>
+      </template>
+
+      <template v-else>
+        <p
+          data-testid="handoff-reason"
+          class="m-0 text-xs font-medium text-warning"
+        >
+          {{ approval.action_summary }}
+        </p>
+        <pre
+          data-testid="handoff-url"
+          class="m-0 max-h-20 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-warning/40 bg-default/90 p-2 font-mono text-[11px] leading-relaxed text-default"
+        >{{ approval.detail }}</pre>
+        <p
+          data-testid="handoff-remote-hint"
+          class="m-0 text-[11px] text-muted"
+        >
+          Opens on your workstation — or move to background / cancel
+        </p>
+        <div
+          v-if="approval.handoff_error"
+          data-testid="handoff-error-banner"
+          role="alert"
+          class="rounded-lg border border-error/40 bg-error/10 px-2.5 py-1.5 text-xs text-error"
+        >
+          {{ approval.handoff_error }}
+        </div>
+        <div class="flex items-center justify-end gap-2">
+          <button
+            type="button"
+            data-testid="handoff-cancel-btn"
+            class="rounded-lg bg-elevated px-3 py-1.5 text-xs font-semibold text-default ring-1 ring-accented hover:bg-accented"
+            @click="emit('handoffAction', approval.approval_id, 'cancel')"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            data-testid="handoff-open-btn"
+            class="rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-inverted ring-1 ring-primary/50 hover:opacity-90"
+            @click="emit('handoffAction', approval.approval_id, 'open_workstation')"
+          >
+            Open on workstation
+          </button>
+        </div>
+      </template>
+    </template>
+
+    <template v-else>
+      <div
+        v-if="showSummary || approval.risk_badge"
+        class="flex flex-wrap items-center gap-1.5"
       >
-        Reject
-      </button>
-      <button
-        type="button"
-        data-testid="approval-approve-btn"
-        class="rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-inverted ring-1 ring-primary/50 hover:opacity-90"
-        @click="emit('approve', approval.approval_id)"
-      >
-        Approve
-      </button>
-    </div>
+        <span
+          v-if="approval.risk_badge"
+          data-testid="approval-risk-badge"
+          class="rounded-full bg-error/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-error ring-1 ring-error/40"
+        >
+          {{ approval.risk_badge }}
+        </span>
+        <p
+          v-if="showSummary"
+          data-testid="approval-summary"
+          class="m-0 text-xs text-warning"
+        >
+          {{ approval.action_summary }}
+        </p>
+      </div>
+      <pre
+        data-testid="approval-detail"
+        class="m-0 max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-warning/40 bg-default/90 p-2 font-mono text-[11px] leading-relaxed text-default"
+      >{{ approval.detail }}</pre>
+      <div class="flex flex-wrap items-center justify-end gap-2">
+        <button
+          type="button"
+          data-testid="approval-reject-btn"
+          class="rounded-lg bg-elevated px-3 py-1.5 text-xs font-semibold text-default ring-1 ring-accented hover:bg-accented"
+          @click="emit('reject', approval.approval_id)"
+        >
+          Reject
+        </button>
+        <button
+          type="button"
+          data-testid="approval-approve-btn"
+          class="rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-inverted ring-1 ring-primary/50 hover:opacity-90"
+          @click="emit('approve', approval.approval_id)"
+        >
+          {{ approval.grant_scope_label ? 'Approve once' : 'Approve' }}
+        </button>
+        <button
+          v-if="approval.grant_scope_label"
+          type="button"
+          data-testid="approval-approve-site-btn"
+          class="rounded-lg bg-primary/15 px-3 py-1.5 text-xs font-semibold text-primary ring-1 ring-primary/40 hover:bg-primary/25"
+          @click="emit('approveSiteTask', approval.approval_id)"
+        >
+          {{ approval.grant_scope_label }}
+        </button>
+      </div>
+    </template>
   </div>
 </template>

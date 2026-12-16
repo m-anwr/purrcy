@@ -72,6 +72,15 @@ class MemoryQueueDiagnostics(BaseModel):
     summarization_pending: bool = False
 
 
+class BrowserDiagnostics(BaseModel):
+    status: Literal["ready", "not_installed", "running", "handed_off", "disabled"]
+    channel: Literal["chromium", "chrome", "msedge"] = "chromium"
+    install_hint: str | None = None
+    active_lease_owner: str | None = None
+    allowed_origins: list[str] = Field(default_factory=list)
+    blocked_origins: list[str] = Field(default_factory=list)
+
+
 class DiagnosticsResponse(BaseModel):
     status: Literal["ok", "degraded"]
     version: str
@@ -84,6 +93,7 @@ class DiagnosticsResponse(BaseModel):
     secret_store: SecretStoreDiagnostics
     model: ModelDiagnostics
     memory_queue: MemoryQueueDiagnostics
+    browser: BrowserDiagnostics
 
 
 # --- Auth & Paired Device REST contracts ---
@@ -150,6 +160,20 @@ class TimelineResponse(BaseModel):
 # --- Turn Trace REST contracts ---
 
 
+class BrowserToolRunMeta(BaseModel):
+    redacted_url: str | None = None
+    page_title: str | None = None
+    action_label: str | None = None
+
+
+class ScreenshotTraceMeta(BaseModel):
+    path_id: str
+    width: int
+    height: int
+    byte_size: int
+    available: bool
+
+
 class ToolRunTraceItem(BaseModel):
     tool_run_id: str
     ordinal: int
@@ -162,6 +186,8 @@ class ToolRunTraceItem(BaseModel):
     output_text: str | None = None
     truncated: bool = False
     created_at: str
+    browser_meta: BrowserToolRunMeta | None = None
+    screenshot: ScreenshotTraceMeta | None = None
 
 
 def _empty_tool_run_list() -> list[ToolRunTraceItem]:
@@ -300,6 +326,8 @@ class ModelRoleRouting(BaseModel):
     utility: str | None = None
     summarization: str | None = None
     memory_extraction: str | None = None
+    browser: str | None = None
+    vision: str | None = None
 
 
 def _empty_optional_str_list() -> list[str | None]:
@@ -349,7 +377,16 @@ class TurnBackgroundEvent(BaseModel):
 class ApprovalRespondEvent(BaseModel):
     type: Literal["approval.respond"]
     approval_id: str
-    decision: Literal["approve", "reject"]
+    decision: Literal["approve", "approve_site_task", "reject"]
+
+
+HandoffAction = Literal["open_workstation", "resume", "cancel"]
+
+
+class HandoffActionEvent(BaseModel):
+    type: Literal["handoff.action"]
+    approval_id: str
+    action: HandoffAction
 
 
 class BackgroundCancelEvent(BaseModel):
@@ -368,6 +405,7 @@ ClientEvent = Annotated[
     | TurnCancelEvent
     | TurnBackgroundEvent
     | ApprovalRespondEvent
+    | HandoffActionEvent
     | BackgroundCancelEvent
     | PingEvent,
     Field(discriminator="type"),
@@ -441,8 +479,13 @@ class BackgroundTaskCancelResponse(BaseModel):
     status: BackgroundTaskStatus
 
 
+ApprovalKind = Literal["approval", "browser_handoff"]
+HandoffState = Literal["waiting", "handed_off"]
+
+
 class PendingApprovalSnapshot(BaseModel):
     approval_id: str
+    kind: ApprovalKind = "approval"
     source: ApprovalSource = "turn"
     turn_id: str | None = None
     background_task_id: str | None = None
@@ -451,6 +494,10 @@ class PendingApprovalSnapshot(BaseModel):
     action_summary: str
     detail: str
     expires_at: str | None = None
+    handoff_state: HandoffState | None = None
+    handoff_error: str | None = None
+    grant_scope_label: str | None = None
+    risk_badge: str | None = None
 
 
 def _empty_pending_approval_list() -> list[PendingApprovalSnapshot]:
@@ -505,7 +552,7 @@ class ApprovalRequestEvent(PendingApprovalSnapshot):
 class ApprovalResolvedEvent(BaseModel):
     type: Literal["approval.resolved"]
     approval_id: str
-    decision: Literal["approve", "reject", "expired"]
+    decision: Literal["approve", "approve_site_task", "reject", "expired"]
     source: ApprovalSource = "turn"
     turn_id: str | None = None
     background_task_id: str | None = None
