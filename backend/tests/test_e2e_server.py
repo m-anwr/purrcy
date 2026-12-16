@@ -205,3 +205,115 @@ async def _collect_deltas(stream: AsyncIterator[LLMStreamItem]) -> str:
         if isinstance(item, LLMTextDelta):
             parts.append(item.delta)
     return "".join(parts)
+
+
+async def test_fake_llm_router_browser_scenarios() -> None:
+    import json
+
+    from e2e_server import FakeLLMRouter
+    from purrcy.llm import LLMToolCall
+
+    router = FakeLLMRouter()
+
+    # 1. Task-scoped site approval flow: navigate -> click 1 -> click 2 -> reply
+    step1 = [
+        item
+        async for item in router.stream_with_tools(
+            "chat",
+            [{"role": "user", "content": "[BROWSER_SITE_APPROVAL] click buttons on docs"}],
+            [],
+        )
+    ]
+    calls1 = [i for i in step1 if isinstance(i, LLMToolCall)]
+    assert len(calls1) == 1
+    assert calls1[0].name == "browser_navigate"
+    assert "docs.example.com" in json.loads(calls1[0].arguments)["url"]
+
+    step2 = [
+        item
+        async for item in router.stream_with_tools(
+            "chat",
+            [
+                {"role": "user", "content": "[BROWSER_SITE_APPROVAL] click buttons on docs"},
+                {"role": "tool", "tool_call_id": calls1[0].call_id, "content": '{"status":"ok"}'},
+            ],
+            [],
+        )
+    ]
+    calls2 = [i for i in step2 if isinstance(i, LLMToolCall)]
+    assert len(calls2) == 1
+    assert calls2[0].name == "browser_click"
+
+    step3 = [
+        item
+        async for item in router.stream_with_tools(
+            "chat",
+            [
+                {"role": "user", "content": "[BROWSER_SITE_APPROVAL] click buttons on docs"},
+                {"role": "tool", "tool_call_id": calls1[0].call_id, "content": '{"status":"ok"}'},
+                {"role": "tool", "tool_call_id": calls2[0].call_id, "content": '{"status":"ok"}'},
+            ],
+            [],
+        )
+    ]
+    calls3 = [i for i in step3 if isinstance(i, LLMToolCall)]
+    assert len(calls3) == 1
+    assert calls3[0].name == "browser_click"
+
+    # 2. Browser Handoff flow: browser_request_handoff -> reply
+    handoff_step = [
+        item
+        async for item in router.stream_with_tools(
+            "chat",
+            [{"role": "user", "content": "[BROWSER_HANDOFF] sign in to portal"}],
+            [],
+        )
+    ]
+    handoff_calls = [i for i in handoff_step if isinstance(i, LLMToolCall)]
+    assert len(handoff_calls) == 1
+    assert handoff_calls[0].name == "browser_request_handoff"
+
+    # 3. Screenshot flow: navigate -> browser_take_screenshot -> reply
+    ss_step1 = [
+        item
+        async for item in router.stream_with_tools(
+            "chat",
+            [{"role": "user", "content": "[BROWSER_SCREENSHOT] capture dashboard"}],
+            [],
+        )
+    ]
+    ss_calls1 = [i for i in ss_step1 if isinstance(i, LLMToolCall)]
+    assert len(ss_calls1) == 1
+    assert ss_calls1[0].name == "browser_navigate"
+
+    ss_step2 = [
+        item
+        async for item in router.stream_with_tools(
+            "chat",
+            [
+                {"role": "user", "content": "[BROWSER_SCREENSHOT] capture dashboard"},
+                {
+                    "role": "tool",
+                    "tool_call_id": ss_calls1[0].call_id,
+                    "content": '{"status":"ok"}',
+                },
+            ],
+            [],
+        )
+    ]
+    ss_calls2 = [i for i in ss_step2 if isinstance(i, LLMToolCall)]
+    assert len(ss_calls2) == 1
+    assert ss_calls2[0].name == "browser_take_screenshot"
+
+
+def test_e2e_app_wires_fake_browser_deps(tmp_path: Path) -> None:
+    from purrcy.browser_handoff import FakeHeadedBrowserLauncher
+    from purrcy.mcp_client import FakeMcpClientManager
+
+    app = create_e2e_app(
+        purrcy_home=tmp_path / "home",
+        workspace_dir=tmp_path / "workspace",
+    )
+    with TestClient(app):
+        assert isinstance(app.state.mcp_client, FakeMcpClientManager)
+        assert isinstance(app.state.deps.headed_browser_launcher, FakeHeadedBrowserLauncher)

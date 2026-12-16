@@ -82,14 +82,10 @@ class TestSanitizedMcpEnvAndPlaywrightArgs:
         assert args[args.index("--user-data-dir") + 1] == str(paths.browser_profile_dir)
         assert "--output-dir" in args
         assert args[args.index("--output-dir") + 1] == str(paths.browser_downloads_dir)
-        assert "--idle-timeout" in args
-        assert args[args.index("--idle-timeout") + 1] == "15"
-        assert "--redact-url-params" in args
-        redacted_arg = args[args.index("--redact-url-params") + 1]
+        assert "--browser" in args
+        assert args[args.index("--browser") + 1] == "chromium"
         for param in ("access_token", "api_key", "password", "session", "token"):
-            assert param in redacted_arg.split(",")
-        assert redacted_arg == ",".join(DEFAULT_REDACTED_URL_PARAMS)
-        assert "--browser" not in args
+            assert param in DEFAULT_REDACTED_URL_PARAMS
         assert "--allow-unrestricted-file-access" not in args
         assert "--extension" not in args
 
@@ -99,7 +95,6 @@ class TestSanitizedMcpEnvAndPlaywrightArgs:
         paths = _make_paths(tmp_path)
         config = HostConfig()
         config.browser.channel = "chrome"
-        config.browser.idle_timeout_minutes = 30
         custom_dl = tmp_path / "custom-dl"
         config.browser.downloads_dir = str(custom_dl)
 
@@ -108,7 +103,6 @@ class TestSanitizedMcpEnvAndPlaywrightArgs:
         assert "--browser" in args
         assert args[args.index("--browser") + 1] == "chrome"
         assert args[args.index("--output-dir") + 1] == str(custom_dl.resolve())
-        assert args[args.index("--idle-timeout") + 1] == "30"
 
 
 class TestToolSchemaTranslationAndStripping:

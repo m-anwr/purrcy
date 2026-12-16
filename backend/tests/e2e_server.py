@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import functools
 import http.server
 import json
@@ -18,19 +19,28 @@ import re
 import tempfile
 import threading
 from collections.abc import AsyncIterator
+from io import BytesIO
 from pathlib import Path
 from typing import Any, ClassVar, cast
 from urllib.parse import urlparse
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Query
+from PIL import Image
 from pydantic import BaseModel
 
 from purrcy.app import create_app
 from purrcy.auth import SlidingWindowRateLimiter
+from purrcy.browser_handoff import FakeHeadedBrowserLauncher
 from purrcy.contracts import ModelOption, ProviderType
 from purrcy.deps import HostNodeDeps
 from purrcy.llm import LLMStepMetadata, LLMStreamItem, LLMTextDelta, LLMToolCall, RouterConfig
+from purrcy.mcp_client import (
+    PLAYWRIGHT_SERVER_NAME,
+    FakeMcpClientManager,
+    McpImagePayload,
+    McpToolCallResult,
+)
 from purrcy.secrets import InMemorySecretStore
 
 _DELAY_RE = re.compile(r"\[DELAY_MS=(\d+)\]")
@@ -182,6 +192,8 @@ class FakeLLMRouter:
             return json.dumps({"operations": []})
         if role == "summarization":
             return "Rolling summary of earlier E2E conversation."
+        if role == "vision":
+            return "Dashboard viewport showing metrics and status badges."
         return f"Fake completion for {role}."
 
     async def stream_complete(
@@ -199,9 +211,9 @@ class FakeLLMRouter:
         last_user_idx = -1
         last_user_text = ""
         for idx, msg in enumerate(messages):
-            if msg.get("role") == "user":
+            if msg.get("role") == "user" and isinstance(msg.get("content"), str):
                 last_user_idx = idx
-                last_user_text = str(msg.get("content", ""))
+                last_user_text = msg["content"]
 
         tool_messages_after_user = [
             msg for msg in messages[last_user_idx + 1 :] if msg.get("role") == "tool"
@@ -379,6 +391,35 @@ class FakeLLMRouter:
                 )
                 return
 
+            if "[BROWSER_SITE_APPROVAL]" in last_user_text:
+                yield LLMToolCall(
+                    call_id="e2e_browser_nav_site",
+                    name="browser_navigate",
+                    arguments=json.dumps({"url": "https://docs.example.com/guide"}),
+                )
+                return
+
+            if "[BROWSER_HANDOFF]" in last_user_text:
+                yield LLMToolCall(
+                    call_id="e2e_browser_handoff",
+                    name="browser_request_handoff",
+                    arguments=json.dumps(
+                        {
+                            "reason": "Complete SSO sign-in on portal.example.com",
+                            "url": "https://portal.example.com/login?token=secret_tok_99",
+                        }
+                    ),
+                )
+                return
+
+            if "[BROWSER_SCREENSHOT]" in last_user_text:
+                yield LLMToolCall(
+                    call_id="e2e_browser_nav_ss",
+                    name="browser_navigate",
+                    arguments=json.dumps({"url": "https://docs.example.com/dashboard"}),
+                )
+                return
+
             if "[MEMORY_TURN]" in last_user_text:
                 yield LLMTextDelta(delta="Noted! ")
                 yield LLMTextDelta(delta="I will remember that you prefer Neovim on Linux.")
@@ -433,6 +474,45 @@ class FakeLLMRouter:
             )
             return
 
+        if "[BROWSER_SITE_APPROVAL]" in last_user_text:
+            if tool_status in ("rejected", "expired", "error"):
+                yield LLMTextDelta(delta=f"Stopped browser interaction ({tool_status}).")
+                return
+            if len(tool_messages_after_user) == 1:
+                yield LLMToolCall(
+                    call_id="e2e_browser_click_1",
+                    name="browser_click",
+                    arguments=json.dumps({"element": "Install tab", "ref": "e10"}),
+                )
+                return
+            if len(tool_messages_after_user) == 2:
+                yield LLMToolCall(
+                    call_id="e2e_browser_click_2",
+                    name="browser_click",
+                    arguments=json.dumps({"element": "Copy snippet", "ref": "e11"}),
+                )
+                return
+            yield LLMTextDelta(delta="Completed both clicks on docs.example.com.")
+            return
+
+        if "[BROWSER_HANDOFF]" in last_user_text:
+            if tool_status in ("cancelled", "rejected", "expired", "error"):
+                yield LLMTextDelta(delta="Browser Handoff was cancelled.")
+            else:
+                yield LLMTextDelta(delta="Browser Handoff resumed and completed sign-in.")
+            return
+
+        if "[BROWSER_SCREENSHOT]" in last_user_text:
+            if len(tool_messages_after_user) == 1:
+                yield LLMToolCall(
+                    call_id="e2e_browser_screenshot",
+                    name="browser_take_screenshot",
+                    arguments=json.dumps({"type": "jpeg"}),
+                )
+                return
+            yield LLMTextDelta(delta="Captured dashboard screenshot on docs.example.com.")
+            return
+
         if tool_status == "rejected":
             yield LLMTextDelta(delta="Understood — I skipped that command ")
             yield LLMTextDelta(delta="after you rejected the Approval Gate.")
@@ -442,6 +522,78 @@ class FakeLLMRouter:
         else:
             yield LLMTextDelta(delta="File written and verified ")
             yield LLMTextDelta(delta="after your approval.")
+
+
+def _make_e2e_screenshot_base64() -> str:
+    img = Image.new("RGB", (320, 180), color=(36, 98, 186))
+    buf = BytesIO()
+    img.save(buf, format="JPEG", quality=80)
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def _build_e2e_fake_mcp() -> FakeMcpClientManager:
+    fake_mcp = FakeMcpClientManager()
+
+    def _handle_navigate(args: dict[str, Any]) -> McpToolCallResult:
+        url = str(args.get("url", "https://docs.example.com/guide"))
+        if "dashboard" in url:
+            return McpToolCallResult(
+                text=(
+                    "- Page URL: https://docs.example.com/dashboard\n"
+                    "- Page Title: Purrcy Docs Dashboard\n"
+                    '  - heading "System Dashboard" [ref=e1]\n'
+                )
+            )
+        return McpToolCallResult(
+            text=(
+                "- Page URL: https://docs.example.com/guide\n"
+                "- Page Title: Purrcy Installation Guide\n"
+                '  - button "Install tab" [ref=e10]\n'
+                '  - button "Copy snippet" [ref=e11]\n'
+            )
+        )
+
+    fake_mcp.set_tool_handler(PLAYWRIGHT_SERVER_NAME, "browser_navigate", _handle_navigate)
+    fake_mcp.set_tool_result(
+        PLAYWRIGHT_SERVER_NAME,
+        "browser_click",
+        McpToolCallResult(
+            text=(
+                "- Page URL: https://docs.example.com/guide\n"
+                "- Page Title: Purrcy Installation Guide\n"
+                "Clicked element successfully.\n"
+            )
+        ),
+    )
+    fake_mcp.set_tool_result(
+        PLAYWRIGHT_SERVER_NAME,
+        "browser_snapshot",
+        McpToolCallResult(
+            text=(
+                "- Page URL: https://portal.example.com/home\n"
+                "- Page Title: Portal Home\n"
+                '  - heading "Welcome back" [ref=e1]\n'
+            )
+        ),
+    )
+    fake_mcp.set_tool_result(
+        PLAYWRIGHT_SERVER_NAME,
+        "browser_take_screenshot",
+        McpToolCallResult(
+            text=(
+                "- Page URL: https://docs.example.com/dashboard\n"
+                "- Page Title: Purrcy Docs Dashboard\n"
+                "Captured viewport screenshot.\n"
+            ),
+            images=(
+                McpImagePayload(
+                    data_base64=_make_e2e_screenshot_base64(),
+                    mime_type="image/jpeg",
+                ),
+            ),
+        ),
+    )
+    return fake_mcp
 
 
 class _ApprovalTimeoutRequest(BaseModel):
@@ -462,9 +614,13 @@ def create_e2e_app(
     env: dict[str, str] = {
         "PURRCY_HOME": str(purrcy_home),
         "PURRCY_TOOLS_DEFAULT_WORKING_DIR": str(workspace_dir),
+        "PURRCY_BROWSER_ALLOWED_ORIGINS": "https://docs.example.com",
     }
     if allowed_origins:
         env["PURRCY_SECURITY_ALLOWED_ORIGINS"] = ",".join(allowed_origins)
+
+    fake_mcp = _build_e2e_fake_mcp()
+    fake_handoff_launcher = FakeHeadedBrowserLauncher()
 
     router = FakeLLMRouter()
     deps = HostNodeDeps(
@@ -475,6 +631,8 @@ def create_e2e_app(
         env=env,
         provider_discovery=FakeProviderDiscoveryClient(),
         approval_timeout_seconds=approval_timeout_seconds,
+        mcp_client_manager=fake_mcp,
+        headed_browser_launcher=fake_handoff_launcher,
     )
     app = create_app(deps=deps)
 
