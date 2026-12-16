@@ -22,6 +22,7 @@ from purrcy.browser_policy import (
     BrowserApprovalPreview,
     BrowserExecutionContext,
 )
+from purrcy.browser_screenshots import parse_screenshot_meta_json
 from purrcy.config import HostConfig
 from purrcy.contracts import (
     BackgroundTaskKind,
@@ -49,6 +50,8 @@ from purrcy.tools import (
     LLM_OUTPUT_MAX_BYTES,
     LocalToolRunner,
     ToolExecutionResult,
+    build_screenshot_user_message,
+    prune_stale_browser_screenshots,
     prune_stale_browser_snapshots,
     tool_stage_label,
     truncate_head_tail,
@@ -124,6 +127,33 @@ class _RunningBackgroundTask:
 
 def _utc_now_iso() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def _resolve_agent_llm_role(
+    *,
+    role_hint: Literal["chat", "browser"] | None,
+    title: str,
+    brief: str,
+) -> Literal["chat", "browser"]:
+    if role_hint == "browser":
+        return "browser"
+    if role_hint == "chat":
+        return "chat"
+    combined = f"{title} {brief}".lower()
+    if any(
+        token in combined
+        for token in (
+            "http://",
+            "https://",
+            "browser_",
+            "webpage",
+            "web page",
+            "website",
+            "browse ",
+        )
+    ):
+        return "browser"
+    return "chat"
 
 
 def _signal_process_group(pid: int, sig: signal.Signals) -> None:
@@ -233,6 +263,7 @@ class BackgroundTaskManager:
         tier2_store: Tier2MemoryStore | None = None,
         tool_runner: LocalToolRunner | None = None,
         browser_lease: BrowserLeaseManager | None = None,
+        browser_traces_dir: Path | None = None,
         trace_logger: StructuredTraceLogger | None = None,
         on_task_finished: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
@@ -244,6 +275,7 @@ class BackgroundTaskManager:
         self._tier2_store = tier2_store
         self._tool_runner = tool_runner or LocalToolRunner(db=db, config=self._config.tools)
         self._browser_lease = browser_lease
+        self._browser_traces_dir = browser_traces_dir
         self._trace_logger = trace_logger
         self._on_task_finished = on_task_finished
         self._active: dict[str, _RunningBackgroundTask] = {}
@@ -437,6 +469,7 @@ class BackgroundTaskManager:
         origin_turn_id: str | None = None,
         include_rolling_summary: bool = True,
         include_recent_timeline: bool = False,
+        role_hint: Literal["chat", "browser"] | None = None,
     ) -> BackgroundTaskSnapshot:
         """Validate, persist, broadcast, and launch an autonomous background Agent Task."""
         if self._llm_router is None:
@@ -496,6 +529,9 @@ class BackgroundTaskManager:
 
         await self._broadcast_updated(snapshot)
 
+        llm_role = _resolve_agent_llm_role(
+            role_hint=role_hint, title=cleaned_title, brief=cleaned_brief
+        )
         running.asyncio_task = asyncio.create_task(
             self._run_spawned_agent_task(
                 task_id=task_id,
@@ -503,6 +539,7 @@ class BackgroundTaskManager:
                 brief=cleaned_brief,
                 include_rolling_summary=include_rolling_summary,
                 include_recent_timeline=include_recent_timeline,
+                llm_role=llm_role,
             )
         )
         return snapshot
@@ -616,6 +653,8 @@ class BackgroundTaskManager:
         output_text: str,
         truncated: bool,
         browser_meta_json: str | None = None,
+        screenshot_meta_json: str | None = None,
+        tool_run_id: str | None = None,
     ) -> None:
         """Persist a Tool Run completed by a promoted Turn under its Background Task."""
         await self._persist_agent_tool_run(
@@ -630,6 +669,8 @@ class BackgroundTaskManager:
             output_text=output_text,
             truncated=truncated,
             browser_meta_json=browser_meta_json,
+            screenshot_meta_json=screenshot_meta_json,
+            tool_run_id=tool_run_id,
         )
 
     async def continue_promoted_agent_task(
@@ -811,8 +852,10 @@ class BackgroundTaskManager:
         output_text: str,
         truncated: bool,
         browser_meta_json: str | None = None,
+        screenshot_meta_json: str | None = None,
+        tool_run_id: str | None = None,
     ) -> None:
-        tool_run_id = f"tr_{uuid4().hex[:16]}"
+        resolved_run_id = tool_run_id or f"tr_{uuid4().hex[:16]}"
         sanitized_args = sanitize_text(args_json)
         sanitized_output = sanitize_text(output_text)
         sanitized_meta = None if browser_meta_json is None else sanitize_text(browser_meta_json)
@@ -821,12 +864,13 @@ class BackgroundTaskManager:
             INSERT INTO tool_runs (
                 tool_run_id, turn_id, background_task_id, ordinal, tool_name,
                 args_json, approval_status, approval_id, exit_code, duration_ms,
-                output_text, truncated, created_at, browser_meta_json
+                output_text, truncated, created_at, browser_meta_json,
+                screenshot_meta_json
             )
-            VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                tool_run_id,
+                resolved_run_id,
                 task_id,
                 ordinal,
                 tool_name,
@@ -839,6 +883,7 @@ class BackgroundTaskManager:
                 int(truncated),
                 _utc_now_iso(),
                 sanitized_meta,
+                screenshot_meta_json,
             ),
         )
         await self._db.connection.commit()
@@ -846,7 +891,7 @@ class BackgroundTaskManager:
             self._trace_logger.emit(
                 "background_task.tool_run_recorded",
                 task_id=task_id,
-                tool_run_id=tool_run_id,
+                tool_run_id=resolved_run_id,
                 ordinal=ordinal,
                 tool_name=tool_name,
                 approval_status=approval_status,
@@ -861,6 +906,7 @@ class BackgroundTaskManager:
         *,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
+        llm_role: str = "chat",
     ) -> tuple[str, list[LLMToolCall], str | None]:
         """Run one non-Timeline LLM step for an Agent Task."""
         llm_router = self._llm_router
@@ -872,7 +918,7 @@ class BackgroundTaskManager:
         model_used: str | None = None
 
         if isinstance(llm_router, ToolCapableLLMRouter):
-            async for item in llm_router.stream_with_tools("chat", messages, tools):
+            async for item in llm_router.stream_with_tools(llm_role, messages, tools):
                 if isinstance(item, LLMTextDelta):
                     if item.delta:
                         step_text += item.delta
@@ -882,7 +928,7 @@ class BackgroundTaskManager:
                 else:
                     tool_calls.append(item)
         else:
-            async for delta in llm_router.stream_complete("chat", messages):
+            async for delta in llm_router.stream_complete(llm_role, messages):
                 if delta:
                     step_text += delta
 
@@ -896,6 +942,7 @@ class BackgroundTaskManager:
         brief: str,
         include_rolling_summary: bool,
         include_recent_timeline: bool,
+        llm_role: str = "chat",
     ) -> None:
         started_monotonic = time.monotonic()
         try:
@@ -936,6 +983,7 @@ class BackgroundTaskManager:
             started_monotonic=started_monotonic,
             starting_iteration=0,
             starting_tool_ordinal=0,
+            llm_role=llm_role,
         )
 
     async def execute_read_tool(self, tool_name: str, args: dict[str, Any]) -> ToolExecutionResult:
@@ -996,6 +1044,7 @@ class BackgroundTaskManager:
         messages: list[dict[str, Any]],
         tool_ordinal: int,
         browser_context: BrowserExecutionContext,
+        llm_role: str = "chat",
     ) -> int:
         """Execute a batch of tool calls under Agent Task rules (depth-1, background gates)."""
         for tc in tool_calls:
@@ -1374,6 +1423,7 @@ class BackgroundTaskManager:
                 )
                 return redir_decision in ("approve", "approve_site_task")
 
+            tool_run_id = f"tr_{uuid4().hex[:16]}"
             if tc.name in ("background_task_list", "background_task_inspect"):
                 result = await self.execute_read_tool(tc.name, parsed_args)
             else:
@@ -1384,6 +1434,9 @@ class BackgroundTaskManager:
                     lease_owner=f"task:{task_id}",
                     browser_context=browser_context,
                     request_redirect_approval=_request_agent_redirect_approval,
+                    execution_id=task_id,
+                    tool_run_id=tool_run_id,
+                    active_llm_role=llm_role,
                 )
                 if not was_tainted and browser_context.web_tainted:
                     await self._mark_task_web_tainted(task_id)
@@ -1402,6 +1455,8 @@ class BackgroundTaskManager:
                 output_text=result.db_output,
                 truncated=result.truncated,
                 browser_meta_json=browser_meta_json,
+                screenshot_meta_json=result.screenshot_meta_json,
+                tool_run_id=tool_run_id,
             )
             messages.append(
                 {
@@ -1410,6 +1465,14 @@ class BackgroundTaskManager:
                     "content": result.llm_output,
                 }
             )
+            if result.attached_image_data_url is not None:
+                messages.append(
+                    build_screenshot_user_message(
+                        result.attached_image_data_url,
+                        redacted_url=result.attached_image_url,
+                        dimensions=result.attached_image_dimensions,
+                    )
+                )
             if tc.name == "browser_snapshot":
                 prune_stale_browser_snapshots(messages, keep_latest=2)
         return tool_ordinal
@@ -1426,6 +1489,7 @@ class BackgroundTaskManager:
         initial_model_used: str | None = None,
         pending_tool_calls: Sequence[LLMToolCall] | None = None,
         browser_context: BrowserExecutionContext | None = None,
+        llm_role: str = "chat",
     ) -> None:
         """Execute an Agent Task's LiteLLM + local tool loop (reusable for promoted Turns)."""
         max_iterations = self._config.background_tasks.agent_max_iterations
@@ -1435,6 +1499,15 @@ class BackgroundTaskManager:
         hit_iteration_cap = False
         effective_browser_context = (
             browser_context if browser_context is not None else BrowserExecutionContext()
+        )
+        effective_role = (
+            "browser"
+            if llm_role == "browser"
+            or (
+                self._browser_lease is not None
+                and self._browser_lease.active_owner == f"task:{task_id}"
+            )
+            else llm_role
         )
 
         try:
@@ -1446,16 +1519,19 @@ class BackgroundTaskManager:
                     messages=messages,
                     tool_ordinal=tool_ordinal,
                     browser_context=effective_browser_context,
+                    llm_role=effective_role,
                 )
 
             if starting_iteration >= max_iterations:
                 hit_iteration_cap = True
 
             for iteration in range(starting_iteration, max_iterations):
+                prune_stale_browser_screenshots(messages)
                 await self._update_task_snapshot(task_id, progress_preview="Thinking...")
                 step_text, tool_calls, step_model = await self._agent_llm_step(
                     messages=messages,
                     tools=self._tool_runner.get_agent_task_tool_schemas(),
+                    llm_role=effective_role,
                 )
                 if step_model:
                     model_used = step_model
@@ -1489,6 +1565,7 @@ class BackgroundTaskManager:
                     messages=messages,
                     tool_ordinal=tool_ordinal,
                     browser_context=effective_browser_context,
+                    llm_role=effective_role,
                 )
 
                 if iteration == max_iterations - 1:
@@ -1508,6 +1585,7 @@ class BackgroundTaskManager:
                 cap_text, _, cap_model = await self._agent_llm_step(
                     messages=messages,
                     tools=[],
+                    llm_role=effective_role,
                 )
                 if cap_model:
                     model_used = cap_model
@@ -1807,7 +1885,8 @@ class BackgroundTaskManager:
         tr_cursor = await self._db.connection.execute(
             """
             SELECT tool_run_id, ordinal, tool_name, args_json, approval_status, approval_id,
-                   exit_code, duration_ms, output_text, truncated, created_at, browser_meta_json
+                   exit_code, duration_ms, output_text, truncated, created_at, browser_meta_json,
+                   screenshot_meta_json
             FROM tool_runs
             WHERE background_task_id = ?
             ORDER BY ordinal ASC
@@ -1836,6 +1915,11 @@ class BackgroundTaskManager:
                 truncated=bool(tr["truncated"]),
                 created_at=str(tr["created_at"]),
                 browser_meta=parse_browser_meta_json(tr["browser_meta_json"]),
+                screenshot=parse_screenshot_meta_json(
+                    tr["screenshot_meta_json"],
+                    tool_run_id=str(tr["tool_run_id"]),
+                    traces_dir=self._browser_traces_dir,
+                ),
             )
             for tr in tool_rows
         ]

@@ -767,6 +767,8 @@ class ProviderSettingsService:
                     "utility": _clean_optional(roles_dict.get("utility")),
                     "summarization": _clean_optional(roles_dict.get("summarization")),
                     "memory_extraction": _clean_optional(roles_dict.get("memory_extraction")),
+                    "browser": _clean_optional(roles_dict.get("browser")),
+                    "vision": _clean_optional(roles_dict.get("vision")),
                     **extra_roles,
                 }
             )
@@ -829,6 +831,8 @@ class ProviderSettingsService:
                 "utility": _clean_optional(req.roles.utility),
                 "summarization": _clean_optional(req.roles.summarization),
                 "memory_extraction": _clean_optional(req.roles.memory_extraction),
+                "browser": _clean_optional(req.roles.browser),
+                "vision": _clean_optional(req.roles.vision),
                 **cleaned_extra,
             }
         )
@@ -859,6 +863,8 @@ class ProviderSettingsService:
                 "utility": cleaned_roles.utility,
                 "summarization": cleaned_roles.summarization,
                 "memory_extraction": cleaned_roles.memory_extraction,
+                "browser": cleaned_roles.browser,
+                "vision": cleaned_roles.vision,
                 **cleaned_extra,
             },
             "role_providers": cleaned_role_providers,
@@ -953,6 +959,8 @@ def _compute_effective_roles(roles: ModelRoleRouting) -> dict[str, str]:
         "utility": roles.utility or chat,
         "summarization": roles.summarization or chat,
         "memory_extraction": roles.memory_extraction or chat,
+        "browser": roles.browser or chat,
+        "vision": roles.vision or chat,
     }
     for extra_role, extra_val in (roles.model_extra or {}).items():
         if isinstance(extra_val, str) and extra_val.strip():

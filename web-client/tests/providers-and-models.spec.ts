@@ -276,6 +276,8 @@ describe('ModelsProvidersSettings component', () => {
         utility: 'openrouter/openai/gpt-4o-mini',
         summarization: null,
         memory_extraction: null,
+        browser: null,
+        vision: null,
       },
       role_providers: {
         chat: 'prov_or1',

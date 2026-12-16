@@ -27,6 +27,10 @@ from purrcy.auth import (
 )
 from purrcy.background_tasks import BackgroundTaskManager
 from purrcy.browser_handoff import CLI_LOGIN_LEASE_OWNER, ProductionHeadedBrowserLauncher
+from purrcy.browser_screenshots import (
+    parse_stored_screenshot_meta,
+    resolve_screenshot_file,
+)
 from purrcy.config import HostConfig, load_config_readonly, load_or_create_config
 from purrcy.contracts import (
     BackgroundTaskCancelResponse,
@@ -146,7 +150,13 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 to_file=config.logging.to_file,
                 level=config.logging.level,
             )
-            traces = TurnTraceService(db=db, trace_logger=trace_logger)
+            traces = TurnTraceService(
+                db=db,
+                trace_logger=trace_logger,
+                browser_traces_dir=paths.browser_traces_dir,
+                screenshot_retention_days=config.browser.trace_screenshot_retention_days,
+                screenshot_max_mb=config.browser.trace_screenshot_max_mb,
+            )
             await traces.prune_expired_traces(config.memory.trace_retention_days)
 
             async def _retention_loop() -> None:
@@ -155,7 +165,10 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                     with suppress(Exception):
                         await traces.prune_expired_traces(config.memory.trace_retention_days)
 
-            if config.memory.trace_retention_days > 0:
+            if (
+                config.memory.trace_retention_days > 0
+                or config.browser.trace_screenshot_retention_days > 0
+            ):
                 retention_task = asyncio.create_task(_retention_loop())
 
             auth = AuthService(
@@ -212,6 +225,8 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 mcp_client=mcp_client,
                 browser_lease=browser_lease,
                 browser_config=config.browser,
+                browser_traces_dir=paths.browser_traces_dir,
+                llm_router=resolved_deps.llm_router,
                 headed_browser_launcher=headed_browser_launcher,
                 paths=paths,
                 env=resolved_deps.env,
@@ -230,6 +245,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 tier2_store=tier2_store,
                 tool_runner=tool_runner,
                 browser_lease=browser_lease,
+                browser_traces_dir=paths.browser_traces_dir,
                 trace_logger=trace_logger,
             )
             await background_tasks.reconcile_interrupted_on_startup()
@@ -583,6 +599,53 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 detail="Turn Trace not found.",
             )
         return trace
+
+    @app.get(
+        "/api/browser/traces/{tool_run_id}/screenshot",
+        operation_id="getBrowserTraceScreenshot",
+        tags=["traces"],
+        responses={
+            200: {"content": {"image/jpeg": {}}},
+            404: {"description": "Screenshot not found."},
+            410: {"description": "Screenshot expired or pruned."},
+        },
+    )
+    async def get_browser_trace_screenshot(
+        tool_run_id: str,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> Response:
+        db: Database = request.app.state.db
+        paths: HostPaths = request.app.state.paths
+        cursor = await db.connection.execute(
+            "SELECT screenshot_meta_json FROM tool_runs WHERE tool_run_id = ?",
+            (tool_run_id,),
+        )
+        row = await cursor.fetchone()
+        await cursor.close()
+        if row is None or row["screenshot_meta_json"] is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Screenshot not found.",
+            )
+        meta = parse_stored_screenshot_meta(row["screenshot_meta_json"])
+        if meta is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Screenshot metadata is invalid.",
+            )
+        file_path = resolve_screenshot_file(paths.browser_traces_dir, meta.relative_path)
+        if file_path is None or not file_path.is_file():
+            raise HTTPException(
+                status_code=status.HTTP_410_GONE,
+                detail="Screenshot expired or pruned.",
+            )
+        data = await asyncio.to_thread(file_path.read_bytes)
+        return Response(
+            content=data,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "private, no-store"},
+        )
 
     @app.get(
         "/api/background-tasks",

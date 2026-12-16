@@ -1308,6 +1308,17 @@
       "ModelRoleRouting": {
         "additionalProperties": true,
         "properties": {
+          "browser": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Browser"
+          },
           "chat": {
             "default": "",
             "title": "Chat",
@@ -1345,6 +1356,17 @@
               }
             ],
             "title": "Utility"
+          },
+          "vision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vision"
           }
         },
         "title": "ModelRoleRouting",
@@ -2152,6 +2174,39 @@
         "title": "RollingSummaryResponse",
         "type": "object"
       },
+      "ScreenshotTraceMeta": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "byte_size": {
+            "title": "Byte Size",
+            "type": "integer"
+          },
+          "height": {
+            "title": "Height",
+            "type": "integer"
+          },
+          "path_id": {
+            "title": "Path Id",
+            "type": "string"
+          },
+          "width": {
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path_id",
+          "width",
+          "height",
+          "byte_size",
+          "available"
+        ],
+        "title": "ScreenshotTraceMeta",
+        "type": "object"
+      },
       "SecretStoreDiagnostics": {
         "properties": {
           "backend": {
@@ -2663,6 +2718,16 @@
               }
             ],
             "title": "Output Text"
+          },
+          "screenshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScreenshotTraceMeta"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "tool_name": {
             "title": "Tool Name",
@@ -3406,6 +3471,58 @@
         "summary": "Cancel Background Task",
         "tags": [
           "background-tasks"
+        ]
+      }
+    },
+    "/api/browser/traces/{tool_run_id}/screenshot": {
+      "get": {
+        "operationId": "getBrowserTraceScreenshot",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tool_run_id",
+            "required": true,
+            "schema": {
+              "title": "Tool Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "image/jpeg": {}
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Screenshot not found."
+          },
+          "410": {
+            "description": "Screenshot expired or pruned."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Browser Trace Screenshot",
+        "tags": [
+          "traces"
         ]
       }
     },

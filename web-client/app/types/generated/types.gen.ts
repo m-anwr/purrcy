@@ -679,6 +679,10 @@ export type ModelOption = {
  */
 export type ModelRoleRouting = {
     /**
+     * Browser
+     */
+    browser?: string | null;
+    /**
      * Chat
      */
     chat?: string;
@@ -694,7 +698,11 @@ export type ModelRoleRouting = {
      * Utility
      */
     utility?: string | null;
-    [key: string]: unknown | string | (string | null) | (string | null) | (string | null) | undefined;
+    /**
+     * Vision
+     */
+    vision?: string | null;
+    [key: string]: unknown | (string | null) | string | (string | null) | (string | null) | (string | null) | (string | null) | undefined;
 };
 
 /**
@@ -1128,6 +1136,32 @@ export type RollingSummaryResponse = {
 };
 
 /**
+ * ScreenshotTraceMeta
+ */
+export type ScreenshotTraceMeta = {
+    /**
+     * Available
+     */
+    available: boolean;
+    /**
+     * Byte Size
+     */
+    byte_size: number;
+    /**
+     * Height
+     */
+    height: number;
+    /**
+     * Path Id
+     */
+    path_id: string;
+    /**
+     * Width
+     */
+    width: number;
+};
+
+/**
  * SecretStoreDiagnostics
  */
 export type SecretStoreDiagnostics = {
@@ -1418,6 +1452,7 @@ export type ToolRunTraceItem = {
      * Output Text
      */
     output_text?: string | null;
+    screenshot?: ScreenshotTraceMeta | null;
     /**
      * Tool Name
      */
@@ -1825,6 +1860,42 @@ export type CancelBackgroundTaskResponses = {
 };
 
 export type CancelBackgroundTaskResponse = CancelBackgroundTaskResponses[keyof CancelBackgroundTaskResponses];
+
+export type GetBrowserTraceScreenshotData = {
+    body?: never;
+    path: {
+        /**
+         * Tool Run Id
+         */
+        tool_run_id: string;
+    };
+    query?: never;
+    url: '/api/browser/traces/{tool_run_id}/screenshot';
+};
+
+export type GetBrowserTraceScreenshotErrors = {
+    /**
+     * Screenshot not found.
+     */
+    404: unknown;
+    /**
+     * Screenshot expired or pruned.
+     */
+    410: unknown;
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetBrowserTraceScreenshotError = GetBrowserTraceScreenshotErrors[keyof GetBrowserTraceScreenshotErrors];
+
+export type GetBrowserTraceScreenshotResponses = {
+    /**
+     * Successful Response
+     */
+    200: unknown;
+};
 
 export type GetDiagnosticsData = {
     body?: never;
