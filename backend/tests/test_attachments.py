@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import base64
+import json
+from collections.abc import AsyncIterator
 from io import BytesIO
 from pathlib import Path
 from typing import Any, cast
@@ -10,7 +13,18 @@ from PIL import Image
 from starlette.testclient import TestClient
 
 from purrcy.app import create_app
-from purrcy.mcp_client import FakeMcpClientManager
+from purrcy.browser_policy import BrowserExecutionContext
+from purrcy.config import BrowserConfig, ToolsConfig
+from purrcy.db import Database
+from purrcy.llm import LLMStreamItem, LLMTextDelta, LLMToolCall
+from purrcy.mcp_client import (
+    PLAYWRIGHT_SERVER_NAME,
+    FakeMcpClientManager,
+    McpImagePayload,
+    McpToolCallResult,
+)
+from purrcy.paths import resolve_paths
+from purrcy.tools import LocalToolRunner, tool_stage_label
 from test_browser_screenshots_and_vision import (
     _make_deps,  # pyright: ignore[reportPrivateUsage]
     _pair,  # pyright: ignore[reportPrivateUsage]
@@ -152,6 +166,368 @@ def test_vision_role_used_when_chat_lacks_vision_and_error_when_none(tmp_path: P
             events = _send(ws, "v2", "look", [att["attachment_id"]])
             assert events[-1]["code"] == "vision_unavailable"
         assert no_vision.stream_roles == []
+
+
+def test_attach_image_tool_schema_and_security_policy(tmp_path: Path) -> None:
+    paths = resolve_paths({"PURRCY_HOME": str(tmp_path / "purrcy_home")})
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    runner = LocalToolRunner(
+        db=Database(paths.db_file),
+        config=ToolsConfig(default_working_dir=str(work_dir)),
+        browser_config=BrowserConfig(enabled=True),
+        browser_traces_dir=paths.browser_traces_dir,
+        paths=paths,
+    )
+
+    fg_names = [s["function"]["name"] for s in runner.get_foreground_tool_schemas()]
+    agent_names = [s["function"]["name"] for s in runner.get_agent_task_tool_schemas()]
+    assert "attach_image" in fg_names
+    assert "attach_image" not in agent_names
+    assert tool_stage_label("attach_image") == "Attaching image..."
+
+    # Credential paths are unconditionally blocked before approval.
+    cred_block = runner.check_pre_approval_block("attach_image", {"path": "~/.ssh/id_rsa"})
+    assert cred_block is not None
+    assert "blocked_credential_path" in cred_block
+
+    # Normal local image is not blocked and does not require approval when not web-tainted.
+    normal_img = work_dir / "chart.png"
+    assert runner.check_pre_approval_block("attach_image", {"path": str(normal_img)}) is None
+    assert runner.needs_approval("attach_image", {"path": str(normal_img)}) is False
+
+    # Web-tainted context escalates local-path attach_image to require approval...
+    tainted = BrowserExecutionContext(web_tainted=True)
+    assert (
+        runner.needs_approval(
+            "attach_image", {"path": str(normal_img)}, browser_context=tainted
+        )
+        is True
+    )
+    # ...but exempts browser downloads, browser trace screenshots, and screenshot sources.
+    dl_file = paths.browser_downloads_dir / "dl.png"
+    ss_file = paths.browser_traces_dir / "turn_1" / "tr_1.jpg"
+    assert (
+        runner.needs_approval("attach_image", {"path": str(dl_file)}, browser_context=tainted)
+        is False
+    )
+    assert (
+        runner.needs_approval("attach_image", {"path": str(ss_file)}, browser_context=tainted)
+        is False
+    )
+    assert (
+        runner.needs_approval(
+            "attach_image", {"latest_screenshot": True}, browser_context=tainted
+        )
+        is False
+    )
+    assert (
+        runner.needs_approval(
+            "attach_image", {"screenshot_tool_run_id": "tr_1"}, browser_context=tainted
+        )
+        is False
+    )
+
+
+def test_attach_image_local_file_and_idempotent_replay(tmp_path: Path) -> None:
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    (work_dir / "plot.png").write_bytes(_png((64, 32)))
+
+    router = _RoleRecordingLLMRouter(
+        chat_steps=[
+            [
+                LLMToolCall(
+                    call_id="call_attach_1",
+                    name="attach_image",
+                    arguments=json.dumps({"path": "plot.png"}),
+                )
+            ],
+            [LLMTextDelta(delta="Here is your chart!")],
+        ]
+    )
+    app = create_app(
+        _make_deps(
+            tmp_path / "home",
+            router,
+            FakeMcpClientManager(),
+            extra_env={"PURRCY_TOOLS_DEFAULT_WORKING_DIR": str(work_dir)},
+        )
+    )
+    with TestClient(app) as client:
+        token = _pair(client, app)
+        headers = {"Authorization": f"Bearer {token}"}
+
+        with client.websocket_connect("/ws/agent", headers=ORIGIN) as ws:
+            ws.send_json({"type": "auth.hello", "token": token})
+            ws.receive_json()
+
+            events = _send(ws, "att-local-1", "Show me plot.png", [])
+            assistant_ev = next(
+                e
+                for e in events
+                if e["type"] == "timeline.message" and e["role"] == "assistant" and e["is_final"]
+            )
+            assert assistant_ev["content"] == "Here is your chart!"
+            assert len(assistant_ev["attachments"]) == 1
+            att = assistant_ev["attachments"][0]
+            assert att["width"] == 64 and att["height"] == 32
+            attachment_id = att["attachment_id"]
+
+            # Idempotent replay must also include the assistant attachment.
+            replay_events = _send(ws, "att-local-1", "Show me plot.png", [])
+            replay_assistant = next(
+                e
+                for e in replay_events
+                if e["type"] == "timeline.message" and e["role"] == "assistant" and e["is_final"]
+            )
+            assert [a["attachment_id"] for a in replay_assistant["attachments"]] == [attachment_id]
+
+        # Timeline REST endpoint includes the assistant attachment.
+        timeline = client.get("/api/timeline", headers=headers).json()
+        assistant_msg = next(m for m in timeline["messages"] if m["role"] == "assistant")
+        assert [a["attachment_id"] for a in assistant_msg["attachments"]] == [attachment_id]
+
+        # Attachment bytes are readable over authenticated HTTP.
+        got = client.get(f"/api/attachments/{attachment_id}", headers=headers)
+        assert got.status_code == 200
+        assert got.headers["content-type"] == "image/jpeg"
+
+
+def test_attach_image_latest_screenshot_and_by_tool_run_id(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    jpeg_buf = BytesIO()
+    Image.new("RGB", (120, 80), (30, 120, 220)).save(jpeg_buf, format="JPEG")
+    ss_b64 = base64.b64encode(jpeg_buf.getvalue()).decode("ascii")
+
+    fake_mcp = FakeMcpClientManager()
+    fake_mcp.set_tool_result(
+        PLAYWRIGHT_SERVER_NAME,
+        "browser_take_screenshot",
+        McpToolCallResult(
+            text="- Page URL: https://docs.example.com/dashboard\nCaptured screenshot.\n",
+            images=(McpImagePayload(data_base64=ss_b64, mime_type="image/jpeg"),),
+        ),
+    )
+
+    router = _RoleRecordingLLMRouter(
+        chat_steps=[
+            [
+                LLMToolCall(
+                    call_id="c_ss_1",
+                    name="browser_take_screenshot",
+                    arguments=json.dumps({"type": "jpeg"}),
+                )
+            ],
+            [
+                LLMToolCall(
+                    call_id="c_att_latest",
+                    name="attach_image",
+                    arguments=json.dumps({"latest_screenshot": True}),
+                )
+            ],
+            [LLMTextDelta(delta="Attached the latest screenshot.")],
+        ]
+    )
+    app = create_app(
+        _make_deps(
+            home,
+            router,
+            fake_mcp,
+            extra_env={"PURRCY_BROWSER_ENABLED": "true"},
+        )
+    )
+    with TestClient(app) as client:
+        token = _pair(client, app)
+        headers = {"Authorization": f"Bearer {token}"}
+
+        with client.websocket_connect("/ws/agent", headers=ORIGIN) as ws:
+            ws.send_json({"type": "auth.hello", "token": token})
+            ws.receive_json()
+
+            events = _send(ws, "ss-latest-1", "Take and attach a screenshot", [])
+            assistant_ev = next(
+                e
+                for e in events
+                if e["type"] == "timeline.message" and e["role"] == "assistant" and e["is_final"]
+            )
+            assert len(assistant_ev["attachments"]) == 1
+            att = assistant_ev["attachments"][0]
+            assert att["width"] == 120 and att["height"] == 80
+            latest_att_id = att["attachment_id"]
+
+        # Prune trace screenshots on disk; Timeline attachment remains readable.
+        traces_dir = resolve_paths({"PURRCY_HOME": str(home)}).browser_traces_dir
+        for jpg in traces_dir.rglob("*.jpg"):
+            jpg.unlink()
+        got = client.get(f"/api/attachments/{latest_att_id}", headers=headers)
+        assert got.status_code == 200
+        assert got.headers["content-type"] == "image/jpeg"
+
+        # Now test attaching by explicit screenshot_tool_run_id in a fresh Turn.
+        trace_resp = client.get(
+            f"/api/turns/{assistant_ev['turn_id']}/trace", headers=headers
+        ).json()
+        prev_turn_run_id = next(
+            r["tool_run_id"]
+            for r in trace_resp["tool_runs"]
+            if r["tool_name"] == "browser_take_screenshot"
+        )
+
+        captured_run_id: list[str] = []
+
+        class _ByIdRouter(_RoleRecordingLLMRouter):
+            async def stream_with_tools(
+                self,
+                role: str,
+                messages: list[dict[str, Any]],
+                tools: list[dict[str, Any]],
+                *,
+                metadata_out: Any = None,
+            ) -> AsyncIterator[LLMStreamItem]:
+                tool_msgs = [m for m in messages if m.get("role") == "tool"]
+                if len(tool_msgs) == 0:
+                    yield LLMToolCall(
+                        call_id="c_ss_2",
+                        name="browser_take_screenshot",
+                        arguments=json.dumps({"type": "jpeg"}),
+                    )
+                    return
+                if len(tool_msgs) == 1:
+                    # Find the tool_run_id just persisted for the current Turn
+                    cursor = await app.state.db.connection.execute(
+                        "SELECT tool_run_id FROM tool_runs "
+                        "WHERE tool_name = 'browser_take_screenshot' "
+                        "ORDER BY created_at DESC LIMIT 1"
+                    )
+                    row = await cursor.fetchone()
+                    await cursor.close()
+                    assert row is not None
+                    captured_run_id.append(str(row["tool_run_id"]))
+                    # First try a tool_run_id from a previous Turn (must fail),
+                    # then attach the current Turn's screenshot_tool_run_id (must succeed).
+                    yield LLMToolCall(
+                        call_id="c_att_wrong_turn",
+                        name="attach_image",
+                        arguments=json.dumps({"screenshot_tool_run_id": prev_turn_run_id}),
+                    )
+                    yield LLMToolCall(
+                        call_id="c_att_by_id",
+                        name="attach_image",
+                        arguments=json.dumps({"screenshot_tool_run_id": captured_run_id[0]}),
+                    )
+                    return
+                self.stream_messages.append(messages)
+                yield LLMTextDelta(delta="Attached by tool_run_id.")
+
+        app.state.turns._llm_router = _ByIdRouter()
+        with client.websocket_connect("/ws/agent", headers=ORIGIN) as ws:
+            ws.send_json({"type": "auth.hello", "token": token})
+            ws.receive_json()
+            events = _send(ws, "ss-by-id-1", "Attach specific screenshot", [])
+            assistant_ev = next(
+                e
+                for e in events
+                if e["type"] == "timeline.message" and e["role"] == "assistant" and e["is_final"]
+            )
+            assert len(assistant_ev["attachments"]) == 1
+            by_id_att = assistant_ev["attachments"][0]
+            assert by_id_att["width"] == 120 and by_id_att["height"] == 80
+
+        last_msgs = app.state.turns._llm_router.stream_messages[-1]
+        tool_outputs = {
+            m["tool_call_id"]: m["content"] for m in last_msgs if m.get("role") == "tool"
+        }
+        assert "Error:" in tool_outputs["c_att_wrong_turn"]
+        assert json.loads(tool_outputs["c_att_by_id"])["status"] == "ok"
+
+
+def test_attach_image_validation_and_max_four_limit(tmp_path: Path) -> None:
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    for i in range(5):
+        (work_dir / f"img_{i}.png").write_bytes(_png((40, 30)))
+    (work_dir / "not_an_image.txt").write_text("hello world", encoding="utf-8")
+
+    router = _RoleRecordingLLMRouter(
+        chat_steps=[
+            [
+                LLMToolCall(call_id="e_none", name="attach_image", arguments=json.dumps({})),
+                LLMToolCall(
+                    call_id="e_both",
+                    name="attach_image",
+                    arguments=json.dumps({"path": "img_0.png", "latest_screenshot": True}),
+                ),
+                LLMToolCall(
+                    call_id="e_missing",
+                    name="attach_image",
+                    arguments=json.dumps({"path": "missing.png"}),
+                ),
+                LLMToolCall(
+                    call_id="e_invalid",
+                    name="attach_image",
+                    arguments=json.dumps({"path": "not_an_image.txt"}),
+                ),
+                LLMToolCall(
+                    call_id="ok_0",
+                    name="attach_image",
+                    arguments=json.dumps({"path": "img_0.png"}),
+                ),
+                LLMToolCall(
+                    call_id="ok_1",
+                    name="attach_image",
+                    arguments=json.dumps({"path": "img_1.png"}),
+                ),
+                LLMToolCall(
+                    call_id="ok_2",
+                    name="attach_image",
+                    arguments=json.dumps({"path": "img_2.png"}),
+                ),
+                LLMToolCall(
+                    call_id="ok_3",
+                    name="attach_image",
+                    arguments=json.dumps({"path": "img_3.png"}),
+                ),
+                LLMToolCall(
+                    call_id="e_fifth",
+                    name="attach_image",
+                    arguments=json.dumps({"path": "img_4.png"}),
+                ),
+            ],
+            [LLMTextDelta(delta="Attached 4 images.")],
+        ]
+    )
+    app = create_app(
+        _make_deps(
+            tmp_path / "home",
+            router,
+            FakeMcpClientManager(),
+            extra_env={"PURRCY_TOOLS_DEFAULT_WORKING_DIR": str(work_dir)},
+        )
+    )
+    with TestClient(app) as client:
+        token = _pair(client, app)
+        with client.websocket_connect("/ws/agent", headers=ORIGIN) as ws:
+            ws.send_json({"type": "auth.hello", "token": token})
+            ws.receive_json()
+            events = _send(ws, "att-limit-1", "Attach many images", [])
+            assistant_ev = next(
+                e
+                for e in events
+                if e["type"] == "timeline.message" and e["role"] == "assistant" and e["is_final"]
+            )
+            assert len(assistant_ev["attachments"]) == 4
+
+        tool_outputs = {
+            m["tool_call_id"]: m["content"]
+            for m in router.stream_messages[-1]
+            if m.get("role") == "tool"
+        }
+        for bad_id in ("e_none", "e_both", "e_missing", "e_invalid", "e_fifth"):
+            assert "Error:" in tool_outputs[bad_id], (bad_id, tool_outputs[bad_id])
+        assert "At most 4" in tool_outputs["e_fifth"]
+        for ok_id in ("ok_0", "ok_1", "ok_2", "ok_3"):
+            assert json.loads(tool_outputs[ok_id])["status"] == "ok"
 
 
 def test_empty_prompt_without_attachments_is_rejected(tmp_path: Path) -> None:

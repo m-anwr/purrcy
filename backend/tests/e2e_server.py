@@ -440,6 +440,14 @@ class FakeLLMRouter:
                 )
                 return
 
+            if "[ATTACH_IMAGE_TEST]" in last_user_text:
+                yield LLMToolCall(
+                    call_id="e2e_attach_image",
+                    name="attach_image",
+                    arguments=json.dumps({"path": "purrcy-demo.png"}),
+                )
+                return
+
             if "[MEMORY_TURN]" in last_user_text:
                 yield LLMTextDelta(delta="Noted! ")
                 yield LLMTextDelta(delta="I will remember that you prefer Neovim on Linux.")
@@ -531,6 +539,10 @@ class FakeLLMRouter:
                 )
                 return
             yield LLMTextDelta(delta="Captured dashboard screenshot on docs.example.com.")
+            return
+
+        if "[ATTACH_IMAGE_TEST]" in last_user_text:
+            yield LLMTextDelta(delta="Here is the image I generated for you.")
             return
 
         if tool_status == "rejected":
@@ -630,6 +642,8 @@ def create_e2e_app(
     """Build the real Host Node FastAPI app with deterministic E2E fakes and test hooks."""
     purrcy_home.mkdir(parents=True, exist_ok=True)
     workspace_dir.mkdir(parents=True, exist_ok=True)
+    demo_img = Image.new("RGB", (160, 90), color=(48, 160, 92))
+    demo_img.save(workspace_dir / "purrcy-demo.png", format="PNG")
 
     env: dict[str, str] = {
         "PURRCY_HOME": str(purrcy_home),

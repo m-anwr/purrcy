@@ -36,6 +36,31 @@ test.describe.serial('Image attachments', () => {
     await expect(page.getByTestId('screenshot-lightbox')).toBeHidden()
   })
 
+  test('renders a Purrcy-attached image thumbnail in an assistant bubble and opens it in the lightbox', async ({
+    page,
+    request,
+  }) => {
+    await ensureProviderConfigured(request)
+    await pairViaDeepLink(page, request, 'Assistant Attachment Device')
+
+    await sendComposerPrompt(page, '[ATTACH_IMAGE_TEST]')
+
+    const assistantBubble = page.locator('article[data-role="assistant"]').last()
+    await expect(assistantBubble).toContainText('Here is the image I generated for you.', {
+      timeout: 15_000,
+    })
+    const thumb = assistantBubble
+      .getByTestId('bubble-attachments')
+      .getByTestId('attachment-thumb')
+    await expect(thumb).toBeVisible({ timeout: 15_000 })
+    await expect(thumb.locator('img')).toBeVisible()
+
+    await thumb.click()
+    await expect(page.getByTestId('screenshot-lightbox')).toBeVisible()
+    await page.getByTestId('screenshot-lightbox-close').click()
+    await expect(page.getByTestId('screenshot-lightbox')).toBeHidden()
+  })
+
   test('sends an image-only message without typing any text', async ({ page, request }) => {
     await ensureProviderConfigured(request)
     await pairViaDeepLink(page, request, 'Image Only Device')

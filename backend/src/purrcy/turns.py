@@ -14,7 +14,12 @@ from uuid import uuid4
 from fastapi import WebSocket
 
 from purrcy.approvals import ApprovalCoordinator, ApprovalDecision
-from purrcy.attachments import AttachmentError, AttachmentStore
+from purrcy.attachments import (
+    MAX_ATTACHMENTS_PER_MESSAGE,
+    MAX_UPLOAD_BYTES,
+    AttachmentError,
+    AttachmentStore,
+)
 from purrcy.background_tasks import (
     BackgroundTaskCapacityError,
     BackgroundTaskManager,
@@ -26,6 +31,7 @@ from purrcy.browser_policy import (
     BrowserApprovalPreview,
     BrowserExecutionContext,
 )
+from purrcy.browser_screenshots import parse_stored_screenshot_meta, resolve_screenshot_file
 from purrcy.config import HostConfig
 from purrcy.contracts import (
     HandoffAction,
@@ -160,6 +166,7 @@ class _ActiveTurn:
     task: asyncio.Task[None] | None = None
     browser_context: BrowserExecutionContext = field(default_factory=BrowserExecutionContext)
     attachment_ids: list[str] = field(default_factory=_empty_str_list)
+    assistant_attachment_ids: list[str] = field(default_factory=_empty_str_list)
     llm_role: str = "chat"
 
 
@@ -1020,6 +1027,160 @@ class TurnOrchestrator:
         )
         return package_tool_output(payload, ok=True, exit_code=0, started_monotonic=started)
 
+    async def _execute_attach_image(
+        self,
+        *,
+        active: _ActiveTurn,
+        turn_id: str,
+        args: dict[str, Any],
+    ) -> ToolExecutionResult:
+        started = time.monotonic()
+        if self._attachments is None:
+            return package_tool_output(
+                "Error: Image attachments are not enabled on this Host Node.",
+                ok=False,
+                exit_code=None,
+                started_monotonic=started,
+            )
+        if len(active.assistant_attachment_ids) >= MAX_ATTACHMENTS_PER_MESSAGE:
+            return package_tool_output(
+                f"Error: At most {MAX_ATTACHMENTS_PER_MESSAGE} images can be attached per message.",
+                ok=False,
+                exit_code=None,
+                started_monotonic=started,
+            )
+
+        raw_path = args.get("path")
+        has_path = isinstance(raw_path, str) and bool(raw_path.strip())
+        latest_screenshot = args.get("latest_screenshot") is True
+        raw_run_id = args.get("screenshot_tool_run_id")
+        has_run_id = isinstance(raw_run_id, str) and bool(raw_run_id.strip())
+
+        if int(has_path) + int(latest_screenshot) + int(has_run_id) != 1:
+            return package_tool_output(
+                "Error: Provide exactly one of 'path', 'latest_screenshot: true', "
+                "or 'screenshot_tool_run_id'.",
+                ok=False,
+                exit_code=None,
+                started_monotonic=started,
+            )
+
+        raw_bytes: bytes
+        if has_path:
+            assert isinstance(raw_path, str)
+            resolved = self._tool_runner.resolve_path(raw_path.strip())
+            if not resolved.is_file():
+                return package_tool_output(
+                    f"Error: Image file not found: {resolved}",
+                    ok=False,
+                    exit_code=None,
+                    started_monotonic=started,
+                )
+            try:
+                if resolved.stat().st_size > MAX_UPLOAD_BYTES:
+                    return package_tool_output(
+                        "Error: Image is too large (max 15 MB).",
+                        ok=False,
+                        exit_code=None,
+                        started_monotonic=started,
+                    )
+                raw_bytes = await asyncio.to_thread(resolved.read_bytes)
+            except OSError as exc:
+                return package_tool_output(
+                    f"Error: Failed to read image file: {exc}",
+                    ok=False,
+                    exit_code=None,
+                    started_monotonic=started,
+                )
+        else:
+            traces_dir = self._tool_runner.browser_traces_dir
+            if traces_dir is None:
+                return package_tool_output(
+                    "Error: Browser screenshot storage is not available.",
+                    ok=False,
+                    exit_code=None,
+                    started_monotonic=started,
+                )
+            if latest_screenshot:
+                cursor = await self._db.connection.execute(
+                    """
+                    SELECT screenshot_meta_json
+                    FROM tool_runs
+                    WHERE turn_id = ? AND screenshot_meta_json IS NOT NULL
+                    ORDER BY ordinal DESC
+                    LIMIT 1
+                    """,
+                    (turn_id,),
+                )
+            else:
+                assert isinstance(raw_run_id, str)
+                cursor = await self._db.connection.execute(
+                    """
+                    SELECT screenshot_meta_json
+                    FROM tool_runs
+                    WHERE turn_id = ? AND tool_run_id = ? AND screenshot_meta_json IS NOT NULL
+                    LIMIT 1
+                    """,
+                    (turn_id, raw_run_id.strip()),
+                )
+            row = await cursor.fetchone()
+            await cursor.close()
+            if row is None:
+                return package_tool_output(
+                    "Error: No matching browser screenshot found in the current Turn.",
+                    ok=False,
+                    exit_code=None,
+                    started_monotonic=started,
+                )
+            meta = parse_stored_screenshot_meta(row["screenshot_meta_json"])
+            if meta is None:
+                return package_tool_output(
+                    "Error: Stored screenshot metadata is invalid.",
+                    ok=False,
+                    exit_code=None,
+                    started_monotonic=started,
+                )
+            screenshot_file = resolve_screenshot_file(traces_dir, meta.relative_path)
+            if screenshot_file is None or not screenshot_file.is_file():
+                return package_tool_output(
+                    "Error: Screenshot file is no longer available on disk.",
+                    ok=False,
+                    exit_code=None,
+                    started_monotonic=started,
+                )
+            try:
+                raw_bytes = await asyncio.to_thread(screenshot_file.read_bytes)
+            except OSError as exc:
+                return package_tool_output(
+                    f"Error: Failed to read screenshot file: {exc}",
+                    ok=False,
+                    exit_code=None,
+                    started_monotonic=started,
+                )
+
+        try:
+            item = await self._attachments.create(raw_bytes)
+        except AttachmentError as exc:
+            return package_tool_output(
+                f"Error: {exc}",
+                ok=False,
+                exit_code=None,
+                started_monotonic=started,
+            )
+
+        active.assistant_attachment_ids.append(item.attachment_id)
+        payload = json.dumps(
+            {
+                "status": "ok",
+                "attachment_id": item.attachment_id,
+                "width": item.width,
+                "height": item.height,
+                "attached_count": len(active.assistant_attachment_ids),
+            },
+            sort_keys=True,
+        )
+        return package_tool_output(payload, ok=True, exit_code=0, started_monotonic=started)
+
     async def _flush_buffered_assistant_message(self, active: _ActiveTurn) -> None:
         """Persist and broadcast any pre-gate buffered assistant text as an intermediate message."""
         if active.backgrounded or not active.buffered_text.strip():
@@ -1814,6 +1975,12 @@ class TurnOrchestrator:
                         result = await self._execute_background_read_tool(tc.name, parsed_args)
                     elif tc.name == "background_task_cancel":
                         result = await self._execute_background_task_cancel(parsed_args)
+                    elif tc.name == "attach_image":
+                        result = await self._execute_attach_image(
+                            active=active,
+                            turn_id=turn_id,
+                            args=parsed_args,
+                        )
                     else:
                         result = await self._tool_runner.execute(
                             tc.name,
@@ -1945,6 +2112,11 @@ class TurnOrchestrator:
                 client_msg_id=None,
                 created_at=completed_at,
             )
+            if active.assistant_attachment_ids and self._attachments is not None:
+                await self._attachments.link(
+                    active.assistant_attachment_ids, assistant_item.message_id
+                )
+                (assistant_item,) = await self._hydrate([assistant_item])
             await self._persist_turn_final_state(
                 turn_id=turn_id,
                 db_status="completed",
@@ -2204,4 +2376,4 @@ class TurnOrchestrator:
         )
         rows = await cursor.fetchall()
         await cursor.close()
-        return [_row_to_timeline_item(row) for row in rows]
+        return await self._hydrate([_row_to_timeline_item(row) for row in rows])
