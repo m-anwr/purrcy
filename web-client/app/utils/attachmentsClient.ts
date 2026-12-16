@@ -38,9 +38,14 @@ export async function deleteAttachment(
   hostUrl: string,
   attachmentId: string,
 ): Promise<void> {
-  await authorizedFetch(hostUrl, `/api/attachments/${encodeURIComponent(attachmentId)}`, {
-    method: 'DELETE',
-  })
+  const response = await authorizedFetch(
+    hostUrl,
+    `/api/attachments/${encodeURIComponent(attachmentId)}`,
+    { method: 'DELETE' },
+  )
+  if (!response.ok && response.status !== 404) {
+    throw new Error(await errorDetail(response, `Delete failed (${response.status})`))
+  }
 }
 
 export async function fetchAttachmentBlob(

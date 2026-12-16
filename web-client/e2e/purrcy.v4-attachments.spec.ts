@@ -66,6 +66,83 @@ test.describe.serial('Image attachments', () => {
       { timeout: 15_000 },
     )
   })
+
+  test('deletes sent attachments from bubble and lightbox and persists across reload', async ({
+    page,
+    request,
+  }) => {
+    await ensureProviderConfigured(request)
+    await pairViaDeepLink(page, request, 'Delete Attachment Device')
+
+    // 1. Delete from bubble on a message that also has text -> text remains, no placeholder
+    await page.getByTestId('composer-file-input').setInputFiles({
+      name: 'with-text.png',
+      mimeType: 'image/png',
+      buffer: PNG,
+    })
+    await expect(page.getByTestId('composer-image')).toHaveCount(1)
+    await sendComposerPrompt(page, 'Keep this text after delete')
+
+    const textBubble = page
+      .locator('article[data-role="user"]')
+      .filter({ hasText: 'Keep this text after delete' })
+      .last()
+    await expect(textBubble.getByTestId('attachment-thumb').locator('img')).toBeVisible({
+      timeout: 15_000,
+    })
+    await textBubble.getByTestId('attachment-delete-btn').click()
+
+    await expect(textBubble.getByTestId('bubble-attachments')).toHaveCount(0, { timeout: 15_000 })
+    await expect(textBubble.locator('p[data-role="user"]')).toHaveText(
+      'Keep this text after delete',
+    )
+    await expect(textBubble.getByTestId('attachment-removed-placeholder')).toHaveCount(0)
+
+    // Wait for assistant turn to settle before sending the image-only message
+    await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible({
+      timeout: 15_000,
+    })
+
+    // 2. Delete from lightbox on an image-only message -> closes lightbox & shows placeholder
+    const sendBtn = page.getByRole('button', { name: 'Send', exact: true })
+    await page.getByTestId('composer-file-input').setInputFiles({
+      name: 'delete-via-lightbox.png',
+      mimeType: 'image/png',
+      buffer: PNG,
+    })
+    await expect(sendBtn).toBeEnabled({ timeout: 15_000 })
+    await sendBtn.click()
+
+    const imageOnlyBubble = page.locator('article[data-role="user"]').last()
+    const thumb = imageOnlyBubble.getByTestId('attachment-thumb')
+    await expect(thumb.locator('img')).toBeVisible({ timeout: 15_000 })
+
+    await thumb.click()
+    await expect(page.getByTestId('screenshot-lightbox')).toBeVisible()
+    await page.getByTestId('screenshot-lightbox-delete').click()
+
+    await expect(page.getByTestId('screenshot-lightbox')).toBeHidden({ timeout: 15_000 })
+    await expect(imageOnlyBubble.getByTestId('bubble-attachments')).toHaveCount(0)
+    await expect(imageOnlyBubble.getByTestId('attachment-removed-placeholder')).toHaveText(
+      'Attachment removed',
+    )
+
+    // 3. Reload and confirm both deletions persist
+    await page.reload()
+    const reloadedTextBubble = page
+      .locator('article[data-role="user"]')
+      .filter({ hasText: 'Keep this text after delete' })
+      .last()
+    await expect(reloadedTextBubble).toBeVisible({ timeout: 15_000 })
+    await expect(reloadedTextBubble.getByTestId('bubble-attachments')).toHaveCount(0)
+    await expect(reloadedTextBubble.getByTestId('attachment-removed-placeholder')).toHaveCount(0)
+
+    const reloadedImageOnlyBubble = page.locator('article[data-role="user"]').last()
+    await expect(reloadedImageOnlyBubble.getByTestId('bubble-attachments')).toHaveCount(0)
+    await expect(reloadedImageOnlyBubble.getByTestId('attachment-removed-placeholder')).toHaveText(
+      'Attachment removed',
+    )
+  })
 })
 
 test.describe.serial('Markdown rendering', () => {
