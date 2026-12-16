@@ -292,6 +292,10 @@ export class RealtimeSession {
     await this.fetchTimeline({ beforeSeq: first.seq, limit: 50 })
   }
 
+  removeAttachment(attachmentId: string): void {
+    this.controller.removeAttachment(attachmentId)
+  }
+
   sendPrompt(text: string, attachmentIds: string[] = []): boolean {
     const trimmed = text.trim()
     if (!trimmed && attachmentIds.length === 0) {

@@ -3,10 +3,14 @@ import type { ScreenshotLightboxState } from '../composables/useTraceScreenshots
 
 defineProps<{
   lightbox: ScreenshotLightboxState | null
+  canDelete?: boolean
+  deleting?: boolean
+  error?: string | null
 }>()
 
 const emit = defineEmits<{
   close: []
+  delete: []
 }>()
 </script>
 
@@ -22,15 +26,36 @@ const emit = defineEmits<{
         <p class="truncate font-mono text-xs text-muted">
           {{ lightbox.caption }}
         </p>
-        <button
-          type="button"
-          data-testid="screenshot-lightbox-close"
-          class="rounded-md border border-default bg-muted px-2 py-1 text-xs font-medium text-default hover:bg-elevated"
-          @click="emit('close')"
-        >
-          Close
-        </button>
+        <div class="flex items-center gap-2">
+          <button
+            v-if="canDelete"
+            type="button"
+            data-testid="screenshot-lightbox-delete"
+            aria-label="Delete attachment"
+            :disabled="deleting"
+            class="rounded-md border border-error/40 bg-error/10 px-2 py-1 text-xs font-medium text-error hover:bg-error/20 disabled:opacity-50"
+            @click="emit('delete')"
+          >
+            {{ deleting ? 'Deleting…' : 'Delete' }}
+          </button>
+          <button
+            type="button"
+            data-testid="screenshot-lightbox-close"
+            class="rounded-md border border-default bg-muted px-2 py-1 text-xs font-medium text-default hover:bg-elevated"
+            @click="emit('close')"
+          >
+            Close
+          </button>
+        </div>
       </div>
+      <p
+        v-if="error"
+        role="alert"
+        data-testid="screenshot-lightbox-error"
+        class="text-xs text-error"
+      >
+        {{ error }}
+      </p>
       <img
         :src="lightbox.url"
         :alt="lightbox.alt"

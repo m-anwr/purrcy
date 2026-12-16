@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import type { AttachmentItem } from '../types/generated/types.gen'
 import { CHAT_MARKDOWN_OPTIONS, CHAT_MARKDOWN_PLUGINS } from '../utils/chatMarkdown'
+import AttachmentThumb from './AttachmentThumb.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -12,19 +13,36 @@ const props = withDefaults(
     showInspectTrace?: boolean
     attachments?: AttachmentItem[]
     loadAttachment?: (attachmentId: string) => Promise<Blob | null>
+    canDeleteAttachment?: boolean
+    deletingAttachmentIds?: string[]
+    attachmentDeleteErrors?: Record<string, string>
   }>(),
   {
     turnId: null,
     showInspectTrace: true,
     attachments: () => [],
     loadAttachment: undefined,
+    canDeleteAttachment: false,
+    deletingAttachmentIds: () => [],
+    attachmentDeleteErrors: () => ({}),
   },
 )
 
 const emit = defineEmits<{
   inspectTrace: [turnId: string]
-  openImage: [url: string]
+  openImage: [url: string, attachmentId: string]
+  deleteAttachment: [attachmentId: string]
 }>()
+
+const visibleAttachmentDeleteError = computed(() => {
+  for (const att of props.attachments) {
+    const err = props.attachmentDeleteErrors[att.attachment_id]
+    if (err) {
+      return err
+    }
+  }
+  return null
+})
 
 const actionsRevealed = ref(false)
 
@@ -98,7 +116,7 @@ function handleInspectTrace(): void {
           v-if="attachments.length && loadAttachment"
           data-testid="bubble-attachments"
           class="flex flex-wrap gap-2"
-          :class="{ 'mb-2': Boolean(content) }"
+          :class="{ 'mb-2': Boolean(content) || Boolean(visibleAttachmentDeleteError) }"
         >
           <AttachmentThumb
             v-for="att in attachments"
@@ -106,9 +124,21 @@ function handleInspectTrace(): void {
             :load="() => loadAttachment!(att.attachment_id)"
             :width="att.width"
             :height="att.height"
-            @open="(url) => emit('openImage', url)"
+            :deletable="canDeleteAttachment"
+            :deleting="deletingAttachmentIds.includes(att.attachment_id)"
+            @open="(url) => emit('openImage', url, att.attachment_id)"
+            @delete="emit('deleteAttachment', att.attachment_id)"
           />
         </div>
+        <p
+          v-if="visibleAttachmentDeleteError"
+          role="alert"
+          data-testid="attachment-delete-error"
+          class="mb-1.5 text-xs"
+          :class="role === 'user' ? 'opacity-90' : 'text-error'"
+        >
+          {{ visibleAttachmentDeleteError }}
+        </p>
         <Markdown
           v-if="role === 'assistant' && content"
           :value="content"
@@ -123,6 +153,14 @@ function handleInspectTrace(): void {
           data-role="user"
         >
           {{ content }}
+        </p>
+        <p
+          v-else-if="!attachments.length"
+          data-testid="attachment-removed-placeholder"
+          class="text-xs italic"
+          :class="role === 'user' ? 'opacity-75' : 'text-muted'"
+        >
+          Attachment removed
         </p>
       </div>
 

@@ -159,6 +159,7 @@ export function useTimeline(options: UseTimelineOptions = {}) {
     elapsedLabel,
     sendPrompt: (text: string, attachmentIds: string[] = []) =>
       session.sendPrompt(text, attachmentIds),
+    removeAttachment: (attachmentId: string) => session.removeAttachment(attachmentId),
     cancelTurn: () => session.cancelTurn(),
     backgroundTurn: () => session.backgroundTurn(),
     cancelBackgroundTask: (taskId: string) => session.cancelBackgroundTask(taskId),

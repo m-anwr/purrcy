@@ -54,7 +54,9 @@ interface ComposerImage {
 const composerImages = ref<ComposerImage[]>([])
 const fileInput = ref<HTMLInputElement | null>(null)
 const dragActive = ref(false)
-const lightboxImage = ref<{ url: string, alt: string, caption: string } | null>(null)
+const lightboxImage = ref<{ url: string, alt: string, caption: string, attachmentId?: string } | null>(null)
+const deletingAttachmentIds = ref<string[]>([])
+const attachmentDeleteErrors = ref<Record<string, string>>({})
 const composerNotice = ref<string | null>(null)
 const authFetch = (hostUrl: string, path: string, init?: RequestInit) =>
   client.authorizedFetch(hostUrl, path, init)
@@ -102,7 +104,7 @@ function removeComposerImage(key: string): void {
   composerImages.value.splice(idx, 1)
   URL.revokeObjectURL(entry.previewUrl)
   if (entry.attachmentId) {
-    void deleteAttachment(authFetch, activeHostUrl.value, entry.attachmentId)
+    void deleteAttachment(authFetch, activeHostUrl.value, entry.attachmentId).catch(() => {})
   }
 }
 
@@ -135,8 +137,38 @@ function loadAttachmentBlob(attachmentId: string): Promise<Blob | null> {
   return fetchAttachmentBlob(authFetch, activeHostUrl.value, attachmentId)
 }
 
-function openImage(url: string): void {
-  lightboxImage.value = { url, alt: 'Attached image', caption: 'Attached image' }
+function openImage(url: string, attachmentId: string): void {
+  lightboxImage.value = {
+    url,
+    alt: 'Attached image',
+    caption: 'Attached image',
+    attachmentId,
+  }
+}
+
+async function handleDeleteAttachment(attachmentId: string): Promise<void> {
+  if (deletingAttachmentIds.value.includes(attachmentId)) {
+    return
+  }
+  deletingAttachmentIds.value = [...deletingAttachmentIds.value, attachmentId]
+  const { [attachmentId]: _cleared, ...restErrors } = attachmentDeleteErrors.value
+  attachmentDeleteErrors.value = restErrors
+  try {
+    await deleteAttachment(authFetch, activeHostUrl.value, attachmentId)
+    removeAttachment(attachmentId)
+    if (lightboxImage.value?.attachmentId === attachmentId) {
+      lightboxImage.value = null
+    }
+  }
+  catch (error) {
+    attachmentDeleteErrors.value = {
+      ...attachmentDeleteErrors.value,
+      [attachmentId]: error instanceof Error ? error.message : 'Failed to delete attachment',
+    }
+  }
+  finally {
+    deletingAttachmentIds.value = deletingAttachmentIds.value.filter(id => id !== attachmentId)
+  }
 }
 
 onBeforeUnmount(clearComposerImages)
@@ -226,6 +258,7 @@ const {
   hasMoreHistory,
   elapsedLabel,
   sendPrompt,
+  removeAttachment,
   cancelTurn,
   backgroundTurn,
   cancelBackgroundTask,
@@ -514,9 +547,13 @@ const effectiveActiveBackgroundTasks = computed(() =>
           :turn-id="msg.turn_id"
           :attachments="msg.attachments ?? []"
           :load-attachment="loadAttachmentBlob"
+          :can-delete-attachment="true"
+          :deleting-attachment-ids="deletingAttachmentIds"
+          :attachment-delete-errors="attachmentDeleteErrors"
           :show-inspect-trace="inspectableAssistantSeqs.has(msg.seq)"
           @inspect-trace="openTurnTrace"
           @open-image="openImage"
+          @delete-attachment="handleDeleteAttachment"
         />
 
         <!-- Live streaming assistant bubble -->
@@ -675,7 +712,11 @@ const effectiveActiveBackgroundTasks = computed(() =>
 
     <BrowserScreenshotLightbox
       :lightbox="lightboxImage"
+      :can-delete="Boolean(lightboxImage?.attachmentId)"
+      :deleting="Boolean(lightboxImage?.attachmentId && deletingAttachmentIds.includes(lightboxImage.attachmentId))"
+      :error="lightboxImage?.attachmentId ? (attachmentDeleteErrors[lightboxImage.attachmentId] ?? null) : null"
       @close="lightboxImage = null"
+      @delete="lightboxImage?.attachmentId && handleDeleteAttachment(lightboxImage.attachmentId)"
     />
 
     <!-- Overlay Settings & Turn Trace drawers (keep live Timeline & WebSocket mounted) -->
