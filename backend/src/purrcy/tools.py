@@ -15,7 +15,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
 from purrcy.browser_handoff import (
     DisplayUnavailableError,
@@ -41,6 +41,7 @@ from purrcy.browser_policy import (
     parse_snapshot_refs,
     redact_browser_output,
     redact_browser_tool_args,
+    redact_url_query,
     snapshot_downloads_dir,
 )
 from purrcy.browser_screenshots import (
@@ -52,7 +53,6 @@ from purrcy.contracts import BrowserToolRunMeta
 from purrcy.db import Database
 from purrcy.llm import model_supports_vision
 from purrcy.mcp_client import (
-    DEFAULT_REDACTED_URL_PARAMS,
     PLAYWRIGHT_SERVER_NAME,
     BrowserLeaseManager,
     McpClientManagerProtocol,
@@ -122,9 +122,12 @@ ALL_TOOL_NAMES: frozenset[str] = (
     | frozenset({BROWSER_HANDOFF_TOOL_NAME})
 )
 
-_REDACTED_URL_PARAM_SET: frozenset[str] = frozenset(DEFAULT_REDACTED_URL_PARAMS)
 _PAGE_URL_RE = re.compile(r"^\s*-\s*Page URL:\s*(\S+)", re.MULTILINE)
 _PAGE_TITLE_RE = re.compile(r"^\s*-\s*Page Title:\s*(.+)$", re.MULTILINE)
+_SNAPSHOT_MARKER_RE = re.compile(
+    r"(?:^\s*-\s*Page\s+(?:URL|Snapshot):|###\s*Page\b|```yaml\b)",
+    re.MULTILINE,
+)
 _SNAPSHOT_TRUNCATION_HINT = (
     "\n[Snapshot truncated at 24 KB; use browser_find or targeted queries to inspect "
     "specific sections.]"
@@ -1028,24 +1031,12 @@ _BROWSER_STAGE_TEMPLATES: dict[str, str] = {
 }
 
 
-def redact_url(raw_url: str) -> str:
-    """Redact sensitive query parameters from a URL while preserving scheme, host, and path."""
-    cleaned = raw_url.strip()
-    if not cleaned:
-        return cleaned
-    try:
-        parts = urlsplit(cleaned)
-    except ValueError:
-        return cleaned
-    if not parts.query:
-        return cleaned
-    pairs = parse_qsl(parts.query, keep_blank_values=True)
-    redacted_pairs = [
-        (k, "[REDACTED]" if k.lower() in _REDACTED_URL_PARAM_SET else v) for k, v in pairs
-    ]
-    return urlunsplit(
-        (parts.scheme, parts.netloc, parts.path, urlencode(redacted_pairs), parts.fragment)
-    )
+redact_url = redact_url_query
+
+
+def _contains_browser_snapshot(text: str) -> bool:
+    """Return True if a browser tool output embeds a Playwright ARIA page snapshot."""
+    return bool(_SNAPSHOT_MARKER_RE.search(text))
 
 
 def extract_url_hostname(raw_url: str | None) -> str | None:
@@ -1093,7 +1084,12 @@ def prune_stale_browser_snapshots(
     *,
     keep_latest: int = 2,
 ) -> int:
-    """Compact older browser_snapshot tool messages in-place, retaining the latest N verbatim."""
+    """Compact older browser snapshot tool messages in-place, retaining the latest N verbatim.
+
+    Applies to both explicit browser_snapshot calls and post-action ARIA snapshots returned
+    by other browser tools (e.g. browser_navigate, browser_click, browser_type,
+    browser_fill_form, and resumed browser_request_handoff outputs).
+    """
     call_id_to_name: dict[str, str] = {}
     snapshot_indices: list[int] = []
 
@@ -1115,8 +1111,17 @@ def prune_stale_browser_snapshots(
                             call_id_to_name[tc_id] = fn_name
         elif role == "tool":
             tc_id = msg.get("tool_call_id")
-            if isinstance(tc_id, str) and call_id_to_name.get(tc_id) == "browser_snapshot":
+            if not isinstance(tc_id, str):
+                continue
+            fn_name = call_id_to_name.get(tc_id)
+            if fn_name == "browser_snapshot":
                 snapshot_indices.append(idx)
+            elif fn_name in ALL_BROWSER_TOOLS or fn_name == BROWSER_HANDOFF_TOOL_NAME:
+                content = msg.get("content")
+                if isinstance(content, str) and (
+                    content.startswith("[Earlier snapshot") or _contains_browser_snapshot(content)
+                ):
+                    snapshot_indices.append(idx)
 
     if len(snapshot_indices) <= keep_latest:
         return 0
@@ -1806,7 +1811,7 @@ class LocalToolRunner:
 
         duration_ms = int((time.monotonic() - started) * 1000)
         db_output, db_truncated = truncate_head_tail(redacted_text, DB_OUTPUT_MAX_BYTES)
-        if tool_name == "browser_snapshot":
+        if tool_name == "browser_snapshot" or _contains_browser_snapshot(redacted_text):
             llm_body, llm_truncated = truncate_head_tail(
                 redacted_text, BROWSER_SNAPSHOT_LLM_MAX_BYTES
             )
@@ -2243,17 +2248,18 @@ class LocalToolRunner:
                 started=started,
             )
 
-        raw_text = _PAGE_URL_RE.sub(
-            lambda m: f"- Page URL: {redact_url(m.group(1))}",
-            snap_result.text,
-        )
-        parsed_url, parsed_title = _extract_page_url_and_title(raw_text)
+        parsed_url, parsed_title = _extract_page_url_and_title(snap_result.text)
         if parsed_url:
             self._active_browser_url = redact_url(parsed_url)
         elif url:
             self._active_browser_url = redact_url(url)
         if parsed_title:
             self._active_browser_title = parsed_title
+        new_refs = parse_snapshot_refs(snap_result.text)
+        if new_refs:
+            self._latest_snapshot_refs = new_refs
+
+        redacted_snapshot = redact_browser_output("browser_snapshot", snap_result.text)
 
         effective_url = self._active_browser_url
         effective_title = parsed_title or self._active_browser_title
@@ -2270,7 +2276,7 @@ class LocalToolRunner:
             f"Browser handoff completed. Resumed headless session at "
             f"{effective_url or '(active page)'}.\n"
         )
-        combined_text = f"{status_prefix}{raw_text}"
+        combined_text = f"{status_prefix}{redacted_snapshot}"
         duration_ms = int((time.monotonic() - started) * 1000)
         db_output, db_truncated = truncate_head_tail(combined_text, DB_OUTPUT_MAX_BYTES)
         llm_body, llm_truncated = truncate_head_tail(combined_text, BROWSER_SNAPSHOT_LLM_MAX_BYTES)

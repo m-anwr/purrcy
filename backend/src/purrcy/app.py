@@ -210,12 +210,15 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             if callable(getattr(resolved_deps.embedder, "warmup", None)):
                 warmup_task = asyncio.create_task(_warmup_embedder())
 
-            mcp_client = resolved_deps.mcp_client_manager or McpClientManager()
+            browser_lease = BrowserLeaseManager()
+            mcp_client = resolved_deps.mcp_client_manager or McpClientManager(
+                browser_config=config.browser,
+                browser_lease=browser_lease,
+            )
             if config.browser.enabled and not mcp_client.is_registered(PLAYWRIGHT_SERVER_NAME):
                 pw_cfg = build_playwright_server_config(paths, config, env=resolved_deps.env)
                 if pw_cfg is not None:
                     mcp_client.register_server(pw_cfg)
-            browser_lease = BrowserLeaseManager()
             headed_browser_launcher = (
                 resolved_deps.headed_browser_launcher or ProductionHeadedBrowserLauncher()
             )

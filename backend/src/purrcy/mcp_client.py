@@ -15,7 +15,7 @@ from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
 from purrcy.browser_runtime import playwright_mcp_binary
-from purrcy.config import HostConfig
+from purrcy.config import BrowserConfig, HostConfig
 from purrcy.paths import HostPaths
 
 PLAYWRIGHT_SERVER_NAME = "playwright"
@@ -146,6 +146,10 @@ def resolve_browser_downloads_dir(paths: HostPaths, config: HostConfig) -> Path:
 
 def build_playwright_mcp_args(paths: HostPaths, config: HostConfig) -> list[str]:
     """Build @playwright/mcp CLI arguments in headless dedicated-profile mode."""
+    # Note: @playwright/mcp@0.0.68 rejects --idle-timeout and --redact-url-params CLI flags,
+    # so Purrcy enforces idle subprocess shutdown host-side via McpClientManager's asyncio
+    # idle timer (driven by BrowserConfig.idle_timeout_minutes) and URL/secret redaction
+    # host-side via purrcy.browser_policy.
     downloads_dir = resolve_browser_downloads_dir(paths, config)
     args = [
         "--headless",
@@ -377,13 +381,19 @@ class McpClientManagerProtocol(Protocol):
     async def shutdown(self) -> None: ...
 
 
+DEFAULT_IDLE_TIMEOUT_SECONDS = 15.0 * 60.0
+
+
 class McpClientManager:
-    """Generic lazy-start stdio MCP client manager with tool filtering and crash recovery."""
+    """Lazy-start stdio MCP client manager with tool filtering, idle shutdown, and recovery."""
 
     def __init__(
         self,
         *,
         session_connector: SessionConnector | None = None,
+        browser_config: BrowserConfig | None = None,
+        idle_timeout_seconds: float | None = None,
+        browser_lease: BrowserLeaseManager | None = None,
     ) -> None:
         self._connector: SessionConnector = (
             _default_stdio_connector if session_connector is None else session_connector
@@ -391,6 +401,70 @@ class McpClientManager:
         self._configs: dict[str, McpServerConfig] = {}
         self._sessions: dict[str, _McpSessionHandle] = {}
         self._locks: dict[str, asyncio.Lock] = {}
+        self._in_flight: dict[str, int] = {}
+        self._idle_tasks: dict[str, asyncio.Task[None]] = {}
+        self._browser_lease = browser_lease
+        if idle_timeout_seconds is not None:
+            self._idle_timeout_seconds: float | None = (
+                float(idle_timeout_seconds) if idle_timeout_seconds > 0 else None
+            )
+        elif browser_config is not None:
+            self._idle_timeout_seconds = (
+                float(browser_config.idle_timeout_minutes * 60)
+                if browser_config.idle_timeout_minutes > 0
+                else None
+            )
+        else:
+            self._idle_timeout_seconds = DEFAULT_IDLE_TIMEOUT_SECONDS
+
+        if self._browser_lease is not None:
+            self._browser_lease.add_activity_listener(self._on_browser_lease_activity)
+
+    def _on_browser_lease_activity(self) -> None:
+        if PLAYWRIGHT_SERVER_NAME in self._sessions:
+            self._reset_idle_timer(PLAYWRIGHT_SERVER_NAME)
+
+    def _is_server_busy(self, server_name: str) -> bool:
+        if self._in_flight.get(server_name, 0) > 0:
+            return True
+        return (
+            server_name == PLAYWRIGHT_SERVER_NAME
+            and self._browser_lease is not None
+            and self._browser_lease.active_owner is not None
+        )
+
+    def _cancel_idle_timer(self, server_name: str) -> None:
+        task = self._idle_tasks.pop(server_name, None)
+        if task is not None and not task.done():
+            current = None
+            with contextlib.suppress(RuntimeError):
+                current = asyncio.current_task()
+            if task is not current:
+                task.cancel()
+
+    def _reset_idle_timer(self, server_name: str) -> None:
+        self._cancel_idle_timer(server_name)
+        timeout = self._idle_timeout_seconds
+        if timeout is None or server_name not in self._sessions:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._idle_tasks[server_name] = loop.create_task(self._idle_watchdog(server_name, timeout))
+
+    async def _idle_watchdog(self, server_name: str, timeout: float) -> None:
+        try:
+            while True:
+                await asyncio.sleep(timeout)
+                if server_name not in self._sessions:
+                    return
+                if self._is_server_busy(server_name):
+                    continue
+                await self._teardown_session(server_name)
+                return
+        except asyncio.CancelledError:
+            return
 
     def register_server(self, config: McpServerConfig) -> None:
         self._configs[config.name] = config
@@ -417,9 +491,11 @@ class McpClientManager:
             if session is None:
                 session = await self._connector(config)
                 self._sessions[server_name] = session
+            self._reset_idle_timer(server_name)
             return config, session
 
     async def _teardown_session(self, server_name: str) -> None:
+        self._cancel_idle_timer(server_name)
         lock = self._locks.setdefault(server_name, asyncio.Lock())
         async with lock:
             session = self._sessions.pop(server_name, None)
@@ -429,6 +505,7 @@ class McpClientManager:
 
     async def list_tools(self, server_name: str) -> list[dict[str, Any]]:
         config, session = await self._ensure_session(server_name)
+        self._in_flight[server_name] = self._in_flight.get(server_name, 0) + 1
         try:
             raw_tools = await session.list_tools()
         except asyncio.CancelledError:
@@ -439,6 +516,14 @@ class McpClientManager:
             raise RuntimeError(
                 f"MCP server '{server_name}' failed while listing tools: {exc}"
             ) from exc
+        finally:
+            remaining = self._in_flight.get(server_name, 1) - 1
+            if remaining <= 0:
+                self._in_flight.pop(server_name, None)
+            else:
+                self._in_flight[server_name] = remaining
+            if server_name in self._sessions:
+                self._reset_idle_timer(server_name)
 
         return [
             mcp_tool_to_litellm_schema(tool)
@@ -462,6 +547,7 @@ class McpClientManager:
             )
 
         _cfg, session = await self._ensure_session(server_name)
+        self._in_flight[server_name] = self._in_flight.get(server_name, 0) + 1
         try:
             return await session.call_tool(tool_name, arguments)
         except asyncio.CancelledError:
@@ -472,11 +558,21 @@ class McpClientManager:
             raise RuntimeError(
                 f"MCP server '{server_name}' failed during '{tool_name}': {exc}"
             ) from exc
+        finally:
+            remaining = self._in_flight.get(server_name, 1) - 1
+            if remaining <= 0:
+                self._in_flight.pop(server_name, None)
+            else:
+                self._in_flight[server_name] = remaining
+            if server_name in self._sessions:
+                self._reset_idle_timer(server_name)
 
     async def close_server(self, server_name: str) -> None:
         await self._teardown_session(server_name)
 
     async def shutdown(self) -> None:
+        for server_name in list(self._idle_tasks.keys()):
+            self._cancel_idle_timer(server_name)
         for server_name in list(self._sessions.keys()):
             await self._teardown_session(server_name)
 
@@ -614,6 +710,15 @@ class BrowserLeaseManager:
 
     def __init__(self) -> None:
         self._owner: str | None = None
+        self._activity_listeners: list[Callable[[], None]] = []
+
+    def add_activity_listener(self, callback: Callable[[], None]) -> None:
+        self._activity_listeners.append(callback)
+
+    def _notify_activity(self) -> None:
+        for callback in self._activity_listeners:
+            with contextlib.suppress(Exception):
+                callback()
 
     @property
     def active_owner(self) -> str | None:
@@ -625,6 +730,7 @@ class BrowserLeaseManager:
             return False
         if self._owner is None or self._owner == owner:
             self._owner = owner
+            self._notify_activity()
             return True
         return False
 
@@ -632,6 +738,7 @@ class BrowserLeaseManager:
         """Release lease if currently held by owner."""
         if self._owner == owner:
             self._owner = None
+            self._notify_activity()
             return True
         return False
 
@@ -641,5 +748,6 @@ class BrowserLeaseManager:
             return False
         if self._owner == from_owner:
             self._owner = to_owner
+            self._notify_activity()
             return True
         return False

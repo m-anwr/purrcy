@@ -789,3 +789,92 @@ class TestEndToEndBrowserHandoff:
                     ),
                 )
                 assert resolved[-1]["decision"] == "reject"
+
+    async def test_resume_after_browser_handoff_redacts_embedded_urls_and_secret_patterns(
+        self, tmp_path: Path
+    ) -> None:
+        import time
+
+        from purrcy.config import BrowserConfig, ToolsConfig
+        from purrcy.db import Database
+        from purrcy.mcp_client import (
+            PLAYWRIGHT_SERVER_NAME,
+            BrowserLeaseManager,
+            FakeMcpClientManager,
+            McpToolCallResult,
+        )
+        from purrcy.tools import LocalToolRunner
+
+        db = Database(tmp_path / "test.db")
+        await db.open()
+        try:
+            fake_mcp = FakeMcpClientManager()
+            lease = BrowserLeaseManager()
+            fake_mcp.set_tool_result(
+                PLAYWRIGHT_SERVER_NAME,
+                "browser_snapshot",
+                McpToolCallResult(
+                    text=(
+                        "- Page URL: https://app.example.com/callback?access_token=oauth_topsecret_1\n"
+                        "- Page Title: Authenticated App\n"
+                        "- Page Snapshot:\n"
+                        '  - link "API Docs": https://app.example.com/docs?tab=1&api_key=key_secret_999\n'
+                        "  - text: OpenAI key sk-1234567890abcdefghijklmnop123456\n"
+                        "  - text: GitHub token ghp_1234567890abcdef1234567890abcdef1234\n"
+                        "  - text: Welcome back, Alice\n"
+                    )
+                ),
+            )
+            runner = LocalToolRunner(
+                db=db,
+                config=ToolsConfig(),
+                mcp_client=fake_mcp,
+                browser_lease=lease,
+                browser_config=BrowserConfig(),
+            )
+            res = await runner.resume_after_browser_handoff(
+                "https://app.example.com/callback?access_token=oauth_topsecret_1",
+                lease_owner="turn:t_resume",
+                started=time.monotonic(),
+            )
+            assert res.ok
+            for surface in (res.llm_output, res.db_output):
+                assert "oauth_topsecret_1" not in surface
+                assert "key_secret_999" not in surface
+                assert "sk-1234567890abcdefghijklmnop123456" not in surface
+                assert "ghp_1234567890abcdef1234567890abcdef1234" not in surface
+                assert "Welcome back, Alice" in surface
+                assert "tab=1" in surface
+        finally:
+            await db.close()
+
+
+@pytest.mark.live
+class TestLiveHeadedBrowserHandoffSmoke:
+    async def test_live_headed_browser_handoff_launch_and_terminate(
+        self, tmp_path: Path
+    ) -> None:
+        """Opt-in live workstation smoke test for ProductionHeadedBrowserLauncher.
+
+        Run manually on a workstation with an active display (KDE Plasma Wayland / X11 /
+        macOS / Windows) via: pytest -m live -k handoff
+        """
+        import os
+
+        from purrcy.paths import resolve_paths
+
+        paths = resolve_paths(os.environ)
+        launcher = ProductionHeadedBrowserLauncher()
+        profile_dir = tmp_path / "live-handoff-profile"
+        proc = await launcher.launch(
+            profile_dir=profile_dir,
+            url="about:blank",
+            channel="chromium",
+            browsers_dir=paths.playwright_browsers_dir,
+        )
+        try:
+            assert proc.is_running is True
+            await asyncio.sleep(0.5)
+        finally:
+            await proc.terminate()
+        assert proc.is_running is False
