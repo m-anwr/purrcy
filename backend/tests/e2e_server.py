@@ -434,7 +434,8 @@ class FakeLLMRouter:
                         "## What the page says\n\n"
                         "| Feature | Detail |\n"
                         "|---|---|\n"
-                        "| Advanced kernel | `linux-cachyos` |\n"
+                        "| Advanced kernel | `linux-cachyos` |\n\n"
+                        "![CachyOS banner](https://example.com/cachyos.png)\n"
                     )
                 )
                 return

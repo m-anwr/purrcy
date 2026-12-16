@@ -367,12 +367,14 @@ class TurnOrchestrator:
         cleaned_id = client_msg_id.strip()
         cleaned_attachment_ids = list(attachment_ids or [])
         cleaned_text = text.strip()
-        if not cleaned_id or not cleaned_text:
+        if not cleaned_id or (not cleaned_text and not cleaned_attachment_ids):
             err = TurnErrorEvent(
                 type="turn.error",
                 turn_id=None,
                 code="invalid_prompt",
-                message="Prompt text and client_msg_id must be non-empty.",
+                message=(
+                    "Prompt must include text or attachments, and client_msg_id must be non-empty."
+                ),
                 retryable=False,
             )
             await sender.send_json(err.model_dump(mode="json"))
@@ -1582,19 +1584,34 @@ class TurnOrchestrator:
             messages = assembled.messages
             if active.attachment_ids and self._attachments is not None:
                 data_urls = await self._attachments.data_urls(active.attachment_ids)
-                for idx in range(len(messages) - 1, -1, -1):
-                    if messages[idx].get("role") == "user":
-                        messages[idx] = {
+                fallback_text = "See attached image(s)."
+                image_parts = [
+                    {"type": "image_url", "image_url": {"url": u}} for u in data_urls
+                ]
+                if user_text or synthetic_user_prompt:
+                    for idx in range(len(messages) - 1, -1, -1):
+                        if messages[idx].get("role") == "user":
+                            text_part = (
+                                str(messages[idx].get("content") or "").strip() or fallback_text
+                            )
+                            messages[idx] = {
+                                "role": "user",
+                                "content": [
+                                    {"type": "text", "text": text_part},
+                                    *image_parts,
+                                ],
+                            }
+                            break
+                else:
+                    messages.append(
+                        {
                             "role": "user",
                             "content": [
-                                {"type": "text", "text": str(messages[idx].get("content") or "")},
-                                *(
-                                    {"type": "image_url", "image_url": {"url": u}}
-                                    for u in data_urls
-                                ),
+                                {"type": "text", "text": fallback_text},
+                                *image_parts,
                             ],
                         }
-                        break
+                    )
             trace_payload = dict(assembled.memory_trace)
             if self._tier2_extractor is not None:
                 trace_payload["drain_waited_ms"] = drain_waited_ms

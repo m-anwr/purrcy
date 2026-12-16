@@ -97,7 +97,8 @@ function handleInspectTrace(): void {
         <div
           v-if="attachments.length && loadAttachment"
           data-testid="bubble-attachments"
-          class="mb-2 flex flex-wrap gap-2"
+          class="flex flex-wrap gap-2"
+          :class="{ 'mb-2': Boolean(content) }"
         >
           <AttachmentThumb
             v-for="att in attachments"
@@ -109,7 +110,7 @@ function handleInspectTrace(): void {
           />
         </div>
         <Markdown
-          v-if="role === 'assistant'"
+          v-if="role === 'assistant' && content"
           :value="content"
           :options="CHAT_MARKDOWN_OPTIONS"
           :plugins="CHAT_MARKDOWN_PLUGINS"
@@ -117,7 +118,7 @@ function handleInspectTrace(): void {
           data-role="assistant"
         />
         <p
-          v-else
+          v-else-if="content"
           class="whitespace-pre-wrap break-words"
           data-role="user"
         >

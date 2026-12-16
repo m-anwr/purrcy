@@ -13,6 +13,6 @@ Users attach images (**Attachment**) by uploading them first via authenticated H
 ## Implementation notes
 
 - Comark's default plugins are disabled (`registerDefaultPlugins: false`): its MDC `[text]` span syntax silently swallowed chat text such as `[DELAY_MS=250]` or `[1]`. Only `linkify`, `task-list`, `external-links` (new tab) and `security` (blocks `img`, `iframe`, `script`, `style`, `object`, `embed`) are registered; see `web-client/app/utils/chatMarkdown.ts`.
-- Remote markdown images are currently dropped rather than shown as links (follow-up in the spec).
+- Remote `http(s)` markdown images render as safe external links (`target="_blank" rel="noopener noreferrer"`) via Comark's `security({ tagFallback })`; non-`http(s)` image URLs fall back to plain `alt` text (or are dropped if empty), and other blocked tags remain dropped.
 - Foreground and promoted Turns keep the LLM role chosen at submission (`chat` or `vision`).
 - Status and open follow-ups live in `.scratch/image-attachments/spec.md`.
