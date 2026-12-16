@@ -19,7 +19,7 @@ test.describe.serial('Purrcy v1 full-stack E2E suite', () => {
     const stage = page.locator('[data-stage-layout="center"]')
     await expect(stage).toBeVisible()
     await expect(stage.getByTestId('stage-action-btn')).toHaveText('Configure provider')
-    await expect(page.locator('footer input')).toBeDisabled()
+    await expect(page.locator('footer input[type="text"]')).toBeDisabled()
 
     // Reload verifies Paired Device auth persists cleanly
     await page.reload()
@@ -65,7 +65,7 @@ test.describe.serial('Purrcy v1 full-stack E2E suite', () => {
 
     // Close Settings drawer and verify composer unlocks & missing-provider guard clears
     await page.keyboard.press('Escape')
-    await expect(page.locator('footer input')).toBeEnabled()
+    await expect(page.locator('footer input[type="text"]')).toBeEnabled()
     await expect(stage.getByTestId('stage-action-btn')).toHaveCount(0)
   })
 
@@ -386,14 +386,14 @@ test.describe.serial('Purrcy v1 full-stack E2E suite', () => {
       timeout: 5_000,
     })
     await expect(stage.getByTestId('stage-retry-btn')).toBeVisible()
-    await expect(page.locator('footer input')).toHaveValue(uniquePrompt)
+    await expect(page.locator('footer input[type="text"]')).toHaveValue(uniquePrompt)
 
     // Click Retry -> reconnects on connection #2, reconciles via seq replay, and delivers exactly once
     await stage.getByTestId('stage-retry-btn').click()
     await waitForAssistantReply(page, `Purrcy E2E response: ${uniquePrompt}`)
 
     // Composer draft is cleared and there are zero duplicate bubbles
-    await expect(page.locator('footer input')).toHaveValue('')
+    await expect(page.locator('footer input[type="text"]')).toHaveValue('')
     await expect(
       page
         .locator('article[data-role="user"] [data-testid="timeline-bubble-card"]')

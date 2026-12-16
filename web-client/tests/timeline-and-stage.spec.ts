@@ -246,37 +246,104 @@ describe('Stage layout persistence and FloatingStatusStage layouts', () => {
 })
 
 describe('TimelineBubble', () => {
-  it('renders only author badge, formatted markdown, and timestamp with zero mascot avatars or spinners', () => {
+  const MarkdownStub = {
+    name: 'Markdown',
+    props: ['value'],
+    template: '<div data-testid="md">{{ value }}</div>',
+  }
+  const global = { stubs: { Markdown: MarkdownStub } }
+
+  it('renders assistant content through the Markdown component with author badge and timestamp, no avatars', () => {
     const wrapper = mount(TimelineBubble, {
       props: {
         role: 'assistant',
-        content: 'Here is **bold** and `inline_code`.',
+        content: '## Title\n\n| a | b |\n|---|---|\n| 1 | 2 |',
         createdAt: '2026-12-14T00:05:00Z',
       },
+      global,
     })
 
     expect(wrapper.text()).toContain('Purrcy')
-    expect(wrapper.html()).toContain('<strong>bold</strong>')
-    expect(wrapper.html()).toContain('<code>inline_code</code>')
+    expect(wrapper.find('[data-testid="md"]').text()).toContain('## Title')
     expect(wrapper.find('time').exists()).toBe(true)
     expect(wrapper.find('img').exists()).toBe(false)
   })
 
-  it('renders fenced code blocks without conflicting inline-code utility classes', () => {
+  it('renders user content as plain text without markdown', () => {
+    const wrapper = mount(TimelineBubble, {
+      props: { role: 'user', content: '**not bold**', createdAt: '2026-12-14T00:05:00Z' },
+      global,
+    })
+
+    expect(wrapper.find('[data-testid="md"]').exists()).toBe(false)
+    expect(wrapper.find('p[data-role="user"]').text()).toBe('**not bold**')
+  })
+
+  it('renders attachment thumbnails for a user message when a loader is provided', () => {
     const wrapper = mount(TimelineBubble, {
       props: {
-        role: 'assistant',
-        content: 'Result:\n\n```txt\nstarted 00:37:23\nfinished 00:37:43\n```',
+        role: 'user',
+        content: 'look',
         createdAt: '2026-12-14T00:05:00Z',
+        attachments: [{ attachment_id: 'att_1', width: 64, height: 32 }],
+        loadAttachment: () => Promise.resolve(null),
+      },
+      global: {
+        stubs: {
+          ...global.stubs,
+          AttachmentThumb: { template: '<button data-testid="attachment-thumb" />' },
+        },
       },
     })
 
-    const markdownEl = wrapper.find('.purrcy-markdown')
-    expect(markdownEl.attributes('data-role')).toBe('assistant')
-    expect(markdownEl.classes().join(' ')).not.toContain('[&_code]')
-    const pre = markdownEl.find('pre')
-    expect(pre.exists()).toBe(true)
-    expect(pre.classes()).toEqual([])
-    expect(pre.find('code[data-lang="txt"]').text()).toContain('started 00:37:23')
+    expect(wrapper.find('[data-testid="bubble-attachments"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="bubble-attachments"]').classes()).toContain('mb-2')
+    expect(wrapper.findAll('[data-testid="attachment-thumb"]')).toHaveLength(1)
+  })
+
+  it('omits empty text block and bottom attachment margin for image-only user bubbles', () => {
+    const wrapper = mount(TimelineBubble, {
+      props: {
+        role: 'user',
+        content: '',
+        createdAt: '2026-12-14T00:05:00Z',
+        attachments: [{ attachment_id: 'att_1', width: 64, height: 32 }],
+        loadAttachment: () => Promise.resolve(null),
+      },
+      global: {
+        stubs: {
+          ...global.stubs,
+          AttachmentThumb: { template: '<button data-testid="attachment-thumb" />' },
+        },
+      },
+    })
+
+    const attWrap = wrapper.find('[data-testid="bubble-attachments"]')
+    expect(attWrap.exists()).toBe(true)
+    expect(attWrap.classes()).not.toContain('mb-2')
+    expect(wrapper.find('p[data-role="user"]').exists()).toBe(false)
+  })
+
+  it('omits empty Markdown block and bottom attachment margin for image-only assistant bubbles', () => {
+    const wrapper = mount(TimelineBubble, {
+      props: {
+        role: 'assistant',
+        content: '',
+        createdAt: '2026-12-14T00:05:00Z',
+        attachments: [{ attachment_id: 'att_2', width: 64, height: 32 }],
+        loadAttachment: () => Promise.resolve(null),
+      },
+      global: {
+        stubs: {
+          ...global.stubs,
+          AttachmentThumb: { template: '<button data-testid="attachment-thumb" />' },
+        },
+      },
+    })
+
+    const attWrap = wrapper.find('[data-testid="bubble-attachments"]')
+    expect(attWrap.exists()).toBe(true)
+    expect(attWrap.classes()).not.toContain('mb-2')
+    expect(wrapper.find('[data-testid="md"]').exists()).toBe(false)
   })
 })

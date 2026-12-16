@@ -91,6 +91,7 @@ READ_ONLY_TOOLS: frozenset[str] = frozenset(
         "turn_trace_read",
         "background_task_list",
         "background_task_inspect",
+        "attach_image",
     }
 )
 WEB_TAINT_ESCALATED_READ_TOOLS: frozenset[str] = frozenset(
@@ -880,6 +881,46 @@ ALL_BROWSER_TOOL_SCHEMAS: list[dict[str, Any]] = [
     *GATED_BROWSER_TOOL_SCHEMAS,
 ]
 
+ATTACH_IMAGE_TOOL_SCHEMA: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "attach_image",
+        "description": (
+            "Attach an image to your assistant Timeline reply so the user can view it inline "
+            "(up to 4 images per message). Provide exactly one source: a local image 'path', "
+            "'latest_screenshot: true' for the most recent browser screenshot taken in this Turn, "
+            "or 'screenshot_tool_run_id' for a specific screenshot from this Turn."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": (
+                        "Local image file path (absolute or relative to the default working "
+                        "directory). Supports JPEG, PNG, WebP, and GIF up to 15 MB."
+                    ),
+                },
+                "latest_screenshot": {
+                    "type": "boolean",
+                    "description": (
+                        "Set to true to attach the most recent browser screenshot captured in "
+                        "the current Turn."
+                    ),
+                },
+                "screenshot_tool_run_id": {
+                    "type": "string",
+                    "description": (
+                        "Attach a specific browser screenshot from the current Turn by its "
+                        "tool_run_id."
+                    ),
+                },
+            },
+            "required": [],
+        },
+    },
+}
+
 AGENT_TASK_TOOL_SCHEMAS: list[dict[str, Any]] = [
     *TOOL_SCHEMAS,
     *BACKGROUND_READ_TOOL_SCHEMAS,
@@ -889,6 +930,7 @@ FOREGROUND_TOOL_SCHEMAS: list[dict[str, Any]] = [
     *BACKGROUND_SPAWN_TOOL_SCHEMAS,
     *BACKGROUND_READ_TOOL_SCHEMAS,
     *BACKGROUND_CANCEL_TOOL_SCHEMAS,
+    ATTACH_IMAGE_TOOL_SCHEMA,
 ]
 
 BROWSER_HANDOFF_TOOL_SCHEMA: dict[str, Any] = {
@@ -1001,6 +1043,7 @@ _TOOL_STAGE_LABELS: dict[str, str] = {
     "background_task_list": "Checking background tasks...",
     "background_task_inspect": "Inspecting background task...",
     "background_task_cancel": "Cancelling background task...",
+    "attach_image": "Attaching image...",
 }
 
 _BROWSER_STAGE_TEMPLATES: dict[str, str] = {
@@ -1303,6 +1346,12 @@ def build_approval_preview(tool_name: str, args: dict[str, Any]) -> tuple[str, s
         detail, _ = truncate_head_tail(json.dumps(args, indent=2, sort_keys=True), 4096)
         return summary, detail
 
+    if tool_name == "attach_image":
+        path = str(args.get("path", "")).strip()
+        summary = f"Attach image {path}" if path else "Attach image to reply"
+        lines = [f"path: {path or '(missing)'}"]
+        return summary, "\n".join(lines)
+
     summary = f"Run tool {tool_name}"
     detail, _ = truncate_head_tail(json.dumps(args, indent=2, sort_keys=True), 4096)
     return summary, detail
@@ -1396,11 +1445,22 @@ class LocalToolRunner:
             return self._paths.browser_downloads_dir.expanduser().resolve()
         return None
 
+    @property
+    def browser_traces_dir(self) -> Path | None:
+        if self._browser_traces_dir is not None:
+            return self._browser_traces_dir
+        if self._paths is not None:
+            return self._paths.browser_traces_dir
+        return None
+
     def _resolve_path(self, raw_path: str) -> Path:
         candidate = Path(raw_path).expanduser()
         if candidate.is_absolute():
             return candidate
         return (self.default_working_dir / candidate).resolve()
+
+    def resolve_path(self, raw_path: str) -> Path:
+        return self._resolve_path(raw_path)
 
     def check_pre_approval_block(self, tool_name: str, args: dict[str, Any]) -> str | None:
         """Return a structured JSON error if tool_name + args is unconditionally hard-blocked."""
@@ -1437,6 +1497,19 @@ class LocalToolRunner:
                 candidates = [raw_paths]
             for raw_p in candidates:
                 resolved = self._resolve_path(raw_p)
+                reason = check_credential_upload_path(resolved, host_paths=self._host_paths)
+                if reason is not None:
+                    return json.dumps(
+                        {
+                            "error": "blocked_credential_path",
+                            "path": str(resolved),
+                            "message": reason,
+                        }
+                    )
+        elif tool_name == "attach_image":
+            raw_path = args.get("path")
+            if isinstance(raw_path, str) and raw_path.strip():
+                resolved = self._resolve_path(raw_path)
                 reason = check_credential_upload_path(resolved, host_paths=self._host_paths)
                 if reason is not None:
                     return json.dumps(
@@ -1499,6 +1572,26 @@ class LocalToolRunner:
                     default_working_dir=self.default_working_dir,
                     allow_root_dir=False,
                 )
+            if tool_name == "attach_image":
+                raw_path = args.get("path")
+                if isinstance(raw_path, str) and raw_path.strip():
+                    in_downloads = is_path_in_browser_downloads(
+                        raw_path,
+                        downloads_dir=self.browser_downloads_dir,
+                        default_working_dir=self.default_working_dir,
+                        allow_root_dir=False,
+                    )
+                    in_screenshots = (
+                        self.browser_traces_dir is not None
+                        and is_path_in_browser_downloads(
+                            raw_path,
+                            downloads_dir=self.browser_traces_dir,
+                            default_working_dir=self.default_working_dir,
+                            allow_root_dir=False,
+                        )
+                    )
+                    return not (in_downloads or in_screenshots)
+                return False
             if tool_name == "file_list":
                 raw_path = str(args.get("path", ".")).strip() or "."
                 return not (

@@ -685,6 +685,7 @@ class BackgroundTaskManager:
         initial_model_used: str | None = None,
         pending_tool_calls: Sequence[LLMToolCall] | None = None,
         browser_context: BrowserExecutionContext | None = None,
+        llm_role: str = "chat",
     ) -> None:
         """Continue an already-promoted foreground Turn inside the Agent Task loop."""
         await self._run_agent_loop(
@@ -697,6 +698,7 @@ class BackgroundTaskManager:
             initial_model_used=initial_model_used,
             pending_tool_calls=pending_tool_calls,
             browser_context=browser_context,
+            llm_role=llm_role,
         )
 
     def _cancellation_outcome(self) -> tuple[BackgroundTaskStatus, str]:

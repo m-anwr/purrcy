@@ -53,6 +53,7 @@ export interface RealtimeSessionOptions {
 interface PendingPrompt {
   clientMsgId: string
   text: string
+  attachmentIds: string[]
 }
 
 const WS_OPEN_STATE = 1
@@ -291,9 +292,13 @@ export class RealtimeSession {
     await this.fetchTimeline({ beforeSeq: first.seq, limit: 50 })
   }
 
-  sendPrompt(text: string): boolean {
+  removeAttachment(attachmentId: string): void {
+    this.controller.removeAttachment(attachmentId)
+  }
+
+  sendPrompt(text: string, attachmentIds: string[] = []): boolean {
     const trimmed = text.trim()
-    if (!trimmed) {
+    if (!trimmed && attachmentIds.length === 0) {
       return false
     }
     const clientMsgId = this.generateId()
@@ -301,11 +306,12 @@ export class RealtimeSession {
       type: 'prompt.send',
       client_msg_id: clientMsgId,
       text: trimmed,
+      ...(attachmentIds.length ? { attachment_ids: attachmentIds } : {}),
     })
     if (!sent) {
       return false
     }
-    this.pendingPrompt = { clientMsgId, text: trimmed }
+    this.pendingPrompt = { clientMsgId, text: trimmed, attachmentIds }
     this.awaitingManualRetry = false
     this.reconcilingRetry = false
     this.controller.clearRetryState()
@@ -586,6 +592,7 @@ export class RealtimeSession {
       type: 'prompt.send',
       client_msg_id: pending.clientMsgId,
       text: pending.text,
+      ...(pending.attachmentIds.length ? { attachment_ids: pending.attachmentIds } : {}),
     })
     if (resent) {
       this.controller.clearRetryState(false)

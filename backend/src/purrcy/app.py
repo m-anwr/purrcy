@@ -19,6 +19,7 @@ from starlette.responses import Response
 from purrcy import PROTOCOL_VERSION, __version__
 from purrcy.admin_ipc import AdminSocketServer
 from purrcy.approvals import ApprovalCoordinator
+from purrcy.attachments import MAX_UPLOAD_BYTES, AttachmentError, AttachmentStore
 from purrcy.auth import (
     AuthService,
     SlidingWindowRateLimiter,
@@ -33,6 +34,7 @@ from purrcy.browser_screenshots import (
 )
 from purrcy.config import HostConfig, load_config_readonly, load_or_create_config
 from purrcy.contracts import (
+    AttachmentItem,
     BackgroundTaskCancelResponse,
     BackgroundTaskListResponse,
     BackgroundTaskStatus,
@@ -252,6 +254,8 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 trace_logger=trace_logger,
             )
             await background_tasks.reconcile_interrupted_on_startup()
+            attachments = AttachmentStore(db, paths.attachments_dir)
+            app.state.attachments = attachments
             turns = TurnOrchestrator(
                 db=db,
                 llm_router=resolved_deps.llm_router,
@@ -266,6 +270,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 rolling_summary=rolling_summary,
                 tier2_store=tier2_store,
                 tier2_extractor=tier2_extractor,
+                attachments=attachments,
             )
 
             async def _broadcast_settings_update(event: SettingsUpdatedEvent) -> None:
@@ -582,6 +587,64 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             before_seq=before_seq,
             limit=limit,
         )
+
+    @app.post(
+        "/api/attachments",
+        response_model=AttachmentItem,
+        status_code=status.HTTP_201_CREATED,
+        operation_id="uploadAttachment",
+        tags=["attachments"],
+    )
+    async def upload_attachment(
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> AttachmentItem:
+        """Upload one image as the raw request body; returns an id for prompt.send."""
+        store: AttachmentStore = request.app.state.attachments
+        declared = request.headers.get("content-length")
+        if declared is not None and declared.isdigit() and int(declared) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "Image is too large.")
+        try:
+            return await store.create(await request.body())
+        except AttachmentError as exc:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+
+    @app.get(
+        "/api/attachments/{attachment_id}",
+        operation_id="getAttachment",
+        tags=["attachments"],
+        response_class=Response,
+    )
+    async def get_attachment(
+        attachment_id: str,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> Response:
+        store: AttachmentStore = request.app.state.attachments
+        data = await store.read_bytes(attachment_id)
+        if data is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Attachment not found.")
+        return Response(
+            content=data,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "private, max-age=31536000, immutable"},
+        )
+
+    @app.delete(
+        "/api/attachments/{attachment_id}",
+        status_code=status.HTTP_204_NO_CONTENT,
+        operation_id="deleteAttachment",
+        tags=["attachments"],
+    )
+    async def delete_attachment(
+        attachment_id: str,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> Response:
+        store: AttachmentStore = request.app.state.attachments
+        if not await store.delete(attachment_id):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Attachment not found.")
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.get(
         "/api/turns/{turn_id}/trace",

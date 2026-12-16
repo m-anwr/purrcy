@@ -157,7 +157,9 @@ export function useTimeline(options: UseTimelineOptions = {}) {
     loadingHistory: computed(() => snapshot.value.loadingHistory),
     hasMoreHistory: computed(() => snapshot.value.hasMoreHistory),
     elapsedLabel,
-    sendPrompt: (text: string) => session.sendPrompt(text),
+    sendPrompt: (text: string, attachmentIds: string[] = []) =>
+      session.sendPrompt(text, attachmentIds),
+    removeAttachment: (attachmentId: string) => session.removeAttachment(attachmentId),
     cancelTurn: () => session.cancelTurn(),
     backgroundTurn: () => session.backgroundTurn(),
     cancelBackgroundTask: (taskId: string) => session.cancelBackgroundTask(taskId),

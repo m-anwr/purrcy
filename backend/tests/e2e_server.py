@@ -173,6 +173,14 @@ class FakeLLMRouter:
             self._chat_model = chat_model
             self._chat_provider = chat_model.split("/", 1)[0] if "/" in chat_model else "fake"
 
+    def effective_model_for_role(self, role: str) -> str | None:
+        del role
+        return self._chat_model
+
+    def has_explicit_role_override(self, role: str) -> bool:
+        del role
+        return False
+
     async def complete(self, role: str, messages: list[dict[str, Any]]) -> str:
         joined = "\n".join(str(m.get("content", "")) for m in messages)
         if role == "memory_extraction":
@@ -420,6 +428,26 @@ class FakeLLMRouter:
                 )
                 return
 
+            if "[MARKDOWN_TEST]" in last_user_text:
+                yield LLMTextDelta(
+                    delta=(
+                        "## What the page says\n\n"
+                        "| Feature | Detail |\n"
+                        "|---|---|\n"
+                        "| Advanced kernel | `linux-cachyos` |\n\n"
+                        "![CachyOS banner](https://example.com/cachyos.png)\n"
+                    )
+                )
+                return
+
+            if "[ATTACH_IMAGE_TEST]" in last_user_text:
+                yield LLMToolCall(
+                    call_id="e2e_attach_image",
+                    name="attach_image",
+                    arguments=json.dumps({"path": "purrcy-demo.png"}),
+                )
+                return
+
             if "[MEMORY_TURN]" in last_user_text:
                 yield LLMTextDelta(delta="Noted! ")
                 yield LLMTextDelta(delta="I will remember that you prefer Neovim on Linux.")
@@ -511,6 +539,10 @@ class FakeLLMRouter:
                 )
                 return
             yield LLMTextDelta(delta="Captured dashboard screenshot on docs.example.com.")
+            return
+
+        if "[ATTACH_IMAGE_TEST]" in last_user_text:
+            yield LLMTextDelta(delta="Here is the image I generated for you.")
             return
 
         if tool_status == "rejected":
@@ -610,6 +642,8 @@ def create_e2e_app(
     """Build the real Host Node FastAPI app with deterministic E2E fakes and test hooks."""
     purrcy_home.mkdir(parents=True, exist_ok=True)
     workspace_dir.mkdir(parents=True, exist_ok=True)
+    demo_img = Image.new("RGB", (160, 90), color=(48, 160, 92))
+    demo_img.save(workspace_dir / "purrcy-demo.png", format="PNG")
 
     env: dict[str, str] = {
         "PURRCY_HOME": str(purrcy_home),

@@ -6,7 +6,7 @@ export default defineNuxtConfig({
     entryImportMap: false,
     emitRouteChunkError: 'automatic-immediate',
   },
-  modules: ['@nuxt/ui', '@vite-pwa/nuxt', '@nuxt/eslint'],
+  modules: ['@nuxt/ui', '@comark/vue', '@vite-pwa/nuxt', '@nuxt/eslint'],
   css: ['~/assets/css/main.css'],
 
   app: {

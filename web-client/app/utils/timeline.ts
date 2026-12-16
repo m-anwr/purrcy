@@ -231,6 +231,24 @@ export class TimelineController {
     this.emit()
   }
 
+  removeAttachment(attachmentId: string): void {
+    let changed = false
+    for (const [seq, item] of this.messagesBySeq.entries()) {
+      const attachments = item.attachments
+      if (!attachments?.length) {
+        continue
+      }
+      const next = attachments.filter((att) => att.attachment_id !== attachmentId)
+      if (next.length !== attachments.length) {
+        this.messagesBySeq.set(seq, { ...item, attachments: next })
+        changed = true
+      }
+    }
+    if (changed) {
+      this.emit()
+    }
+  }
+
   applyServerEvent(event: ServerEvent): void {
     switch (event.type) {
       case 'session.snapshot': {
@@ -305,6 +323,7 @@ export class TimelineController {
           content: event.content,
           client_msg_id: event.client_msg_id ?? null,
           created_at: event.created_at,
+          attachments: event.attachments ?? [],
         })
         if (event.seq > this.latestSeq) {
           this.latestSeq = event.seq

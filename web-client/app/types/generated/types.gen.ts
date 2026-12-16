@@ -119,6 +119,38 @@ export type ApprovalRespondEvent = {
 };
 
 /**
+ * AttachmentDiagnostics
+ */
+export type AttachmentDiagnostics = {
+    /**
+     * Count
+     */
+    count?: number;
+    /**
+     * Total Bytes
+     */
+    total_bytes?: number;
+};
+
+/**
+ * AttachmentItem
+ */
+export type AttachmentItem = {
+    /**
+     * Attachment Id
+     */
+    attachment_id: string;
+    /**
+     * Height
+     */
+    height: number;
+    /**
+     * Width
+     */
+    width: number;
+};
+
+/**
  * AuthHelloEvent
  */
 export type AuthHelloEvent = {
@@ -443,6 +475,7 @@ export type DeviceRevokeResponse = {
  * DiagnosticsResponse
  */
 export type DiagnosticsResponse = {
+    attachments?: AttachmentDiagnostics;
     browser: BrowserDiagnostics;
     embedder: EmbedderDiagnostics;
     memory_queue: MemoryQueueDiagnostics;
@@ -892,6 +925,10 @@ export type PongEvent = {
  */
 export type PromptSendEvent = {
     /**
+     * Attachment Ids
+     */
+    attachment_ids?: Array<string>;
+    /**
      * Client Msg Id
      */
     client_msg_id: string;
@@ -1278,6 +1315,10 @@ export type StatusUpdateEvent = {
  */
 export type TimelineMessageEvent = {
     /**
+     * Attachments
+     */
+    attachments?: Array<AttachmentItem>;
+    /**
      * Client Msg Id
      */
     client_msg_id?: string | null;
@@ -1319,6 +1360,10 @@ export type TimelineMessageEvent = {
  * TimelineMessageItem
  */
 export type TimelineMessageItem = {
+    /**
+     * Attachments
+     */
+    attachments?: Array<AttachmentItem>;
     /**
      * Client Msg Id
      */
@@ -1645,6 +1690,80 @@ export type ValidationError = {
      * Error Type
      */
     type: string;
+};
+
+export type UploadAttachmentData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/attachments';
+};
+
+export type UploadAttachmentResponses = {
+    /**
+     * Successful Response
+     */
+    201: AttachmentItem;
+};
+
+export type UploadAttachmentResponse = UploadAttachmentResponses[keyof UploadAttachmentResponses];
+
+export type DeleteAttachmentData = {
+    body?: never;
+    path: {
+        /**
+         * Attachment Id
+         */
+        attachment_id: string;
+    };
+    query?: never;
+    url: '/api/attachments/{attachment_id}';
+};
+
+export type DeleteAttachmentErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DeleteAttachmentError = DeleteAttachmentErrors[keyof DeleteAttachmentErrors];
+
+export type DeleteAttachmentResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type DeleteAttachmentResponse = DeleteAttachmentResponses[keyof DeleteAttachmentResponses];
+
+export type GetAttachmentData = {
+    body?: never;
+    path: {
+        /**
+         * Attachment Id
+         */
+        attachment_id: string;
+    };
+    query?: never;
+    url: '/api/attachments/{attachment_id}';
+};
+
+export type GetAttachmentErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetAttachmentError = GetAttachmentErrors[keyof GetAttachmentErrors];
+
+export type GetAttachmentResponses = {
+    /**
+     * Successful Response
+     */
+    200: unknown;
 };
 
 export type ListPairedDevicesData = {

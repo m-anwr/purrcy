@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { renderSafeMarkdown } from '../utils/markdown'
+import type { AttachmentItem } from '../types/generated/types.gen'
+import { CHAT_MARKDOWN_OPTIONS, CHAT_MARKDOWN_PLUGINS } from '../utils/chatMarkdown'
+import AttachmentThumb from './AttachmentThumb.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -9,16 +11,38 @@ const props = withDefaults(
     createdAt: string
     turnId?: string | null
     showInspectTrace?: boolean
+    attachments?: AttachmentItem[]
+    loadAttachment?: (attachmentId: string) => Promise<Blob | null>
+    canDeleteAttachment?: boolean
+    deletingAttachmentIds?: string[]
+    attachmentDeleteErrors?: Record<string, string>
   }>(),
   {
     turnId: null,
     showInspectTrace: true,
+    attachments: () => [],
+    loadAttachment: undefined,
+    canDeleteAttachment: false,
+    deletingAttachmentIds: () => [],
+    attachmentDeleteErrors: () => ({}),
   },
 )
 
 const emit = defineEmits<{
   inspectTrace: [turnId: string]
+  openImage: [url: string, attachmentId: string]
+  deleteAttachment: [attachmentId: string]
 }>()
+
+const visibleAttachmentDeleteError = computed(() => {
+  for (const att of props.attachments) {
+    const err = props.attachmentDeleteErrors[att.attachment_id]
+    if (err) {
+      return err
+    }
+  }
+  return null
+})
 
 const actionsRevealed = ref(false)
 
@@ -27,8 +51,6 @@ const authorLabel = computed(() => (props.role === 'user' ? 'You' : 'Purrcy'))
 const canInspectTrace = computed(
   () => props.role === 'assistant' && Boolean(props.turnId) && props.showInspectTrace,
 )
-
-const renderedHtml = computed(() => renderSafeMarkdown(props.content))
 
 const formattedTime = computed(() => {
   const date = new Date(props.createdAt)
@@ -90,13 +112,56 @@ function handleInspectTrace(): void {
           </time>
         </header>
 
-        <!-- eslint-disable vue/no-v-html -->
         <div
-          class="purrcy-markdown break-words"
-          :data-role="role"
-          v-html="renderedHtml"
+          v-if="attachments.length && loadAttachment"
+          data-testid="bubble-attachments"
+          class="flex flex-wrap gap-2"
+          :class="{ 'mb-2': Boolean(content) || Boolean(visibleAttachmentDeleteError) }"
+        >
+          <AttachmentThumb
+            v-for="att in attachments"
+            :key="att.attachment_id"
+            :load="() => loadAttachment!(att.attachment_id)"
+            :width="att.width"
+            :height="att.height"
+            :deletable="canDeleteAttachment"
+            :deleting="deletingAttachmentIds.includes(att.attachment_id)"
+            @open="(url) => emit('openImage', url, att.attachment_id)"
+            @delete="emit('deleteAttachment', att.attachment_id)"
+          />
+        </div>
+        <p
+          v-if="visibleAttachmentDeleteError"
+          role="alert"
+          data-testid="attachment-delete-error"
+          class="mb-1.5 text-xs"
+          :class="role === 'user' ? 'opacity-90' : 'text-error'"
+        >
+          {{ visibleAttachmentDeleteError }}
+        </p>
+        <Markdown
+          v-if="role === 'assistant' && content"
+          :value="content"
+          :options="CHAT_MARKDOWN_OPTIONS"
+          :plugins="CHAT_MARKDOWN_PLUGINS"
+          class="break-words *:first:mt-0 *:last:mb-0"
+          data-role="assistant"
         />
-        <!-- eslint-enable vue/no-v-html -->
+        <p
+          v-else-if="content"
+          class="whitespace-pre-wrap break-words"
+          data-role="user"
+        >
+          {{ content }}
+        </p>
+        <p
+          v-else-if="!attachments.length"
+          data-testid="attachment-removed-placeholder"
+          class="text-xs italic"
+          :class="role === 'user' ? 'opacity-75' : 'text-muted'"
+        >
+          Attachment removed
+        </p>
       </div>
 
       <div
