@@ -208,6 +208,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 mcp_client=mcp_client,
                 browser_lease=browser_lease,
                 browser_config=config.browser,
+                host_paths=paths,
             )
 
             approvals = ApprovalCoordinator(

@@ -161,8 +161,10 @@ export function useTimeline(options: UseTimelineOptions = {}) {
     cancelTurn: () => session.cancelTurn(),
     backgroundTurn: () => session.backgroundTurn(),
     cancelBackgroundTask: (taskId: string) => session.cancelBackgroundTask(taskId),
-    respondApproval: (approvalId: string, decision: 'approve' | 'reject') =>
-      session.respondApproval(approvalId, decision),
+    respondApproval: (
+      approvalId: string,
+      decision: 'approve' | 'approve_site_task' | 'reject',
+    ) => session.respondApproval(approvalId, decision),
     retryStalledTurn: () => session.retryStalledTurn(),
     manualRetry: () => session.manualRetry(),
     loadOlder: () => session.loadOlder(),

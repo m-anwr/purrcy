@@ -377,6 +377,8 @@ export class TimelineController {
           action_summary: event.action_summary,
           detail: event.detail,
           expires_at: event.expires_at ?? null,
+          grant_scope_label: event.grant_scope_label ?? null,
+          risk_badge: event.risk_badge ?? null,
         }
         const existingIdx = this.pendingApprovals.findIndex(
           (item) => item.approval_id === event.approval_id,

@@ -424,6 +424,7 @@ const effectiveActiveBackgroundTasks = computed(() =>
         @retry="manualRetry"
         @action="settingsOpen = true"
         @approve="(id) => respondApproval(id, 'approve')"
+        @approve-site-task="(id) => respondApproval(id, 'approve_site_task')"
         @reject="(id) => respondApproval(id, 'reject')"
       />
     </div>

@@ -104,6 +104,8 @@ describe('RealtimeSession Approval Gate Queue & Watchdog', () => {
         action_summary: 'Run shell command: ls -la',
         detail: '$ ls -la',
         expires_at: '2026-12-14T12:05:00Z',
+        grant_scope_label: null,
+        risk_badge: null,
       },
     ])
     expect(gateState.timeline.pendingApproval?.approval_id).toBe('apr_1')

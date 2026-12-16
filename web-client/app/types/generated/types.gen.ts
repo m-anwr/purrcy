@@ -29,6 +29,14 @@ export type ApprovalRequestEvent = {
      */
     expires_at?: string | null;
     /**
+     * Grant Scope Label
+     */
+    grant_scope_label?: string | null;
+    /**
+     * Risk Badge
+     */
+    risk_badge?: string | null;
+    /**
      * Source
      */
     source?: 'turn' | 'background_task';
@@ -65,7 +73,7 @@ export type ApprovalResolvedEvent = {
     /**
      * Decision
      */
-    decision: 'approve' | 'reject' | 'expired';
+    decision: 'approve' | 'approve_site_task' | 'reject' | 'expired';
     /**
      * Source
      */
@@ -91,7 +99,7 @@ export type ApprovalRespondEvent = {
     /**
      * Decision
      */
-    decision: 'approve' | 'reject';
+    decision: 'approve' | 'approve_site_task' | 'reject';
     /**
      * Type
      */
@@ -777,6 +785,14 @@ export type PendingApprovalSnapshot = {
      * Expires At
      */
     expires_at?: string | null;
+    /**
+     * Grant Scope Label
+     */
+    grant_scope_label?: string | null;
+    /**
+     * Risk Badge
+     */
+    risk_badge?: string | null;
     /**
      * Source
      */

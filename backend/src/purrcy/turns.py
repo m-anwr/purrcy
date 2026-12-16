@@ -13,12 +13,17 @@ from uuid import uuid4
 
 from fastapi import WebSocket
 
-from purrcy.approvals import ApprovalCoordinator
+from purrcy.approvals import ApprovalCoordinator, ApprovalDecision
 from purrcy.background_tasks import (
     BackgroundTaskCapacityError,
     BackgroundTaskManager,
     BackgroundTaskNotification,
     package_tool_output,
+)
+from purrcy.browser_policy import (
+    STANDARD_UI_BROWSER_TOOLS,
+    BrowserApprovalPreview,
+    BrowserExecutionContext,
 )
 from purrcy.config import HostConfig
 from purrcy.contracts import (
@@ -146,6 +151,7 @@ class _ActiveTurn:
     background_task_id: str | None = None
     background_task_title: str | None = None
     task: asyncio.Task[None] | None = None
+    browser_context: BrowserExecutionContext = field(default_factory=BrowserExecutionContext)
 
 
 def _derive_promoted_title(user_text: str) -> str:
@@ -457,7 +463,7 @@ class TurnOrchestrator:
         self,
         *,
         approval_id: str,
-        decision: Literal["approve", "reject"],
+        decision: Literal["approve", "approve_site_task", "reject"],
     ) -> bool:
         """Resolve any pending Approval Gate; the first connected Paired Device response wins."""
         return self._approvals.respond(approval_id=approval_id, decision=decision)
@@ -940,7 +946,8 @@ class TurnOrchestrator:
         active: _ActiveTurn,
         tool_name: str,
         args: dict[str, Any],
-    ) -> tuple[str, Literal["approve", "reject", "expired"]]:
+        preview: BrowserApprovalPreview | None = None,
+    ) -> tuple[str, ApprovalDecision]:
         """Pause Turn in Alert state, enqueue Approval Gate, and await decision or expiry."""
         await self._flush_buffered_assistant_message(active)
         await self._set_stage(active, MascotState.ALERT, "Needs your approval")
@@ -950,6 +957,10 @@ class TurnOrchestrator:
             tool_name=tool_name,
             args=args,
             timeout_seconds=self._approval_timeout_seconds,
+            action_summary=preview.action_summary if preview is not None else None,
+            detail=preview.detail if preview is not None else None,
+            grant_scope_label=preview.grant_scope_label if preview is not None else None,
+            risk_badge=preview.risk_badge if preview is not None else None,
         )
 
     async def _persist_tool_run(
@@ -1208,17 +1219,65 @@ class TurnOrchestrator:
                     parsed_args: dict[str, Any] = (
                         cast(dict[str, Any], parsed_raw) if isinstance(parsed_raw, dict) else {}
                     )
-                    canonical_args_json = json.dumps(parsed_args, sort_keys=True)
+                    redacted_args = self._tool_runner.redact_args_for_trace(tc.name, parsed_args)
+                    canonical_args_json = json.dumps(redacted_args, sort_keys=True)
 
-                    needs_gate = self._tool_runner.needs_approval(tc.name, parsed_args)
+                    pre_block = self._tool_runner.check_pre_approval_block(tc.name, parsed_args)
+                    if pre_block is not None:
+                        if (
+                            active.backgrounded
+                            and active.background_task_id is not None
+                            and self._background_tasks is not None
+                        ):
+                            await self._background_tasks.record_promoted_tool_run(
+                                task_id=active.background_task_id,
+                                ordinal=tool_ordinal,
+                                tool_name=tc.name,
+                                args_json=canonical_args_json,
+                                approval_status="auto",
+                                approval_id=None,
+                                exit_code=None,
+                                duration_ms=0,
+                                output_text=pre_block,
+                                truncated=False,
+                            )
+                        else:
+                            await self._persist_tool_run(
+                                turn_id=turn_id,
+                                ordinal=tool_ordinal,
+                                tool_name=tc.name,
+                                args_json=canonical_args_json,
+                                approval_status="auto",
+                                approval_id=None,
+                                exit_code=None,
+                                duration_ms=0,
+                                output_text=pre_block,
+                                truncated=False,
+                            )
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": tc.call_id,
+                                "content": pre_block,
+                            }
+                        )
+                        continue
+
+                    needs_gate = self._tool_runner.needs_approval(
+                        tc.name,
+                        parsed_args,
+                        browser_context=active.browser_context,
+                    )
                     approval_id: str | None = None
                     approval_status: Literal["auto", "approved", "rejected", "expired"] = "auto"
 
                     if needs_gate:
+                        preview = self._tool_runner.build_approval_request(tc.name, parsed_args)
                         approval_id, decision = await self._await_approval(
                             active=active,
                             tool_name=tc.name,
                             args=parsed_args,
+                            preview=preview,
                         )
                         if (
                             active.backgrounded
@@ -1228,7 +1287,11 @@ class TurnOrchestrator:
                             await self._background_tasks.update_promoted_task_snapshot(
                                 active.background_task_id,
                                 status="running",
-                                progress_preview=tool_stage_label(tc.name),
+                                progress_preview=tool_stage_label(
+                                    tc.name,
+                                    args=parsed_args,
+                                    active_url=self._tool_runner.active_browser_url,
+                                ),
                                 persist_status=True,
                             )
                         if decision in ("reject", "expired"):
@@ -1295,10 +1358,27 @@ class TurnOrchestrator:
                                     starting_tool_ordinal=tool_ordinal,
                                     initial_model_used=metrics.model_id,
                                     pending_tool_calls=tool_calls[idx + 1 :],
+                                    browser_context=active.browser_context,
                                 )
                                 return
                             continue
                         approval_status = "approved"
+                        if tc.name == "browser_navigate" or (
+                            tc.name == "browser_tabs"
+                            and str(parsed_args.get("action", "")).strip().lower()
+                            in ("create", "new")
+                        ):
+                            raw_nav_url = parsed_args.get("url")
+                            if isinstance(raw_nav_url, str) and raw_nav_url.strip():
+                                active.browser_context.grant_navigation_origin(raw_nav_url)
+                        elif (
+                            decision == "approve_site_task"
+                            and tc.name in STANDARD_UI_BROWSER_TOOLS
+                            and self._tool_runner.active_browser_url
+                        ):
+                            active.browser_context.grant_site_interaction_origin(
+                                self._tool_runner.active_browser_url
+                            )
 
                     stage_label = tool_stage_label(
                         tc.name,
@@ -1311,6 +1391,20 @@ class TurnOrchestrator:
                         if active.backgrounded and active.background_task_id is not None
                         else f"turn:{turn_id}"
                     )
+
+                    async def _request_redirect_approval(
+                        redirect_preview: BrowserApprovalPreview,
+                        _tool_name: str = tc.name,
+                        _args: dict[str, Any] = parsed_args,
+                    ) -> bool:
+                        _, redir_decision = await self._await_approval(
+                            active=active,
+                            tool_name=_tool_name,
+                            args=_args,
+                            preview=redirect_preview,
+                        )
+                        return redir_decision in ("approve", "approve_site_task")
+
                     if tc.name == "background_shell_spawn":
                         result = await self._execute_background_shell_spawn(
                             args=parsed_args,
@@ -1332,6 +1426,8 @@ class TurnOrchestrator:
                             tc.name,
                             parsed_args,
                             lease_owner=lease_owner,
+                            browser_context=active.browser_context,
+                            request_redirect_approval=_request_redirect_approval,
                         )
 
                     browser_meta_json = (
@@ -1396,6 +1492,7 @@ class TurnOrchestrator:
                             starting_tool_ordinal=tool_ordinal,
                             initial_model_used=metrics.model_id,
                             pending_tool_calls=tool_calls[idx + 1 :],
+                            browser_context=active.browser_context,
                         )
                         return
 

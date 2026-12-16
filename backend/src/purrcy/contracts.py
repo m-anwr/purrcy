@@ -366,7 +366,7 @@ class TurnBackgroundEvent(BaseModel):
 class ApprovalRespondEvent(BaseModel):
     type: Literal["approval.respond"]
     approval_id: str
-    decision: Literal["approve", "reject"]
+    decision: Literal["approve", "approve_site_task", "reject"]
 
 
 class BackgroundCancelEvent(BaseModel):
@@ -468,6 +468,8 @@ class PendingApprovalSnapshot(BaseModel):
     action_summary: str
     detail: str
     expires_at: str | None = None
+    grant_scope_label: str | None = None
+    risk_badge: str | None = None
 
 
 def _empty_pending_approval_list() -> list[PendingApprovalSnapshot]:
@@ -522,7 +524,7 @@ class ApprovalRequestEvent(PendingApprovalSnapshot):
 class ApprovalResolvedEvent(BaseModel):
     type: Literal["approval.resolved"]
     approval_id: str
-    decision: Literal["approve", "reject", "expired"]
+    decision: Literal["approve", "approve_site_task", "reject", "expired"]
     source: ApprovalSource = "turn"
     turn_id: str | None = None
     background_task_id: str | None = None

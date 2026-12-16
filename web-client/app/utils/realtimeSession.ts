@@ -335,7 +335,10 @@ export class RealtimeSession {
     })
   }
 
-  respondApproval(approvalId: string, decision: 'approve' | 'reject'): boolean {
+  respondApproval(
+    approvalId: string,
+    decision: 'approve' | 'approve_site_task' | 'reject',
+  ): boolean {
     if (!approvalId) {
       return false
     }
