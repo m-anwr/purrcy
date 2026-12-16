@@ -43,6 +43,7 @@ const emit = defineEmits<{
   action: []
   approve: [approvalId: string]
   reject: [approvalId: string]
+  handoffAction: [approvalId: string, action: 'open_workstation' | 'resume' | 'cancel']
   cancelBackgroundTask: [taskId: string]
   inspectBackgroundTask: [taskId: string]
 }>()
@@ -338,6 +339,7 @@ const accentClasses = computed(() => {
             :approval="activeApproval"
             @approve="emit('approve', $event)"
             @reject="emit('reject', $event)"
+            @handoff-action="(id, action) => emit('handoffAction', id, action)"
           />
 
           <BackgroundTaskTray
@@ -537,6 +539,7 @@ const accentClasses = computed(() => {
           class="pt-0.5"
           @approve="emit('approve', $event)"
           @reject="emit('reject', $event)"
+          @handoff-action="(id, action) => emit('handoffAction', id, action)"
         />
 
         <BackgroundTaskTray
@@ -683,6 +686,7 @@ const accentClasses = computed(() => {
         class="pb-1"
         @approve="emit('approve', $event)"
         @reject="emit('reject', $event)"
+        @handoff-action="(id, action) => emit('handoffAction', id, action)"
       />
 
       <BackgroundTaskTray

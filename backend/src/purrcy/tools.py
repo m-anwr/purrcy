@@ -17,6 +17,12 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from purrcy.browser_handoff import (
+    DisplayUnavailableError,
+    HeadedBrowserLauncher,
+    HeadedBrowserProcess,
+    ProductionHeadedBrowserLauncher,
+)
 from purrcy.browser_screenshots import (
     normalize_screenshot_jpeg,
     save_trace_screenshot,
@@ -31,6 +37,7 @@ from purrcy.mcp_client import (
     BrowserLeaseManager,
     McpClientManagerProtocol,
 )
+from purrcy.paths import HostPaths
 from purrcy.traces import TurnTraceService, sanitize_text
 
 LLM_OUTPUT_MAX_BYTES = 16 * 1024  # 16 KB head+tail returned to LLM
@@ -74,7 +81,13 @@ SIDE_EFFECT_TOOLS: frozenset[str] = frozenset({"file_write", "shell_run", "backg
 BACKGROUND_SPAWN_TOOL_NAMES: frozenset[str] = frozenset(
     {"background_agent_spawn", "background_shell_spawn"}
 )
-ALL_TOOL_NAMES: frozenset[str] = AUTO_APPROVED_TOOLS | SIDE_EFFECT_TOOLS | READ_ONLY_BROWSER_TOOLS
+BROWSER_HANDOFF_TOOL_NAME = "browser_request_handoff"
+ALL_TOOL_NAMES: frozenset[str] = (
+    AUTO_APPROVED_TOOLS
+    | SIDE_EFFECT_TOOLS
+    | READ_ONLY_BROWSER_TOOLS
+    | frozenset({BROWSER_HANDOFF_TOOL_NAME})
+)
 
 _REDACTED_URL_PARAM_SET: frozenset[str] = frozenset(DEFAULT_REDACTED_URL_PARAMS)
 _PAGE_URL_RE = re.compile(r"^\s*-\s*Page URL:\s*(\S+)", re.MULTILINE)
@@ -602,6 +615,39 @@ FOREGROUND_TOOL_SCHEMAS: list[dict[str, Any]] = [
     *BACKGROUND_CANCEL_TOOL_SCHEMAS,
 ]
 
+BROWSER_HANDOFF_TOOL_SCHEMA: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": BROWSER_HANDOFF_TOOL_NAME,
+        "description": (
+            "Pause browser automation and request a workstation Browser Handoff when encountering "
+            "a login wall, 2FA prompt, passkey, or CAPTCHA. Never attempt to bypass CAPTCHAs or "
+            "anti-bot checks. The user will complete the step in a headed workstation browser "
+            "window and resume headless execution."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "reason": {
+                    "type": "string",
+                    "description": (
+                        "Clear, concise explanation of what the user needs to complete "
+                        "(e.g. 'Complete GitHub 2FA sign-in' or 'Solve CAPTCHA')."
+                    ),
+                },
+                "url": {
+                    "type": "string",
+                    "description": (
+                        "Optional URL to open in the headed workstation browser. Defaults to the "
+                        "currently active page URL if omitted."
+                    ),
+                },
+            },
+            "required": ["reason"],
+        },
+    },
+}
+
 
 @dataclass(frozen=True, slots=True)
 class ToolExecutionResult:
@@ -691,6 +737,7 @@ _BROWSER_STAGE_TEMPLATES: dict[str, str] = {
     "browser_tabs": "Managing tabs on {host}…",
     "browser_console_messages": "Reading console on {host}…",
     "browser_network_requests": "Inspecting network on {host}…",
+    "browser_request_handoff": "Waiting for browser handoff on {host}…",
 }
 
 
@@ -896,6 +943,8 @@ def tool_stage_label(
 
 def requires_approval(tool_name: str, args: dict[str, Any], config: ToolsConfig) -> bool:
     """Capability-tier Approval Gate policy: auto-approved tools run; side effects pause."""
+    if tool_name == BROWSER_HANDOFF_TOOL_NAME:
+        return False
     if tool_name in READ_ONLY_BROWSER_TOOLS:
         if tool_name == "browser_tabs":
             action = str(args.get("action", "list")).strip().lower()
@@ -963,6 +1012,9 @@ class LocalToolRunner:
         browser_config: BrowserConfig | None = None,
         browser_traces_dir: Path | None = None,
         llm_router: Any = None,
+        headed_browser_launcher: HeadedBrowserLauncher | None = None,
+        paths: HostPaths | None = None,
+        env: Mapping[str, str] | None = None,
     ) -> None:
         self._db = db
         self._config = config
@@ -971,6 +1023,11 @@ class LocalToolRunner:
         self._browser_config = browser_config or BrowserConfig()
         self._browser_traces_dir = browser_traces_dir
         self._llm_router = llm_router
+        self._headed_browser_launcher: HeadedBrowserLauncher = (
+            headed_browser_launcher or ProductionHeadedBrowserLauncher()
+        )
+        self._paths = paths
+        self._env = env
         self._active_browser_url: str | None = None
         self._active_browser_title: str | None = None
 
@@ -984,12 +1041,20 @@ class LocalToolRunner:
 
     def get_foreground_tool_schemas(self) -> list[dict[str, Any]]:
         if self.browser_enabled:
-            return [*FOREGROUND_TOOL_SCHEMAS, *READ_ONLY_BROWSER_TOOL_SCHEMAS]
+            return [
+                *FOREGROUND_TOOL_SCHEMAS,
+                *READ_ONLY_BROWSER_TOOL_SCHEMAS,
+                BROWSER_HANDOFF_TOOL_SCHEMA,
+            ]
         return list(FOREGROUND_TOOL_SCHEMAS)
 
     def get_agent_task_tool_schemas(self) -> list[dict[str, Any]]:
         if self.browser_enabled:
-            return [*AGENT_TASK_TOOL_SCHEMAS, *READ_ONLY_BROWSER_TOOL_SCHEMAS]
+            return [
+                *AGENT_TASK_TOOL_SCHEMAS,
+                *READ_ONLY_BROWSER_TOOL_SCHEMAS,
+                BROWSER_HANDOFF_TOOL_SCHEMA,
+            ]
         return list(AGENT_TASK_TOOL_SCHEMAS)
 
     @property
@@ -1420,6 +1485,193 @@ class LocalToolRunner:
             duration_ms=duration_ms,
             browser_meta=browser_meta,
             screenshot_meta_json=screenshot_meta_json,
+        )
+
+    def prepare_browser_handoff(
+        self,
+        args: dict[str, Any],
+        *,
+        lease_owner: str | None,
+        started: float,
+    ) -> tuple[str, str | None, str | None, ToolExecutionResult | None]:
+        """Validate browser availability & acquire lease for a Browser Handoff."""
+        if not self._browser_config.enabled:
+            return (
+                "",
+                None,
+                None,
+                self._package_output(
+                    "Error: Browser automation is disabled in config.toml.",
+                    ok=False,
+                    exit_code=None,
+                    started=started,
+                ),
+            )
+        if self._mcp_client is None or not self._mcp_client.is_registered(PLAYWRIGHT_SERVER_NAME):
+            return (
+                "",
+                None,
+                None,
+                self._package_output(
+                    "Error: Browser automation runtime is not installed. "
+                    "Run 'purrcy browser install' on the Host Node.",
+                    ok=False,
+                    exit_code=None,
+                    started=started,
+                ),
+            )
+        if (
+            self._browser_lease is not None
+            and lease_owner is not None
+            and not self._browser_lease.acquire(lease_owner)
+        ):
+            active = self._browser_lease.active_owner or "unknown"
+            busy_payload = json.dumps(
+                {
+                    "error": "browser_busy",
+                    "active_owner": active,
+                    "message": f"Browser is currently in use by {active}.",
+                }
+            )
+            return (
+                "",
+                None,
+                None,
+                self._package_output(
+                    busy_payload,
+                    ok=False,
+                    exit_code=None,
+                    started=started,
+                ),
+            )
+
+        reason = str(args.get("reason", "")).strip() or "Complete sign-in or verification"
+        raw_url_arg = args.get("url")
+        raw_url = (
+            raw_url_arg.strip()
+            if isinstance(raw_url_arg, str) and raw_url_arg.strip()
+            else self._active_browser_url
+        )
+        redacted_url = redact_url(raw_url) if raw_url else None
+        return reason, raw_url, redacted_url, None
+
+    async def open_workstation_browser_for_handoff(
+        self,
+        url: str | None,
+    ) -> HeadedBrowserProcess:
+        """Stop headless @playwright/mcp (keeping the lease) and launch headed browser."""
+        if self._mcp_client is not None and self._mcp_client.is_running(PLAYWRIGHT_SERVER_NAME):
+            await self._mcp_client.close_server(PLAYWRIGHT_SERVER_NAME)
+        if self._paths is None:
+            raise DisplayUnavailableError("Host Node browser profile paths are not configured.")
+        return await self._headed_browser_launcher.launch(
+            profile_dir=self._paths.browser_profile_dir,
+            url=url,
+            channel=self._browser_config.channel,
+            browsers_dir=self._paths.playwright_browsers_dir,
+            env=self._env,
+        )
+
+    async def resume_after_browser_handoff(
+        self,
+        url: str | None,
+        *,
+        lease_owner: str | None,
+        started: float,
+    ) -> ToolExecutionResult:
+        """Restart headless @playwright/mcp, reload paused URL, and return redacted snapshot."""
+        if self._mcp_client is None or not self._mcp_client.is_registered(PLAYWRIGHT_SERVER_NAME):
+            return self._package_output(
+                "Error: Browser automation runtime is not available to resume.",
+                ok=False,
+                exit_code=None,
+                started=started,
+            )
+        if (
+            self._browser_lease is not None
+            and lease_owner is not None
+            and not self._browser_lease.acquire(lease_owner)
+        ):
+            active = self._browser_lease.active_owner or "unknown"
+            return self._package_output(
+                json.dumps(
+                    {
+                        "error": "browser_busy",
+                        "active_owner": active,
+                        "message": f"Browser is currently in use by {active}.",
+                    }
+                ),
+                ok=False,
+                exit_code=None,
+                started=started,
+            )
+
+        if url and url.strip():
+            with contextlib.suppress(Exception):
+                await self._mcp_client.call_tool(
+                    PLAYWRIGHT_SERVER_NAME,
+                    "browser_navigate",
+                    {"url": url.strip()},
+                )
+
+        try:
+            snap_result = await self._mcp_client.call_tool(
+                PLAYWRIGHT_SERVER_NAME,
+                "browser_snapshot",
+                {},
+            )
+        except Exception as exc:
+            return self._package_output(
+                "Error: Browser handoff resumed, but failed to capture post-handoff "
+                f"snapshot: {exc}",
+                ok=False,
+                exit_code=None,
+                started=started,
+            )
+
+        raw_text = _PAGE_URL_RE.sub(
+            lambda m: f"- Page URL: {redact_url(m.group(1))}",
+            snap_result.text,
+        )
+        parsed_url, parsed_title = _extract_page_url_and_title(raw_text)
+        if parsed_url:
+            self._active_browser_url = redact_url(parsed_url)
+        elif url:
+            self._active_browser_url = redact_url(url)
+        if parsed_title:
+            self._active_browser_title = parsed_title
+
+        effective_url = self._active_browser_url
+        effective_title = parsed_title or self._active_browser_title
+        action_label = tool_stage_label(
+            "browser_snapshot",
+            active_url=effective_url,
+        )
+        browser_meta = BrowserToolRunMeta(
+            redacted_url=effective_url,
+            page_title=effective_title,
+            action_label=action_label,
+        )
+        status_prefix = (
+            f"Browser handoff completed. Resumed headless session at "
+            f"{effective_url or '(active page)'}.\n"
+        )
+        combined_text = f"{status_prefix}{raw_text}"
+        duration_ms = int((time.monotonic() - started) * 1000)
+        db_output, db_truncated = truncate_head_tail(combined_text, DB_OUTPUT_MAX_BYTES)
+        llm_body, llm_truncated = truncate_head_tail(combined_text, BROWSER_SNAPSHOT_LLM_MAX_BYTES)
+        if llm_truncated:
+            llm_body = f"{llm_body}{_SNAPSHOT_TRUNCATION_HINT}"
+        origin = extract_url_origin(effective_url)
+        wrapped_llm_output = wrap_untrusted_web_content(llm_body, origin=origin)
+        return ToolExecutionResult(
+            ok=not snap_result.is_error,
+            llm_output=wrapped_llm_output,
+            db_output=db_output,
+            truncated=db_truncated or llm_truncated,
+            exit_code=0 if not snap_result.is_error else 1,
+            duration_ms=duration_ms,
+            browser_meta=browser_meta,
         )
 
     def _package_output(

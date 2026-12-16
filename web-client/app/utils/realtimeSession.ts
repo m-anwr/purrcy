@@ -346,6 +346,20 @@ export class RealtimeSession {
     })
   }
 
+  sendHandoffAction(
+    approvalId: string,
+    action: 'open_workstation' | 'resume' | 'cancel',
+  ): boolean {
+    if (!approvalId) {
+      return false
+    }
+    return this.sendWsEvent({
+      type: 'handoff.action',
+      approval_id: approvalId,
+      action,
+    })
+  }
+
   cancelBackgroundTask(taskId: string): boolean {
     if (!taskId) {
       return false

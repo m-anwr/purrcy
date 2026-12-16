@@ -38,12 +38,16 @@ class AdminSocketServer:
         config: HostConfig,
         tunnel_provider: TunnelProvider,
         get_diagnostics: Callable[[], Awaitable[DiagnosticsResponse]] | None = None,
+        acquire_browser_lease: Callable[[str, bool], Awaitable[dict[str, Any]]] | None = None,
+        release_browser_lease: Callable[[str], Awaitable[dict[str, Any]]] | None = None,
     ) -> None:
         self._sock_path = sock_path
         self._auth = auth
         self._config = config
         self._tunnel_provider = tunnel_provider
         self._get_diagnostics = get_diagnostics
+        self._acquire_browser_lease = acquire_browser_lease
+        self._release_browser_lease = release_browser_lease
         self._server: asyncio.AbstractServer | None = None
 
     def _effective_host_url(self) -> str:
@@ -159,6 +163,23 @@ class AdminSocketServer:
                 "ok": True,
                 "diagnostics": diag.model_dump(mode="json"),
             }
+
+        if action == "browser.lease.acquire":
+            if self._acquire_browser_lease is None:
+                return {"ok": False, "error": "Browser lease manager is not configured"}
+            owner = payload.get("owner")
+            if not isinstance(owner, str) or not owner.strip():
+                return {"ok": False, "error": "owner is required"}
+            stop_headless = bool(payload.get("stop_headless", True))
+            return await self._acquire_browser_lease(owner.strip(), stop_headless)
+
+        if action == "browser.lease.release":
+            if self._release_browser_lease is None:
+                return {"ok": False, "error": "Browser lease manager is not configured"}
+            owner = payload.get("owner")
+            if not isinstance(owner, str) or not owner.strip():
+                return {"ok": False, "error": "owner is required"}
+            return await self._release_browser_lease(owner.strip())
 
         return {"ok": False, "error": f"Unknown admin action: {action!r}"}
 

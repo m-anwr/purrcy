@@ -29,6 +29,18 @@ export type ApprovalRequestEvent = {
      */
     expires_at?: string | null;
     /**
+     * Handoff Error
+     */
+    handoff_error?: string | null;
+    /**
+     * Handoff State
+     */
+    handoff_state?: ('waiting' | 'handed_off') | null;
+    /**
+     * Kind
+     */
+    kind?: 'approval' | 'browser_handoff';
+    /**
      * Source
      */
     source?: 'turn' | 'background_task';
@@ -360,6 +372,8 @@ export type ClientEvent = ({
 } & TurnBackgroundEvent) | ({
     type: 'approval.respond';
 } & ApprovalRespondEvent) | ({
+    type: 'handoff.action';
+} & HandoffActionEvent) | ({
     type: 'background.cancel';
 } & BackgroundCancelEvent) | ({
     type: 'ping';
@@ -481,6 +495,24 @@ export type HttpValidationError = {
      * Detail
      */
     detail?: Array<ValidationError>;
+};
+
+/**
+ * HandoffActionEvent
+ */
+export type HandoffActionEvent = {
+    /**
+     * Action
+     */
+    action: 'open_workstation' | 'resume' | 'cancel';
+    /**
+     * Approval Id
+     */
+    approval_id: string;
+    /**
+     * Type
+     */
+    type: 'handoff.action';
 };
 
 /**
@@ -785,6 +817,18 @@ export type PendingApprovalSnapshot = {
      * Expires At
      */
     expires_at?: string | null;
+    /**
+     * Handoff Error
+     */
+    handoff_error?: string | null;
+    /**
+     * Handoff State
+     */
+    handoff_state?: ('waiting' | 'handed_off') | null;
+    /**
+     * Kind
+     */
+    kind?: 'approval' | 'browser_handoff';
     /**
      * Source
      */
