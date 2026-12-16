@@ -26,6 +26,7 @@ from purrcy.auth import (
     resolve_client_ip,
 )
 from purrcy.background_tasks import BackgroundTaskManager
+from purrcy.browser_handoff import CLI_LOGIN_LEASE_OWNER, ProductionHeadedBrowserLauncher
 from purrcy.config import HostConfig, load_config_readonly, load_or_create_config
 from purrcy.contracts import (
     BackgroundTaskCancelResponse,
@@ -202,12 +203,18 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 if pw_cfg is not None:
                     mcp_client.register_server(pw_cfg)
             browser_lease = BrowserLeaseManager()
+            headed_browser_launcher = (
+                resolved_deps.headed_browser_launcher or ProductionHeadedBrowserLauncher()
+            )
             tool_runner = LocalToolRunner(
                 db=db,
                 config=config.tools,
                 mcp_client=mcp_client,
                 browser_lease=browser_lease,
                 browser_config=config.browser,
+                headed_browser_launcher=headed_browser_launcher,
+                paths=paths,
+                env=resolved_deps.env,
             )
 
             approvals = ApprovalCoordinator(
@@ -281,9 +288,33 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                     env=resolved_deps.env,
                     browser_active_lease_owner=browser_lease.active_owner,
                     browser_live_status=(
-                        "running" if mcp_client.is_running(PLAYWRIGHT_SERVER_NAME) else None
+                        "handed_off"
+                        if (
+                            approvals.has_active_headed_handoff
+                            or browser_lease.active_owner == CLI_LOGIN_LEASE_OWNER
+                        )
+                        else ("running" if mcp_client.is_running(PLAYWRIGHT_SERVER_NAME) else None)
                     ),
                 )
+
+            async def _acquire_browser_lease(owner: str, stop_headless: bool) -> dict[str, Any]:
+                if not browser_lease.acquire(owner):
+                    active_owner = browser_lease.active_owner or "unknown"
+                    return {
+                        "ok": False,
+                        "error": (
+                            f"Browser is currently in use by '{active_owner}'. "
+                            "Wait for it to finish before running 'purrcy browser login'."
+                        ),
+                        "active_owner": active_owner,
+                    }
+                if stop_headless and mcp_client.is_running(PLAYWRIGHT_SERVER_NAME):
+                    await mcp_client.close_server(PLAYWRIGHT_SERVER_NAME)
+                return {"ok": True, "owner": owner}
+
+            async def _release_browser_lease(owner: str) -> dict[str, Any]:
+                released = browser_lease.release(owner)
+                return {"ok": True, "released": released}
 
             admin_server = AdminSocketServer(
                 sock_path=paths.admin_sock,
@@ -291,6 +322,8 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 config=config,
                 tunnel_provider=resolved_deps.tunnel_provider,
                 get_diagnostics=_get_diagnostics,
+                acquire_browser_lease=_acquire_browser_lease,
+                release_browser_lease=_release_browser_lease,
             )
             await admin_server.start()
 

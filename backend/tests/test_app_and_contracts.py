@@ -172,6 +172,7 @@ class TestContractExport:
             "prompt.send",
             "turn.cancel",
             "approval.respond",
+            "handoff.action",
             "ping",
             "session.snapshot",
             "status.update",
@@ -183,6 +184,12 @@ class TestContractExport:
             "pong",
         ):
             assert event_type in ws_text
+
+        approval_props = schemas["PendingApprovalSnapshot"]["properties"]
+        assert "kind" in approval_props
+        assert "handoff_state" in approval_props
+        assert "handoff_error" in approval_props
+        assert "HandoffActionEvent" in schemas
 
         # Sanity-check discriminated unions are importable and usable
         assert ClientEvent is not None

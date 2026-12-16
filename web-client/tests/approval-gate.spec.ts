@@ -96,6 +96,7 @@ describe('RealtimeSession Approval Gate Queue & Watchdog', () => {
     expect(gateState.timeline.pendingApprovals).toEqual([
       {
         approval_id: 'apr_1',
+        kind: 'approval',
         source: 'turn',
         turn_id: 'turn_1',
         background_task_id: null,
@@ -104,6 +105,8 @@ describe('RealtimeSession Approval Gate Queue & Watchdog', () => {
         action_summary: 'Run shell command: ls -la',
         detail: '$ ls -la',
         expires_at: '2026-12-14T12:05:00Z',
+        handoff_state: null,
+        handoff_error: null,
       },
     ])
     expect(gateState.timeline.pendingApproval?.approval_id).toBe('apr_1')

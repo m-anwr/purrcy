@@ -47,6 +47,15 @@ function formatBackgroundStageText(tasks: BackgroundTaskSnapshot[]): string {
   return `${tasks.length} background tasks`
 }
 
+function formatPendingApprovalStageText(gate: PendingApprovalSnapshot | undefined): string {
+  if (gate?.kind === 'browser_handoff') {
+    return gate.handoff_state === 'handed_off'
+      ? 'Waiting in workstation browser…'
+      : 'Browser handoff needed'
+  }
+  return 'Needs your approval'
+}
+
 function orderPendingApprovals(approvals: PendingApprovalSnapshot[]): PendingApprovalSnapshot[] {
   const turnGates: PendingApprovalSnapshot[] = []
   const bgGates: PendingApprovalSnapshot[] = []
@@ -310,7 +319,7 @@ export class TimelineController {
               this.clearCompletedTimer()
               this.clearDozingTimer()
               this.mascotState = 'alert'
-              this.stageText = 'Needs your approval'
+              this.stageText = formatPendingApprovalStageText(this.pendingApprovals[0])
               this.stageVisible = true
               this.activeSpriteUrl = this.picker.pick('alert')
             } else if (this.completedTimer === null) {
@@ -365,10 +374,10 @@ export class TimelineController {
           this.activeTurnId = event.turn_id
         }
         this.mascotState = 'alert'
-        this.stageText = 'Needs your approval'
         this.stageVisible = true
         const nextGate: PendingApprovalSnapshot = {
           approval_id: event.approval_id,
+          kind: event.kind ?? 'approval',
           source: event.source ?? 'turn',
           turn_id: event.turn_id ?? null,
           background_task_id: event.background_task_id ?? null,
@@ -377,6 +386,8 @@ export class TimelineController {
           action_summary: event.action_summary,
           detail: event.detail,
           expires_at: event.expires_at ?? null,
+          handoff_state: event.handoff_state ?? null,
+          handoff_error: event.handoff_error ?? null,
         }
         const existingIdx = this.pendingApprovals.findIndex(
           (item) => item.approval_id === event.approval_id,
@@ -388,6 +399,7 @@ export class TimelineController {
           updated.push(nextGate)
         }
         this.pendingApprovals = orderPendingApprovals(updated)
+        this.stageText = formatPendingApprovalStageText(this.pendingApprovals[0])
         this.activeSpriteUrl = this.picker.pick('alert')
         this.emit()
         return
@@ -519,7 +531,7 @@ export class TimelineController {
       this.clearCompletedTimer()
       this.clearDozingTimer()
       this.mascotState = 'alert'
-      this.stageText = 'Needs your approval'
+      this.stageText = formatPendingApprovalStageText(this.pendingApprovals[0])
       this.stageVisible = true
       this.activeSpriteUrl = this.picker.pick('alert')
       return

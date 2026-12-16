@@ -39,6 +39,7 @@ from purrcy.tier2_memory import (
 )
 from purrcy.tools import (
     BACKGROUND_SPAWN_TOOL_NAMES,
+    BROWSER_HANDOFF_TOOL_NAME,
     DB_OUTPUT_MAX_BYTES,
     LLM_OUTPUT_MAX_BYTES,
     LocalToolRunner,
@@ -1036,6 +1037,141 @@ class BackgroundTaskManager:
                         "role": "tool",
                         "tool_call_id": tc.call_id,
                         "content": denied_msg,
+                    }
+                )
+                continue
+
+            if tc.name == BROWSER_HANDOFF_TOOL_NAME:
+                handoff_started = time.monotonic()
+                reason, raw_url, redacted_url, prep_err = self._tool_runner.prepare_browser_handoff(
+                    parsed_args,
+                    lease_owner=f"task:{task_id}",
+                    started=handoff_started,
+                )
+                if prep_err is not None:
+                    await self._persist_agent_tool_run(
+                        task_id=task_id,
+                        ordinal=tool_ordinal,
+                        tool_name=tc.name,
+                        args_json=canonical_args_json,
+                        approval_status="auto",
+                        approval_id=None,
+                        exit_code=prep_err.exit_code,
+                        duration_ms=prep_err.duration_ms,
+                        output_text=prep_err.db_output,
+                        truncated=prep_err.truncated,
+                    )
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc.call_id,
+                            "content": prep_err.llm_output,
+                        }
+                    )
+                    continue
+                if self._approvals is None:
+                    err_msg = "Approval coordinator is unavailable."
+                    await self._persist_agent_tool_run(
+                        task_id=task_id,
+                        ordinal=tool_ordinal,
+                        tool_name=tc.name,
+                        args_json=canonical_args_json,
+                        approval_status="rejected",
+                        approval_id=None,
+                        exit_code=None,
+                        duration_ms=0,
+                        output_text=err_msg,
+                        truncated=False,
+                    )
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc.call_id,
+                            "content": json.dumps({"status": "cancelled", "message": err_msg}),
+                        }
+                    )
+                    continue
+
+                await self._update_task_snapshot(
+                    task_id,
+                    status="awaiting_approval",
+                    progress_preview=f"Browser handoff: {reason}",
+                    persist_status=True,
+                )
+
+                async def _open_bg_workstation(target_url: str | None = raw_url) -> Any:
+                    return await self._tool_runner.open_workstation_browser_for_handoff(target_url)
+
+                approval_id, decision = await self._approvals.request_browser_handoff(
+                    source="background_task",
+                    turn_id=None,
+                    background_task_id=task_id,
+                    background_task_title=title,
+                    reason=reason,
+                    redacted_url=redacted_url,
+                    on_open_workstation=_open_bg_workstation,
+                    timeout_seconds=None,
+                )
+                await self._update_task_snapshot(
+                    task_id,
+                    status="running",
+                    progress_preview="Resuming browser…",
+                    persist_status=True,
+                )
+                if decision in ("reject", "expired"):
+                    approval_status_bg: Literal["rejected", "expired"] = (
+                        "rejected" if decision == "reject" else "expired"
+                    )
+                    cancel_msg = "User cancelled browser handoff."
+                    await self._persist_agent_tool_run(
+                        task_id=task_id,
+                        ordinal=tool_ordinal,
+                        tool_name=tc.name,
+                        args_json=canonical_args_json,
+                        approval_status=approval_status_bg,
+                        approval_id=approval_id,
+                        exit_code=None,
+                        duration_ms=int((time.monotonic() - handoff_started) * 1000),
+                        output_text=cancel_msg,
+                        truncated=False,
+                    )
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc.call_id,
+                            "content": json.dumps({"status": "cancelled", "message": cancel_msg}),
+                        }
+                    )
+                    continue
+
+                result = await self._tool_runner.resume_after_browser_handoff(
+                    raw_url,
+                    lease_owner=f"task:{task_id}",
+                    started=handoff_started,
+                )
+                browser_meta_json = (
+                    result.browser_meta.model_dump_json()
+                    if result.browser_meta is not None
+                    else None
+                )
+                await self._persist_agent_tool_run(
+                    task_id=task_id,
+                    ordinal=tool_ordinal,
+                    tool_name=tc.name,
+                    args_json=canonical_args_json,
+                    approval_status="approved",
+                    approval_id=approval_id,
+                    exit_code=result.exit_code,
+                    duration_ms=result.duration_ms,
+                    output_text=result.db_output,
+                    truncated=result.truncated,
+                    browser_meta_json=browser_meta_json,
+                )
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tc.call_id,
+                        "content": result.llm_output,
                     }
                 )
                 continue
