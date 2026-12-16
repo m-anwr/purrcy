@@ -26,15 +26,21 @@ from purrcy.browser_policy import (
     HIGH_RISK_BROWSER_TOOLS,
     NAVIGATION_BROWSER_TOOLS,
     STANDARD_UI_BROWSER_TOOLS,
+    WEB_TAINT_RISK_BADGE,
     BrowserApprovalPreview,
     BrowserExecutionContext,
     build_browser_approval_preview,
     check_credential_upload_path,
+    detect_browser_downloads,
     evaluate_navigation_url,
+    format_browser_downloads_summary,
+    is_path_in_browser_downloads,
+    is_safe_downloads_glob,
     normalize_origin,
     parse_snapshot_refs,
     redact_browser_output,
     redact_browser_tool_args,
+    snapshot_downloads_dir,
 )
 from purrcy.config import BrowserConfig, ToolsConfig
 from purrcy.contracts import BrowserToolRunMeta
@@ -78,6 +84,13 @@ READ_ONLY_TOOLS: frozenset[str] = frozenset(
         "turn_trace_read",
         "background_task_list",
         "background_task_inspect",
+    }
+)
+WEB_TAINT_ESCALATED_READ_TOOLS: frozenset[str] = frozenset(
+    {
+        "file_read",
+        "file_list",
+        "turn_trace_read",
     }
 )
 BACKGROUND_MANAGEMENT_TOOLS: frozenset[str] = frozenset({"background_task_cancel"})
@@ -1144,6 +1157,29 @@ def build_approval_preview(tool_name: str, args: dict[str, Any]) -> tuple[str, s
         detail = f"path: {path}\n---\n{preview}" if path else preview
         return summary, detail
 
+    if tool_name == "file_read":
+        path = str(args.get("path", "")).strip()
+        summary = f"Read file {path}" if path else "Read local file"
+        lines = [f"path: {path or '(missing)'}"]
+        if args.get("start_line") is not None or args.get("end_line") is not None:
+            lines.append(f"lines: {args.get('start_line', 1)}-{args.get('end_line', 'end')}")
+        return summary, "\n".join(lines)
+
+    if tool_name == "file_list":
+        path = str(args.get("path", ".")).strip() or "."
+        pattern = str(args.get("glob", "")).strip()
+        summary = f"List files in {path}"
+        lines = [f"path: {path}"]
+        if pattern:
+            lines.append(f"glob: {pattern}")
+        return summary, "\n".join(lines)
+
+    if tool_name == "turn_trace_read":
+        turn_id = str(args.get("turn_id", "")).strip()
+        summary = f"Read Turn Trace {turn_id}" if turn_id else "Read recent Turn Traces"
+        detail, _ = truncate_head_tail(json.dumps(args, indent=2, sort_keys=True), 4096)
+        return summary, detail
+
     summary = f"Run tool {tool_name}"
     detail, _ = truncate_head_tail(json.dumps(args, indent=2, sort_keys=True), 4096)
     return summary, detail
@@ -1223,6 +1259,15 @@ class LocalToolRunner:
         if configured:
             return Path(configured).expanduser().resolve()
         return Path.home().resolve()
+
+    @property
+    def browser_downloads_dir(self) -> Path | None:
+        configured = self._browser_config.downloads_dir.strip()
+        if configured:
+            return Path(configured).expanduser().resolve()
+        if self._paths is not None:
+            return self._paths.browser_downloads_dir.expanduser().resolve()
+        return None
 
     def _resolve_path(self, raw_path: str) -> Path:
         candidate = Path(raw_path).expanduser()
@@ -1319,10 +1364,37 @@ class LocalToolRunner:
                 )
                 return decision.status == "require_approval"
             return True
+        if browser_context is not None and browser_context.web_tainted:
+            if tool_name == "file_read":
+                return not is_path_in_browser_downloads(
+                    str(args.get("path", "")),
+                    downloads_dir=self.browser_downloads_dir,
+                    default_working_dir=self.default_working_dir,
+                    allow_root_dir=False,
+                )
+            if tool_name == "file_list":
+                raw_path = str(args.get("path", ".")).strip() or "."
+                return not (
+                    is_safe_downloads_glob(args.get("glob"))
+                    and is_path_in_browser_downloads(
+                        raw_path,
+                        downloads_dir=self.browser_downloads_dir,
+                        default_working_dir=self.default_working_dir,
+                        allow_root_dir=True,
+                    )
+                )
+            if tool_name in WEB_TAINT_ESCALATED_READ_TOOLS:
+                return True
+            if tool_name in ("shell_run", "background_shell_spawn"):
+                return True
         return requires_approval(tool_name, args, self._config)
 
     def build_approval_request(
-        self, tool_name: str, args: dict[str, Any]
+        self,
+        tool_name: str,
+        args: dict[str, Any],
+        *,
+        browser_context: BrowserExecutionContext | None = None,
     ) -> BrowserApprovalPreview:
         """Build Approval Gate preview metadata including site-grant label and risk badge."""
         if tool_name in ALL_BROWSER_TOOLS:
@@ -1333,11 +1405,16 @@ class LocalToolRunner:
                 ref_map=self._latest_snapshot_refs,
             )
         summary, detail = build_approval_preview(tool_name, args)
+        risk_badge = (
+            WEB_TAINT_RISK_BADGE
+            if browser_context is not None and browser_context.web_tainted
+            else None
+        )
         return BrowserApprovalPreview(
             action_summary=summary,
             detail=detail,
             grant_scope_label=None,
-            risk_badge=None,
+            risk_badge=risk_badge,
         )
 
     def redact_args_for_trace(self, tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -1443,6 +1520,12 @@ class LocalToolRunner:
                 started=started,
             )
 
+        downloads_dir = self.browser_downloads_dir
+        before_downloads = (
+            await asyncio.to_thread(snapshot_downloads_dir, downloads_dir)
+            if downloads_dir is not None and tool_name != "browser_close"
+            else {}
+        )
         try:
             mcp_result = await self._mcp_client.call_tool(PLAYWRIGHT_SERVER_NAME, tool_name, args)
         except Exception as exc:
@@ -1552,6 +1635,8 @@ class LocalToolRunner:
             self._active_browser_title = None
             self._latest_snapshot_refs.clear()
         else:
+            if browser_context is not None:
+                browser_context.mark_web_tainted()
             if parsed_url:
                 self._active_browser_url = redact_url(parsed_url)
             if parsed_title:
@@ -1561,6 +1646,20 @@ class LocalToolRunner:
                 self._latest_snapshot_refs = new_refs
 
         redacted_text = redact_browser_output(tool_name, raw_text)
+        if downloads_dir is not None and tool_name != "browser_close":
+            downloads = await asyncio.to_thread(
+                detect_browser_downloads,
+                downloads_dir=downloads_dir,
+                before_snapshot=before_downloads,
+                raw_output_text=raw_text,
+            )
+            downloads_summary = format_browser_downloads_summary(downloads)
+            if downloads_summary:
+                redacted_text = (
+                    f"{redacted_text.rstrip()}\n\n{downloads_summary}"
+                    if redacted_text.strip()
+                    else downloads_summary
+                )
         effective_url = redact_url(parsed_url) if parsed_url else self._active_browser_url
         effective_title = parsed_title or self._active_browser_title
         action_label = tool_stage_label(tool_name, args=args, active_url=effective_url)
@@ -1684,6 +1783,7 @@ class LocalToolRunner:
         *,
         lease_owner: str | None,
         started: float,
+        browser_context: BrowserExecutionContext | None = None,
     ) -> ToolExecutionResult:
         """Restart headless @playwright/mcp, reload paused URL, and return redacted snapshot."""
         if self._mcp_client is None or not self._mcp_client.is_registered(PLAYWRIGHT_SERVER_NAME):
@@ -1770,6 +1870,8 @@ class LocalToolRunner:
             llm_body = f"{llm_body}{_SNAPSHOT_TRUNCATION_HINT}"
         origin = extract_url_origin(effective_url)
         wrapped_llm_output = wrap_untrusted_web_content(llm_body, origin=origin)
+        if browser_context is not None:
+            browser_context.mark_web_tainted()
         return ToolExecutionResult(
             ok=not snap_result.is_error,
             llm_output=wrapped_llm_output,
