@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import type { ScreenshotLightboxState } from '../composables/useTraceScreenshots'
+import type { ImageLightboxState } from '../types/image'
 
 defineProps<{
-  lightbox: ScreenshotLightboxState | null
+  lightbox: ImageLightboxState | null
   canDelete?: boolean
   deleting?: boolean
   error?: string | null
@@ -17,7 +17,7 @@ const emit = defineEmits<{
 <template>
   <div
     v-if="lightbox"
-    data-testid="screenshot-lightbox"
+    data-testid="image-lightbox"
     class="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4"
     @click.self="emit('close')"
   >
@@ -30,7 +30,7 @@ const emit = defineEmits<{
           <button
             v-if="canDelete"
             type="button"
-            data-testid="screenshot-lightbox-delete"
+            data-testid="image-lightbox-delete"
             aria-label="Delete attachment"
             :disabled="deleting"
             class="rounded-md border border-error/40 bg-error/10 px-2 py-1 text-xs font-medium text-error hover:bg-error/20 disabled:opacity-50"
@@ -40,7 +40,7 @@ const emit = defineEmits<{
           </button>
           <button
             type="button"
-            data-testid="screenshot-lightbox-close"
+            data-testid="image-lightbox-close"
             class="rounded-md border border-default bg-muted px-2 py-1 text-xs font-medium text-default hover:bg-elevated"
             @click="emit('close')"
           >
@@ -51,7 +51,7 @@ const emit = defineEmits<{
       <p
         v-if="error"
         role="alert"
-        data-testid="screenshot-lightbox-error"
+        data-testid="image-lightbox-error"
         class="text-xs text-error"
       >
         {{ error }}

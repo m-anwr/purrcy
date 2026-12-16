@@ -31,9 +31,9 @@ test.describe.serial('Image attachments', () => {
     await expect(thumb.locator('img')).toBeVisible()
 
     await thumb.click()
-    await expect(page.getByTestId('screenshot-lightbox')).toBeVisible()
-    await page.getByTestId('screenshot-lightbox-close').click()
-    await expect(page.getByTestId('screenshot-lightbox')).toBeHidden()
+    await expect(page.getByTestId('image-lightbox')).toBeVisible()
+    await page.getByTestId('image-lightbox-close').click()
+    await expect(page.getByTestId('image-lightbox')).toBeHidden()
   })
 
   test('renders a Purrcy-attached image thumbnail in an assistant bubble and opens it in the lightbox', async ({
@@ -56,9 +56,9 @@ test.describe.serial('Image attachments', () => {
     await expect(thumb.locator('img')).toBeVisible()
 
     await thumb.click()
-    await expect(page.getByTestId('screenshot-lightbox')).toBeVisible()
-    await page.getByTestId('screenshot-lightbox-close').click()
-    await expect(page.getByTestId('screenshot-lightbox')).toBeHidden()
+    await expect(page.getByTestId('image-lightbox')).toBeVisible()
+    await page.getByTestId('image-lightbox-close').click()
+    await expect(page.getByTestId('image-lightbox')).toBeHidden()
   })
 
   test('sends an image-only message without typing any text', async ({ page, request }) => {
@@ -143,10 +143,10 @@ test.describe.serial('Image attachments', () => {
     await expect(thumb.locator('img')).toBeVisible({ timeout: 15_000 })
 
     await thumb.click()
-    await expect(page.getByTestId('screenshot-lightbox')).toBeVisible()
-    await page.getByTestId('screenshot-lightbox-delete').click()
+    await expect(page.getByTestId('image-lightbox')).toBeVisible()
+    await page.getByTestId('image-lightbox-delete').click()
 
-    await expect(page.getByTestId('screenshot-lightbox')).toBeHidden({ timeout: 15_000 })
+    await expect(page.getByTestId('image-lightbox')).toBeHidden({ timeout: 15_000 })
     await expect(imageOnlyBubble.getByTestId('bubble-attachments')).toHaveCount(0)
     await expect(imageOnlyBubble.getByTestId('attachment-removed-placeholder')).toHaveText(
       'Attachment removed',

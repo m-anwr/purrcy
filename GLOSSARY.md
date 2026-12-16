@@ -77,5 +77,5 @@ An explicit pause during browser automation where the **Host Node** yields contr
 _Avoid_: Interactive takeover, manual override, remote browser session
 
 **Attachment**:
-An image the user adds to a **Timeline** message (up to 4 per message; JPEG/PNG/WebP/GIF), uploaded to the **Host Node** over authenticated HTTP, normalized, stored on disk until the user deletes it, and shown as thumbnails on every **Paired Device**. Only the **Turn** it belongs to receives the pixels in model context; later **Turns** see a text placeholder.
+An image carried by a **Timeline** message (up to 4 per message; JPEG/PNG/WebP/GIF)—added by the user through an authenticated HTTP upload, or attached by Purrcy itself with the `attach_image` tool—normalized, stored on the **Host Node** until the user deletes it, and shown as thumbnails on every **Paired Device**. Only the **Turn** it belongs to receives the pixels in model context; later **Turns** see a text placeholder.
 _Avoid_: Upload, file, media, picture

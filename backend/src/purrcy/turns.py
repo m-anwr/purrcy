@@ -14,9 +14,13 @@ from uuid import uuid4
 from fastapi import WebSocket
 
 from purrcy.approvals import ApprovalCoordinator, ApprovalDecision
+from purrcy.attachment_sources import (
+    ImageSourceError,
+    load_local_image_bytes,
+    load_turn_screenshot_bytes,
+)
 from purrcy.attachments import (
     MAX_ATTACHMENTS_PER_MESSAGE,
-    MAX_UPLOAD_BYTES,
     AttachmentError,
     AttachmentStore,
 )
@@ -31,7 +35,6 @@ from purrcy.browser_policy import (
     BrowserApprovalPreview,
     BrowserExecutionContext,
 )
-from purrcy.browser_screenshots import parse_stored_screenshot_meta, resolve_screenshot_file
 from purrcy.config import HostConfig
 from purrcy.contracts import (
     HandoffAction,
@@ -60,6 +63,7 @@ from purrcy.tier2_memory import (
 )
 from purrcy.tools import (
     APPROVAL_TIMEOUT_SECONDS,
+    ATTACH_IMAGE_TOOL_SCHEMA,
     BROWSER_HANDOFF_TOOL_NAME,
     MAX_TOOL_ITERATIONS,
     READ_ONLY_BROWSER_TOOL_SCHEMAS,
@@ -278,6 +282,18 @@ class TurnOrchestrator:
         self._shutting_down = False
         if self._background_tasks is not None:
             self._background_tasks.set_on_task_finished(self.notify_background_completion)
+
+    def _active_tool_schemas(self) -> list[dict[str, Any]]:
+        """Return the tool schemas exposed to the active Turn.
+
+        The attach_image tool is always available; Background Task tools only appear
+        when a Background Task manager is configured.
+        """
+        if self._background_tasks is not None:
+            return self._tool_runner.get_foreground_tool_schemas()
+        if self._tool_runner.browser_enabled:
+            return [*TOOL_SCHEMAS, *READ_ONLY_BROWSER_TOOL_SCHEMAS, ATTACH_IMAGE_TOOL_SCHEMA]
+        return [*TOOL_SCHEMAS, ATTACH_IMAGE_TOOL_SCHEMA]
 
     async def latest_seq(self) -> int:
         cursor = await self._db.connection.execute(
@@ -533,14 +549,21 @@ class TurnOrchestrator:
 
         checker = getattr(self._llm_router, "has_explicit_role_override", None)
         has_vision_override = bool(checker("vision")) if callable(checker) else False
-        if model_supports_vision(_model("chat")):
+        chat_model = _model("chat")
+        vision_model = _model("vision")
+        # Routing rule (ADR-0007): an explicitly configured vision role wins; otherwise
+        # the chat role is used when it can see images (the vision role inherits chat
+        # when unset, per ADR-0003); a vision-capable vision role is the last resort.
+        if has_vision_override and model_supports_vision(vision_model):
+            return "vision"
+        if model_supports_vision(chat_model):
             return "chat"
-        if has_vision_override or model_supports_vision(_model("vision")):
+        if model_supports_vision(vision_model):
             return "vision"
         return _reject(
             "vision_unavailable",
-            "Neither the chat model nor the vision role supports images. "
-            "Configure a vision model in Settings.",
+            "No configured model supports images. "
+            "Configure a vision-capable model in Settings.",
         )
 
     async def respond_approval(
@@ -1069,25 +1092,11 @@ class TurnOrchestrator:
         if has_path:
             assert isinstance(raw_path, str)
             resolved = self._tool_runner.resolve_path(raw_path.strip())
-            if not resolved.is_file():
-                return package_tool_output(
-                    f"Error: Image file not found: {resolved}",
-                    ok=False,
-                    exit_code=None,
-                    started_monotonic=started,
-                )
             try:
-                if resolved.stat().st_size > MAX_UPLOAD_BYTES:
-                    return package_tool_output(
-                        "Error: Image is too large (max 15 MB).",
-                        ok=False,
-                        exit_code=None,
-                        started_monotonic=started,
-                    )
-                raw_bytes = await asyncio.to_thread(resolved.read_bytes)
-            except OSError as exc:
+                raw_bytes = await load_local_image_bytes(resolved)
+            except ImageSourceError as exc:
                 return package_tool_output(
-                    f"Error: Failed to read image file: {exc}",
+                    f"Error: {exc}",
                     ok=False,
                     exit_code=None,
                     started_monotonic=started,
@@ -1101,58 +1110,20 @@ class TurnOrchestrator:
                     exit_code=None,
                     started_monotonic=started,
                 )
-            if latest_screenshot:
-                cursor = await self._db.connection.execute(
-                    """
-                    SELECT screenshot_meta_json
-                    FROM tool_runs
-                    WHERE turn_id = ? AND screenshot_meta_json IS NOT NULL
-                    ORDER BY ordinal DESC
-                    LIMIT 1
-                    """,
-                    (turn_id,),
-                )
-            else:
-                assert isinstance(raw_run_id, str)
-                cursor = await self._db.connection.execute(
-                    """
-                    SELECT screenshot_meta_json
-                    FROM tool_runs
-                    WHERE turn_id = ? AND tool_run_id = ? AND screenshot_meta_json IS NOT NULL
-                    LIMIT 1
-                    """,
-                    (turn_id, raw_run_id.strip()),
-                )
-            row = await cursor.fetchone()
-            await cursor.close()
-            if row is None:
-                return package_tool_output(
-                    "Error: No matching browser screenshot found in the current Turn.",
-                    ok=False,
-                    exit_code=None,
-                    started_monotonic=started,
-                )
-            meta = parse_stored_screenshot_meta(row["screenshot_meta_json"])
-            if meta is None:
-                return package_tool_output(
-                    "Error: Stored screenshot metadata is invalid.",
-                    ok=False,
-                    exit_code=None,
-                    started_monotonic=started,
-                )
-            screenshot_file = resolve_screenshot_file(traces_dir, meta.relative_path)
-            if screenshot_file is None or not screenshot_file.is_file():
-                return package_tool_output(
-                    "Error: Screenshot file is no longer available on disk.",
-                    ok=False,
-                    exit_code=None,
-                    started_monotonic=started,
-                )
             try:
-                raw_bytes = await asyncio.to_thread(screenshot_file.read_bytes)
-            except OSError as exc:
+                raw_bytes = await load_turn_screenshot_bytes(
+                    self._db,
+                    traces_dir,
+                    turn_id=turn_id,
+                    tool_run_id=(
+                        raw_run_id.strip()
+                        if isinstance(raw_run_id, str) and bool(raw_run_id.strip())
+                        else None
+                    ),
+                )
+            except ImageSourceError as exc:
                 return package_tool_output(
-                    f"Error: Failed to read screenshot file: {exc}",
+                    f"Error: {exc}",
                     ok=False,
                     exit_code=None,
                     started_monotonic=started,
@@ -1422,17 +1393,15 @@ class TurnOrchestrator:
                 and active.background_task_id is not None
                 and self._background_tasks is not None
             ):
-                await self._background_tasks.continue_promoted_agent_task(
-                    task_id=active.background_task_id,
-                    title=active.background_task_title or _derive_promoted_title(user_text),
+                await self._continue_promoted_agent_task(
+                    active=active,
+                    user_text=user_text,
                     messages=messages,
                     started_monotonic=started_monotonic,
                     starting_iteration=iteration + 1,
-                    starting_tool_ordinal=tool_ordinal,
-                    initial_model_used=metrics.model_id,
+                    tool_ordinal=tool_ordinal,
+                    model_id=metrics.model_id,
                     pending_tool_calls=remaining_tool_calls,
-                    browser_context=active.browser_context,
-                    llm_role=active.llm_role,
                 )
                 return True
             return False
@@ -1496,20 +1465,51 @@ class TurnOrchestrator:
             and active.background_task_id is not None
             and self._background_tasks is not None
         ):
-            await self._background_tasks.continue_promoted_agent_task(
-                task_id=active.background_task_id,
-                title=active.background_task_title or _derive_promoted_title(user_text),
+            await self._continue_promoted_agent_task(
+                active=active,
+                user_text=user_text,
                 messages=messages,
                 started_monotonic=started_monotonic,
                 starting_iteration=iteration + 1,
-                starting_tool_ordinal=tool_ordinal,
-                initial_model_used=metrics.model_id,
+                tool_ordinal=tool_ordinal,
+                model_id=metrics.model_id,
                 pending_tool_calls=remaining_tool_calls,
-                browser_context=active.browser_context,
-                llm_role=active.llm_role,
             )
             return True
         return False
+
+    async def _continue_promoted_agent_task(
+        self,
+        *,
+        active: _ActiveTurn,
+        user_text: str,
+        messages: list[dict[str, Any]],
+        started_monotonic: float,
+        starting_iteration: int,
+        tool_ordinal: int,
+        model_id: str | None,
+        pending_tool_calls: list[LLMToolCall] | None = None,
+    ) -> None:
+        """Continue a promoted foreground Turn inside its Agent Task loop.
+
+        Centralizes the promotion hand-off so every call site threads the same
+        title, browser context, and LLM role.
+        """
+        background_tasks = self._background_tasks
+        if background_tasks is None or active.background_task_id is None:
+            return
+        await background_tasks.continue_promoted_agent_task(
+            task_id=active.background_task_id,
+            title=active.background_task_title or _derive_promoted_title(user_text),
+            messages=messages,
+            started_monotonic=started_monotonic,
+            starting_iteration=starting_iteration,
+            starting_tool_ordinal=tool_ordinal,
+            initial_model_used=model_id,
+            pending_tool_calls=pending_tool_calls,
+            browser_context=active.browser_context,
+            llm_role=active.llm_role,
+        )
 
     async def _run_turn(
         self,
@@ -1567,12 +1567,7 @@ class TurnOrchestrator:
                             error=str(exc) or type(exc).__name__,
                         )
 
-            if self._background_tasks is not None:
-                active_tool_schemas = self._tool_runner.get_foreground_tool_schemas()
-            elif self._tool_runner.browser_enabled:
-                active_tool_schemas = [*TOOL_SCHEMAS, *READ_ONLY_BROWSER_TOOL_SCHEMAS]
-            else:
-                active_tool_schemas = TOOL_SCHEMAS
+            active_tool_schemas = self._active_tool_schemas()
             assembled = await self._context_assembler.assemble(
                 active_turn_id=turn_id,
                 system_prompt=_SYSTEM_PROMPT,
@@ -1625,16 +1620,14 @@ class TurnOrchestrator:
                 and active.background_task_id is not None
                 and self._background_tasks is not None
             ):
-                await self._background_tasks.continue_promoted_agent_task(
-                    task_id=active.background_task_id,
-                    title=active.background_task_title or _derive_promoted_title(user_text),
+                await self._continue_promoted_agent_task(
+                    active=active,
+                    user_text=user_text,
                     messages=messages,
                     started_monotonic=started_monotonic,
                     starting_iteration=0,
-                    starting_tool_ordinal=tool_ordinal,
-                    initial_model_used=metrics.model_id,
-                    browser_context=active.browser_context,
-                    llm_role=active.llm_role,
+                    tool_ordinal=tool_ordinal,
+                    model_id=metrics.model_id,
                 )
                 return
 
@@ -1680,17 +1673,15 @@ class TurnOrchestrator:
                             ],
                         }
                     )
-                    await self._background_tasks.continue_promoted_agent_task(
-                        task_id=active.background_task_id,
-                        title=active.background_task_title or _derive_promoted_title(user_text),
+                    await self._continue_promoted_agent_task(
+                        active=active,
+                        user_text=user_text,
                         messages=messages,
                         started_monotonic=started_monotonic,
                         starting_iteration=iteration + 1,
-                        starting_tool_ordinal=tool_ordinal,
-                        initial_model_used=metrics.model_id,
+                        tool_ordinal=tool_ordinal,
+                        model_id=metrics.model_id,
                         pending_tool_calls=tool_calls,
-                        browser_context=active.browser_context,
-                        llm_role=active.llm_role,
                     )
                     return
 
@@ -1893,20 +1884,15 @@ class TurnOrchestrator:
                                 and active.background_task_id is not None
                                 and self._background_tasks is not None
                             ):
-                                await self._background_tasks.continue_promoted_agent_task(
-                                    task_id=active.background_task_id,
-                                    title=(
-                                        active.background_task_title
-                                        or _derive_promoted_title(user_text)
-                                    ),
+                                await self._continue_promoted_agent_task(
+                                    active=active,
+                                    user_text=user_text,
                                     messages=messages,
                                     started_monotonic=started_monotonic,
                                     starting_iteration=iteration + 1,
-                                    starting_tool_ordinal=tool_ordinal,
-                                    initial_model_used=metrics.model_id,
+                                    tool_ordinal=tool_ordinal,
+                                    model_id=metrics.model_id,
                                     pending_tool_calls=tool_calls[idx + 1 :],
-                                    browser_context=active.browser_context,
-                                    llm_role=active.llm_role,
                                 )
                                 return
                             continue
@@ -2056,19 +2042,15 @@ class TurnOrchestrator:
                         and active.background_task_id is not None
                         and self._background_tasks is not None
                     ):
-                        await self._background_tasks.continue_promoted_agent_task(
-                            task_id=active.background_task_id,
-                            title=(
-                                active.background_task_title or _derive_promoted_title(user_text)
-                            ),
+                        await self._continue_promoted_agent_task(
+                            active=active,
+                            user_text=user_text,
                             messages=messages,
                             started_monotonic=started_monotonic,
                             starting_iteration=iteration + 1,
-                            starting_tool_ordinal=tool_ordinal,
-                            initial_model_used=metrics.model_id,
+                            tool_ordinal=tool_ordinal,
+                            model_id=metrics.model_id,
                             pending_tool_calls=tool_calls[idx + 1 :],
-                            browser_context=active.browser_context,
-                            llm_role=active.llm_role,
                         )
                         return
 

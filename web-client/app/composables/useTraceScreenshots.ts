@@ -1,4 +1,5 @@
 import { onBeforeUnmount, reactive, ref } from 'vue'
+import type { ImageLightboxState } from '../types/image'
 import type { ToolRunTraceItem } from '../types/generated/types.gen'
 import type { TraceScreenshotFetchResult } from '../utils/tracesClient'
 
@@ -8,17 +9,11 @@ export interface ScreenshotPreviewState {
   error: string | null
 }
 
-export interface ScreenshotLightboxState {
-  url: string
-  alt: string
-  caption: string
-}
-
 export function useTraceScreenshots(
   getFetcher: () => ((toolRunId: string) => Promise<TraceScreenshotFetchResult>) | undefined,
 ) {
   const states = reactive<Record<string, ScreenshotPreviewState>>({})
-  const lightbox = ref<ScreenshotLightboxState | null>(null)
+  const lightbox = ref<ImageLightboxState | null>(null)
   const activeUrls = new Set<string>()
   let generation = 0
 

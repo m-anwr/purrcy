@@ -25,6 +25,8 @@ from purrcy.mcp_client import (
 )
 from purrcy.paths import resolve_paths
 from purrcy.tools import LocalToolRunner, tool_stage_label
+from purrcy.turns import TurnOrchestrator
+from purrcy.ws import ConnectionManager
 from test_browser_screenshots_and_vision import (
     _make_deps,  # pyright: ignore[reportPrivateUsage]
     _pair,  # pyright: ignore[reportPrivateUsage]
@@ -168,6 +170,92 @@ def test_vision_role_used_when_chat_lacks_vision_and_error_when_none(tmp_path: P
         assert no_vision.stream_roles == []
 
 
+def test_history_placeholder_for_assistant_message_with_text_and_attachment(
+    tmp_path: Path,
+) -> None:
+    """An assistant message with text and an attachment keeps both in later Turn history."""
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    (work_dir / "plot.png").write_bytes(_png((64, 32)))
+
+    router = _RoleRecordingLLMRouter(
+        chat_steps=[
+            [
+                LLMToolCall(
+                    call_id="call_attach_hist",
+                    name="attach_image",
+                    arguments=json.dumps({"path": "plot.png"}),
+                )
+            ],
+            [LLMTextDelta(delta="Here is your chart!")],
+        ]
+    )
+    app = create_app(
+        _make_deps(
+            tmp_path / "home",
+            router,
+            FakeMcpClientManager(),
+            extra_env={"PURRCY_TOOLS_DEFAULT_WORKING_DIR": str(work_dir)},
+        )
+    )
+    with TestClient(app) as client:
+        token = _pair(client, app)
+        with client.websocket_connect("/ws/agent", headers=ORIGIN) as ws:
+            ws.send_json({"type": "auth.hello", "token": token})
+            ws.receive_json()
+            _send(ws, "hist-1", "Show me plot.png", [])
+            _send(ws, "hist-2", "What did you show?", [])
+
+    second_turn_assistants = [
+        m for m in router.stream_messages[-1] if m["role"] == "assistant"
+    ]
+    assert second_turn_assistants[0]["content"] == (
+        "Here is your chart! [1 image attachment(s) omitted]"
+    )
+
+
+def test_explicit_vision_override_is_preferred_over_vision_capable_chat(tmp_path: Path) -> None:
+    """An explicitly configured vision role wins over a vision-capable chat model."""
+    router = _RoleRecordingLLMRouter(
+        effective_roles={"chat": "openai/gpt-4o", "vision": "openai/gpt-4.1"},
+        explicit_roles={"chat": "openai/gpt-4o", "vision": "openai/gpt-4.1"},
+    )
+    app = create_app(_make_deps(tmp_path / "home", router, FakeMcpClientManager()))
+    with TestClient(app) as client:
+        token = _pair(client, app)
+        headers = {"Authorization": f"Bearer {token}"}
+        _set_roles(
+            client,
+            headers,
+            {"chat": "openai/gpt-4o", "vision": "openai/gpt-4.1"},
+        )
+        att = client.post("/api/attachments", headers=headers, content=_png()).json()
+        with client.websocket_connect("/ws/agent", headers=ORIGIN) as ws:
+            ws.send_json({"type": "auth.hello", "token": token})
+            ws.receive_json()
+            _send(ws, "v3", "look", [att["attachment_id"]])
+    assert router.stream_roles[0] == "vision"
+
+
+def test_attach_image_tool_exposed_without_background_tasks(tmp_path: Path) -> None:
+    """attach_image stays available even when Background Tasks are disabled."""
+    paths = resolve_paths({"PURRCY_HOME": str(tmp_path / "purrcy_home")})
+    db = Database(paths.db_file)
+    router = _RoleRecordingLLMRouter()
+    orchestrator = TurnOrchestrator(
+        db=db,
+        llm_router=cast(Any, router),
+        ws_manager=ConnectionManager(),
+        background_tasks=None,
+    )
+    names = [
+        s["function"]["name"]
+        for s in orchestrator._active_tool_schemas()  # pyright: ignore[reportPrivateUsage]
+    ]
+    assert "attach_image" in names
+    assert "background_agent_spawn" not in names
+
+
 def test_attach_image_tool_schema_and_security_policy(tmp_path: Path) -> None:
     paths = resolve_paths({"PURRCY_HOME": str(tmp_path / "purrcy_home")})
     work_dir = tmp_path / "work"
@@ -190,6 +278,11 @@ def test_attach_image_tool_schema_and_security_policy(tmp_path: Path) -> None:
     cred_block = runner.check_pre_approval_block("attach_image", {"path": "~/.ssh/id_rsa"})
     assert cred_block is not None
     assert "blocked_credential_path" in cred_block
+
+    # Leading/trailing whitespace must not bypass the credential-path block.
+    padded_block = runner.check_pre_approval_block("attach_image", {"path": "  ~/.ssh/id_rsa\n"})
+    assert padded_block is not None
+    assert "blocked_credential_path" in padded_block
 
     # Normal local image is not blocked and does not require approval when not web-tainted.
     normal_img = work_dir / "chart.png"
@@ -215,6 +308,9 @@ def test_attach_image_tool_schema_and_security_policy(tmp_path: Path) -> None:
         runner.needs_approval("attach_image", {"path": str(ss_file)}, browser_context=tainted)
         is False
     )
+    # The browser-managed exemptions are reachable: they are not hard-blocked.
+    assert runner.check_pre_approval_block("attach_image", {"path": str(dl_file)}) is None
+    assert runner.check_pre_approval_block("attach_image", {"path": str(ss_file)}) is None
     assert (
         runner.needs_approval(
             "attach_image", {"latest_screenshot": True}, browser_context=tainted

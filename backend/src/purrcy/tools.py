@@ -35,7 +35,7 @@ from purrcy.browser_policy import (
     detect_browser_downloads,
     evaluate_navigation_url,
     format_browser_downloads_summary,
-    is_path_in_browser_downloads,
+    is_path_within_dir,
     is_safe_downloads_glob,
     normalize_origin,
     parse_snapshot_refs,
@@ -1454,13 +1454,41 @@ class LocalToolRunner:
         return None
 
     def _resolve_path(self, raw_path: str) -> Path:
-        candidate = Path(raw_path).expanduser()
+        candidate = Path(raw_path.strip()).expanduser()
         if candidate.is_absolute():
             return candidate
         return (self.default_working_dir / candidate).resolve()
 
     def resolve_path(self, raw_path: str) -> Path:
         return self._resolve_path(raw_path)
+
+    def _credential_upload_block(self, raw_path: str) -> str | None:
+        """Return a JSON hard-block payload when raw_path is a sensitive credential path."""
+        resolved = self._resolve_path(raw_path)
+        reason = check_credential_upload_path(resolved, host_paths=self._host_paths)
+        if reason is None:
+            return None
+        return json.dumps(
+            {
+                "error": "blocked_credential_path",
+                "path": str(resolved),
+                "message": reason,
+            }
+        )
+
+    def _is_browser_managed_image(self, raw_path: str) -> bool:
+        """Return True when raw_path lives in the browser-downloads or trace-screenshot dirs."""
+        for root in (self.browser_downloads_dir, self.browser_traces_dir):
+            if root is None:
+                continue
+            if is_path_within_dir(
+                raw_path,
+                root_dir=root,
+                default_working_dir=self.default_working_dir,
+                allow_root_dir=False,
+            ):
+                return True
+        return False
 
     def check_pre_approval_block(self, tool_name: str, args: dict[str, Any]) -> str | None:
         """Return a structured JSON error if tool_name + args is unconditionally hard-blocked."""
@@ -1496,29 +1524,19 @@ class LocalToolRunner:
             elif isinstance(raw_paths, str) and raw_paths.strip():
                 candidates = [raw_paths]
             for raw_p in candidates:
-                resolved = self._resolve_path(raw_p)
-                reason = check_credential_upload_path(resolved, host_paths=self._host_paths)
-                if reason is not None:
-                    return json.dumps(
-                        {
-                            "error": "blocked_credential_path",
-                            "path": str(resolved),
-                            "message": reason,
-                        }
-                    )
+                block = self._credential_upload_block(raw_p)
+                if block is not None:
+                    return block
         elif tool_name == "attach_image":
             raw_path = args.get("path")
-            if isinstance(raw_path, str) and raw_path.strip():
-                resolved = self._resolve_path(raw_path)
-                reason = check_credential_upload_path(resolved, host_paths=self._host_paths)
-                if reason is not None:
-                    return json.dumps(
-                        {
-                            "error": "blocked_credential_path",
-                            "path": str(resolved),
-                            "message": reason,
-                        }
-                    )
+            if (
+                isinstance(raw_path, str)
+                and raw_path.strip()
+                and not self._is_browser_managed_image(raw_path)
+            ):
+                block = self._credential_upload_block(raw_path)
+                if block is not None:
+                    return block
         return None
 
     def needs_approval(
@@ -1566,29 +1584,26 @@ class LocalToolRunner:
             return True
         if browser_context is not None and browser_context.web_tainted:
             if tool_name == "file_read":
-                return not is_path_in_browser_downloads(
+                return not is_path_within_dir(
                     str(args.get("path", "")),
-                    downloads_dir=self.browser_downloads_dir,
+                    root_dir=self.browser_downloads_dir,
                     default_working_dir=self.default_working_dir,
                     allow_root_dir=False,
                 )
             if tool_name == "attach_image":
                 raw_path = args.get("path")
                 if isinstance(raw_path, str) and raw_path.strip():
-                    in_downloads = is_path_in_browser_downloads(
+                    in_downloads = is_path_within_dir(
                         raw_path,
-                        downloads_dir=self.browser_downloads_dir,
+                        root_dir=self.browser_downloads_dir,
                         default_working_dir=self.default_working_dir,
                         allow_root_dir=False,
                     )
-                    in_screenshots = (
-                        self.browser_traces_dir is not None
-                        and is_path_in_browser_downloads(
-                            raw_path,
-                            downloads_dir=self.browser_traces_dir,
-                            default_working_dir=self.default_working_dir,
-                            allow_root_dir=False,
-                        )
+                    in_screenshots = is_path_within_dir(
+                        raw_path,
+                        root_dir=self.browser_traces_dir,
+                        default_working_dir=self.default_working_dir,
+                        allow_root_dir=False,
                     )
                     return not (in_downloads or in_screenshots)
                 return False
@@ -1596,9 +1611,9 @@ class LocalToolRunner:
                 raw_path = str(args.get("path", ".")).strip() or "."
                 return not (
                     is_safe_downloads_glob(args.get("glob"))
-                    and is_path_in_browser_downloads(
+                    and is_path_within_dir(
                         raw_path,
-                        downloads_dir=self.browser_downloads_dir,
+                        root_dir=self.browser_downloads_dir,
                         default_working_dir=self.default_working_dir,
                         allow_root_dir=True,
                     )
