@@ -37,7 +37,7 @@ class AttachmentStore:
     async def create(self, raw: bytes) -> AttachmentItem:
         """Validate, normalize to JPEG, and persist an uploaded image (unlinked until sent)."""
         if not raw:
-            raise AttachmentError("Empty upload.")
+            raise AttachmentError("No image provided.")
         if len(raw) > MAX_UPLOAD_BYTES:
             raise AttachmentError("Image is too large (max 15 MB).")
         try:

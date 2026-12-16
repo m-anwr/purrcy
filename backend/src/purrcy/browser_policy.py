@@ -390,21 +390,21 @@ def check_credential_upload_path(
     return None
 
 
-def is_path_in_browser_downloads(
+def is_path_within_dir(
     raw_path: str | Path,
     *,
-    downloads_dir: Path | None,
+    root_dir: Path | None,
     default_working_dir: Path | None = None,
     allow_root_dir: bool = False,
 ) -> bool:
-    """Return True iff raw_path canonically resolves inside Purrcy's browser-downloads dir."""
-    if downloads_dir is None:
+    """Return True iff raw_path canonically resolves inside the given root directory."""
+    if root_dir is None:
         return False
     raw_str = str(raw_path).strip()
     if not raw_str:
         return False
     try:
-        canonical_root = downloads_dir.expanduser().resolve()
+        canonical_root = root_dir.expanduser().resolve()
         candidate = Path(raw_str).expanduser()
         if not candidate.is_absolute():
             base = default_working_dir if default_working_dir is not None else Path.cwd()

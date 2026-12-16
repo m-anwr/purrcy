@@ -1,7 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import AttachmentThumb from '../app/components/AttachmentThumb.vue'
-import BrowserScreenshotLightbox from '../app/components/BrowserScreenshotLightbox.vue'
+import ImageLightbox from '../app/components/ImageLightbox.vue'
 import TimelineBubble from '../app/components/TimelineBubble.vue'
 import { deleteAttachment } from '../app/utils/attachmentsClient'
 import { RealtimeSession } from '../app/utils/realtimeSession'
@@ -162,17 +162,17 @@ describe('AttachmentThumb delete control', () => {
   })
 })
 
-describe('BrowserScreenshotLightbox delete control', () => {
+describe('ImageLightbox delete control', () => {
   it('shows Delete button and inline error when canDelete is true, and hides it otherwise', async () => {
-    const readOnly = mount(BrowserScreenshotLightbox, {
+    const readOnly = mount(ImageLightbox, {
       props: {
         lightbox: { url: 'blob:1', alt: 'Shot', caption: 'Shot' },
       },
     })
-    expect(readOnly.find('[data-testid="screenshot-lightbox-delete"]').exists()).toBe(false)
+    expect(readOnly.find('[data-testid="image-lightbox-delete"]').exists()).toBe(false)
     readOnly.unmount()
 
-    const deletable = mount(BrowserScreenshotLightbox, {
+    const deletable = mount(ImageLightbox, {
       props: {
         lightbox: { url: 'blob:2', alt: 'Attached image', caption: 'Attached image' },
         canDelete: true,
@@ -180,9 +180,9 @@ describe('BrowserScreenshotLightbox delete control', () => {
         error: 'Could not delete',
       },
     })
-    const delBtn = deletable.find('[data-testid="screenshot-lightbox-delete"]')
+    const delBtn = deletable.find('[data-testid="image-lightbox-delete"]')
     expect(delBtn.exists()).toBe(true)
-    expect(deletable.find('[data-testid="screenshot-lightbox-error"]').text()).toBe('Could not delete')
+    expect(deletable.find('[data-testid="image-lightbox-error"]').text()).toBe('Could not delete')
 
     await delBtn.trigger('click')
     expect(deletable.emitted('delete')).toHaveLength(1)

@@ -208,21 +208,18 @@ class Tier1ContextAssembler:
             """
             SELECT m.seq, m.turn_id, m.role,
                    CASE
-                       WHEN m.content = '' THEN COALESCE(
-                           (SELECT '[' || COUNT(*) || ' image attachment(s) omitted]'
-                            FROM attachments a WHERE a.message_id = m.message_id
-                            HAVING COUNT(*) > 0),
-                           ''
-                       )
-                       ELSE m.content || COALESCE(
-                           (SELECT ' [' || COUNT(*) || ' image attachment(s) omitted]'
-                            FROM attachments a WHERE a.message_id = m.message_id
-                            HAVING COUNT(*) > 0),
-                           ''
-                       )
+                       WHEN m.content = '' THEN COALESCE(a.attachment_note, '')
+                       ELSE m.content || COALESCE(' ' || a.attachment_note, '')
                    END AS content
             FROM timeline_messages m
             INNER JOIN turns t ON t.turn_id = m.turn_id
+            LEFT JOIN (
+                SELECT message_id,
+                       '[' || COUNT(*) || ' image attachment(s) omitted]' AS attachment_note
+                FROM attachments
+                GROUP BY message_id
+                HAVING COUNT(*) > 0
+            ) a ON a.message_id = m.message_id
             WHERE t.status IN ('completed', 'backgrounded')
               AND m.turn_id != ?
             ORDER BY m.seq DESC

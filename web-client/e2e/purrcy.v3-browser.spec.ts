@@ -140,11 +140,11 @@ test.describe.serial('Purrcy Browser Automation full-stack E2E suite', () => {
 
     // Clicking thumbnail opens full-size lightbox and closes cleanly
     await traceDialog.getByTestId('tool-run-screenshot-thumb-btn').click()
-    const lightbox = page.getByTestId('screenshot-lightbox')
+    const lightbox = page.getByTestId('image-lightbox')
     await expect(lightbox).toBeVisible()
     await expect(lightbox.locator('img')).toHaveAttribute('src', /^blob:/)
 
-    await lightbox.getByTestId('screenshot-lightbox-close').click()
+    await lightbox.getByTestId('image-lightbox-close').click()
     await expect(lightbox).toBeHidden()
   })
 })

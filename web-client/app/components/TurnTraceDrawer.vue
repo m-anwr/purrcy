@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import BrowserScreenshotLightbox from './BrowserScreenshotLightbox.vue'
+import ImageLightbox from './ImageLightbox.vue'
 import BrowserTraceRunDetails from './BrowserTraceRunDetails.vue'
 import { useTraceScreenshots } from '../composables/useTraceScreenshots'
 import type { ToolRunTraceItem, TurnTraceResponse } from '../types/generated/types.gen'
@@ -687,7 +687,7 @@ watch(
         </template>
       </div>
 
-      <BrowserScreenshotLightbox
+      <ImageLightbox
         :lightbox="lightbox"
         @close="closeLightbox"
       />

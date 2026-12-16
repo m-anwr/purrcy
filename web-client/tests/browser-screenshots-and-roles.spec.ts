@@ -318,9 +318,9 @@ describe('Lazy authenticated Blob screenshot previews in Trace Drawers', () => {
 
     // Click thumbnail -> opens full-size lightbox
     await wrapper.find('[data-testid="tool-run-screenshot-thumb-btn"]').trigger('click')
-    expect(wrapper.find('[data-testid="screenshot-lightbox"]').exists()).toBe(true)
-    await wrapper.find('[data-testid="screenshot-lightbox-close"]').trigger('click')
-    expect(wrapper.find('[data-testid="screenshot-lightbox"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="image-lightbox"]').exists()).toBe(true)
+    await wrapper.find('[data-testid="image-lightbox-close"]').trigger('click')
+    expect(wrapper.find('[data-testid="image-lightbox"]').exists()).toBe(false)
 
     // Expand second row (available=false) -> shows muted "Screenshot expired" placeholder without fetching
     await toggles[1]!.trigger('click')
