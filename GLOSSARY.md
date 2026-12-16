@@ -75,3 +75,7 @@ _Avoid_: User browser profile, shared browser session, browser cache
 **Browser Handoff**:
 An explicit pause during browser automation where the **Host Node** yields control of the active page to the user in a headed workstation browser window to complete login, 2FA, passkeys, or anti-bot checks, then resumes headless execution once the user finishes.
 _Avoid_: Interactive takeover, manual override, remote browser session
+
+**Attachment**:
+An image the user adds to a **Timeline** message (up to 4 per message; JPEG/PNG/WebP/GIF), uploaded to the **Host Node** over authenticated HTTP, normalized, stored on disk until the user deletes it, and shown as thumbnails on every **Paired Device**. Only the **Turn** it belongs to receives the pixels in model context; later **Turns** see a text placeholder.
+_Avoid_: Upload, file, media, picture

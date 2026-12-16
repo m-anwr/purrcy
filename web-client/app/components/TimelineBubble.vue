@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { renderSafeMarkdown } from '../utils/markdown'
+import type { AttachmentItem } from '../types/generated/types.gen'
+import { CHAT_MARKDOWN_OPTIONS, CHAT_MARKDOWN_PLUGINS } from '../utils/chatMarkdown'
 
 const props = withDefaults(
   defineProps<{
@@ -9,15 +10,20 @@ const props = withDefaults(
     createdAt: string
     turnId?: string | null
     showInspectTrace?: boolean
+    attachments?: AttachmentItem[]
+    loadAttachment?: (attachmentId: string) => Promise<Blob | null>
   }>(),
   {
     turnId: null,
     showInspectTrace: true,
+    attachments: () => [],
+    loadAttachment: undefined,
   },
 )
 
 const emit = defineEmits<{
   inspectTrace: [turnId: string]
+  openImage: [url: string]
 }>()
 
 const actionsRevealed = ref(false)
@@ -27,8 +33,6 @@ const authorLabel = computed(() => (props.role === 'user' ? 'You' : 'Purrcy'))
 const canInspectTrace = computed(
   () => props.role === 'assistant' && Boolean(props.turnId) && props.showInspectTrace,
 )
-
-const renderedHtml = computed(() => renderSafeMarkdown(props.content))
 
 const formattedTime = computed(() => {
   const date = new Date(props.createdAt)
@@ -90,13 +94,35 @@ function handleInspectTrace(): void {
           </time>
         </header>
 
-        <!-- eslint-disable vue/no-v-html -->
         <div
-          class="purrcy-markdown break-words"
-          :data-role="role"
-          v-html="renderedHtml"
+          v-if="attachments.length && loadAttachment"
+          data-testid="bubble-attachments"
+          class="mb-2 flex flex-wrap gap-2"
+        >
+          <AttachmentThumb
+            v-for="att in attachments"
+            :key="att.attachment_id"
+            :load="() => loadAttachment!(att.attachment_id)"
+            :width="att.width"
+            :height="att.height"
+            @open="(url) => emit('openImage', url)"
+          />
+        </div>
+        <Markdown
+          v-if="role === 'assistant'"
+          :value="content"
+          :options="CHAT_MARKDOWN_OPTIONS"
+          :plugins="CHAT_MARKDOWN_PLUGINS"
+          class="break-words *:first:mt-0 *:last:mb-0"
+          data-role="assistant"
         />
-        <!-- eslint-enable vue/no-v-html -->
+        <p
+          v-else
+          class="whitespace-pre-wrap break-words"
+          data-role="user"
+        >
+          {{ content }}
+        </p>
       </div>
 
       <div

@@ -257,6 +257,45 @@
         "title": "ApprovalRespondEvent",
         "type": "object"
       },
+      "AttachmentDiagnostics": {
+        "properties": {
+          "count": {
+            "default": 0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "total_bytes": {
+            "default": 0,
+            "title": "Total Bytes",
+            "type": "integer"
+          }
+        },
+        "title": "AttachmentDiagnostics",
+        "type": "object"
+      },
+      "AttachmentItem": {
+        "properties": {
+          "attachment_id": {
+            "title": "Attachment Id",
+            "type": "string"
+          },
+          "height": {
+            "title": "Height",
+            "type": "integer"
+          },
+          "width": {
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "attachment_id",
+          "width",
+          "height"
+        ],
+        "title": "AttachmentItem",
+        "type": "object"
+      },
       "AuthHelloEvent": {
         "properties": {
           "token": {
@@ -886,6 +925,9 @@
       },
       "DiagnosticsResponse": {
         "properties": {
+          "attachments": {
+            "$ref": "#/components/schemas/AttachmentDiagnostics"
+          },
           "browser": {
             "$ref": "#/components/schemas/BrowserDiagnostics"
           },
@@ -1719,6 +1761,14 @@
       },
       "PromptSendEvent": {
         "properties": {
+          "attachment_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 4,
+            "title": "Attachment Ids",
+            "type": "array"
+          },
           "client_msg_id": {
             "title": "Client Msg Id",
             "type": "string"
@@ -2423,6 +2473,13 @@
       },
       "TimelineMessageEvent": {
         "properties": {
+          "attachments": {
+            "items": {
+              "$ref": "#/components/schemas/AttachmentItem"
+            },
+            "title": "Attachments",
+            "type": "array"
+          },
           "client_msg_id": {
             "anyOf": [
               {
@@ -2495,6 +2552,13 @@
       },
       "TimelineMessageItem": {
         "properties": {
+          "attachments": {
+            "items": {
+              "$ref": "#/components/schemas/AttachmentItem"
+            },
+            "title": "Attachments",
+            "type": "array"
+          },
           "client_msg_id": {
             "anyOf": [
               {
@@ -3103,6 +3167,111 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/attachments": {
+      "post": {
+        "description": "Upload one image as the raw request body; returns an id for prompt.send.",
+        "operationId": "uploadAttachment",
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachmentItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Upload Attachment",
+        "tags": [
+          "attachments"
+        ]
+      }
+    },
+    "/api/attachments/{attachment_id}": {
+      "delete": {
+        "operationId": "deleteAttachment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "attachment_id",
+            "required": true,
+            "schema": {
+              "title": "Attachment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Attachment",
+        "tags": [
+          "attachments"
+        ]
+      },
+      "get": {
+        "operationId": "getAttachment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "attachment_id",
+            "required": true,
+            "schema": {
+              "title": "Attachment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Attachment",
+        "tags": [
+          "attachments"
+        ]
+      }
+    },
     "/api/auth/devices": {
       "get": {
         "operationId": "listPairedDevices",

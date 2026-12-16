@@ -71,6 +71,10 @@ class HostPaths:
         return self.data_dir / "browser-traces"
 
     @property
+    def attachments_dir(self) -> Path:
+        return self.data_dir / "attachments"
+
+    @property
     def admin_sock(self) -> Path:
         if self.runtime_dir is not None:
             return self.runtime_dir / "admin.sock"

@@ -14,6 +14,7 @@ from uuid import uuid4
 from fastapi import WebSocket
 
 from purrcy.approvals import ApprovalCoordinator, ApprovalDecision
+from purrcy.attachments import AttachmentError, AttachmentStore
 from purrcy.background_tasks import (
     BackgroundTaskCapacityError,
     BackgroundTaskManager,
@@ -40,7 +41,7 @@ from purrcy.contracts import (
 )
 from purrcy.db import Database
 from purrcy.deps import LLMRouter, ToolCapableLLMRouter
-from purrcy.llm import LLMStepMetadata, LLMTextDelta, LLMToolCall
+from purrcy.llm import LLMStepMetadata, LLMTextDelta, LLMToolCall, model_supports_vision
 from purrcy.mcp_client import BrowserLeaseManager
 from purrcy.memory import RollingSummaryService, Tier1ContextAssembler
 from purrcy.tier2_memory import (
@@ -158,6 +159,8 @@ class _ActiveTurn:
     background_task_title: str | None = None
     task: asyncio.Task[None] | None = None
     browser_context: BrowserExecutionContext = field(default_factory=BrowserExecutionContext)
+    attachment_ids: list[str] = field(default_factory=_empty_str_list)
+    llm_role: str = "chat"
 
 
 def _derive_promoted_title(user_text: str) -> str:
@@ -219,6 +222,7 @@ def _item_to_ws_event(item: TimelineMessageItem, *, is_final: bool = True) -> Ti
         created_at=item.created_at,
         client_msg_id=item.client_msg_id,
         is_final=is_final,
+        attachments=item.attachments,
     )
 
 
@@ -240,7 +244,9 @@ class TurnOrchestrator:
         rolling_summary: RollingSummaryService | None = None,
         tier2_store: Tier2MemoryStore | None = None,
         tier2_extractor: Tier2MemoryExtractor | None = None,
+        attachments: AttachmentStore | None = None,
     ) -> None:
+        self._attachments = attachments
         self._db = db
         self._llm_router = llm_router
         self._ws_manager = ws_manager
@@ -338,7 +344,7 @@ class TurnOrchestrator:
         has_more = len(rows) > limit
         sliced = list(reversed(rows[:limit])) if reverse_rows else rows[:limit]
         return TimelineResponse(
-            messages=[_row_to_timeline_item(row) for row in sliced],
+            messages=await self._hydrate([_row_to_timeline_item(row) for row in sliced]),
             latest_seq=latest,
             has_more=has_more,
         )
@@ -349,8 +355,10 @@ class TurnOrchestrator:
         client_msg_id: str,
         text: str,
         sender: WebSocket,
+        attachment_ids: list[str] | None = None,
     ) -> None:
         cleaned_id = client_msg_id.strip()
+        cleaned_attachment_ids = list(attachment_ids or [])
         cleaned_text = text.strip()
         if not cleaned_id or not cleaned_text:
             err = TurnErrorEvent(
@@ -367,6 +375,7 @@ class TurnOrchestrator:
             existing_user = await self._find_by_client_msg_id(cleaned_id)
             if existing_user is not None:
                 # Idempotent replay: return persisted user message and assistant reply if present
+                (existing_user,) = await self._hydrate([existing_user])
                 await sender.send_json(_item_to_ws_event(existing_user).model_dump(mode="json"))
                 if existing_user.turn_id is not None:
                     existing_assistants = await self._find_assistants_for_turn(
@@ -398,6 +407,14 @@ class TurnOrchestrator:
                 await sender.send_json(busy.model_dump(mode="json"))
                 return
 
+            llm_role = "chat"
+            if cleaned_attachment_ids:
+                rejection = await self._check_attachments(cleaned_attachment_ids)
+                if isinstance(rejection, TurnErrorEvent):
+                    await sender.send_json(rejection.model_dump(mode="json"))
+                    return
+                llm_role = rejection
+
             injected_notifications: list[BackgroundTaskNotification] = []
             if self._background_tasks is not None:
                 injected_notifications = (
@@ -422,6 +439,9 @@ class TurnOrchestrator:
                 client_msg_id=cleaned_id,
                 created_at=started_at,
             )
+            if cleaned_attachment_ids and self._attachments is not None:
+                await self._attachments.link(cleaned_attachment_ids, user_item.message_id)
+                (user_item,) = await self._hydrate([user_item])
             await self._db.connection.commit()
 
             initial_stage_text = (
@@ -436,6 +456,8 @@ class TurnOrchestrator:
                 user_text=cleaned_text,
                 started_monotonic=started_monotonic,
                 browser_context=BrowserExecutionContext(web_tainted=initial_web_tainted),
+                attachment_ids=cleaned_attachment_ids,
+                llm_role=llm_role,
             )
             self._active = active
 
@@ -466,6 +488,51 @@ class TurnOrchestrator:
                     injected_notifications=injected_notifications or None,
                 )
             )
+
+    async def _hydrate(self, items: list[TimelineMessageItem]) -> list[TimelineMessageItem]:
+        if self._attachments is None or not items:
+            return items
+        by_message = await self._attachments.for_messages([i.message_id for i in items])
+        return [
+            i.model_copy(update={"attachments": by_message[i.message_id]})
+            if i.message_id in by_message
+            else i
+            for i in items
+        ]
+
+    async def _check_attachments(self, attachment_ids: list[str]) -> TurnErrorEvent | str:
+        """Validate attachments and pick the LLM role; return a TurnErrorEvent on rejection."""
+
+        def _reject(code: str, message: str) -> TurnErrorEvent:
+            return TurnErrorEvent(
+                type="turn.error", turn_id=None, code=code, message=message, retryable=False
+            )
+
+        if self._attachments is None:
+            return _reject(
+                "attachments_unavailable", "Attachments are not enabled on this Host Node."
+            )
+        try:
+            await self._attachments.validate_unlinked(attachment_ids)
+        except AttachmentError as exc:
+            return _reject("invalid_attachment", str(exc))
+
+        def _model(role: str) -> str | None:
+            getter = getattr(self._llm_router, "effective_model_for_role", None)
+            val = getter(role) if callable(getter) else None
+            return val.strip() if isinstance(val, str) and val.strip() else None
+
+        checker = getattr(self._llm_router, "has_explicit_role_override", None)
+        has_vision_override = bool(checker("vision")) if callable(checker) else False
+        if model_supports_vision(_model("chat")):
+            return "chat"
+        if has_vision_override or model_supports_vision(_model("vision")):
+            return "vision"
+        return _reject(
+            "vision_unavailable",
+            "Neither the chat model nor the vision role supports images. "
+            "Configure a vision model in Settings.",
+        )
 
     async def respond_approval(
         self,
@@ -738,7 +805,7 @@ class TurnOrchestrator:
             await self._emit_delta(active, delta)
 
         if isinstance(self._llm_router, ToolCapableLLMRouter):
-            async for item in self._llm_router.stream_with_tools("chat", messages, tools):
+            async for item in self._llm_router.stream_with_tools(active.llm_role, messages, tools):
                 if isinstance(item, LLMTextDelta):
                     if not item.delta:
                         continue
@@ -749,7 +816,7 @@ class TurnOrchestrator:
                 else:
                     tool_calls.append(item)
         else:
-            async for delta in self._llm_router.stream_complete("chat", messages):
+            async for delta in self._llm_router.stream_complete(active.llm_role, messages):
                 if not delta:
                     continue
                 step_text += delta
@@ -1202,6 +1269,7 @@ class TurnOrchestrator:
                     initial_model_used=metrics.model_id,
                     pending_tool_calls=remaining_tool_calls,
                     browser_context=active.browser_context,
+                    llm_role=active.llm_role,
                 )
                 return True
             return False
@@ -1275,6 +1343,7 @@ class TurnOrchestrator:
                 initial_model_used=metrics.model_id,
                 pending_tool_calls=remaining_tool_calls,
                 browser_context=active.browser_context,
+                llm_role=active.llm_role,
             )
             return True
         return False
@@ -1350,6 +1419,21 @@ class TurnOrchestrator:
                 synthetic_user_prompt=synthetic_user_prompt,
             )
             messages = assembled.messages
+            if active.attachment_ids and self._attachments is not None:
+                data_urls = await self._attachments.data_urls(active.attachment_ids)
+                for idx in range(len(messages) - 1, -1, -1):
+                    if messages[idx].get("role") == "user":
+                        messages[idx] = {
+                            "role": "user",
+                            "content": [
+                                {"type": "text", "text": str(messages[idx].get("content") or "")},
+                                *(
+                                    {"type": "image_url", "image_url": {"url": u}}
+                                    for u in data_urls
+                                ),
+                            ],
+                        }
+                        break
             trace_payload = dict(assembled.memory_trace)
             if self._tier2_extractor is not None:
                 trace_payload["drain_waited_ms"] = drain_waited_ms
@@ -1372,6 +1456,7 @@ class TurnOrchestrator:
                     starting_tool_ordinal=tool_ordinal,
                     initial_model_used=metrics.model_id,
                     browser_context=active.browser_context,
+                    llm_role=active.llm_role,
                 )
                 return
 
@@ -1427,6 +1512,7 @@ class TurnOrchestrator:
                         initial_model_used=metrics.model_id,
                         pending_tool_calls=tool_calls,
                         browser_context=active.browser_context,
+                        llm_role=active.llm_role,
                     )
                     return
 
@@ -1642,6 +1728,7 @@ class TurnOrchestrator:
                                     initial_model_used=metrics.model_id,
                                     pending_tool_calls=tool_calls[idx + 1 :],
                                     browser_context=active.browser_context,
+                                    llm_role=active.llm_role,
                                 )
                                 return
                             continue
@@ -1797,6 +1884,7 @@ class TurnOrchestrator:
                             initial_model_used=metrics.model_id,
                             pending_tool_calls=tool_calls[idx + 1 :],
                             browser_context=active.browser_context,
+                            llm_role=active.llm_role,
                         )
                         return
 

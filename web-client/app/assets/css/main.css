@@ -28,43 +28,6 @@
 }
 
 /* Semantic markdown typography inside Timeline bubbles */
-.purrcy-markdown :not(pre) > code {
-  border-radius: var(--radius-sm);
-  background-color: var(--ui-bg-elevated);
-  color: var(--ui-text-highlighted);
-  padding: 0.125rem 0.25rem;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-}
-
-.purrcy-markdown pre {
-  margin-block: 0.5rem;
-  overflow-x: auto;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--ui-border);
-  background-color: var(--ui-bg-elevated);
-  color: var(--ui-text-highlighted);
-  padding: 0.75rem;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: 1.5;
-}
-
-.purrcy-markdown pre code {
-  background-color: transparent;
-  color: inherit;
-  padding: 0;
-  border-radius: 0;
-  font-size: inherit;
-}
-
-.purrcy-markdown[data-role="user"] :not(pre) > code,
-.purrcy-markdown[data-role="user"] pre {
-  border-color: color-mix(in oklab, currentColor 22%, transparent);
-  background-color: color-mix(in oklab, currentColor 14%, transparent);
-  color: inherit;
-}
-
 html,
 body,
 #__nuxt {

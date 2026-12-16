@@ -305,6 +305,7 @@ export class TimelineController {
           content: event.content,
           client_msg_id: event.client_msg_id ?? null,
           created_at: event.created_at,
+          attachments: event.attachments ?? [],
         })
         if (event.seq > this.latestSeq) {
           this.latestSeq = event.seq

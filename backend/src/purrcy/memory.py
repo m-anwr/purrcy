@@ -206,7 +206,13 @@ class Tier1ContextAssembler:
     async def _load_completed_turns_desc(self, *, exclude_turn_id: str) -> list[CompletedTurnPair]:
         cursor = await self._db.connection.execute(
             """
-            SELECT m.seq, m.turn_id, m.role, m.content
+            SELECT m.seq, m.turn_id, m.role,
+                   m.content || COALESCE(
+                       (SELECT ' [' || COUNT(*) || ' image attachment(s) omitted]'
+                        FROM attachments a WHERE a.message_id = m.message_id
+                        HAVING COUNT(*) > 0),
+                       ''
+                   ) AS content
             FROM timeline_messages m
             INNER JOIN turns t ON t.turn_id = m.turn_id
             WHERE t.status IN ('completed', 'backgrounded')

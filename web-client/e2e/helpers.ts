@@ -93,7 +93,7 @@ export async function pairViaDeepLink(
 }
 
 export async function sendComposerPrompt(page: Page, prompt: string): Promise<void> {
-  const input = page.locator('footer input')
+  const input = page.locator('footer input[type="text"]')
   await expect(input).toBeEnabled()
   await input.fill(prompt)
   await page.getByRole('button', { name: 'Send', exact: true }).click()

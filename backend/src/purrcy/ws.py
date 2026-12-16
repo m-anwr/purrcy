@@ -138,6 +138,7 @@ async def handle_agent_websocket(websocket: WebSocket) -> None:
                     client_msg_id=event.client_msg_id,
                     text=event.text,
                     sender=websocket,
+                    attachment_ids=event.attachment_ids,
                 )
             elif isinstance(event, TurnCancelEvent):
                 await turns.cancel_turn(event.turn_id)

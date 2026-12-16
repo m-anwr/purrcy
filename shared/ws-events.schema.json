@@ -256,6 +256,29 @@
       "title": "ApprovalRespondEvent",
       "type": "object"
     },
+    "AttachmentItem": {
+      "properties": {
+        "attachment_id": {
+          "title": "Attachment Id",
+          "type": "string"
+        },
+        "height": {
+          "title": "Height",
+          "type": "integer"
+        },
+        "width": {
+          "title": "Width",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "attachment_id",
+        "width",
+        "height"
+      ],
+      "title": "AttachmentItem",
+      "type": "object"
+    },
     "AuthHelloEvent": {
       "properties": {
         "token": {
@@ -663,6 +686,14 @@
     },
     "PromptSendEvent": {
       "properties": {
+        "attachment_ids": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 4,
+          "title": "Attachment Ids",
+          "type": "array"
+        },
         "client_msg_id": {
           "title": "Client Msg Id",
           "type": "string"
@@ -823,6 +854,13 @@
     },
     "TimelineMessageEvent": {
       "properties": {
+        "attachments": {
+          "items": {
+            "$ref": "#/$defs/AttachmentItem"
+          },
+          "title": "Attachments",
+          "type": "array"
+        },
         "client_msg_id": {
           "anyOf": [
             {

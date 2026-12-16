@@ -81,6 +81,11 @@ class BrowserDiagnostics(BaseModel):
     blocked_origins: list[str] = Field(default_factory=list)
 
 
+class AttachmentDiagnostics(BaseModel):
+    count: int = 0
+    total_bytes: int = 0
+
+
 class DiagnosticsResponse(BaseModel):
     status: Literal["ok", "degraded"]
     version: str
@@ -94,6 +99,7 @@ class DiagnosticsResponse(BaseModel):
     model: ModelDiagnostics
     memory_queue: MemoryQueueDiagnostics
     browser: BrowserDiagnostics
+    attachments: AttachmentDiagnostics = Field(default_factory=AttachmentDiagnostics)
 
 
 # --- Auth & Paired Device REST contracts ---
@@ -141,6 +147,12 @@ class DevicePruneResponse(BaseModel):
 # --- Timeline REST contracts ---
 
 
+class AttachmentItem(BaseModel):
+    attachment_id: str
+    width: int
+    height: int
+
+
 class TimelineMessageItem(BaseModel):
     seq: int
     message_id: str
@@ -149,6 +161,7 @@ class TimelineMessageItem(BaseModel):
     content: str
     client_msg_id: str | None = None
     created_at: str
+    attachments: list[AttachmentItem] = Field(default_factory=list[AttachmentItem])
 
 
 class TimelineResponse(BaseModel):
@@ -362,6 +375,7 @@ class PromptSendEvent(BaseModel):
     type: Literal["prompt.send"]
     client_msg_id: str
     text: str
+    attachment_ids: list[str] = Field(default_factory=list, max_length=4)
 
 
 class TurnCancelEvent(BaseModel):
@@ -543,6 +557,7 @@ class TimelineMessageEvent(BaseModel):
     created_at: str
     client_msg_id: str | None = None
     is_final: bool = True
+    attachments: list[AttachmentItem] = Field(default_factory=list[AttachmentItem])
 
 
 class ApprovalRequestEvent(PendingApprovalSnapshot):

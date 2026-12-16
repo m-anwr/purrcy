@@ -173,6 +173,14 @@ class FakeLLMRouter:
             self._chat_model = chat_model
             self._chat_provider = chat_model.split("/", 1)[0] if "/" in chat_model else "fake"
 
+    def effective_model_for_role(self, role: str) -> str | None:
+        del role
+        return self._chat_model
+
+    def has_explicit_role_override(self, role: str) -> bool:
+        del role
+        return False
+
     async def complete(self, role: str, messages: list[dict[str, Any]]) -> str:
         joined = "\n".join(str(m.get("content", "")) for m in messages)
         if role == "memory_extraction":
@@ -417,6 +425,17 @@ class FakeLLMRouter:
                     call_id="e2e_browser_nav_ss",
                     name="browser_navigate",
                     arguments=json.dumps({"url": "https://docs.example.com/dashboard"}),
+                )
+                return
+
+            if "[MARKDOWN_TEST]" in last_user_text:
+                yield LLMTextDelta(
+                    delta=(
+                        "## What the page says\n\n"
+                        "| Feature | Detail |\n"
+                        "|---|---|\n"
+                        "| Advanced kernel | `linux-cachyos` |\n"
+                    )
                 )
                 return
 

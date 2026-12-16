@@ -10,6 +10,7 @@ from purrcy import PROTOCOL_VERSION, __version__
 from purrcy.browser_runtime import inspect_browser_runtime
 from purrcy.config import HostConfig
 from purrcy.contracts import (
+    AttachmentDiagnostics,
     BrowserDiagnostics,
     DatabaseDiagnostics,
     DiagnosticsResponse,
@@ -161,6 +162,20 @@ async def collect_diagnostics(
     overall_ok = sqlite_diag.ready and qdrant_diag.ready and secret_diag.ready and tunnel_ok
     overall_status: Literal["ok", "degraded"] = "ok" if overall_ok else "degraded"
 
+    attachment_diag = AttachmentDiagnostics()
+    try:
+        cursor = await db.connection.execute(
+            "SELECT COUNT(*) AS n, COALESCE(SUM(byte_size), 0) AS total FROM attachments"
+        )
+        row = await cursor.fetchone()
+        await cursor.close()
+        if row is not None:
+            attachment_diag = AttachmentDiagnostics(
+                count=int(row["n"]), total_bytes=int(row["total"])
+            )
+    except Exception:
+        pass
+
     return DiagnosticsResponse(
         status=overall_status,
         version=__version__,
@@ -174,4 +189,5 @@ async def collect_diagnostics(
         model=model_diag,
         memory_queue=memory_queue_diag,
         browser=browser_diag,
+        attachments=attachment_diag,
     )

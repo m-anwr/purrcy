@@ -14,6 +14,14 @@ import {
   fetchTraceScreenshot,
   fetchTurnTrace,
 } from '~/utils/tracesClient'
+import {
+  ACCEPTED_IMAGE_TYPES,
+  MAX_ATTACHMENTS,
+  deleteAttachment,
+  fetchAttachmentBlob,
+  isAcceptedImage,
+  uploadAttachment,
+} from '~/utils/attachmentsClient'
 import { canMoveTurnToBackground, getInspectableAssistantSeqs } from '~/utils/timeline'
 
 const { $pwa } = useNuxtApp()
@@ -34,6 +42,104 @@ const bgTraceDrawerOpen = ref(false)
 const inspectedBackgroundTaskId = ref<string | null>(null)
 const draft = ref(loadComposerDraft())
 const timelineScrollEl = ref<HTMLElement | null>(null)
+
+interface ComposerImage {
+  key: string
+  previewUrl: string
+  status: 'uploading' | 'ready' | 'error'
+  attachmentId: string | null
+  error: string | null
+}
+
+const composerImages = ref<ComposerImage[]>([])
+const fileInput = ref<HTMLInputElement | null>(null)
+const dragActive = ref(false)
+const lightboxImage = ref<{ url: string, alt: string, caption: string } | null>(null)
+const composerNotice = ref<string | null>(null)
+const authFetch = (hostUrl: string, path: string, init?: RequestInit) =>
+  client.authorizedFetch(hostUrl, path, init)
+
+const imagesUploading = computed(() => composerImages.value.some(i => i.status === 'uploading'))
+const readyAttachmentIds = computed(() =>
+  composerImages.value.flatMap(i => (i.attachmentId ? [i.attachmentId] : [])),
+)
+
+async function addImageFiles(files: File[]): Promise<void> {
+  composerNotice.value = null
+  const images = files.filter(isAcceptedImage)
+  if (images.length < files.length) {
+    composerNotice.value = 'Only JPEG, PNG, WebP and GIF images can be attached.'
+  }
+  const room = MAX_ATTACHMENTS - composerImages.value.length
+  if (images.length > room) {
+    composerNotice.value = `You can attach up to ${MAX_ATTACHMENTS} images.`
+  }
+  for (const file of images.slice(0, Math.max(room, 0))) {
+    const entry = reactive<ComposerImage>({
+      key: crypto.randomUUID(),
+      previewUrl: URL.createObjectURL(file),
+      status: 'uploading',
+      attachmentId: null,
+      error: null,
+    })
+    composerImages.value.push(entry)
+    try {
+      const item = await uploadAttachment(authFetch, activeHostUrl.value, file)
+      entry.attachmentId = item.attachment_id
+      entry.status = 'ready'
+    }
+    catch (error) {
+      entry.status = 'error'
+      entry.error = error instanceof Error ? error.message : 'Upload failed'
+    }
+  }
+}
+
+function removeComposerImage(key: string): void {
+  const idx = composerImages.value.findIndex(i => i.key === key)
+  const entry = composerImages.value[idx]
+  if (!entry) return
+  composerImages.value.splice(idx, 1)
+  URL.revokeObjectURL(entry.previewUrl)
+  if (entry.attachmentId) {
+    void deleteAttachment(authFetch, activeHostUrl.value, entry.attachmentId)
+  }
+}
+
+function clearComposerImages(): void {
+  for (const entry of composerImages.value) URL.revokeObjectURL(entry.previewUrl)
+  composerImages.value = []
+}
+
+function onFilePicked(event: Event): void {
+  const input = event.target as HTMLInputElement
+  void addImageFiles(Array.from(input.files ?? []))
+  input.value = ''
+}
+
+function onPaste(event: ClipboardEvent): void {
+  const files = Array.from(event.clipboardData?.files ?? []).filter(isAcceptedImage)
+  if (files.length) {
+    event.preventDefault()
+    void addImageFiles(files)
+  }
+}
+
+function onDrop(event: DragEvent): void {
+  dragActive.value = false
+  const files = Array.from(event.dataTransfer?.files ?? [])
+  if (files.length) void addImageFiles(files)
+}
+
+function loadAttachmentBlob(attachmentId: string): Promise<Blob | null> {
+  return fetchAttachmentBlob(authFetch, activeHostUrl.value, attachmentId)
+}
+
+function openImage(url: string): void {
+  lightboxImage.value = { url, alt: 'Attached image', caption: 'Attached image' }
+}
+
+onBeforeUnmount(clearComposerImages)
 
 function openTurnTrace(turnId: string): void {
   inspectedTurnId.value = turnId
@@ -182,12 +288,17 @@ function handleSubmit(): void {
     return
   }
   const text = draft.value.trim()
-  if (!text) {
+  if (!text || imagesUploading.value) {
     return
   }
-  if (sendPrompt(text)) {
+  if (composerImages.value.some(i => i.status === 'error')) {
+    composerNotice.value = 'Remove the failed image before sending.'
+    return
+  }
+  if (sendPrompt(text, readyAttachmentIds.value)) {
     draft.value = ''
     clearComposerDraft()
+    clearComposerImages()
   }
 }
 
@@ -401,8 +512,11 @@ const effectiveActiveBackgroundTasks = computed(() =>
           :content="msg.content"
           :created-at="msg.created_at"
           :turn-id="msg.turn_id"
+          :attachments="msg.attachments ?? []"
+          :load-attachment="loadAttachmentBlob"
           :show-inspect-trace="inspectableAssistantSeqs.has(msg.seq)"
           @inspect-trace="openTurnTrace"
+          @open-image="openImage"
         />
 
         <!-- Live streaming assistant bubble -->
@@ -453,9 +567,67 @@ const effectiveActiveBackgroundTasks = computed(() =>
       "
     >
       <form
-        class="mx-auto flex w-full max-w-3xl items-center gap-2"
+        class="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-2 rounded-xl"
+        :class="dragActive ? 'ring-2 ring-primary' : ''"
         @submit.prevent="handleSubmit"
+        @paste="onPaste"
+        @dragover.prevent="dragActive = true"
+        @dragleave="dragActive = false"
+        @drop.prevent="onDrop"
       >
+        <div
+          v-if="composerImages.length || composerNotice"
+          class="flex w-full flex-wrap items-center gap-2"
+        >
+          <div
+            v-for="img in composerImages"
+            :key="img.key"
+            data-testid="composer-image"
+            class="relative size-16 overflow-hidden rounded-lg border border-default"
+            :class="img.status === 'error' ? 'border-error' : ''"
+            :title="img.error ?? undefined"
+          >
+            <img
+              :src="img.previewUrl"
+              alt="Attachment preview"
+              class="size-full object-cover"
+              :class="img.status === 'uploading' ? 'opacity-50' : ''"
+            >
+            <button
+              type="button"
+              class="absolute right-0.5 top-0.5 flex size-5 items-center justify-center rounded-full bg-black/70 text-xs text-white"
+              aria-label="Remove image"
+              @click="removeComposerImage(img.key)"
+            >
+              ×
+            </button>
+          </div>
+          <p
+            v-if="composerNotice"
+            class="text-xs text-warning"
+          >
+            {{ composerNotice }}
+          </p>
+        </div>
+        <input
+          ref="fileInput"
+          type="file"
+          class="hidden"
+          multiple
+          :accept="ACCEPTED_IMAGE_TYPES.join(',')"
+          data-testid="composer-file-input"
+          @change="onFilePicked"
+        >
+        <UButton
+          type="button"
+          icon="i-lucide-image-plus"
+          color="neutral"
+          variant="ghost"
+          size="lg"
+          aria-label="Attach images"
+          :disabled="!pairedDevice || Boolean(activeTurnId) || composerImages.length >= MAX_ATTACHMENTS"
+          @click="fileInput?.click()"
+        />
         <UInput
           v-model="draft"
           class="flex-1"
@@ -493,12 +665,18 @@ const effectiveActiveBackgroundTasks = computed(() =>
               || composerBlockedByMissingProvider
               || connectionStatus !== 'connected'
               || !draft.trim()
+              || imagesUploading
           "
         >
           Send
         </UButton>
       </form>
     </footer>
+
+    <BrowserScreenshotLightbox
+      :lightbox="lightboxImage"
+      @close="lightboxImage = null"
+    />
 
     <!-- Overlay Settings & Turn Trace drawers (keep live Timeline & WebSocket mounted) -->
     <SettingsDrawer v-model:open="settingsOpen" />
