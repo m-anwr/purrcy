@@ -4,6 +4,7 @@ import {
   pairViaDeepLink,
   sendComposerPrompt,
   waitForAssistantReply,
+  switchToChatMode,
 } from './helpers'
 
 test.describe.serial('Purrcy Browser Automation full-stack E2E suite', () => {
@@ -16,6 +17,7 @@ test.describe.serial('Purrcy Browser Automation full-stack E2E suite', () => {
     request,
   }) => {
     await pairViaDeepLink(page, request, 'Browser Site Approval Device')
+    await switchToChatMode(page)
 
     const centerStage = page.locator('[data-stage-layout="center"]')
 
@@ -43,6 +45,7 @@ test.describe.serial('Purrcy Browser Automation full-stack E2E suite', () => {
     request,
   }) => {
     await pairViaDeepLink(page, request, 'Browser Handoff Device')
+    await switchToChatMode(page)
 
     const centerStage = page.locator('[data-stage-layout="center"]')
 
@@ -86,6 +89,7 @@ test.describe.serial('Purrcy Browser Automation full-stack E2E suite', () => {
     request,
   }) => {
     await pairViaDeepLink(page, request, 'Browser Screenshot Trace Device')
+    await switchToChatMode(page)
 
     const screenshotRequests: Array<{ url: string; authHeader: string | undefined }> = []
     page.on('request', (req) => {

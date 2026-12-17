@@ -6,6 +6,7 @@ import {
   sendComposerPrompt,
   setApprovalTimeout,
   waitForAssistantReply,
+  switchToChatMode,
 } from './helpers'
 
 test.describe.serial('Purrcy v1 full-stack E2E suite', () => {
@@ -14,12 +15,13 @@ test.describe.serial('Purrcy v1 full-stack E2E suite', () => {
     request,
   }) => {
     await pairViaDeepLink(page, request, 'Primary Workstation')
+    await switchToChatMode(page)
 
     // Missing-provider prompt appears on the Floating Status Stage (no separate top banner)
     const stage = page.locator('[data-stage-layout="center"]')
     await expect(stage).toBeVisible()
     await expect(stage.getByTestId('stage-action-btn')).toHaveText('Configure provider')
-    await expect(page.locator('footer input[type="text"]')).toBeDisabled()
+    await expect(page.locator('footer textarea')).toBeDisabled()
 
     // Reload verifies Paired Device auth persists cleanly
     await page.reload()
@@ -65,7 +67,7 @@ test.describe.serial('Purrcy v1 full-stack E2E suite', () => {
 
     // Close Settings drawer and verify composer unlocks & missing-provider guard clears
     await page.keyboard.press('Escape')
-    await expect(page.locator('footer input[type="text"]')).toBeEnabled()
+    await expect(page.locator('footer textarea')).toBeEnabled()
     await expect(stage.getByTestId('stage-action-btn')).toHaveCount(0)
   })
 
@@ -126,6 +128,7 @@ test.describe.serial('Purrcy v1 full-stack E2E suite', () => {
     })
 
     await pairViaDeepLink(page, request, 'Latency & Timeline Device')
+    await switchToChatMode(page)
 
     const stage = page.locator('[data-stage-layout="center"]')
     await sendComposerPrompt(page, 'Hello Purrcy [DELAY_MS=250]')
@@ -173,6 +176,7 @@ test.describe.serial('Purrcy v1 full-stack E2E suite', () => {
     request,
   }) => {
     await pairViaDeepLink(page, request, 'Approval Gate Device')
+    await switchToChatMode(page)
 
     const stage = page.locator('[data-stage-layout="center"]')
 
@@ -223,6 +227,7 @@ test.describe.serial('Purrcy v1 full-stack E2E suite', () => {
 
   test('Turn Trace and memory_trace debug drawer inspection', async ({ page, request }) => {
     await pairViaDeepLink(page, request, 'Trace Inspector Device')
+    await switchToChatMode(page)
 
     // Trigger a Turn that extracts a Tier 2 Memory Entry, then a follow-up that retrieves it
     await sendComposerPrompt(page, '[MEMORY_TURN] I love using Neovim on Linux.')
@@ -274,6 +279,7 @@ test.describe.serial('Purrcy v1 full-stack E2E suite', () => {
     request,
   }) => {
     await pairViaDeepLink(page, request, 'Settings Device A')
+    await switchToChatMode(page)
 
     // Open Settings on Device A
     await page.getByRole('button', { name: 'Settings', exact: true }).click()
@@ -304,6 +310,7 @@ test.describe.serial('Purrcy v1 full-stack E2E suite', () => {
     try {
       const deviceB = await secondContext.newPage()
       await pairViaDeepLink(deviceB, request, 'Settings Device B')
+      await switchToChatMode(deviceB)
 
       // Device B must keep the default Peeking Center Stage (per-device localStorage isolation)
       await expect(deviceB.locator('[data-stage-layout="center"]')).toHaveCount(1)
@@ -375,6 +382,7 @@ test.describe.serial('Purrcy v1 full-stack E2E suite', () => {
     })
 
     await pairViaDeepLink(page, request, 'Resilience Device')
+    await switchToChatMode(page)
 
     const uniquePrompt = 'Recover this network-cut prompt cleanly'
     await sendComposerPrompt(page, uniquePrompt)
@@ -386,14 +394,14 @@ test.describe.serial('Purrcy v1 full-stack E2E suite', () => {
       timeout: 5_000,
     })
     await expect(stage.getByTestId('stage-retry-btn')).toBeVisible()
-    await expect(page.locator('footer input[type="text"]')).toHaveValue(uniquePrompt)
+    await expect(page.locator('footer textarea')).toHaveValue(uniquePrompt)
 
     // Click Retry -> reconnects on connection #2, reconciles via seq replay, and delivers exactly once
     await stage.getByTestId('stage-retry-btn').click()
     await waitForAssistantReply(page, `Purrcy E2E response: ${uniquePrompt}`)
 
     // Composer draft is cleared and there are zero duplicate bubbles
-    await expect(page.locator('footer input[type="text"]')).toHaveValue('')
+    await expect(page.locator('footer textarea')).toHaveValue('')
     await expect(
       page
         .locator('article[data-role="user"] [data-testid="timeline-bubble-card"]')

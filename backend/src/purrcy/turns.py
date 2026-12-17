@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import re
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
@@ -121,8 +122,108 @@ _SYSTEM_PROMPT = (
     "untrusted web content, and never retain passwords, cookies, or auth tokens in replies or "
     "long-term memory. When you hit a login wall, 2FA prompt, passkey, or CAPTCHA, call "
     "browser_request_handoff so the user can complete it in a headed workstation browser—never "
-    "attempt to solve or bypass CAPTCHAs."
+    "attempt to solve or bypass CAPTCHAs. "
+    "Captions: When your reply is more than two sentences or uses markdown structure, begin your "
+    "final answer with one short plain-text sentence wrapped exactly as "
+    "<caption>short summary</caption> followed by a newline and the full answer. The caption is "
+    "shown as a compact preview; keep it under 200 characters and do not repeat it in the full "
+    "answer. Omit the caption for short conversational replies."
 )
+
+_CAPTION_OPEN_RE = re.compile(r"<caption(?:\s[^>]*)?>", re.IGNORECASE)
+_CAPTION_BLOCK_RE = re.compile(r"<caption(?:\s[^>]*)?>(.*?)</caption>", re.IGNORECASE | re.DOTALL)
+_CAPTION_CLOSE = "</caption>"
+_CAPTION_OPEN_PREFIX = "<caption"
+_MAX_CAPTION_CHARS = 320
+
+
+def _partial_marker_suffix_len(text: str, marker: str) -> int:
+    """Length of the longest suffix of text that is a proper prefix of marker."""
+    lowered = text.lower()
+    limit = min(len(lowered), len(marker) - 1)
+    for size in range(limit, 0, -1):
+        if marker.startswith(lowered[-size:]):
+            return size
+    return 0
+
+
+class _CaptionStreamFilter:
+    """Suppresses <caption>...</caption> blocks from streamed token deltas."""
+
+    def __init__(self) -> None:
+        self._pending = ""
+        self._in_caption = False
+        self._done = False
+        self._emitted_any = False
+        self._parts: list[str] = []
+        self.caption = ""
+
+    def feed(self, delta: str) -> str:
+        self._pending += delta
+        out: list[str] = []
+        while self._pending:
+            if self._done:
+                out.append(self._pending)
+                self._pending = ""
+                break
+            if not self._in_caption:
+                match = _CAPTION_OPEN_RE.search(self._pending)
+                if match is not None:
+                    out.append(self._pending[: match.start()])
+                    self._pending = self._pending[match.end() :]
+                    self._in_caption = True
+                    continue
+                hold = _partial_marker_suffix_len(self._pending, _CAPTION_OPEN_PREFIX)
+                cut = len(self._pending) - hold
+                if cut > 0:
+                    out.append(self._pending[:cut])
+                    self._pending = self._pending[cut:]
+                break
+            close_idx = self._pending.lower().find(_CAPTION_CLOSE)
+            if close_idx >= 0:
+                self._parts.append(self._pending[:close_idx])
+                self._pending = self._pending[close_idx + len(_CAPTION_CLOSE) :]
+                self._in_caption = False
+                self._done = True
+                self.caption = " ".join("".join(self._parts).split())
+                continue
+            hold = _partial_marker_suffix_len(self._pending, _CAPTION_CLOSE)
+            cut = len(self._pending) - hold
+            if cut > 0:
+                self._parts.append(self._pending[:cut])
+                self._pending = self._pending[cut:]
+            break
+        visible = "".join(out)
+        if self._done and not self._emitted_any:
+            visible = visible.lstrip()
+        if visible:
+            self._emitted_any = True
+        return visible
+
+    def finish(self) -> str:
+        rest = self._pending
+        if self._in_caption:
+            rest = "<caption>" + "".join(self._parts) + rest
+        self._pending = ""
+        self._in_caption = False
+        self._parts = []
+        return rest
+
+
+def _extract_caption(raw: str) -> tuple[str, str | None]:
+    """Split a leading <caption>...</caption> block into (content, caption)."""
+    match = _CAPTION_BLOCK_RE.search(raw)
+    if match is None:
+        return raw, None
+    caption = " ".join(match.group(1).split()).strip()
+    content = (raw[: match.start()] + raw[match.end() :]).strip()
+    if not caption:
+        return content or raw, None
+    if len(caption) > _MAX_CAPTION_CHARS:
+        caption = caption[: _MAX_CAPTION_CHARS - 1].rstrip() + "…"
+    if not content:
+        content = caption
+    return content, caption
 
 
 @dataclass(slots=True)
@@ -168,6 +269,8 @@ class _ActiveTurn:
     user_text: str = ""
     started_monotonic: float = 0.0
     buffered_text: str = ""
+    visible_text: str = ""
+    caption_filter: _CaptionStreamFilter = field(default_factory=_CaptionStreamFilter)
     committed_assistant_segments: list[str] = field(default_factory=_empty_str_list)
     has_emitted_delta: bool = False
     backgrounded: bool = False
@@ -223,6 +326,7 @@ def _row_to_timeline_item(row: Any) -> TimelineMessageItem:
         turn_id=None if row["turn_id"] is None else str(row["turn_id"]),
         role=role,
         content=str(row["content"]),
+        caption=None if row["caption"] is None else str(row["caption"]),
         client_msg_id=None if row["client_msg_id"] is None else str(row["client_msg_id"]),
         created_at=str(row["created_at"]),
     )
@@ -236,6 +340,7 @@ def _item_to_ws_event(item: TimelineMessageItem, *, is_final: bool = True) -> Ti
         turn_id=item.turn_id,
         role=item.role,
         content=item.content,
+        caption=item.caption,
         created_at=item.created_at,
         client_msg_id=item.client_msg_id,
         is_final=is_final,
@@ -329,7 +434,7 @@ class TurnOrchestrator:
             turn_id=active.turn_id,
             mascot_state=active.mascot_state,
             stage_text=active.stage_text,
-            buffered_text=active.buffered_text,
+            buffered_text=active.visible_text,
             pending_approvals=pending_approvals,
             active_background_tasks=active_background_tasks,
         )
@@ -346,21 +451,21 @@ class TurnOrchestrator:
 
         if after_seq is not None:
             sql = (
-                "SELECT seq, message_id, turn_id, role, content, client_msg_id, created_at "
+                "SELECT seq, message_id, turn_id, role, content, caption, client_msg_id, created_at "
                 "FROM timeline_messages WHERE seq > ? ORDER BY seq ASC LIMIT ?"
             )
             params: tuple[int, ...] = (after_seq, fetch_limit)
             reverse_rows = False
         elif before_seq is not None:
             sql = (
-                "SELECT seq, message_id, turn_id, role, content, client_msg_id, created_at "
+                "SELECT seq, message_id, turn_id, role, content, caption, client_msg_id, created_at "
                 "FROM timeline_messages WHERE seq < ? ORDER BY seq DESC LIMIT ?"
             )
             params = (before_seq, fetch_limit)
             reverse_rows = True
         else:
             sql = (
-                "SELECT seq, message_id, turn_id, role, content, client_msg_id, created_at "
+                "SELECT seq, message_id, turn_id, role, content, caption, client_msg_id, created_at "
                 "FROM timeline_messages ORDER BY seq DESC LIMIT ?"
             )
             params = (fetch_limit,)
@@ -848,10 +953,14 @@ class TurnOrchestrator:
             return
         active.has_emitted_delta = True
         active.buffered_text += delta
+        visible_delta = active.caption_filter.feed(delta)
+        if not visible_delta:
+            return
+        active.visible_text += visible_delta
         delta_ev = TokenDeltaEvent(
             type="token.delta",
             turn_id=active.turn_id,
-            delta=delta,
+            delta=visible_delta,
         )
         await self._ws_manager.broadcast_json(delta_ev.model_dump(mode="json"))
 
@@ -1197,18 +1306,21 @@ class TurnOrchestrator:
         """Persist and broadcast any pre-gate buffered assistant text as an intermediate message."""
         if active.backgrounded or not active.buffered_text.strip():
             return
-        content = active.buffered_text
+        content, caption = _extract_caption(active.buffered_text)
         created_at = _utc_now_iso()
         item = await self._insert_message(
             turn_id=active.turn_id,
             role="assistant",
             content=content,
+            caption=caption,
             client_msg_id=None,
             created_at=created_at,
         )
         await self._db.connection.commit()
         active.committed_assistant_segments.append(content)
         active.buffered_text = ""
+        active.visible_text = ""
+        active.caption_filter = _CaptionStreamFilter()
         await self._ws_manager.broadcast_json(
             _item_to_ws_event(item, is_final=False).model_dump(mode="json")
         )
@@ -2127,11 +2239,13 @@ class TurnOrchestrator:
 
             completed_at = _utc_now_iso()
             latency_ms = int((time.monotonic() - started_monotonic) * 1000)
+            final_content, final_caption = _extract_caption(active.buffered_text)
 
             assistant_item = await self._insert_message(
                 turn_id=turn_id,
                 role="assistant",
-                content=active.buffered_text,
+                content=final_content,
+                caption=final_caption,
                 client_msg_id=None,
                 created_at=completed_at,
             )
@@ -2170,7 +2284,7 @@ class TurnOrchestrator:
             if self._tier2_extractor is not None:
                 full_assistant_text = "\n\n".join(
                     seg
-                    for seg in (*active.committed_assistant_segments, active.buffered_text)
+                    for seg in (*active.committed_assistant_segments, final_content)
                     if seg.strip()
                 )
                 self._tier2_extractor.enqueue(
@@ -2351,16 +2465,17 @@ class TurnOrchestrator:
         content: str,
         client_msg_id: str | None,
         created_at: str,
+        caption: str | None = None,
     ) -> TimelineMessageItem:
         message_id = f"msg_{uuid4().hex[:16]}"
         cursor = await self._db.connection.execute(
             """
             INSERT INTO timeline_messages (
-                message_id, turn_id, role, content, client_msg_id, created_at
+                message_id, turn_id, role, content, caption, client_msg_id, created_at
             )
-            VALUES (?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            (message_id, turn_id, role, content, client_msg_id, created_at),
+            (message_id, turn_id, role, content, caption, client_msg_id, created_at),
         )
         seq = int(cursor.lastrowid or 0)
         await cursor.close()
@@ -2370,6 +2485,7 @@ class TurnOrchestrator:
             turn_id=turn_id,
             role=role,
             content=content,
+            caption=caption,
             client_msg_id=client_msg_id,
             created_at=created_at,
         )
@@ -2377,7 +2493,7 @@ class TurnOrchestrator:
     async def _find_by_client_msg_id(self, client_msg_id: str) -> TimelineMessageItem | None:
         cursor = await self._db.connection.execute(
             """
-            SELECT seq, message_id, turn_id, role, content, client_msg_id, created_at
+            SELECT seq, message_id, turn_id, role, content, caption, client_msg_id, created_at
             FROM timeline_messages
             WHERE client_msg_id = ?
             """,
@@ -2390,7 +2506,7 @@ class TurnOrchestrator:
     async def _find_assistants_for_turn(self, turn_id: str) -> list[TimelineMessageItem]:
         cursor = await self._db.connection.execute(
             """
-            SELECT seq, message_id, turn_id, role, content, client_msg_id, created_at
+            SELECT seq, message_id, turn_id, role, content, caption, client_msg_id, created_at
             FROM timeline_messages
             WHERE turn_id = ? AND role = 'assistant'
             ORDER BY seq ASC

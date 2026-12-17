@@ -1323,6 +1323,10 @@ export type TimelineMessageEvent = {
      */
     attachments?: Array<AttachmentItem>;
     /**
+     * Caption
+     */
+    caption?: string | null;
+    /**
      * Client Msg Id
      */
     client_msg_id?: string | null;
@@ -1368,6 +1372,10 @@ export type TimelineMessageItem = {
      * Attachments
      */
     attachments?: Array<AttachmentItem>;
+    /**
+     * Caption
+     */
+    caption?: string | null;
     /**
      * Client Msg Id
      */

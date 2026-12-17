@@ -159,6 +159,7 @@ class TimelineMessageItem(BaseModel):
     turn_id: str | None = None
     role: Literal["user", "assistant"]
     content: str
+    caption: str | None = None
     client_msg_id: str | None = None
     created_at: str
     attachments: list[AttachmentItem] = Field(default_factory=list[AttachmentItem])
@@ -555,6 +556,7 @@ class TimelineMessageEvent(BaseModel):
     turn_id: str | None = None
     role: Literal["user", "assistant"]
     content: str
+    caption: str | None = None
     created_at: str
     client_msg_id: str | None = None
     is_final: bool = True

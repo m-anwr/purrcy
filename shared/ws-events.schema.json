@@ -861,6 +861,18 @@
           "title": "Attachments",
           "type": "array"
         },
+        "caption": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Caption"
+        },
         "client_msg_id": {
           "anyOf": [
             {

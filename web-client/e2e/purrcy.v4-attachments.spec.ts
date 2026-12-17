@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test'
-import { ensureProviderConfigured, pairViaDeepLink, sendComposerPrompt } from './helpers'
+import { ensureProviderConfigured, pairViaDeepLink, sendComposerPrompt,
+  switchToChatMode,
+} from './helpers'
 
 // 1x1 PNG
 const PNG = Buffer.from(
@@ -14,6 +16,7 @@ test.describe.serial('Image attachments', () => {
   }) => {
     await ensureProviderConfigured(request)
     await pairViaDeepLink(page, request, 'Attachment Device')
+    await switchToChatMode(page)
 
     await page.getByTestId('composer-file-input').setInputFiles({
       name: 'pixel.png',
@@ -42,6 +45,7 @@ test.describe.serial('Image attachments', () => {
   }) => {
     await ensureProviderConfigured(request)
     await pairViaDeepLink(page, request, 'Assistant Attachment Device')
+    await switchToChatMode(page)
 
     await sendComposerPrompt(page, '[ATTACH_IMAGE_TEST]')
 
@@ -64,6 +68,7 @@ test.describe.serial('Image attachments', () => {
   test('sends an image-only message without typing any text', async ({ page, request }) => {
     await ensureProviderConfigured(request)
     await pairViaDeepLink(page, request, 'Image Only Device')
+    await switchToChatMode(page)
 
     const sendBtn = page.getByRole('button', { name: 'Send', exact: true })
     await expect(sendBtn).toBeDisabled()
@@ -98,6 +103,7 @@ test.describe.serial('Image attachments', () => {
   }) => {
     await ensureProviderConfigured(request)
     await pairViaDeepLink(page, request, 'Delete Attachment Device')
+    await switchToChatMode(page)
 
     // 1. Delete from bubble on a message that also has text -> text remains, no placeholder
     await page.getByTestId('composer-file-input').setInputFiles({
@@ -177,6 +183,7 @@ test.describe.serial('Markdown rendering', () => {
   }) => {
     await ensureProviderConfigured(request)
     await pairViaDeepLink(page, request, 'Markdown Device')
+    await switchToChatMode(page)
 
     await sendComposerPrompt(page, '[MARKDOWN_TEST]')
 

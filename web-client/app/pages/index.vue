@@ -14,15 +14,15 @@ import {
   fetchTraceScreenshot,
   fetchTurnTrace,
 } from '~/utils/tracesClient'
-import {
-  ACCEPTED_IMAGE_TYPES,
-  MAX_ATTACHMENTS,
-} from '~/utils/attachmentsClient'
+import { MAX_ATTACHMENTS } from '~/utils/attachmentsClient'
 import { canMoveTurnToBackground, getInspectableAssistantSeqs } from '~/utils/timeline'
+import MessageComposer from '~/components/MessageComposer.vue'
+import CompanionView from '~/components/CompanionView.vue'
 
 const { $pwa } = useNuxtApp()
 const { client, activeHostUrl, pairedDevice } = useAuth()
 const { layout: stageLayout } = useStageLayout()
+const { mode: appMode, setMode: setAppMode } = useAppMode()
 const {
   hasConfiguredProvider,
   providersLoaded,
@@ -159,18 +159,14 @@ const {
 const {
   composerImages,
   composerNotice,
-  fileInput,
-  dragActive,
   lightboxImage,
   deletingAttachmentIds,
   attachmentDeleteErrors,
   imagesUploading,
   readyAttachmentIds,
+  addImageFiles,
   removeComposerImage,
   clearComposerImages,
-  onFilePicked,
-  onPaste,
-  onDrop,
   loadAttachmentBlob,
   openImage,
   handleDeleteAttachment,
@@ -202,6 +198,43 @@ watch(
   () => {
     scrollToBottom()
   },
+)
+
+function handleFilesPicked(files: File[]): void {
+  void addImageFiles(files)
+}
+
+const composerPlaceholder = computed(() => {
+  if (!pairedDevice.value) {
+    return 'Pair this device to send a prompt…'
+  }
+  if (composerBlockedByMissingProvider.value) {
+    return 'Configure an LLM provider in Settings to start chatting…'
+  }
+  if (activeTurnId.value) {
+    return 'Purrcy is working on your Turn…'
+  }
+  if (connectionStatus.value !== 'connected') {
+    return 'Draft saved locally while offline…'
+  }
+  return 'Message Purrcy…'
+})
+
+const canSendComposer = computed(
+  () =>
+    Boolean(pairedDevice.value)
+    && !composerBlockedByMissingProvider.value
+    && connectionStatus.value === 'connected'
+    && !activeTurnId.value
+    && (draft.value.trim().length > 0 || readyAttachmentIds.value.length > 0)
+    && !imagesUploading.value,
+)
+
+const canAttachComposer = computed(
+  () =>
+    Boolean(pairedDevice.value)
+    && !activeTurnId.value
+    && composerImages.value.length < MAX_ATTACHMENTS,
 )
 
 function handleSubmit(): void {
@@ -313,6 +346,63 @@ const effectiveActiveBackgroundTasks = computed(() =>
 
 <template>
   <main class="fixed inset-0 flex h-dvh w-full flex-col overflow-hidden bg-muted text-highlighted">
+    <CompanionView
+      v-if="appMode === 'companion'"
+      class="min-h-0 flex-1"
+      :paired="Boolean(pairedDevice)"
+      :connection-status="connectionStatus"
+      :is-offline="isOffline"
+      :is-disconnected="isDisconnected"
+      :missing-provider="showMissingProviderStage"
+      :status-text="effectiveStageText"
+      :mascot-state="effectiveMascotState"
+      :active-turn-id="activeTurnId"
+      :elapsed-label="elapsedLabel"
+      :can-move-to-background="canMoveToBackground"
+      :retry-available="effectiveRetryAvailable"
+      :action-label="effectiveStageActionLabel"
+      :pending-approvals="effectivePendingApprovals"
+      :active-background-tasks="effectiveActiveBackgroundTasks"
+      :messages="messages"
+      :inspectable-assistant-seqs="inspectableAssistantSeqs"
+      :load-attachment="loadAttachmentBlob"
+      :deleting-attachment-ids="deletingAttachmentIds"
+      :attachment-delete-errors="attachmentDeleteErrors"
+      @switch-mode="setAppMode('chat')"
+      @open-settings="settingsOpen = true"
+      @stop="cancelTurn"
+      @move-to-background="backgroundTurn"
+      @cancel-background-task="cancelBackgroundTask"
+      @inspect-background-task="openBackgroundTaskTrace"
+      @retry="manualRetry"
+      @action="settingsOpen = true"
+      @approve="(id) => respondApproval(id, 'approve')"
+      @approve-site-task="(id) => respondApproval(id, 'approve_site_task')"
+      @reject="(id) => respondApproval(id, 'reject')"
+      @handoff-action="(id, action) => sendHandoffAction(id, action)"
+      @open-image="openImage"
+      @delete-attachment="handleDeleteAttachment"
+      @inspect-trace="openTurnTrace"
+    >
+      <template #composer>
+        <MessageComposer
+          v-model="draft"
+          :placeholder="composerPlaceholder"
+          :disabled="!pairedDevice || composerBlockedByMissingProvider || Boolean(activeTurnId)"
+          :can-send="canSendComposer"
+          :can-attach="canAttachComposer"
+          :active-turn-id="activeTurnId"
+          :composer-images="composerImages"
+          :composer-notice="composerNotice"
+          @submit="handleSubmit"
+          @stop="cancelTurn"
+          @files-picked="handleFilesPicked"
+          @remove-image="removeComposerImage"
+        />
+      </template>
+    </CompanionView>
+
+    <template v-else>
     <!-- Top bar -->
     <header
       class="flex shrink-0 items-center justify-between gap-3 border-b border-default/80 bg-default/90 px-4 py-3 backdrop-blur-md"
@@ -365,6 +455,18 @@ const effectiveActiveBackgroundTasks = computed(() =>
         >
           Pair device
         </UButton>
+        <button
+          type="button"
+          class="flex size-8 items-center justify-center rounded-lg text-muted transition hover:bg-elevated hover:text-highlighted"
+          aria-label="Switch to companion mode"
+          data-testid="switch-to-companion-button"
+          @click="setAppMode('companion')"
+        >
+          <UIcon
+            name="i-lucide-sparkles"
+            class="size-4"
+          />
+        </button>
         <ThemeToggleButton />
         <UButton
           color="neutral"
@@ -496,112 +598,24 @@ const effectiveActiveBackgroundTasks = computed(() =>
         padding-right: max(1rem, env(safe-area-inset-right));
       "
     >
-      <form
-        class="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-2 rounded-xl"
-        :class="dragActive ? 'ring-2 ring-primary' : ''"
-        @submit.prevent="handleSubmit"
-        @paste="onPaste"
-        @dragover.prevent="dragActive = true"
-        @dragleave="dragActive = false"
-        @drop.prevent="onDrop"
-      >
-        <div
-          v-if="composerImages.length || composerNotice"
-          class="flex w-full flex-wrap items-center gap-2"
-        >
-          <div
-            v-for="img in composerImages"
-            :key="img.key"
-            data-testid="composer-image"
-            class="relative size-16 overflow-hidden rounded-lg border border-default"
-            :class="img.status === 'error' ? 'border-error' : ''"
-            :title="img.error ?? undefined"
-          >
-            <img
-              :src="img.previewUrl"
-              alt="Attachment preview"
-              class="size-full object-cover"
-              :class="img.status === 'uploading' ? 'opacity-50' : ''"
-            >
-            <button
-              type="button"
-              class="absolute right-0.5 top-0.5 flex size-5 items-center justify-center rounded-full bg-black/70 text-xs text-white"
-              aria-label="Remove image"
-              @click="removeComposerImage(img.key)"
-            >
-              ×
-            </button>
-          </div>
-          <p
-            v-if="composerNotice"
-            class="text-xs text-warning"
-          >
-            {{ composerNotice }}
-          </p>
-        </div>
-        <input
-          ref="fileInput"
-          type="file"
-          class="hidden"
-          multiple
-          :accept="ACCEPTED_IMAGE_TYPES.join(',')"
-          data-testid="composer-file-input"
-          @change="onFilePicked"
-        >
-        <UButton
-          type="button"
-          icon="i-lucide-image-plus"
-          color="neutral"
-          variant="ghost"
-          size="lg"
-          aria-label="Attach images"
-          :disabled="!pairedDevice || Boolean(activeTurnId) || composerImages.length >= MAX_ATTACHMENTS"
-          @click="fileInput?.click()"
-        />
-        <UInput
+      <div class="mx-auto w-full max-w-3xl">
+        <MessageComposer
           v-model="draft"
-          class="flex-1"
-          size="lg"
+          :placeholder="composerPlaceholder"
           :disabled="!pairedDevice || composerBlockedByMissingProvider || Boolean(activeTurnId)"
-          :placeholder="
-            !pairedDevice
-              ? 'Pair this device to send a prompt…'
-              : composerBlockedByMissingProvider
-                ? 'Configure an LLM provider in Settings to start chatting…'
-                : activeTurnId
-                  ? 'Purrcy is working on your Turn…'
-                  : connectionStatus !== 'connected'
-                    ? 'Draft saved locally while offline…'
-                    : 'Message Purrcy…'
-          "
+          :can-send="canSendComposer"
+          :can-attach="canAttachComposer"
+          :active-turn-id="activeTurnId"
+          :composer-images="composerImages"
+          :composer-notice="composerNotice"
+          @submit="handleSubmit"
+          @stop="cancelTurn"
+          @files-picked="handleFilesPicked"
+          @remove-image="removeComposerImage"
         />
-        <UButton
-          v-if="activeTurnId"
-          type="button"
-          color="error"
-          variant="soft"
-          size="lg"
-          @click="cancelTurn"
-        >
-          Stop
-        </UButton>
-        <UButton
-          v-else
-          type="submit"
-          color="primary"
-          size="lg"
-          :disabled="
-            !pairedDevice
-              || composerBlockedByMissingProvider
-              || connectionStatus !== 'connected'
-              || (!draft.trim() && readyAttachmentIds.length === 0)
-              || imagesUploading
-          "
-        >
-          Send
-        </UButton>
-      </form>
+      </div>
     </footer>
+    </template>
 
     <ImageLightbox
       :lightbox="lightboxImage"

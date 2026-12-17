@@ -23,7 +23,9 @@ import {
 const open = defineModel<boolean>('open', { default: false })
 
 const { client, activeHostUrl, pairedDevice, disconnectHost } = useAuth()
+const { $pwa } = useNuxtApp()
 const { layout: stageLayout, options: stageLayoutOptions, setStageLayout } = useStageLayout()
+const { mode: appMode, options: appModeOptions, setMode: setAppMode } = useAppMode()
 const {
   preference: themePreference,
   systemTheme,
@@ -339,6 +341,76 @@ watch(open, async (isOpen) => {
                 <span class="text-[11px] text-muted">
                   {{ option.id === 'system' ? `Currently ${systemTheme}` : option.id === 'light' ? 'Bright' : 'Low glare' }}
                 </span>
+              </button>
+            </div>
+          </div>
+
+          <div
+            v-if="$pwa?.showInstallPrompt && !$pwa?.isPWAInstalled"
+            class="space-y-2"
+          >
+            <h3 class="text-xs font-semibold uppercase tracking-wide text-muted">
+              Install App
+            </h3>
+            <UButton
+              size="sm"
+              color="primary"
+              variant="soft"
+              icon="i-lucide-download"
+              data-testid="settings-pwa-install-button"
+              @click="$pwa?.install()"
+            >
+              Install Purrcy
+            </UButton>
+          </div>
+
+          <div class="space-y-2">
+            <h3 class="text-xs font-semibold uppercase tracking-wide text-muted">
+              Interface Mode
+            </h3>
+            <div
+              class="space-y-2"
+              role="radiogroup"
+              aria-label="Interface mode"
+            >
+              <button
+                v-for="option in appModeOptions"
+                :key="option.id"
+                type="button"
+                role="radio"
+                :aria-checked="appMode === option.id"
+                class="flex w-full items-start justify-between gap-3 rounded-xl border p-3 text-left transition-colors"
+                :class="
+                  appMode === option.id
+                    ? 'border-primary/70 bg-primary/10 text-highlighted'
+                    : 'border-default bg-muted text-default hover:border-accented'
+                "
+                @click="setAppMode(option.id)"
+              >
+                <div class="space-y-0.5">
+                  <div class="flex items-center gap-2">
+                    <span class="text-sm font-semibold">{{ option.label }}</span>
+                    <UBadge
+                      v-if="option.id === 'companion'"
+                      color="neutral"
+                      variant="subtle"
+                      size="xs"
+                    >
+                      Default
+                    </UBadge>
+                  </div>
+                  <p class="text-xs text-muted">
+                    {{ option.description }}
+                  </p>
+                </div>
+                <span
+                  class="mt-1 h-4 w-4 shrink-0 rounded-full border-2"
+                  :class="
+                    appMode === option.id
+                      ? 'border-primary bg-primary'
+                      : 'border-accented'
+                  "
+                />
               </button>
             </div>
           </div>

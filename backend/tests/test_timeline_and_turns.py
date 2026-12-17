@@ -173,6 +173,41 @@ class TestStreamingTurnsAndTimeline:
             assert before_resp.status_code == 200
             assert [m["seq"] for m in before_resp.json()["messages"]] == [1]
 
+    def test_caption_block_is_split_persisted_and_filtered_from_stream(self, tmp_path: Path) -> None:
+        fake_llm = FakeLLMRouter(
+            chunks=["<cap", "tion>Short plan</caption>\n\n", "## Day 1", "\nRest"]
+        )
+        app = create_app(deps=_deps(tmp_path / "home", fake_llm))
+
+        with TestClient(app) as raw_client:
+            client: Any = cast(Any, raw_client)
+            token = _pair_device(client, app, "Desktop")
+
+            with client.websocket_connect("/ws/agent") as ws:
+                ws.send_json({"type": "auth.hello", "token": token})
+                ws.receive_json()
+                ws.send_json({"type": "prompt.send", "client_msg_id": "msg-cap", "text": "Plan"})
+                events = _recv_until(
+                    ws,
+                    lambda e: e["type"] == "timeline.message" and e["role"] == "assistant",
+                )
+                deltas = [e["delta"] for e in events if e["type"] == "token.delta"]
+                assert "".join(deltas) == "## Day 1\nRest"
+                assert all("<caption" not in d and "Short plan" not in d for d in deltas)
+                assistant_msg = next(
+                    e
+                    for e in events
+                    if e["type"] == "timeline.message" and e["role"] == "assistant"
+                )
+                assert assistant_msg["content"] == "## Day 1\nRest"
+                assert assistant_msg["caption"] == "Short plan"
+
+            headers = {"Authorization": f"Bearer {token}"}
+            body = client.get("/api/timeline", headers=headers).json()
+            assistant = next(m for m in body["messages"] if m["role"] == "assistant")
+            assert assistant["content"] == "## Day 1\nRest"
+            assert assistant["caption"] == "Short plan"
+
     def test_client_msg_id_idempotency_avoids_duplicate_turn(self, tmp_path: Path) -> None:
         fake_llm = FakeLLMRouter(chunks=["Once only."])
         app = create_app(deps=_deps(tmp_path / "home", fake_llm))

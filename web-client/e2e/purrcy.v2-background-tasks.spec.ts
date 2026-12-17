@@ -6,6 +6,7 @@ import {
   releaseGate,
   sendComposerPrompt,
   waitForAssistantReply,
+  switchToChatMode,
 } from './helpers'
 
 test.describe.serial('Purrcy Background Tasks full-stack E2E suite', () => {
@@ -18,6 +19,7 @@ test.describe.serial('Purrcy Background Tasks full-stack E2E suite', () => {
     request,
   }) => {
     await pairViaDeepLink(page, request, 'BG Shell Device')
+    await switchToChatMode(page)
 
     const centerStage = page.locator('[data-stage-layout="center"]')
     const pillStage = page.locator('[data-stage-layout="pill"]')
@@ -35,7 +37,7 @@ test.describe.serial('Purrcy Background Tasks full-stack E2E suite', () => {
     await expect(pillStage).toBeVisible()
     await expect(pillStage.getByTestId('background-tray-toggle')).toContainText('Run E2E shell job')
     await expect(pillStage.locator('img[alt="Purrcy executing"]').first()).toBeVisible()
-    await expect(page.locator('footer input[type="text"]')).toBeEnabled()
+    await expect(page.locator('footer textarea')).toBeEnabled()
 
     // Continue foreground conversation while the Shell Task is running -> stage shows +1 bg badge
     await sendComposerPrompt(page, '[GATE=e2e-fg-shell] Chatting while shell job runs')
@@ -63,6 +65,7 @@ test.describe.serial('Purrcy Background Tasks full-stack E2E suite', () => {
     request,
   }) => {
     await pairViaDeepLink(page, request, 'BG Inspect Cancel Device')
+    await switchToChatMode(page)
 
     const centerStage = page.locator('[data-stage-layout="center"]')
     const pillStage = page.locator('[data-stage-layout="pill"]')
@@ -123,7 +126,7 @@ test.describe.serial('Purrcy Background Tasks full-stack E2E suite', () => {
 
     // Background task disappears while the active foreground Turn remains running
     await expect(bgBadge).toHaveCount(0)
-    await expect(page.locator('footer input[type="text"]')).toBeDisabled()
+    await expect(page.locator('footer textarea')).toBeDisabled()
 
     // Release foreground Turn -> completes cleanly unaffected by background cancellation
     await releaseGate(request, 'e2e-fg-keepalive')
@@ -138,6 +141,7 @@ test.describe.serial('Purrcy Background Tasks full-stack E2E suite', () => {
     request,
   }) => {
     await pairViaDeepLink(page, request, 'BG Agent Approval Device')
+    await switchToChatMode(page)
 
     const pillStage = page.locator('[data-stage-layout="pill"]')
 
@@ -171,6 +175,7 @@ test.describe.serial('Purrcy Background Tasks full-stack E2E suite', () => {
     request,
   }) => {
     await pairViaDeepLink(page, request, 'BG Coalesce Device')
+    await switchToChatMode(page)
 
     const centerStage = page.locator('[data-stage-layout="center"]')
     const pillStage = page.locator('[data-stage-layout="pill"]')
@@ -225,6 +230,7 @@ test.describe.serial('Purrcy Background Tasks full-stack E2E suite', () => {
     request,
   }) => {
     await pairViaDeepLink(page, request, 'BG Promote Device')
+    await switchToChatMode(page)
 
     const centerStage = page.locator('[data-stage-layout="center"]')
     const pillStage = page.locator('[data-stage-layout="pill"]')
@@ -251,7 +257,7 @@ test.describe.serial('Purrcy Background Tasks full-stack E2E suite', () => {
 
     // Synthetic Timeline acknowledgement appears and composer unlocks immediately
     await waitForAssistantReply(page, 'to the background — I\'ll follow up here once it\'s done.')
-    await expect(page.locator('footer input[type="text"]')).toBeEnabled()
+    await expect(page.locator('footer textarea')).toBeEnabled()
 
     // Promoted task remains visible in the compact pill layout
     await expect(pillStage).toBeVisible()

@@ -321,6 +321,7 @@ export class TimelineController {
           turn_id: event.turn_id ?? null,
           role: event.role,
           content: event.content,
+          caption: event.caption ?? null,
           client_msg_id: event.client_msg_id ?? null,
           created_at: event.created_at,
           attachments: event.attachments ?? [],

@@ -13,7 +13,7 @@ The single, continuous conversation history shared across all clients, with no m
 _Avoid_: Chat threads, rooms, conversations, sessions
 
 **Floating Status Stage**:
-The transient UI surface anchored above the message composer bar that displays active task progress, **Mascot State** animations, and **Approval Gate** prompts, then dismisses once the response streams into the **Timeline**.
+The transient UI surface anchored above the message composer bar that displays active task progress, **Mascot State** animations, and **Approval Gate** prompts, then dismisses once the response streams into the **Timeline**. Not used in **Companion Mode**.
 _Avoid_: Activity bar, spinner bubble, toast, status banner
 
 **Mascot State**:
@@ -83,3 +83,27 @@ _Avoid_: Upload, file, media, picture
 **Vision Capability**:
 A model's ability to accept image inputs, resolved as one of three states—supports images, text-only, or unknown. The **Host Node** prefers what the provider reports about the model (e.g. OpenRouter's accepted input modalities) and falls back to LiteLLM's model registry; a model it has never heard of stays unknown instead of being assumed text-only, so a newer model release is not blocked by a stale registry.
 _Avoid_: Vision support, image support, multimodal flag
+
+**Chat Mode**:
+The full-screen **Timeline** interface in which the **Floating Status Stage** sits above the message composer.
+_Avoid_: Chat bubble mode, classic mode, timeline view
+
+**Companion Mode**:
+The default full-screen interface centered on the mascot, a single **Response Box**, and the message composer; the **Floating Status Stage** is not used here.
+_Avoid_: Cat mode, mascot mode, desk mode
+
+**Caption**:
+The short plain-text form of an assistant message shown in **Companion Mode**, stored alongside the message's full content when the model provides one.
+_Avoid_: Summary, preview, snippet, teaser
+
+**Reading Sheet**:
+The expanded **Companion Mode** panel that displays the full markdown content of the message currently shown in the **Response Box**.
+_Avoid_: Details view, full sheet, reading view
+
+**Petting**:
+A client-only interaction in **Companion Mode** where pressing and holding the mascot switches it to a happy pose with hearts and haptic feedback.
+_Avoid_: Catting, scratching
+
+**Response Box**:
+The **Companion Mode** panel below the mascot that shows the latest assistant **Caption**, live **Turn** status, or an **Approval Gate** prompt, with a button to open the **Reading Sheet** when there is more to read.
+_Avoid_: Chat bubble, reply card, caption card

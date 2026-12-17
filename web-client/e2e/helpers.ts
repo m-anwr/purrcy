@@ -89,11 +89,19 @@ export async function pairViaDeepLink(
   await page.getByRole('button', { name: 'Pair this device' }).click()
 
   await expect(page).toHaveURL(/\/$/)
-  await expect(page.getByText('Connected', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible()
+}
+
+export async function switchToChatMode(page: Page): Promise<void> {
+  const button = page.getByTestId('switch-to-chat-button')
+  if (await button.count()) {
+    await button.click()
+  }
+  await expect(page.getByTestId('switch-to-companion-button')).toBeVisible()
 }
 
 export async function sendComposerPrompt(page: Page, prompt: string): Promise<void> {
-  const input = page.locator('footer input[type="text"]')
+  const input = page.locator('footer textarea')
   await expect(input).toBeEnabled()
   await input.fill(prompt)
   await page.getByRole('button', { name: 'Send', exact: true }).click()
