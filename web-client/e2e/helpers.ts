@@ -37,19 +37,37 @@ export async function releaseGate(request: APIRequestContext, name: string): Pro
   expect(resp.ok()).toBeTruthy()
 }
 
-export async function ensureProviderConfigured(request: APIRequestContext): Promise<void> {
+async function bootstrapHeaders(request: APIRequestContext): Promise<Record<string, string>> {
   const code = await requestPairingCode(request)
   const pairResp = await request.post(`${HOST_URL}/api/auth/pair`, {
     data: { code, device_name: 'E2E Bootstrap Device' },
   })
   expect(pairResp.ok()).toBeTruthy()
   const { access_token: token } = (await pairResp.json()) as { access_token: string }
-  const headers = { Authorization: `Bearer ${token}` }
+  return { Authorization: `Bearer ${token}` }
+}
 
+export async function listProviders(
+  request: APIRequestContext,
+): Promise<{ providers: Array<{ id: string; name: string }>; has_configured_provider: boolean }> {
+  const headers = await bootstrapHeaders(request)
   const listResp = await request.get(`${HOST_URL}/api/providers`, { headers })
   expect(listResp.ok()).toBeTruthy()
-  const providers = (await listResp.json()) as Array<{ id: string }>
-  if (providers.length > 0) {
+  return (await listResp.json()) as {
+    providers: Array<{ id: string; name: string }>
+    has_configured_provider: boolean
+  }
+}
+
+export async function ensureProviderConfigured(request: APIRequestContext): Promise<void> {
+  const headers = await bootstrapHeaders(request)
+  const listResp = await request.get(`${HOST_URL}/api/providers`, { headers })
+  expect(listResp.ok()).toBeTruthy()
+  const listing = (await listResp.json()) as {
+    providers: Array<{ id: string }>
+    has_configured_provider: boolean
+  }
+  if (listing.has_configured_provider) {
     return
   }
 

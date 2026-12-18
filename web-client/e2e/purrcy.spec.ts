@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import {
   HOST_URL,
+  listProviders,
   pairViaDeepLink,
   readWorkspaceFile,
   sendComposerPrompt,
@@ -14,19 +15,28 @@ test.describe.serial('Purrcy v1 full-stack E2E suite', () => {
     page,
     request,
   }) => {
+    // Serial-suite retries re-enter this test against a Host Node that may already have a provider
+    const isFirstRun = !(await listProviders(request)).has_configured_provider
+
     await pairViaDeepLink(page, request, 'Primary Workstation')
     await switchToChatMode(page)
 
     // Missing-provider prompt appears on the Floating Status Stage (no separate top banner)
     const stage = page.locator('[data-stage-layout="center"]')
     await expect(stage).toBeVisible()
-    await expect(stage.getByTestId('stage-action-btn')).toHaveText('Configure provider')
-    await expect(page.locator('footer textarea')).toBeDisabled()
+    if (isFirstRun) {
+      await expect(stage.getByTestId('stage-action-btn')).toHaveText('Configure provider')
+      await expect(page.locator('footer textarea')).toBeDisabled()
+    } else {
+      await expect(page.locator('footer textarea')).toBeEnabled()
+    }
 
     // Reload verifies Paired Device auth persists cleanly
     await page.reload()
     await expect(page.getByText('Connected', { exact: true })).toBeVisible()
-    await expect(stage.getByTestId('stage-action-btn')).toHaveText('Configure provider')
+    if (isFirstRun) {
+      await expect(stage.getByTestId('stage-action-btn')).toHaveText('Configure provider')
+    }
 
     // Force an invalid access token in localStorage and reload to verify single-flight refresh
     const refreshResponsePromise = page.waitForResponse(
@@ -48,27 +58,29 @@ test.describe.serial('Purrcy v1 full-stack E2E suite', () => {
     await expect(page.getByText('Connected', { exact: true })).toBeVisible()
 
     // First-run provider setup directly from the Floating Status Stage action button
-    await stage.getByTestId('stage-action-btn').click()
-    await expect(page.getByRole('heading', { name: 'Models & Providers' })).toBeVisible()
+    if (isFirstRun) {
+      await stage.getByTestId('stage-action-btn').click()
+      await expect(page.getByRole('heading', { name: 'Models & Providers' })).toBeVisible()
 
-    await page.getByTestId('open-configure-provider-btn').click()
-    const modal = page.getByTestId('provider-config-modal')
-    await expect(modal).toBeVisible()
+      await page.getByTestId('open-configure-provider-btn').click()
+      const modal = page.getByTestId('provider-config-modal')
+      await expect(modal).toBeVisible()
 
-    await modal.getByTestId('modal-provider-type-select').selectOption('openai')
-    await modal.getByTestId('modal-provider-name-input').fill('OpenAI E2E')
-    await modal.getByTestId('modal-provider-key-input').fill('sk-e2e-test-9999')
+      await modal.getByTestId('modal-provider-type-select').selectOption('openai')
+      await modal.getByTestId('modal-provider-name-input').fill('OpenAI E2E')
+      await modal.getByTestId('modal-provider-key-input').fill('sk-e2e-test-9999')
 
-    await modal.getByTestId('modal-provider-verify-btn').click()
-    await expect(modal.getByTestId('modal-provider-feedback')).toContainText('Verified openai')
+      await modal.getByTestId('modal-provider-verify-btn').click()
+      await expect(modal.getByTestId('modal-provider-feedback')).toContainText('Verified openai')
 
-    await modal.getByTestId('modal-provider-save-btn').click()
-    await expect(modal).toBeHidden()
+      await modal.getByTestId('modal-provider-save-btn').click()
+      await expect(modal).toBeHidden()
 
-    // Close Settings drawer and verify composer unlocks & missing-provider guard clears
-    await page.keyboard.press('Escape')
-    await expect(page.locator('footer textarea')).toBeEnabled()
-    await expect(stage.getByTestId('stage-action-btn')).toHaveCount(0)
+      // Close Settings drawer and verify composer unlocks & missing-provider guard clears
+      await page.keyboard.press('Escape')
+      await expect(page.locator('footer textarea')).toBeEnabled()
+      await expect(stage.getByTestId('stage-action-btn')).toHaveCount(0)
+    }
   })
 
   test('turn submission, status event latency (<100ms local / <250ms CI), 1.2s completed dismissal, and clean timeline', async ({
@@ -317,7 +329,11 @@ test.describe.serial('Purrcy v1 full-stack E2E suite', () => {
 
       // Device B must see the Host Node-synced provider & active chat model (openai/gpt-4.1)
       await deviceB.getByRole('button', { name: 'Settings', exact: true }).click()
-      await expect(deviceB.getByText('OpenAI E2E', { exact: true })).toBeVisible()
+      await expect(
+        deviceB
+          .locator('[data-testid^="provider-card-"]')
+          .getByText('OpenAI E2E', { exact: true }),
+      ).toBeVisible()
       await expect(deviceB.getByTestId('chat-model-select-trigger')).toContainText('gpt-4.1')
     } finally {
       await secondContext.close()
