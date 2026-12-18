@@ -295,8 +295,6 @@ def test_background_agent_task_browser_tools_and_trace_metadata(tmp_path: Path) 
                     arguments=json.dumps({"title": "Read HN", "brief": "Snapshot the open page"}),
                 )
             ],
-            # Foreground turn replies after spawn
-            [LLMTextDelta(delta="Started background browse.")],
             # Agent task calls browser_snapshot
             [LLMToolCall(call_id="bg_snap", name="browser_snapshot", arguments="{}")],
             # Agent task finishes

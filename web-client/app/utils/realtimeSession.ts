@@ -332,7 +332,13 @@ export class RealtimeSession {
 
   backgroundTurn(): boolean {
     const state = this.controller.getState()
-    if (!state.activeTurnId || state.streamingText.length > 0) {
+    if (
+      !state.activeTurnId
+      || state.streamingText.length > 0
+      || state.activeBackgroundTasks.some(
+        (task) => task.origin_turn_id === state.activeTurnId,
+      )
+    ) {
       return false
     }
     return this.sendWsEvent({

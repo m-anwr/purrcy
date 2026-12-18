@@ -181,7 +181,12 @@ const inspectableAssistantSeqs = computed(() =>
 )
 
 const canMoveToBackground = computed(() =>
-  canMoveTurnToBackground(messages.value, activeTurnId.value, streamingText.value),
+  canMoveTurnToBackground(
+    messages.value,
+    activeTurnId.value,
+    streamingText.value,
+    activeBackgroundTasks.value,
+  ),
 )
 
 function scrollToBottom(): void {

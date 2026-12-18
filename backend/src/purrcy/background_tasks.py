@@ -116,6 +116,7 @@ class BackgroundTaskNotification:
     error_message: str | None
     completed_at: str
     web_tainted: bool = False
+    promoted: bool = False
 
 
 @dataclass(slots=True)
@@ -1983,12 +1984,14 @@ class BackgroundTaskManager:
         placeholders = ",".join("?" for _ in _NOTIFIABLE_TERMINAL_STATUSES)
         cursor = await self._db.connection.execute(
             f"""
-            SELECT id, kind, title, status, result_summary, output_text,
-                   exit_code, error_message, completed_at, web_tainted
-            FROM background_tasks
-            WHERE status IN ({placeholders})
-              AND notification_delivered_at IS NULL
-            ORDER BY COALESCE(completed_at, created_at) ASC, created_at ASC
+            SELECT bt.id, bt.kind, bt.title, bt.status, bt.result_summary, bt.output_text,
+                   bt.exit_code, bt.error_message, bt.completed_at, bt.web_tainted,
+                   CASE WHEN t.status = 'backgrounded' THEN 1 ELSE 0 END AS promoted
+            FROM background_tasks bt
+            LEFT JOIN turns t ON t.turn_id = bt.origin_turn_id
+            WHERE bt.status IN ({placeholders})
+              AND bt.notification_delivered_at IS NULL
+            ORDER BY COALESCE(bt.completed_at, bt.created_at) ASC, bt.created_at ASC
             """,
             _NOTIFIABLE_TERMINAL_STATUSES,
         )
@@ -2017,6 +2020,7 @@ class BackgroundTaskManager:
                     ),
                     completed_at=("" if row["completed_at"] is None else str(row["completed_at"])),
                     web_tainted=bool(row["web_tainted"]),
+                    promoted=bool(row["promoted"]),
                 )
             )
         return notifications

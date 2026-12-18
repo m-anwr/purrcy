@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import FloatingStatusStage from '../app/components/FloatingStatusStage.vue'
+import { canMoveTurnToBackground } from '../app/utils/timeline'
 import type { BackgroundTaskSnapshot, PendingApprovalSnapshot } from '../app/types/generated/types.gen'
 import {
   RealtimeSession,
@@ -150,6 +151,51 @@ describe('Move active foreground Turn to background', () => {
     })
     expect(wrapper.find('[data-stage-layout="pill"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="move-to-background-btn"]').exists()).toBe(false)
+    session.dispose()
+  })
+
+  it('hides and refuses Move to background once the Turn has started its own Background Task', () => {
+    const { session, ws } = createConnectedSession()
+
+    session.sendPrompt('Remind me in 2 minutes about the kettle')
+    ws.receive({
+      type: 'status.update',
+      turn_id: 'turn_timer_1',
+      mascot_state: 'executing',
+      stage_text: 'Running shell command...',
+      started_at: '2026-01-01T00:00:00Z',
+    })
+    ws.receive({
+      type: 'background.updated',
+      task: {
+        task_id: 'bg_shell_1',
+        kind: 'shell',
+        title: 'Kettle reminder (2 min)',
+        status: 'running',
+        origin_turn_id: 'turn_timer_1',
+        progress_preview: '',
+        result_summary: null,
+        exit_code: null,
+        error_message: null,
+        created_at: '2026-01-01T00:00:01Z',
+        started_at: '2026-01-01T00:00:01Z',
+        completed_at: null,
+      },
+    })
+
+    const state = session.getState().timeline
+    expect(
+      canMoveTurnToBackground(
+        state.messages,
+        state.activeTurnId,
+        state.streamingText,
+        state.activeBackgroundTasks,
+      ),
+    ).toBe(false)
+
+    const sentBefore = ws.sent.length
+    expect(session.backgroundTurn()).toBe(false)
+    expect(ws.sent.length).toBe(sentBefore)
     session.dispose()
   })
 

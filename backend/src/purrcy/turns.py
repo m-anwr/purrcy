@@ -39,6 +39,7 @@ from purrcy.browser_policy import (
 )
 from purrcy.config import HostConfig
 from purrcy.contracts import (
+    BackgroundTaskSnapshot,
     HandoffAction,
     MascotState,
     MemoryEntryItem,
@@ -71,6 +72,7 @@ from purrcy.tier2_memory import (
 from purrcy.tools import (
     APPROVAL_TIMEOUT_SECONDS,
     ATTACH_IMAGE_TOOL_SCHEMA,
+    BACKGROUND_SPAWN_TOOL_NAMES,
     BROWSER_HANDOFF_TOOL_NAME,
     MAX_TOOL_ITERATIONS,
     READ_ONLY_BROWSER_TOOL_SCHEMAS,
@@ -110,6 +112,13 @@ _SYSTEM_PROMPT = (
     "For long-running commands, timers, waits, test suites, builds, or scripts, use "
     "background_shell_spawn instead of manually detaching processes inside shell_run so the user "
     "can keep chatting immediately while the command runs in the background. "
+    "When the user asks for a timer or reminder (for example 'remind me in 2 minutes'), call "
+    "background_shell_spawn once with a short descriptive title (such as "
+    "'Kettle reminder (2 min)') and a sleep command that prints the reminder text; confirm in one "
+    "short sentence and do not "
+    "poll or verify the timer before it finishes. When that timer or reminder finishes, tell the "
+    "user plainly what is due (for example 'Your 2-minute timer is up — go check the kettle.') "
+    "without mentioning exit codes or task internals. "
     "For multi-step research, file inspection, or coding work that should run asynchronously "
     "off the Timeline, use background_agent_spawn with a short title and focused handoff brief. "
     "Whenever a Background Task (background_shell_spawn or background_agent_spawn) finishes, "
@@ -276,6 +285,7 @@ class _ActiveTurn:
     backgrounded: bool = False
     background_task_id: str | None = None
     background_task_title: str | None = None
+    spawned_background_task: bool = False
     task: asyncio.Task[None] | None = None
     browser_context: BrowserExecutionContext = field(default_factory=BrowserExecutionContext)
     attachment_ids: list[str] = field(default_factory=_empty_str_list)
@@ -298,14 +308,48 @@ def _utc_now_iso() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def _format_elapsed(started_at: str | None, created_at: str) -> str:
+    reference = started_at or created_at
+    try:
+        start = datetime.fromisoformat(reference)
+    except ValueError:
+        return "unknown"
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=UTC)
+    total = max(0, int((datetime.now(UTC) - start).total_seconds()))
+    minutes, seconds = divmod(total, 60)
+    if minutes >= 60:
+        hours, minutes = divmod(minutes, 60)
+        return f"{hours}h {minutes}m"
+    if minutes:
+        return f"{minutes}m {seconds}s"
+    return f"{seconds}s"
+
+
+def _format_active_background_tasks(tasks: Sequence[BackgroundTaskSnapshot]) -> str:
+    return "\n".join(
+        f"- {item.title} (id={item.task_id}, kind={item.kind}, status={item.status}, "
+        f"elapsed {_format_elapsed(item.started_at, item.created_at)})"
+        for item in tasks
+    )
+
+
 def _format_background_notifications(
     notifications: list[BackgroundTaskNotification],
+    *,
+    active_tasks: Sequence[BackgroundTaskSnapshot] = (),
 ) -> str:
     sections: list[str] = []
     for item in notifications:
         lines = [
             f"- Task: {item.title} (id={item.task_id}, kind={item.kind}, status={item.status})"
         ]
+        if item.promoted:
+            lines.append(
+                "  Note: this is the user's earlier Turn that was moved to the background; its "
+                "result is simply the reply that Turn was already writing. It does NOT mean the "
+                "user's original request, timer, or reminder has finished."
+            )
         if item.exit_code is not None:
             lines.append(f"  Exit code: {item.exit_code}")
         if item.result_summary:
@@ -315,7 +359,21 @@ def _format_background_notifications(
         if item.output_preview.strip():
             lines.append(f"  Output:\n{item.output_preview.strip()}")
         sections.append("\n".join(lines))
-    return "\n\n".join(sections)
+    formatted = "\n\n".join(sections)
+    if active_tasks:
+        running = "Still running Background Tasks (NOT finished yet):\n" + (
+            _format_active_background_tasks(active_tasks)
+        )
+        formatted = f"{formatted}\n\n{running}" if formatted else running
+    return formatted
+
+
+def _spawn_confirmation_text(titles: list[str]) -> str:
+    """Fixed confirmation for a Turn that only spawned Background Tasks."""
+    if len(titles) == 1:
+        return f"Started {titles[0]} in the background. I'll message you when it's done."
+    joined = ", ".join(titles[:-1]) + f" and {titles[-1]}"
+    return f"Started {joined} in the background. I'll message you when they're done."
 
 
 def _row_to_timeline_item(row: Any) -> TimelineMessageItem:
@@ -616,12 +674,18 @@ class TurnOrchestrator:
             )
             await self._ws_manager.broadcast_json(status_ev.model_dump(mode="json"))
 
+            active_background_tasks = (
+                self._background_tasks.active_snapshots()
+                if self._background_tasks is not None
+                else None
+            )
             active.task = asyncio.create_task(
                 self._run_turn(
                     active=active,
                     user_text=cleaned_text,
                     started_monotonic=started_monotonic,
                     injected_notifications=injected_notifications or None,
+                    active_background_tasks=active_background_tasks,
                 )
             )
 
@@ -754,6 +818,7 @@ class TurnOrchestrator:
                 or active.turn_id != turn_id
                 or active.backgrounded
                 or active.has_emitted_delta
+                or active.spawned_background_task
                 or active.task is None
                 or active.task.done()
                 or self._background_tasks is None
@@ -912,6 +977,7 @@ class TurnOrchestrator:
                         user_text="",
                         started_monotonic=started_monotonic,
                         reactive_notifications=undelivered,
+                        active_background_tasks=self._background_tasks.active_snapshots(),
                     )
                 )
                 return
@@ -1672,6 +1738,7 @@ class TurnOrchestrator:
         started_monotonic: float,
         injected_notifications: list[BackgroundTaskNotification] | None = None,
         reactive_notifications: list[BackgroundTaskNotification] | None = None,
+        active_background_tasks: list[BackgroundTaskSnapshot] | None = None,
     ) -> None:
         turn_id = active.turn_id
         metrics = _TurnMetrics()
@@ -1679,19 +1746,30 @@ class TurnOrchestrator:
         try:
             background_context_block: str | None = None
             synthetic_user_prompt: str | None = None
+            running_tasks = active_background_tasks or []
             if injected_notifications:
-                formatted = _format_background_notifications(injected_notifications)
+                formatted = _format_background_notifications(
+                    injected_notifications, active_tasks=running_tasks
+                )
                 background_context_block = (
                     "Completed Background Task results (weave these naturally into your reply "
                     "alongside the user's message):\n\n"
                     f"{formatted}"
                 )
             elif reactive_notifications:
-                formatted = _format_background_notifications(reactive_notifications)
+                formatted = _format_background_notifications(
+                    reactive_notifications, active_tasks=running_tasks
+                )
                 synthetic_user_prompt = (
                     "[Background Task Completion Update]\n"
                     "One or more Background Tasks have finished. Synthesize the outcome(s) "
-                    "clearly and concisely for the user on the Timeline:\n\n"
+                    "clearly and concisely for the user on the Timeline.\n"
+                    "Rules:\n"
+                    "- Only report an event (a timer or reminder firing, a process finishing) "
+                    "when a task's actual result confirms it.\n"
+                    "- A task marked as the user's earlier backgrounded reply is just that reply "
+                    "continuing; never present it as the user's request or a timer finishing.\n"
+                    "- Say what happened plainly without exit codes or task internals.\n\n"
                     f"{formatted}"
                 )
 
@@ -1733,9 +1811,7 @@ class TurnOrchestrator:
             if active.attachment_ids and self._attachments is not None:
                 data_urls = await self._attachments.data_urls(active.attachment_ids)
                 fallback_text = "See attached image(s)."
-                image_parts = [
-                    {"type": "image_url", "image_url": {"url": u}} for u in data_urls
-                ]
+                image_parts = [{"type": "image_url", "image_url": {"url": u}} for u in data_urls]
                 if user_text or synthetic_user_prompt:
                     for idx in range(len(messages) - 1, -1, -1):
                         if messages[idx].get("role") == "user":
@@ -1767,6 +1843,7 @@ class TurnOrchestrator:
             memory_trace_json = json.dumps(trace_payload, sort_keys=True)
             tool_ordinal = 0
             hit_iteration_cap = False
+            auto_spawn_confirmation: str | None = None
 
             if (
                 active.backgrounded
@@ -1840,6 +1917,10 @@ class TurnOrchestrator:
 
                 if not tool_calls:
                     break
+
+                step_only_spawns = all(tc.name in BACKGROUND_SPAWN_TOOL_NAMES for tc in tool_calls)
+                step_used_approval = False
+                step_spawn_titles: list[str] = []
 
                 messages.append(
                     {
@@ -1961,6 +2042,7 @@ class TurnOrchestrator:
                     approval_status: Literal["auto", "approved", "rejected", "expired"] = "auto"
 
                     if needs_gate:
+                        step_used_approval = True
                         preview = self._tool_runner.build_approval_request(
                             tc.name, parsed_args, browser_context=active.browser_context
                         )
@@ -2132,6 +2214,20 @@ class TurnOrchestrator:
                             active_llm_role="chat",
                         )
 
+                    if tc.name in BACKGROUND_SPAWN_TOOL_NAMES and result.ok:
+                        active.spawned_background_task = True
+                        spawned_title = ""
+                        with contextlib.suppress(Exception):
+                            raw_payload: object = json.loads(result.llm_output)
+                            if isinstance(raw_payload, dict):
+                                payload = cast(dict[str, Any], raw_payload)
+                                spawned_title = str(payload.get("title", "")).strip()
+                        if not spawned_title:
+                            spawned_title = (
+                                str(parsed_args.get("title", "")).strip() or "background task"
+                            )
+                        step_spawn_titles.append(spawned_title)
+
                     browser_meta_json = (
                         result.browser_meta.model_dump_json()
                         if result.browser_meta is not None
@@ -2207,9 +2303,24 @@ class TurnOrchestrator:
                         )
                         return
 
+                if (
+                    step_only_spawns
+                    and not step_used_approval
+                    and len(step_spawn_titles) == len(tool_calls)
+                    and not active.backgrounded
+                    and not step_text.strip()
+                    and not active.buffered_text.strip()
+                    and self._approvals.get_pending_for_turn(turn_id) is None
+                ):
+                    auto_spawn_confirmation = _spawn_confirmation_text(step_spawn_titles)
+                    break
+
                 await self._set_stage(active, MascotState.THINKING, "Thinking...")
                 if iteration == MAX_TOOL_ITERATIONS - 1:
                     hit_iteration_cap = True
+
+            if auto_spawn_confirmation is not None:
+                await self._emit_delta(active, auto_spawn_confirmation)
 
             if hit_iteration_cap:
                 messages.append(

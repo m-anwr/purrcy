@@ -333,7 +333,8 @@ class TestMigrationAndStartupReconciliation:
                     lambda ev: (
                         ev.get("type") == "timeline.message"
                         and ev.get("role") == "assistant"
-                        and "Launched both background tasks." in str(ev.get("content", ""))
+                        and "Started Long running build and Ongoing audit in the background."
+                        in str(ev.get("content", ""))
                     ),
                 )
                 for ev in events:
@@ -808,8 +809,6 @@ class TestReactiveFollowupTurns:
                         ),
                     )
                 ],
-                # Turn 1 reply
-                [LLMTextDelta(delta="Started the test suite in the background.")],
                 # Reactive follow-up Turn (automatic when Shell Task finishes)
                 [LLMTextDelta(delta="Great news — all 42 tests passed!")],
                 # Turn 2: follow-up user question verifying Tier 1 history includes reactive reply
@@ -848,7 +847,9 @@ class TestReactiveFollowupTurns:
                         ev.get("type") == "timeline.message" and ev.get("role") == "assistant"
                     ),
                 )
-                assert turn1_events[-1]["content"] == "Started the test suite in the background."
+                assert turn1_events[-1]["content"] == (
+                    "Started Run pytest suite in the background. I'll message you when it's done."
+                )
 
                 # Now wait for the automatic reactive follow-up assistant message
                 followup_events = _recv_until(
@@ -866,7 +867,7 @@ class TestReactiveFollowupTurns:
                 )
 
                 # Verify the reactive LLM prompt contained the task result
-                reactive_msgs = llm.recorded_messages[2]
+                reactive_msgs = llm.recorded_messages[1]
                 combined_reactive_prompt = "\n".join(
                     str(m.get("content", "")) for m in reactive_msgs
                 )
@@ -888,7 +889,7 @@ class TestReactiveFollowupTurns:
                     ),
                 )
                 assert turn2_events[-1]["content"] == "Yes, 42 tests passed in that run."
-                turn2_prompt = llm.recorded_messages[3]
+                turn2_prompt = llm.recorded_messages[2]
                 assert any(
                     m.get("role") == "assistant"
                     and "Great news — all 42 tests passed!" in str(m.get("content", ""))
@@ -926,8 +927,8 @@ class TestReactiveFollowupTurns:
             encoding="utf-8",
         )
 
-        # Step 0: spawn 2 tasks; Step 1: confirm; Step 2 (gated): foreground Turn 2;
-        # Step 3: single coalesced reactive follow-up
+        # Step 0: spawn 2 tasks; Step 1 (gated): foreground Turn 2;
+        # Step 2: single coalesced reactive follow-up
         llm = _GatedToolLLMRouter(
             steps=[
                 [
@@ -946,11 +947,10 @@ class TestReactiveFollowupTurns:
                         ),
                     ),
                 ],
-                [LLMTextDelta(delta="Launched Alpha and Beta.")],
                 [LLMTextDelta(delta="Foreground Turn 2 answer.")],
                 [LLMTextDelta(delta="Coalesced update: Alpha passed, Beta failed.")],
             ],
-            gate_step_index=2,
+            gate_step_index=1,
         )
 
         app = create_app(
@@ -1031,10 +1031,10 @@ class TestReactiveFollowupTurns:
                     coalesced_done[-1]["content"] == "Coalesced update: Alpha passed, Beta failed."
                 )
 
-                # Exactly 4 LLM calls total (no second reactive follow-up!)
-                assert len(llm.recorded_messages) == 4
+                # Exactly 3 LLM calls total (no second reactive follow-up!)
+                assert len(llm.recorded_messages) == 3
                 coalesced_prompt = "\n".join(
-                    str(m.get("content", "")) for m in llm.recorded_messages[3]
+                    str(m.get("content", "")) for m in llm.recorded_messages[2]
                 )
                 assert "Alpha build" in coalesced_prompt
                 assert "TASK_ALPHA_OK" in coalesced_prompt
@@ -1135,19 +1135,18 @@ def test_background_task_prompt_and_tool_schemas_document_automatic_wakeup(
             )
             _recv_until(
                 ws,
-                lambda ev: (
-                    ev.get("type") == "timeline.message" and ev.get("role") == "assistant"
-                ),
+                lambda ev: ev.get("type") == "timeline.message" and ev.get("role") == "assistant",
             )
 
     assert llm.recorded_messages
     system_prompt = str(llm.recorded_messages[0][0]["content"]).lower()
     assert "automatically" in system_prompt and "follow-up" in system_prompt
     assert "shell_run" in system_prompt
+    assert "timer" in system_prompt and "reminder" in system_prompt
+    assert "exit codes" in system_prompt
 
     tools_by_name = {
-        t["function"]["name"]: t["function"]["description"].lower()
-        for t in llm.recorded_tools[0]
+        t["function"]["name"]: t["function"]["description"].lower() for t in llm.recorded_tools[0]
     }
     shell_desc = tools_by_name["background_shell_spawn"]
     agent_desc = tools_by_name["background_agent_spawn"]
@@ -1192,8 +1191,6 @@ def test_failed_reactive_followup_preserves_undelivered_notification_for_next_tu
                     arguments=json.dumps({"title": "Egg timer", "command": "echo timer-done"}),
                 )
             ],
-            # Turn 1 step 2: confirm launch
-            [LLMTextDelta(delta="Timer started!")],
             # Reactive follow-up Turn: empty marker triggers transient RuntimeError
             [],
             # User's next Turn: should receive the preserved Egg timer notification
@@ -1224,16 +1221,14 @@ def test_failed_reactive_followup_preserves_undelivered_notification_for_next_tu
             # Wait for initial assistant reply, then the reactive Turn error
             _recv_until(
                 ws,
-                lambda ev: (
-                    ev.get("type") == "timeline.message" and ev.get("role") == "assistant"
-                ),
+                lambda ev: ev.get("type") == "timeline.message" and ev.get("role") == "assistant",
             )
             err_events = _recv_until(ws, lambda ev: ev.get("type") == "turn.error")
             assert err_events[-1]["type"] == "turn.error"
 
             # Briefly wait to prove it does NOT spin retrying the failed reactive turn
             time.sleep(0.1)
-            assert len(llm.recorded_messages) == 3
+            assert len(llm.recorded_messages) == 2
 
             # Next user prompt should receive the preserved notification
             ws.send_json(
@@ -1245,13 +1240,11 @@ def test_failed_reactive_followup_preserves_undelivered_notification_for_next_tu
             )
             reply_events = _recv_until(
                 ws,
-                lambda ev: (
-                    ev.get("type") == "timeline.message" and ev.get("role") == "assistant"
-                ),
+                lambda ev: ev.get("type") == "timeline.message" and ev.get("role") == "assistant",
             )
             assert reply_events[-1]["content"] == "Your egg timer finished earlier!"
 
     # Verify the preserved Shell Task result was injected into the user's follow-up Turn
-    next_turn_prompt = "\n".join(str(m.get("content", "")) for m in llm.recorded_messages[3])
+    next_turn_prompt = "\n".join(str(m.get("content", "")) for m in llm.recorded_messages[2])
     assert "Egg timer" in next_turn_prompt
     assert "timer-done" in next_turn_prompt

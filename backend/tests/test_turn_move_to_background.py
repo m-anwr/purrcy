@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sqlite3
 import threading
 import time
 from collections.abc import AsyncIterator, Callable
@@ -944,3 +945,343 @@ def test_move_to_background_drains_queued_reactive_followup_immediately(
                 "Queued reactive follow-up stalled after Move to background; "
                 f"saw events: {seen_events}"
             )
+
+
+class _TimerThenGatedFollowupLLMRouter:
+    """Starts a timer, blocks a later foreground Turn, then records reactive prompts."""
+
+    def __init__(self) -> None:
+        self.deep_entered = threading.Event()
+        self.release_deep = threading.Event()
+        self.reactive_prompts: list[str] = []
+
+    async def complete(self, role: str, messages: list[dict[str, Any]]) -> str:
+        return '{"facts": []}'
+
+    async def stream_complete(
+        self, role: str, messages: list[dict[str, Any]]
+    ) -> AsyncIterator[str]:
+        yield ""
+
+    async def stream_with_tools(
+        self,
+        role: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+    ) -> AsyncIterator[LLMStreamItem]:
+        last_user = next(
+            (str(m.get("content", "")) for m in reversed(messages) if m.get("role") == "user"),
+            "",
+        )
+        if "[Background Task Completion Update]" in last_user:
+            self.reactive_prompts.append(last_user)
+            yield LLMStepMetadata(model_provider="fake", model_id="fake-chat")
+            yield LLMTextDelta(delta="Still waiting on the kettle reminder.")
+            return
+        if "Start kettle timer" in last_user:
+            has_tool_result = any(m.get("role") == "tool" for m in messages)
+            if not has_tool_result:
+                yield LLMStepMetadata(model_provider="fake", model_id="fake-chat")
+                yield LLMToolCall(
+                    call_id="call_kettle_timer",
+                    name="background_shell_spawn",
+                    arguments=json.dumps(
+                        {
+                            "title": "Kettle reminder (2 min)",
+                            "command": "sleep 30",
+                        }
+                    ),
+                )
+                return
+            yield LLMTextDelta(delta="Timer is running.")
+            return
+        if "Deep foreground research" in last_user:
+            self.deep_entered.set()
+            while not self.release_deep.is_set():
+                await asyncio.sleep(0.01)
+            yield LLMStepMetadata(model_provider="fake", model_id="fake-chat")
+            yield LLMTextDelta(delta="Deep research complete.")
+            return
+        yield LLMStepMetadata(model_provider="fake", model_id="fake-chat")
+        yield LLMTextDelta(delta=f"Echo: {last_user}")
+
+
+def test_followup_prompt_marks_promoted_reply_and_lists_still_running_tasks(
+    tmp_path: Path,
+) -> None:
+    """Follow-up context must not confuse a backgrounded reply with the user's timer finishing."""
+    router = _TimerThenGatedFollowupLLMRouter()
+    app = create_app(
+        deps=_deps(
+            tmp_path / "home",
+            router,
+            allowlist_prefixes=["sleep"],
+        )
+    )
+
+    with TestClient(app) as client:
+        token = _pair_device(client, app, "Desktop")
+
+        with client.websocket_connect(
+            "/ws/agent", headers={"Origin": "http://localhost:3000"}
+        ) as ws:
+            ws.send_json({"type": "auth.hello", "token": token})
+            assert ws.receive_json()["type"] == "session.snapshot"
+
+            # Turn 1: spawn a running Shell Task (auto-ends Turn with fixed confirmation)
+            ws.send_json(
+                {
+                    "type": "prompt.send",
+                    "client_msg_id": "msg-kettle-timer",
+                    "text": "Start kettle timer",
+                }
+            )
+            _recv_until(
+                ws,
+                lambda ev: (
+                    ev.get("type") == "timeline.message"
+                    and ev.get("role") == "assistant"
+                    and "Started Kettle reminder (2 min) in the background."
+                    in str(ev.get("content", ""))
+                ),
+            )
+
+            # Turn 2: a new foreground Turn that blocks in thinking before any text
+            ws.send_json(
+                {
+                    "type": "prompt.send",
+                    "client_msg_id": "msg-deep-research",
+                    "text": "Deep foreground research",
+                }
+            )
+            start_events = _recv_until(
+                ws,
+                lambda ev: (
+                    ev.get("type") == "status.update" and ev.get("mascot_state") == "thinking"
+                ),
+            )
+            turn2_id = str(
+                next(ev["turn_id"] for ev in start_events if ev.get("type") == "status.update")
+            )
+            assert router.deep_entered.wait(timeout=3.0)
+
+            # Move Turn 2 to the background; its reply finishes the promoted Agent Task
+            ws.send_json({"type": "turn.background", "turn_id": turn2_id})
+            _recv_until(
+                ws,
+                lambda ev: (
+                    ev.get("type") == "timeline.message"
+                    and ev.get("role") == "assistant"
+                    and ev.get("turn_id") == turn2_id
+                    and "background" in str(ev.get("content", "")).lower()
+                ),
+            )
+            router.release_deep.set()
+
+            _recv_until(
+                ws,
+                lambda ev: (
+                    ev.get("type") == "timeline.message"
+                    and ev.get("role") == "assistant"
+                    and "Still waiting on the kettle reminder." in str(ev.get("content", ""))
+                ),
+            )
+
+    assert router.reactive_prompts, "Expected a reactive follow-up prompt"
+    prompt = router.reactive_prompts[-1]
+    # The promoted task is labeled as the earlier reply continuing, not a finished request
+    assert "moved to the background" in prompt
+    assert "does NOT mean the user's original request" in prompt
+    # The still-running Shell Task is listed with its elapsed time
+    assert "Still running Background Tasks (NOT finished yet):" in prompt
+    assert "Kettle reminder (2 min)" in prompt
+    assert "status=running" in prompt
+    assert "elapsed " in prompt
+
+
+class _SpawnWithTextThenGatedRouter:
+    """Spawns a Shell Task alongside text, then blocks the confirmation step."""
+
+    def __init__(self) -> None:
+        self.second_step_entered = threading.Event()
+        self.release_second_step = threading.Event()
+
+    async def complete(self, role: str, messages: list[dict[str, Any]]) -> str:
+        return '{"facts": []}'
+
+    async def stream_complete(
+        self, role: str, messages: list[dict[str, Any]]
+    ) -> AsyncIterator[str]:
+        yield ""
+
+    async def stream_with_tools(
+        self,
+        role: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+    ) -> AsyncIterator[LLMStreamItem]:
+        has_tool_result = any(m.get("role") == "tool" for m in messages)
+        if not has_tool_result:
+            yield LLMStepMetadata(model_provider="fake", model_id="fake-chat")
+            yield LLMTextDelta(delta="Getting that timer running. ")
+            yield LLMToolCall(
+                call_id="call_text_spawn",
+                name="background_shell_spawn",
+                arguments=json.dumps({"title": "Kettle reminder", "command": "sleep 30"}),
+            )
+            return
+        self.second_step_entered.set()
+        while not self.release_second_step.is_set():
+            await asyncio.sleep(0.01)
+        yield LLMStepMetadata(model_provider="fake", model_id="fake-chat")
+        yield LLMTextDelta(delta="All set, I'll remind you.")
+
+
+def test_move_to_background_rejected_after_turn_spawned_background_task(
+    tmp_path: Path,
+) -> None:
+    """A Turn that already spawned its own Background Task cannot be moved to background."""
+    router = _SpawnWithTextThenGatedRouter()
+    app = create_app(
+        deps=_deps(
+            tmp_path / "home",
+            router,
+            allowlist_prefixes=["sleep"],
+        )
+    )
+
+    with TestClient(app) as client:
+        token = _pair_device(client, app, "Desktop")
+
+        with client.websocket_connect(
+            "/ws/agent", headers={"Origin": "http://localhost:3000"}
+        ) as ws:
+            ws.send_json({"type": "auth.hello", "token": token})
+            assert ws.receive_json()["type"] == "session.snapshot"
+
+            ws.send_json(
+                {
+                    "type": "prompt.send",
+                    "client_msg_id": "msg-spawn-then-move",
+                    "text": "Set a kettle timer",
+                }
+            )
+            start_events = _recv_until(
+                ws,
+                lambda ev: (
+                    ev.get("type") == "status.update" and ev.get("mascot_state") == "thinking"
+                ),
+            )
+            turn_id = str(
+                next(ev["turn_id"] for ev in start_events if ev.get("type") == "status.update")
+            )
+            assert router.second_step_entered.wait(timeout=3.0)
+
+            portal = client.portal
+            assert portal is not None
+            moved = portal.call(lambda: app.state.turns.background_turn(turn_id))
+            assert moved is False
+
+            router.release_second_step.set()
+            _recv_until(
+                ws,
+                lambda ev: (
+                    ev.get("type") == "timeline.message"
+                    and ev.get("role") == "assistant"
+                    and "All set, I'll remind you." in str(ev.get("content", ""))
+                ),
+            )
+
+    conn = sqlite3.connect(tmp_path / "home" / "purrcy.db")
+    kind_counts = dict(
+        conn.execute("SELECT kind, COUNT(*) FROM background_tasks GROUP BY kind").fetchall()
+    )
+    turn_status = conn.execute("SELECT status FROM turns WHERE turn_id = ?", (turn_id,)).fetchone()[
+        0
+    ]
+    conn.close()
+    assert kind_counts == {"shell": 1}
+    assert turn_status == "completed"
+
+
+class _AutoEndProbeRouter:
+    """Spawns a Shell Task with no text; fails loudly if a confirmation step is requested."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def complete(self, role: str, messages: list[dict[str, Any]]) -> str:
+        return '{"facts": []}'
+
+    async def stream_complete(
+        self, role: str, messages: list[dict[str, Any]]
+    ) -> AsyncIterator[str]:
+        yield ""
+
+    async def stream_with_tools(
+        self,
+        role: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+    ) -> AsyncIterator[LLMStreamItem]:
+        self.calls += 1
+        if self.calls > 1:
+            raise AssertionError("Turn should end after a spawn-only tool step")
+        yield LLMToolCall(
+            call_id="call_auto_end",
+            name="background_shell_spawn",
+            arguments=json.dumps({"title": "Kettle reminder (2 min)", "command": "sleep 30"}),
+        )
+
+
+def test_spawn_only_turn_ends_immediately_with_fixed_confirmation(tmp_path: Path) -> None:
+    """A Turn whose only action is spawning a Background Task skips the extra LLM step."""
+    router = _AutoEndProbeRouter()
+    app = create_app(
+        deps=_deps(
+            tmp_path / "home",
+            router,
+            allowlist_prefixes=["sleep"],
+        )
+    )
+
+    with TestClient(app) as client:
+        token = _pair_device(client, app, "Desktop")
+
+        with client.websocket_connect(
+            "/ws/agent", headers={"Origin": "http://localhost:3000"}
+        ) as ws:
+            ws.send_json({"type": "auth.hello", "token": token})
+            assert ws.receive_json()["type"] == "session.snapshot"
+
+            ws.send_json(
+                {
+                    "type": "prompt.send",
+                    "client_msg_id": "msg-auto-end",
+                    "text": "Remind me in 2 minutes about the kettle",
+                }
+            )
+            events = _recv_until(
+                ws,
+                lambda ev: (
+                    ev.get("type") == "timeline.message"
+                    and ev.get("role") == "assistant"
+                    and "Started Kettle reminder (2 min) in the background."
+                    in str(ev.get("content", ""))
+                ),
+            )
+            ack = next(
+                ev
+                for ev in events
+                if ev.get("type") == "timeline.message" and ev.get("role") == "assistant"
+            )
+            assert ack["content"] == (
+                "Started Kettle reminder (2 min) in the background. "
+                "I'll message you when it's done."
+            )
+            assert any(
+                ev.get("type") == "background.updated" and ev["task"].get("status") == "running"
+                for ev in events
+            )
+
+    assert router.calls == 1

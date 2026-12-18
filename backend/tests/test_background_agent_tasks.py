@@ -193,8 +193,6 @@ class TestAgentTaskSpawnAndIsolation:
                         ),
                     )
                 ],
-                # Foreground turn 1 final reply (unlocks composer immediately)
-                [LLMTextDelta(delta="Started inspecting notes.txt in the background!")],
                 # Reactive follow-up turn after Agent Task completes
                 [LLMTextDelta(delta="Background inspection finished: found 42 widgets.")],
             ],
@@ -257,7 +255,8 @@ class TestAgentTaskSpawnAndIsolation:
                 # Timeline has 1 user + 2 assistant messages (foreground ack + reactive follow-up)
                 # Agent Task NEVER wrote directly to timeline_messages
                 assert assistant_messages[0]["content"] == (
-                    "Started inspecting notes.txt in the background!"
+                    "Started Inspect workspace notes in the background. "
+                    "I'll message you when it's done."
                 )
                 assert assistant_messages[1]["content"] == (
                     "Background inspection finished: found 42 widgets."
@@ -310,7 +309,6 @@ class TestAgentTaskSpawnAndIsolation:
                         ),
                     )
                 ],
-                [LLMTextDelta(delta="Launched your background agent.")],
                 [LLMTextDelta(delta="Agent finished after nested spawn was blocked.")],
             ],
             agent_steps=[
@@ -420,7 +418,6 @@ class TestAgentTaskSpawnAndIsolation:
                         arguments=json.dumps({"title": "Agent 1", "brief": "First task"}),
                     )
                 ],
-                [LLMTextDelta(delta="Started Agent 1.")],
                 # Turn 2 tries to spawn agent #2 while cap=1 -> capacity error
                 [
                     LLMToolCall(
@@ -486,7 +483,7 @@ class TestAgentTaskSpawnAndIsolation:
                 # Verify the tool result returned to Turn 2 mentioned the concurrency limit
                 turn2_tool_msgs = [
                     str(m.get("content", ""))
-                    for m in router.foreground_calls[3][0]
+                    for m in router.foreground_calls[2][0]
                     if m.get("role") == "tool"
                 ]
                 assert any("concurrency limit reached (1/1 active)" in m for m in turn2_tool_msgs)
@@ -525,7 +522,6 @@ class TestAgentTaskIterationCapAndMemoryIsolation:
                         ),
                     )
                 ],
-                [LLMTextDelta(delta="Started bounded agent.")],
                 [LLMTextDelta(delta="Bounded agent wrapped up at cap.")],
             ],
             agent_steps=[
@@ -628,7 +624,6 @@ class TestAgentTaskIterationCapAndMemoryIsolation:
                         ),
                     )
                 ],
-                [LLMTextDelta(delta="Checking architecture notes in the background.")],
                 [LLMTextDelta(delta="Done reviewing architecture notes.")],
             ],
             agent_steps=[
@@ -740,7 +735,6 @@ class TestAgentTaskMidFlightApprovalsAndCancellation:
                         ),
                     )
                 ],
-                [LLMTextDelta(delta="Started writing report.md in the background.")],
                 # Turn 2: foreground chat while Agent Task is paused on approval
                 [LLMTextDelta(delta="Yes, we can keep chatting while it waits for approval!")],
                 # Reactive follow-up after approval and Agent Task completion
@@ -902,7 +896,6 @@ class TestAgentTaskMidFlightApprovalsAndCancellation:
                         ),
                     )
                 ],
-                [LLMTextDelta(delta="Started cleanup agent in background.")],
                 [LLMTextDelta(delta="Cleanup agent adapted after you rejected the command.")],
             ],
             agent_steps=[
@@ -1002,7 +995,6 @@ class TestAgentTaskMidFlightApprovalsAndCancellation:
                         ),
                     )
                 ],
-                [LLMTextDelta(delta="Started pending write task.")],
             ],
             agent_steps=[
                 [
@@ -1096,7 +1088,6 @@ class TestAgentTaskMidFlightApprovalsAndCancellation:
                         ),
                     )
                 ],
-                [LLMTextDelta(delta="Started subprocess agent.")],
             ],
             agent_steps=[
                 [

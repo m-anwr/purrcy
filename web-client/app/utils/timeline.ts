@@ -103,8 +103,12 @@ export function canMoveTurnToBackground(
   messages: readonly TimelineMessageItem[],
   activeTurnId: string | null,
   streamingText: string,
+  activeBackgroundTasks: readonly BackgroundTaskSnapshot[] = [],
 ): boolean {
   if (!activeTurnId || streamingText) {
+    return false
+  }
+  if (activeBackgroundTasks.some((task) => task.origin_turn_id === activeTurnId)) {
     return false
   }
   return !messages.some((msg) => msg.role === 'assistant' && msg.turn_id === activeTurnId)
