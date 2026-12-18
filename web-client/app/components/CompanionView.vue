@@ -103,6 +103,12 @@ const showBackgroundTray = computed(
   () => backgroundDrawerOpen.value && backgroundTaskCount.value > 0,
 )
 
+watch(backgroundTaskCount, (count) => {
+  if (count === 0) {
+    backgroundDrawerOpen.value = false
+  }
+})
+
 const showStatus = computed(
   () =>
     Boolean(props.activeTurnId)
@@ -231,6 +237,7 @@ function expandSheet(): void {
   if (!hasMore.value) {
     return
   }
+  backgroundDrawerOpen.value = false
   sheetExpanded.value = true
   void nextTick(() => {
     if (sheetScrollEl.value) {
@@ -354,18 +361,31 @@ onBeforeUnmount(() => {
           <span class="block truncate text-[11px] text-muted">{{ captionText }}</span>
         </span>
       </button>
-      <div
+      <component
+        :is="backgroundTaskCount > 0 ? 'button' : 'div'"
         v-else
+        :type="backgroundTaskCount > 0 ? 'button' : undefined"
         data-testid="companion-status-pill"
         :data-connection-status="connectionState"
+        :aria-expanded="backgroundTaskCount > 0 ? showBackgroundTray : undefined"
+        :aria-label="backgroundTaskCount > 0 ? `Background tasks: ${backgroundTaskCount}. Toggle task list` : undefined"
         class="inline-flex min-w-0 items-center gap-2 rounded-full border border-default bg-default px-3 py-1.5 shadow-xs"
+        :class="{ 'transition hover:border-primary/40 hover:bg-elevated': backgroundTaskCount > 0 }"
+        @click="toggleBackgroundDrawer"
       >
         <span
           class="size-2.5 shrink-0 rounded-full"
           :class="statusPillTone"
         />
         <span class="truncate text-xs font-semibold text-highlighted">{{ statusPillLabel }}</span>
-      </div>
+        <span
+          v-if="backgroundTaskCount > 0"
+          data-testid="pill-background-count"
+          class="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-primary ring-1 ring-primary/30"
+        >
+          {{ backgroundTaskCount }} bg {{ showBackgroundTray ? '▾' : '▸' }}
+        </span>
+      </component>
 
       <div class="flex shrink-0 items-center gap-1">
         <UButton
@@ -512,6 +532,13 @@ onBeforeUnmount(() => {
         :style="dragKind === 'compact' && dragOffset ? { transform: `translateY(${dragOffset}px)` } : undefined"
         @pointerdown="onCompactPointerDown"
       >
+        <BackgroundTaskTray
+          v-if="showBackgroundTray"
+          :tasks="activeBackgroundTasks"
+          class="mb-3 text-left"
+          @cancel-task="emit('cancelBackgroundTask', $event)"
+          @inspect-task="emit('inspectBackgroundTask', $event)"
+        />
         <template v-if="showStatus">
           <div class="flex flex-wrap items-center justify-center gap-2 text-center">
             <span
@@ -622,14 +649,6 @@ onBeforeUnmount(() => {
             @approve-site-task="emit('approveSiteTask', $event)"
             @reject="emit('reject', $event)"
             @handoff-action="(id, action) => emit('handoffAction', id, action)"
-          />
-
-          <BackgroundTaskTray
-            v-if="showBackgroundTray"
-            :tasks="activeBackgroundTasks"
-            class="mt-3 text-left"
-            @cancel-task="emit('cancelBackgroundTask', $event)"
-            @inspect-task="emit('inspectBackgroundTask', $event)"
           />
         </template>
 

@@ -105,5 +105,5 @@ A client-only interaction in **Companion Mode** where pressing and holding the m
 _Avoid_: Catting, scratching
 
 **Response Box**:
-The **Companion Mode** panel below the mascot that shows the latest assistant **Caption**, live **Turn** status, or an **Approval Gate** prompt, with a button to open the **Reading Sheet** when there is more to read.
+The **Companion Mode** panel below the mascot that shows the latest assistant **Caption**, live **Turn** status, or an **Approval Gate** prompt, with a button to open the **Reading Sheet** when there is more to read. It can also expand inline to list active **Background Tasks** via the status pill; the pill is tappable whenever at least one **Background Task** is active.
 _Avoid_: Chat bubble, reply card, caption card

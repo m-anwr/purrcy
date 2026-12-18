@@ -1,5 +1,10 @@
 import { expect, test } from '@playwright/test'
-import { ensureProviderConfigured, pairViaDeepLink } from './helpers'
+import {
+  ensureProviderConfigured,
+  pairViaDeepLink,
+  releaseGate,
+  sendComposerPrompt,
+} from './helpers'
 
 test.describe.serial('Companion Mode', () => {
   test('default companion view, caption response, Reading Sheet, petting, and mode switch', async ({
@@ -49,6 +54,45 @@ test.describe.serial('Companion Mode', () => {
     await expect(mascot).toHaveAttribute('data-pose', 'happy')
     await mascot.dispatchEvent('pointerup')
     await expect(mascot).toHaveAttribute('data-petted', 'false', { timeout: 5000 })
+  })
+
+  test('background task running shows tappable pill that toggles the tray and auto-closes on completion', async ({
+    page,
+    request,
+  }) => {
+    await ensureProviderConfigured(request)
+    await pairViaDeepLink(page, request, 'Companion Background Device')
+
+    // Spawn a Shell Task and approve it before launch
+    await sendComposerPrompt(page, '[BG_SHELL_SPAWN:gate=e2e-companion-shell,title=Run Companion shell job]')
+    const approvalCard = page.getByTestId('approval-gate-card')
+    await expect(approvalCard).toBeVisible()
+    await approvalCard.getByTestId('approval-approve-btn').click()
+    await expect(page.getByTestId('response-caption')).toContainText(
+      'Started background shell task: Run Companion shell job.',
+      { timeout: 15_000 },
+    )
+
+    // No foreground Turn is active; the pill is tappable and shows the count
+    const pill = page.getByTestId('companion-status-pill')
+    await expect(pill).toContainText('1 bg')
+    await expect(page.getByTestId('background-task-tray')).toHaveCount(0)
+
+    // Tap pill -> tray opens with the task; tap again -> tray closes
+    await pill.click()
+    const tray = page.getByTestId('background-task-tray')
+    await expect(tray).toBeVisible()
+    await expect(tray.getByTestId('background-task-item')).toContainText('Run Companion shell job')
+    await pill.click()
+    await expect(page.getByTestId('background-task-tray')).toHaveCount(0)
+
+    // Release the Shell Task -> reactive follow-up Turn arrives; pill returns to plain label
+    await releaseGate(request, 'e2e-companion-shell')
+    await expect(page.getByTestId('response-caption')).toContainText(
+      'Background task update',
+      { timeout: 15_000 },
+    )
+    await expect(pill).not.toContainText('bg')
   })
 
   test('settings button opens drawer and mode setting switches interface', async ({

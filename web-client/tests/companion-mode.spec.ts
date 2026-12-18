@@ -227,6 +227,71 @@ describe('CompanionView response box', () => {
     expect(wrapper.emitted('moveToBackground')).toHaveLength(1)
   })
 
+  const backgroundTask = {
+    task_id: 'task_1',
+    kind: 'shell' as const,
+    title: 'Run E2E shell job',
+    status: 'running' as const,
+    created_at: '2026-12-17T00:00:00Z',
+    started_at: '2026-12-17T00:00:00Z',
+    progress_preview: 'compiling...',
+  }
+
+  it('makes the status pill tappable and toggles the tray when only background Tasks run', async () => {
+    const wrapper = mountView({
+      messages: [{
+        seq: 2,
+        message_id: 'm2',
+        turn_id: null,
+        role: 'assistant',
+        content: 'Earlier reply',
+        caption: null,
+        created_at: '2026-12-17T00:00:00Z',
+        attachments: [],
+      }],
+      activeBackgroundTasks: [backgroundTask],
+    })
+    const pill = wrapper.find('[data-testid="companion-status-pill"]')
+    expect(pill.element.tagName).toBe('BUTTON')
+    expect(wrapper.find('[data-testid="pill-background-count"]').text()).toContain('1 bg')
+    await pill.trigger('click')
+    await nextTick()
+    expect(wrapper.findComponent({ name: 'BackgroundTaskTray' }).exists()).toBe(true)
+    await pill.trigger('click')
+    await nextTick()
+    expect(wrapper.findComponent({ name: 'BackgroundTaskTray' }).exists()).toBe(false)
+  })
+
+  it('keeps the pill a plain label when no background Task is active', () => {
+    const wrapper = mountView()
+    const pill = wrapper.find('[data-testid="companion-status-pill"]')
+    expect(pill.element.tagName).toBe('DIV')
+    expect(wrapper.find('[data-testid="pill-background-count"]').exists()).toBe(false)
+  })
+
+  it('closes the tray when the Reading Sheet expands', async () => {
+    const wrapper = mountView({
+      messages: [{
+        seq: 2,
+        message_id: 'm2',
+        turn_id: 't_old',
+        role: 'assistant',
+        content: '## Full answer\n\nDetails',
+        caption: 'Short caption',
+        created_at: '2026-12-17T00:00:00Z',
+        attachments: [],
+      }],
+      activeBackgroundTasks: [backgroundTask],
+    })
+    await wrapper.find('[data-testid="companion-status-pill"]').trigger('click')
+    await nextTick()
+    expect(wrapper.findComponent({ name: 'BackgroundTaskTray' }).exists()).toBe(true)
+    await wrapper.find('[data-testid="read-more-button"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="reading-sheet"]').exists()).toBe(true)
+    expect(wrapper.findComponent({ name: 'BackgroundTaskTray' }).exists()).toBe(false)
+  })
+
   it('shows retry and action states in the box', async () => {
     const wrapper = mountView({
       statusText: 'Disconnected',
