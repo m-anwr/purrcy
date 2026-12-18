@@ -163,9 +163,7 @@ class TestReadOnlyBrowserToolExecution:
                 browser_config=BrowserConfig(allowed_origins=["https://docs.example.com"]),
             )
 
-            res = await runner.execute(
-                "browser_click", {"ref": "e1"}, lease_owner="turn:t_click"
-            )
+            res = await runner.execute("browser_click", {"ref": "e1"}, lease_owner="turn:t_click")
             assert res.ok
             assert res.truncated is True
             # 24 KB cap + truncation hint (rather than 16 KB generic cap without hint)
@@ -294,9 +292,7 @@ class TestInLoopSnapshotPruning:
                 content = (
                     f'<untrusted_web_content origin="https://app.example.com">\n'
                     f"- Page URL: {url}\n"
-                    "- Page Snapshot:\n```yaml\n"
-                    + ("y" * 2048)
-                    + "\n```\n</untrusted_web_content>"
+                    "- Page Snapshot:\n```yaml\n" + ("y" * 2048) + "\n```\n</untrusted_web_content>"
                 )
             else:
                 content = (

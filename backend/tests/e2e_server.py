@@ -429,9 +429,7 @@ class FakeLLMRouter:
                 return
 
             if "[CAPTION_TEST]" in last_user_text:
-                yield LLMTextDelta(
-                    delta="<caption>Short caption for companion.</caption>\n\n"
-                )
+                yield LLMTextDelta(delta="<caption>Short caption for companion.</caption>\n\n")
                 yield LLMTextDelta(delta="## Long answer\n\nFull details here.")
                 return
 

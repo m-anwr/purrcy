@@ -507,25 +507,17 @@ class TurnOrchestrator:
         latest = await self.latest_seq()
         fetch_limit = limit + 1
 
+        columns = "seq, message_id, turn_id, role, content, caption, client_msg_id, created_at"
         if after_seq is not None:
-            sql = (
-                "SELECT seq, message_id, turn_id, role, content, caption, client_msg_id, created_at "
-                "FROM timeline_messages WHERE seq > ? ORDER BY seq ASC LIMIT ?"
-            )
+            sql = f"SELECT {columns} FROM timeline_messages WHERE seq > ? ORDER BY seq ASC LIMIT ?"
             params: tuple[int, ...] = (after_seq, fetch_limit)
             reverse_rows = False
         elif before_seq is not None:
-            sql = (
-                "SELECT seq, message_id, turn_id, role, content, caption, client_msg_id, created_at "
-                "FROM timeline_messages WHERE seq < ? ORDER BY seq DESC LIMIT ?"
-            )
+            sql = f"SELECT {columns} FROM timeline_messages WHERE seq < ? ORDER BY seq DESC LIMIT ?"
             params = (before_seq, fetch_limit)
             reverse_rows = True
         else:
-            sql = (
-                "SELECT seq, message_id, turn_id, role, content, caption, client_msg_id, created_at "
-                "FROM timeline_messages ORDER BY seq DESC LIMIT ?"
-            )
+            sql = f"SELECT {columns} FROM timeline_messages ORDER BY seq DESC LIMIT ?"
             params = (fetch_limit,)
             reverse_rows = True
 

@@ -173,7 +173,7 @@ class TestStreamingTurnsAndTimeline:
             assert before_resp.status_code == 200
             assert [m["seq"] for m in before_resp.json()["messages"]] == [1]
 
-    def test_caption_block_is_split_persisted_and_filtered_from_stream(self, tmp_path: Path) -> None:
+    def test_caption_block_is_split_and_filtered_from_stream(self, tmp_path: Path) -> None:
         fake_llm = FakeLLMRouter(
             chunks=["<cap", "tion>Short plan</caption>\n\n", "## Day 1", "\nRest"]
         )

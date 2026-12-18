@@ -318,9 +318,7 @@ class TestOriginAndRateLimiting:
                 devices = await app.state.auth.list_devices()
                 assert devices[0].revoked_at is not None
 
-    async def test_prune_revoked_devices_deletes_only_revoked_entries(
-        self, tmp_path: Path
-    ) -> None:
+    async def test_prune_revoked_devices_deletes_only_revoked_entries(self, tmp_path: Path) -> None:
         app = create_app(deps=_deps(tmp_path / "home"))
         async with LifespanManager(app):
             c1 = app.state.auth.create_pairing_code().code

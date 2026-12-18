@@ -206,9 +206,7 @@ def test_history_placeholder_for_assistant_message_with_text_and_attachment(
             _send(ws, "hist-1", "Show me plot.png", [])
             _send(ws, "hist-2", "What did you show?", [])
 
-    second_turn_assistants = [
-        m for m in router.stream_messages[-1] if m["role"] == "assistant"
-    ]
+    second_turn_assistants = [m for m in router.stream_messages[-1] if m["role"] == "assistant"]
     assert second_turn_assistants[0]["content"] == (
         "Here is your chart! [1 image attachment(s) omitted]"
     )
@@ -292,9 +290,7 @@ def test_attach_image_tool_schema_and_security_policy(tmp_path: Path) -> None:
     # Web-tainted context escalates local-path attach_image to require approval...
     tainted = BrowserExecutionContext(web_tainted=True)
     assert (
-        runner.needs_approval(
-            "attach_image", {"path": str(normal_img)}, browser_context=tainted
-        )
+        runner.needs_approval("attach_image", {"path": str(normal_img)}, browser_context=tainted)
         is True
     )
     # ...but exempts browser downloads, browser trace screenshots, and screenshot sources.
@@ -312,9 +308,7 @@ def test_attach_image_tool_schema_and_security_policy(tmp_path: Path) -> None:
     assert runner.check_pre_approval_block("attach_image", {"path": str(dl_file)}) is None
     assert runner.check_pre_approval_block("attach_image", {"path": str(ss_file)}) is None
     assert (
-        runner.needs_approval(
-            "attach_image", {"latest_screenshot": True}, browser_context=tainted
-        )
+        runner.needs_approval("attach_image", {"latest_screenshot": True}, browser_context=tainted)
         is False
     )
     assert (

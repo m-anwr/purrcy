@@ -851,9 +851,7 @@ class TestEndToEndBrowserHandoff:
 
 @pytest.mark.live
 class TestLiveHeadedBrowserHandoffSmoke:
-    async def test_live_headed_browser_handoff_launch_and_terminate(
-        self, tmp_path: Path
-    ) -> None:
+    async def test_live_headed_browser_handoff_launch_and_terminate(self, tmp_path: Path) -> None:
         """Opt-in live workstation smoke test for ProductionHeadedBrowserLauncher.
 
         Run manually on a workstation with an active display (KDE Plasma Wayland / X11 /

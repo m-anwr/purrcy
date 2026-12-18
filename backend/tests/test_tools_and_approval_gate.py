@@ -610,17 +610,14 @@ class TestApprovalGateAndAllowlist:
                 assert assistant_events[0]["content"] == "Launching for real this time."
                 assert assistant_events[0]["is_final"] is False
                 assert (
-                    assistant_events[1]["content"]
-                    == "That didn't go through — approval expired."
+                    assistant_events[1]["content"] == "That didn't go through — approval expired."
                 )
                 assert assistant_events[1]["is_final"] is True
                 assert assistant_events[0]["turn_id"] == assistant_events[1]["turn_id"]
 
                 # Intermediate message must arrive before approval.request
                 first_asst_idx = events.index(assistant_events[0])
-                gate_idx = next(
-                    i for i, e in enumerate(events) if e["type"] == "approval.request"
-                )
+                gate_idx = next(i for i, e in enumerate(events) if e["type"] == "approval.request")
                 assert first_asst_idx < gate_idx
 
             # REST /api/timeline returns both assistant messages in order
