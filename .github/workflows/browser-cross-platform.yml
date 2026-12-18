@@ -25,7 +25,7 @@ jobs:
           - macos-latest
           - windows-latest
     env:
-      PURRCY_HOME: ${{ runner.temp }}/purrcy-browser-home
+      PURRCY_HOME: ${{ github.workspace }}/purrcy-browser-home
     steps:
       - uses: actions/checkout@v4
 

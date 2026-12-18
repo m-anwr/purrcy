@@ -169,7 +169,7 @@ jobs:
     name: Real @playwright/mcp Integration (offline)
     runs-on: ubuntu-latest
     env:
-      PURRCY_HOME: ${{ runner.temp }}/purrcy-browser-home
+      PURRCY_HOME: ${{ github.workspace }}/purrcy-browser-home
     steps:
       - uses: actions/checkout@v4
 
