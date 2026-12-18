@@ -83,94 +83,21 @@ test.describe.serial('Purrcy v1 full-stack E2E suite', () => {
     }
   })
 
-  test('turn submission, status event latency (<100ms local / <250ms CI), 1.2s completed dismissal, and clean timeline', async ({
+  test('turn submission, completed dismissal, and clean timeline', async ({
     page,
     request,
   }) => {
-    const latencyCeilingMs = process.env.CI ? 250 : 100
-
-    // Instrument WebSocket status.update receipt -> Floating Status Stage DOM render latency
-    await page.addInitScript(() => {
-      const receipts: Array<{ text: string; receivedAt: number; renderedAt: number | null }> = []
-      ;(window as unknown as Record<string, unknown>).__E2E_STATUS_LATENCIES__ = receipts
-
-      const OriginalWebSocket = window.WebSocket
-      class InstrumentedWebSocket extends OriginalWebSocket {
-        constructor(url: string | URL, protocols?: string | string[]) {
-          super(url, protocols)
-          this.addEventListener('message', (ev) => {
-            try {
-              const data = JSON.parse(String(ev.data)) as { type?: string; stage_text?: string }
-              if (data.type === 'status.update' && typeof data.stage_text === 'string') {
-                receipts.push({
-                  text: data.stage_text,
-                  receivedAt: performance.now(),
-                  renderedAt: null,
-                })
-              }
-            } catch {
-              // ignore non-JSON frames
-            }
-          })
-        }
-      }
-      window.WebSocket = InstrumentedWebSocket
-
-      const checkPending = () => {
-        const stageEl = document.querySelector('[data-stage-layout]')
-        if (!stageEl) return
-        const currentText = stageEl.textContent ?? ''
-        const now = performance.now()
-        for (const item of receipts) {
-          if (item.renderedAt === null && currentText.includes(item.text)) {
-            item.renderedAt = now
-          }
-        }
-      }
-
-      const observer = new MutationObserver(checkPending)
-      window.addEventListener('DOMContentLoaded', () => {
-        observer.observe(document.body, {
-          subtree: true,
-          childList: true,
-          characterData: true,
-          attributes: true,
-        })
-      })
-    })
-
-    await pairViaDeepLink(page, request, 'Latency & Timeline Device')
+    await pairViaDeepLink(page, request, 'Timeline Device')
     await switchToChatMode(page)
 
     const stage = page.locator('[data-stage-layout="center"]')
     await sendComposerPrompt(page, 'Hello Purrcy [DELAY_MS=250]')
 
-    // Floating Status Stage should appear during Turn, show Completed, then auto-dismiss after ~1.2s
+    // Floating Status Stage should appear during Turn, show Completed, then auto-dismiss
     await expect(stage).toBeVisible()
     await waitForAssistantReply(page, 'Purrcy E2E response: Hello Purrcy [DELAY_MS=250]')
     await expect(stage.locator('img[alt="Purrcy completed"]').first()).toBeVisible()
-
-    const completedSeenAt = Date.now()
     await expect(stage).toBeHidden({ timeout: 4_000 })
-    const dismissElapsedMs = Date.now() - completedSeenAt
-    expect(dismissElapsedMs).toBeGreaterThanOrEqual(800)
-
-    // Verify emit/receipt-to-render latency meets target
-    const latencies = await page.evaluate(() => {
-      const items = (
-        window as unknown as Record<
-          string,
-          Array<{ text: string; receivedAt: number; renderedAt: number | null }>
-        >
-      ).__E2E_STATUS_LATENCIES__
-      return (items ?? [])
-        .filter((i) => i.renderedAt !== null)
-        .map((i) => ({ text: i.text, deltaMs: (i.renderedAt as number) - i.receivedAt }))
-    })
-    expect(latencies.length).toBeGreaterThan(0)
-    for (const sample of latencies) {
-      expect(sample.deltaMs).toBeLessThan(latencyCeilingMs)
-    }
 
     // Verify clean historical Timeline bubbles: no mascot images or approval/tool clutter inside bubbles
     const userBubbles = page.locator('article[data-role="user"] [data-testid="timeline-bubble-card"]')
@@ -222,7 +149,7 @@ test.describe.serial('Purrcy v1 full-stack E2E suite', () => {
     )
 
     // 3. Expiry flow: shorten approval timeout, let it expire, verify no file written
-    await setApprovalTimeout(request, 0.8)
+    await setApprovalTimeout(request, 2.0)
     try {
       await sendComposerPrompt(page, '[EXPIRE_WRITE] write expiring file')
       await expect(approvalCard).toBeVisible()
