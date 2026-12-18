@@ -146,7 +146,10 @@ test.describe.serial('Purrcy Background Tasks full-stack E2E suite', () => {
     const pillStage = page.locator('[data-stage-layout="pill"]')
 
     await sendComposerPrompt(page, '[BG_AGENT_APPROVAL:title=Audit config writer]')
-    await waitForAssistantReply(page, 'Started background agent task: Audit config writer.')
+    await waitForAssistantReply(
+      page,
+      "Started Audit config writer in the background. I'll message you when it's done.",
+    )
 
     // Agent Task pauses mid-flight on file_write -> labeled Approval Gate appears in pill stage
     await expect(pillStage).toBeVisible()
@@ -184,7 +187,8 @@ test.describe.serial('Purrcy Background Tasks full-stack E2E suite', () => {
     await sendComposerPrompt(page, '[BG_COALESCE_SPAWN]')
     await waitForAssistantReply(
       page,
-      'Started 2 background tasks: Coalesce Task Alpha and Coalesce Task Beta.',
+      "Started Coalesce Task Alpha and Coalesce Task Beta in the background. "
+        + "I'll message you when they're done.",
     )
 
     await expect(pillStage).toBeVisible()
