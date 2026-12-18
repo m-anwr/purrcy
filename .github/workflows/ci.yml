@@ -167,7 +167,8 @@ jobs:
 
   browser-integration:
     name: Real @playwright/mcp Integration (offline)
-    runs-on: ubuntu-latest
+    # ubuntu-24.04: the pinned @playwright/mcp Chromium build does not support ubuntu-26.04 yet.
+    runs-on: ubuntu-24.04
     env:
       PURRCY_HOME: ${{ github.workspace }}/purrcy-browser-home
     steps:

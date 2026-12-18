@@ -21,7 +21,8 @@ jobs:
       fail-fast: false
       matrix:
         os:
-          - ubuntu-latest
+          # ubuntu-24.04: the pinned @playwright/mcp Chromium build does not support ubuntu-26.04 yet.
+          - ubuntu-24.04
           - macos-latest
           - windows-latest
     env:
