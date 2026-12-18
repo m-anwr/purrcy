@@ -200,18 +200,8 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.companion-aura {
-  transform-origin: center;
-  animation: companion-aura-morph 7s ease-in-out infinite;
-}
-
-@keyframes companion-aura-morph {
-  0%, 100% { transform: scale(1) rotate(0deg); }
-  50% { transform: scale(1.03, 0.97) rotate(2deg); }
-}
-
 .companion-breathe {
-  transform-origin: center 82%;
+  transform-origin: center 92%;
   animation: companion-breathe 3.2s ease-in-out infinite;
 }
 
@@ -220,8 +210,8 @@ onBeforeUnmount(() => {
 }
 
 @keyframes companion-breathe {
-  0%, 100% { transform: translateY(0) scaleY(1); }
-  50% { transform: translateY(-3px) scaleY(1.012); }
+  0%, 100% { transform: scaleY(1); }
+  50% { transform: scaleY(1.015); }
 }
 
 .companion-breathe.is-petting {
@@ -229,8 +219,8 @@ onBeforeUnmount(() => {
 }
 
 @keyframes companion-purr-rock {
-  0%, 100% { transform: scale(1.03, 0.95) translateY(3px) rotate(-2deg); }
-  50% { transform: scale(1.03, 0.95) translateY(4px) rotate(2deg); }
+  0%, 100% { transform: translateY(1.5%) scale(1.03, 0.95) rotate(-1deg); }
+  50% { transform: translateY(1.5%) scale(1.03, 0.95) rotate(1deg); }
 }
 
 .companion-heart {
@@ -253,7 +243,6 @@ onBeforeUnmount(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .companion-aura,
   .companion-breathe,
   .companion-breathe.is-petting,
   .companion-heart,
