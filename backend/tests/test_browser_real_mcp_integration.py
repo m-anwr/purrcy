@@ -486,13 +486,14 @@ async def test_browser_real_mcp_file_download_readable_under_web_taint(
         )
         assert click_res.ok is True, f"download click failed: {click_res.llm_output}"
 
-        # Wait briefly for Chromium to flush download file into browser-downloads
+        # Wait briefly for Chromium to flush download file into browser-downloads.
+        # @playwright/mcp shares --output-dir with downloads and also writes console-*.log there.
         deadline = time.monotonic() + 5.0
         downloaded_files: list[Path] = []
         while time.monotonic() < deadline:
             downloaded_files = [
                 p
-                for p in paths.browser_downloads_dir.rglob("*")
+                for p in paths.browser_downloads_dir.rglob("report.txt")
                 if p.is_file() and not p.name.endswith(".crdownload")
             ]
             if downloaded_files:
