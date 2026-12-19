@@ -244,6 +244,20 @@ def test_parser_quoting_keeps_operators_literal(tmp_path: Path) -> None:
     assert _gate("ls a\\;b", tmp_path) is False
 
 
+def test_parser_safe_env_overrides(tmp_path: Path) -> None:
+    assert _gate("TZ=Africa/Cairo date '+%Y-%m-%d %A %H:%M %Z'", tmp_path) is False
+    assert _gate("date '+%Y-%m-%d %H:%M:%S %Z'; TZ=Africa/Cairo date '+%A'", tmp_path) is False
+    assert _gate("LC_ALL=C grep foo file.txt", tmp_path) is False
+    assert _gate("NO_COLOR=1 ls", tmp_path) is False
+    assert _gate("TZ=UTC", tmp_path) is False
+    # Behavior-altering or unknown env overrides still gate.
+    assert _gate("LD_PRELOAD=evil.so ls", tmp_path) is True
+    assert _gate("PATH=/evil ls", tmp_path) is True
+    assert _gate("NODE_OPTIONS=--require evil.js ls", tmp_path) is True
+    assert _gate("FOO=bar ls", tmp_path) is True
+    assert _gate("TZ=x sudo ls", tmp_path) is True
+
+
 def test_parser_redirections(tmp_path: Path) -> None:
     scratch = tmp_path / "scratch"
     assert _gate(f"ls > {scratch / 'out.txt'}", tmp_path) is False

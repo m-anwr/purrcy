@@ -8,6 +8,7 @@ floor forces a gate regardless of allowlist. Anything unparseable gates.
 
 from __future__ import annotations
 
+import re
 import shlex
 from collections.abc import Sequence
 from pathlib import Path
@@ -52,6 +53,53 @@ _REDIRECT_OPS: frozenset[str] = _OUTPUT_REDIRECT_OPS | _DUP_REDIRECT_OPS | froze
 
 _WORD_BREAK = frozenset(" \t\r")
 _SEGMENT_BREAK = frozenset(";\n")
+
+# Leading per-command env overrides that cannot alter program behavior.
+# Anything else (PATH, LD_PRELOAD, NODE_OPTIONS, ...) still gates.
+_SAFE_ENV_VARS: frozenset[str] = frozenset(
+    {
+        "TZ",
+        "LANG",
+        "LANGUAGE",
+        "LC_ALL",
+        "LC_CTYPE",
+        "LC_TIME",
+        "LC_NUMERIC",
+        "LC_COLLATE",
+        "LC_MONETARY",
+        "LC_MESSAGES",
+        "LC_PAPER",
+        "LC_NAME",
+        "LC_ADDRESS",
+        "LC_TELEPHONE",
+        "LC_MEASUREMENT",
+        "LC_IDENTIFICATION",
+        "TERM",
+        "COLORTERM",
+        "NO_COLOR",
+        "FORCE_COLOR",
+        "CLICOLOR",
+        "CLICOLOR_FORCE",
+        "COLUMNS",
+        "LINES",
+        "PAGER",
+        "LESS",
+        "GIT_PAGER",
+        "GIT_OPTIONAL_LOCKS",
+        "GREP_COLORS",
+    }
+)
+
+_ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+
+
+def _strip_safe_env_assignments(words: list[str]) -> list[str]:
+    while words and _ENV_ASSIGN_RE.match(words[0]):
+        name = words[0].split("=", 1)[0]
+        if name not in _SAFE_ENV_VARS:
+            break
+        words = words[1:]
+    return words
 
 
 def _tokenize_segments(command: str) -> list[list[str]] | None:
@@ -333,8 +381,9 @@ def shell_needs_gate(
                 continue
             words.append(tok)
             i += 1
+        words = _strip_safe_env_assignments(words)
         if not words:
-            return True
+            continue  # bare safe env assignments are a no-op in a fresh shell
         if _matches_floor(words, scratch_dir=scratch_dir, working_dir=working_dir):
             return True
         if not _redirects_safe(redirects, scratch_dir=scratch_dir, working_dir=working_dir):
