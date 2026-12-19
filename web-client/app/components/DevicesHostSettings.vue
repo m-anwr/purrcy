@@ -91,10 +91,13 @@ function browserStatusColor(
 </script>
 
 <template>
-  <div class="space-y-5">
+  <div class="space-y-4">
     <!-- Live Host Node Diagnostics -->
-    <div class="space-y-3 rounded-xl border border-default bg-muted p-3.5">
-      <div class="flex items-center justify-between gap-2">
+    <UCard
+      variant="subtle"
+      :ui="{ header: 'flex items-center justify-between gap-2 p-3.5', body: 'space-y-3 p-3.5 pt-0' }"
+    >
+      <template #header>
         <div class="flex items-center gap-2">
           <h3 class="text-sm font-semibold text-highlighted">
             Host Diagnostics
@@ -117,7 +120,7 @@ function browserStatusColor(
         >
           Refresh
         </UButton>
-      </div>
+      </template>
 
       <UAlert
         v-if="diagnosticsError"
@@ -270,22 +273,23 @@ function browserStatusColor(
             >
               {{ diagnostics.browser.install_hint }}
             </p>
-            <details
-              class="group mt-2 rounded-md border border-default bg-muted/40"
+            <UCollapsible
+              class="mt-2 rounded-md border border-default bg-muted/40"
               data-testid="browser-origins-disclosure"
             >
-              <summary
-                class="flex cursor-pointer list-none items-center justify-between gap-2 px-2 py-1 text-[11px] font-medium text-muted select-none hover:text-default [&::-webkit-details-marker]:hidden"
+              <UButton
+                block
+                color="neutral"
+                variant="ghost"
+                size="xs"
+                trailing-icon="i-lucide-chevron-down"
+                class="group justify-between px-2 py-1 text-[11px] font-medium text-muted"
+                :ui="{ trailingIcon: 'transition-transform duration-200 group-data-[state=open]:rotate-180' }"
               >
-                <span>
-                  Origin policy ({{ (diagnostics.browser.allowed_origins ?? []).length }} allowed,
-                  {{ (diagnostics.browser.blocked_origins ?? []).length }} blocked)
-                </span>
-                <span
-                  aria-hidden="true"
-                  class="text-[10px] transition-transform group-open:rotate-180"
-                >▾</span>
-              </summary>
+                Origin policy ({{ (diagnostics.browser.allowed_origins ?? []).length }} allowed,
+                {{ (diagnostics.browser.blocked_origins ?? []).length }} blocked)
+              </UButton>
+              <template #content>
               <div class="space-y-1.5 border-t border-default p-2 text-[11px]">
                 <p class="text-muted">
                   Read-only — configure under <code>[browser]</code> in <code>config.toml</code>.
@@ -333,7 +337,8 @@ function browserStatusColor(
                   </ul>
                 </div>
               </div>
-            </details>
+              </template>
+            </UCollapsible>
           </div>
         </dl>
       </div>
@@ -344,11 +349,14 @@ function browserStatusColor(
       >
         Loading Host Node diagnostics…
       </p>
-    </div>
+    </UCard>
 
     <!-- Host URL management (Quick Tunnel rotation & Disconnect / Switch) -->
-    <div class="space-y-3 rounded-xl border border-default bg-muted p-3.5">
-      <div class="flex flex-wrap items-center justify-between gap-2">
+    <UCard
+      variant="subtle"
+      :ui="{ header: 'flex flex-wrap items-center justify-between gap-2 p-3.5', body: 'space-y-3 p-3.5 pt-0', footer: 'p-3.5 pt-0' }"
+    >
+      <template #header>
         <div class="min-w-0">
           <h3 class="text-sm font-semibold text-highlighted">
             Host Node Connection
@@ -366,7 +374,7 @@ function browserStatusColor(
         >
           Update Host URL
         </UButton>
-      </div>
+      </template>
 
       <UAlert
         v-if="updateUrlSuccess"
@@ -419,7 +427,7 @@ function browserStatusColor(
         </div>
       </form>
 
-      <div class="border-t border-default pt-3">
+      <template #footer>
         <UButton
           size="xs"
           color="error"
@@ -428,14 +436,19 @@ function browserStatusColor(
         >
           Disconnect / Switch Host Node
         </UButton>
-      </div>
-    </div>
+      </template>
+    </UCard>
 
     <!-- Paired Devices -->
-    <div class="space-y-2.5">
-      <h3 class="text-sm font-semibold text-highlighted">
-        Paired Devices
-      </h3>
+    <UCard
+      variant="subtle"
+      :ui="{ header: 'p-3.5', body: 'space-y-2.5 p-3.5 pt-0' }"
+    >
+      <template #header>
+        <h3 class="text-sm font-semibold text-highlighted">
+          Paired Devices
+        </h3>
+      </template>
 
       <UAlert
         v-if="devicesError"
@@ -481,20 +494,23 @@ function browserStatusColor(
         </li>
       </ul>
 
-      <details
+      <UCollapsible
         v-if="revokedDevices.length > 0"
-        class="group rounded-lg border border-default bg-muted/40"
+        class="rounded-lg border border-default bg-muted/40"
         data-testid="revoked-devices-disclosure"
       >
-        <summary
-          class="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-muted select-none hover:text-default [&::-webkit-details-marker]:hidden"
+        <UButton
+          block
+          color="neutral"
+          variant="ghost"
+          size="xs"
+          trailing-icon="i-lucide-chevron-down"
+          class="group justify-between px-3 py-2 text-xs font-medium text-muted"
+          :ui="{ trailingIcon: 'transition-transform duration-200 group-data-[state=open]:rotate-180' }"
         >
-          <span>Revoked devices ({{ revokedDevices.length }})</span>
-          <span
-            aria-hidden="true"
-            class="text-[11px] transition-transform group-open:rotate-180"
-          >▾</span>
-        </summary>
+          Revoked devices ({{ revokedDevices.length }})
+        </UButton>
+        <template #content>
         <div class="space-y-2.5 border-t border-default p-3">
           <div class="flex items-center justify-between gap-2">
             <p class="text-xs text-muted">
@@ -537,7 +553,8 @@ function browserStatusColor(
             </li>
           </ul>
         </div>
-      </details>
-    </div>
+        </template>
+      </UCollapsible>
+    </UCard>
   </div>
 </template>

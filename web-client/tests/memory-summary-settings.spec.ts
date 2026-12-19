@@ -30,6 +30,11 @@ const UAlertStub = defineComponent({
   template: '<div data-testid="alert"><strong>{{ title }}</strong><span>{{ description }}</span></div>',
 })
 
+const UCardStub = defineComponent({
+  name: 'UCard',
+  template: '<div><slot name="header" /><slot /><slot name="footer" /></div>',
+})
+
 const SAMPLE_SUMMARY: RollingSummaryResponse = {
   summary_text: 'User is building Purrcy v1 on Linux with FastAPI and Nuxt 4.',
   last_summarized_turn_seq: 20,
@@ -100,6 +105,7 @@ describe('MemorySettings Rolling Summary card', () => {
           UButton: UButtonStub,
           UBadge: UBadgeStub,
           UAlert: UAlertStub,
+          UCard: UCardStub,
         },
       },
     })
@@ -155,6 +161,7 @@ describe('MemorySettings Rolling Summary card', () => {
           UButton: UButtonStub,
           UBadge: UBadgeStub,
           UAlert: UAlertStub,
+          UCard: UCardStub,
         },
       },
     })

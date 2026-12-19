@@ -119,3 +119,15 @@ _Avoid_: Catting, scratching
 **Response Box**:
 The **Companion Mode** panel below the mascot that shows the latest assistant **Caption**, live **Turn** status, or an **Approval Gate** prompt, with a button to open the **Reading Sheet** when there is more to read. It can also expand inline to list active **Background Tasks** via the status pill; the pill is tappable whenever at least one **Background Task** is active.
 _Avoid_: Chat bubble, reply card, caption card
+
+**Settings Drawer**:
+The slide-over panel (a full-screen sheet on mobile) that holds all configuration, organized into Appearance, Models, Memory, and Devices tabs. It opens over the live **Timeline** without disconnecting the **Host Node**.
+_Avoid_: Settings page, preferences modal, config screen
+
+**Device Setting**:
+A preference stored only on the current **Paired Device**—theme, **Chat Mode**/**Companion Mode** choice, and **Floating Status Stage** layout—applied immediately and never synced to the **Host Node**.
+_Avoid_: Local setting, per-browser preference, client config
+
+**Host Setting**:
+A configuration owned by the **Host Node**—provider keys, model routing, **Memory Entries**, **Rolling Summary**, and **Paired Devices**—that syncs across every connected **Paired Device**.
+_Avoid_: Server setting, global setting, shared config

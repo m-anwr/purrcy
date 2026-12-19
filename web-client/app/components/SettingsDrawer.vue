@@ -7,6 +7,9 @@ import type {
   RollingSummaryResponse,
 } from '~/types/generated/types.gen'
 import type { MemoryFilterState } from './MemorySettings.vue'
+import type { ThemePreference } from '~/utils/themeMode'
+import type { AppMode } from '~/utils/appMode'
+import type { StageLayout } from '~/utils/stageLayout'
 import {
   fetchDiagnostics,
   updateHostUrlWithValidation,
@@ -20,7 +23,17 @@ import {
   type MemoryCategory,
 } from '~/utils/memoryClient'
 
+export type SettingsTab = 'appearance' | 'models' | 'memory' | 'devices'
+
 const open = defineModel<boolean>('open', { default: false })
+const tab = defineModel<SettingsTab>('tab', { default: 'appearance' })
+
+const TAB_ITEMS = [
+  { label: 'Appearance', value: 'appearance', icon: 'i-lucide-palette', slot: 'appearance' },
+  { label: 'Models', value: 'models', icon: 'i-lucide-cpu', slot: 'models' },
+  { label: 'Memory', value: 'memory', icon: 'i-lucide-brain', slot: 'memory' },
+  { label: 'Devices', value: 'devices', icon: 'i-lucide-monitor-smartphone', slot: 'devices' },
+] satisfies Array<{ label: string, value: SettingsTab, icon: string, slot: string }>
 
 const { client, activeHostUrl, pairedDevice, disconnectHost } = useAuth()
 const { $pwa } = useNuxtApp()
@@ -48,6 +61,57 @@ const {
   verify,
   saveModelSettings,
 } = useProviders()
+
+const THEME_ICONS: Record<ThemePreference, string> = {
+  system: 'i-lucide-monitor',
+  light: 'i-lucide-sun',
+  dark: 'i-lucide-moon',
+}
+
+const themeItems = computed(() =>
+  themeOptions.map((option) => ({
+    label: option.label,
+    value: option.id,
+    icon: THEME_ICONS[option.id],
+    description:
+      option.id === 'system'
+        ? `Currently ${systemTheme.value}`
+        : option.id === 'light'
+          ? 'Bright'
+          : 'Low glare',
+  })),
+)
+
+const appModeItems = computed(() =>
+  appModeOptions.map((option) => ({
+    label: option.label,
+    value: option.id,
+    description: option.description,
+  })),
+)
+
+const stageLayoutItems = computed(() =>
+  stageLayoutOptions.map((option) => ({
+    label: option.label,
+    value: option.id,
+    description: option.description,
+  })),
+)
+
+const themeModel = computed({
+  get: () => themePreference.value,
+  set: (value: string) => setTheme(value as ThemePreference),
+})
+
+const appModeModel = computed({
+  get: () => appMode.value,
+  set: (value: string) => setAppMode(value as AppMode),
+})
+
+const stageLayoutModel = computed({
+  get: () => stageLayout.value,
+  set: (value: string) => setStageLayout(value as StageLayout),
+})
 
 const devices = ref<PairedDeviceInfo[]>([])
 const loading = ref(false)
@@ -286,306 +350,241 @@ watch(open, async (isOpen) => {
     v-model:open="open"
     title="Settings"
     description="Customize this device's Floating Status Stage and manage Paired Devices."
-    :ui="{ content: 'w-full max-w-none sm:max-w-md' }"
+    :ui="{ content: 'w-full max-w-none sm:max-w-md', body: 'p-0' }"
   >
     <template #body>
-      <div class="space-y-8">
-        <!-- Appearance & Stage (per-device localStorage) -->
-        <section class="space-y-4">
-          <div>
-            <h2 class="text-base font-semibold">
-              Appearance &amp; Stage
-            </h2>
-            <p class="text-xs text-muted">
-              Saved on this device only. Switches theme and Floating Status Stage immediately.
-            </p>
-          </div>
+      <UTabs
+        v-model="tab"
+        :items="TAB_ITEMS"
+        :unmount-on-hide="false"
+        variant="link"
+        size="sm"
+        class="w-full"
+        :ui="{
+          list: 'sticky top-0 z-10 w-full justify-start gap-1 border-b border-default bg-default px-4 py-2 sm:px-6',
+          content: 'p-4 sm:p-6',
+        }"
+      >
+        <!-- Appearance & Stage (Device Settings, per-device localStorage) -->
+        <template #appearance>
+          <section class="space-y-5">
+            <div>
+              <h2 class="text-base font-semibold">
+                Appearance &amp; Stage
+              </h2>
+              <p class="text-xs text-muted">
+                Saved on this device only. Switches theme and Floating Status Stage immediately.
+              </p>
+            </div>
 
-          <div class="space-y-2">
-            <h3 class="text-xs font-semibold uppercase tracking-wide text-muted">
-              Theme
-            </h3>
-            <div
-              class="grid grid-cols-3 gap-2"
-              role="radiogroup"
-              aria-label="Color theme"
-            >
-              <button
-                v-for="option in themeOptions"
-                :key="option.id"
-                type="button"
-                role="radio"
-                :data-testid="`theme-option-${option.id}`"
-                :aria-checked="themePreference === option.id"
-                class="flex flex-col items-start gap-1 rounded-xl border p-2.5 text-left transition-colors"
-                :class="
-                  themePreference === option.id
-                    ? 'border-primary/70 bg-primary/10 text-highlighted'
-                    : 'border-default bg-muted text-default hover:border-accented'
-                "
-                @click="setTheme(option.id)"
+            <URadioGroup
+              v-model="themeModel"
+              :items="themeItems"
+              legend="Theme"
+              variant="table"
+              indicator="hidden"
+              orientation="horizontal"
+              :ui="{
+                legend: 'text-xs font-semibold uppercase tracking-wide text-muted',
+                fieldset: 'grid grid-cols-3 gap-2',
+                item: 'w-full',
+              }"
+            />
+
+            <div class="space-y-4 border-t border-default pt-4">
+              <h3 class="text-xs font-semibold uppercase tracking-wide text-muted">
+                Companion &amp; Stage
+              </h3>
+
+              <URadioGroup
+                v-model="appModeModel"
+                :items="appModeItems"
+                legend="Interface Mode"
+                variant="card"
+                :ui="{ legend: 'text-xs font-semibold uppercase tracking-wide text-muted' }"
               >
-                <div class="flex w-full items-center justify-between gap-1.5">
-                  <span class="text-xs font-semibold">
-                    {{ option.label }}
+                <template #label="{ item }">
+                  <span class="flex items-center gap-2">
+                    <span>{{ item.label }}</span>
+                    <UBadge
+                      v-if="item.value === 'companion'"
+                      color="neutral"
+                      variant="subtle"
+                      size="xs"
+                    >
+                      Default
+                    </UBadge>
                   </span>
-                  <span
-                    class="h-3.5 w-3.5 shrink-0 rounded-full border-2"
-                    :class="
-                      themePreference === option.id
-                        ? 'border-primary bg-primary'
-                        : 'border-accented'
-                    "
-                  />
-                </div>
-                <span class="text-[11px] text-muted">
-                  {{ option.id === 'system' ? `Currently ${systemTheme}` : option.id === 'light' ? 'Bright' : 'Low glare' }}
-                </span>
-              </button>
-            </div>
-          </div>
+                </template>
+              </URadioGroup>
 
-          <div
-            v-if="$pwa?.showInstallPrompt && !$pwa?.isPWAInstalled"
-            class="space-y-2"
-          >
-            <h3 class="text-xs font-semibold uppercase tracking-wide text-muted">
-              Install App
-            </h3>
-            <UButton
-              size="sm"
-              color="primary"
-              variant="soft"
-              icon="i-lucide-download"
-              data-testid="settings-pwa-install-button"
-              @click="$pwa?.install()"
-            >
-              Install Purrcy
-            </UButton>
-          </div>
-
-          <div class="space-y-2">
-            <h3 class="text-xs font-semibold uppercase tracking-wide text-muted">
-              Interface Mode
-            </h3>
-            <div
-              class="space-y-2"
-              role="radiogroup"
-              aria-label="Interface mode"
-            >
-              <button
-                v-for="option in appModeOptions"
-                :key="option.id"
-                type="button"
-                role="radio"
-                :aria-checked="appMode === option.id"
-                class="flex w-full items-start justify-between gap-3 rounded-xl border p-3 text-left transition-colors"
-                :class="
-                  appMode === option.id
-                    ? 'border-primary/70 bg-primary/10 text-highlighted'
-                    : 'border-default bg-muted text-default hover:border-accented'
-                "
-                @click="setAppMode(option.id)"
+              <URadioGroup
+                v-model="stageLayoutModel"
+                :items="stageLayoutItems"
+                legend="Floating Status Stage"
+                variant="card"
+                :ui="{ legend: 'text-xs font-semibold uppercase tracking-wide text-muted' }"
               >
-                <div class="space-y-0.5">
-                  <div class="flex items-center gap-2">
-                    <span class="text-sm font-semibold">{{ option.label }}</span>
+                <template #label="{ item }">
+                  <span class="flex items-center gap-2">
+                    <span>{{ item.label }}</span>
                     <UBadge
-                      v-if="option.id === 'companion'"
+                      v-if="item.value === 'center'"
                       color="neutral"
                       variant="subtle"
                       size="xs"
                     >
                       Default
                     </UBadge>
-                  </div>
-                  <p class="text-xs text-muted">
-                    {{ option.description }}
-                  </p>
-                </div>
-                <span
-                  class="mt-1 h-4 w-4 shrink-0 rounded-full border-2"
-                  :class="
-                    appMode === option.id
-                      ? 'border-primary bg-primary'
-                      : 'border-accented'
-                  "
-                />
-              </button>
-            </div>
-          </div>
+                  </span>
+                </template>
+              </URadioGroup>
 
-          <div class="space-y-2">
-            <h3 class="text-xs font-semibold uppercase tracking-wide text-muted">
-              Floating Status Stage
-            </h3>
-            <div
-              class="space-y-2"
-              role="radiogroup"
-              aria-label="Floating Status Stage layout"
-            >
-              <button
-                v-for="option in stageLayoutOptions"
-                :key="option.id"
-                type="button"
-                role="radio"
-                :aria-checked="stageLayout === option.id"
-                class="flex w-full items-start justify-between gap-3 rounded-xl border p-3 text-left transition-colors"
-                :class="
-                  stageLayout === option.id
-                    ? 'border-primary/70 bg-primary/10 text-highlighted'
-                    : 'border-default bg-muted text-default hover:border-accented'
-                "
-                @click="setStageLayout(option.id)"
+              <div
+                v-if="$pwa?.showInstallPrompt && !$pwa?.isPWAInstalled"
+                class="space-y-2"
               >
-                <div class="space-y-0.5">
-                  <div class="flex items-center gap-2">
-                    <span class="text-sm font-semibold">
-                      {{ option.label }}
-                    </span>
-                    <UBadge
-                      v-if="option.id === 'center'"
-                      color="neutral"
-                      variant="subtle"
-                      size="xs"
-                    >
-                      Default
-                    </UBadge>
-                  </div>
-                  <p class="text-xs text-muted">
-                    {{ option.description }}
-                  </p>
-                </div>
-                <span
-                  class="mt-1 h-4 w-4 shrink-0 rounded-full border-2"
-                  :class="
-                    stageLayout === option.id
-                      ? 'border-primary bg-primary'
-                      : 'border-accented'
-                  "
-                />
-              </button>
+                <h3 class="text-xs font-semibold uppercase tracking-wide text-muted">
+                  Install App
+                </h3>
+                <UButton
+                  size="sm"
+                  color="primary"
+                  variant="soft"
+                  icon="i-lucide-download"
+                  data-testid="settings-pwa-install-button"
+                  @click="$pwa?.install()"
+                >
+                  Install Purrcy
+                </UButton>
+              </div>
             </div>
-          </div>
-        </section>
+          </section>
+        </template>
 
-        <!-- Models & Providers (Host Node-synced) -->
-        <section class="space-y-4 border-t border-default pt-6">
-          <div>
-            <h2 class="text-base font-semibold">
-              Models &amp; Providers
-            </h2>
-            <p class="text-xs text-muted">
-              Manage LLM provider API keys, active model, role overrides, and fallback chain.
-            </p>
-          </div>
+        <!-- Models & Providers (Host Settings) -->
+        <template #models>
+          <section class="space-y-4">
+            <div>
+              <h2 class="text-base font-semibold">
+                Models &amp; Providers
+              </h2>
+              <p class="text-xs text-muted">
+                Manage LLM provider API keys, active model, role overrides, and fallback chain.
+              </p>
+            </div>
 
-          <div
-            v-if="!pairedDevice"
-            class="rounded-lg border border-default p-4 text-sm text-muted"
-          >
-            Pair this device with a Host Node to configure LLM providers and models.
-          </div>
-
-          <ModelsProvidersSettings
-            v-else
-            :providers="providers"
-            :provider-types="providerTypes"
-            :model-settings="modelSettings"
-            :models-cache="modelsCache"
-            :loading-models="loadingModels"
-            :on-create-provider="createProvider"
-            :on-save-key="saveKey"
-            :on-delete-key="deleteKey"
-            :on-verify-draft="verifyDraft"
-            :on-verify="verify"
-            :on-load-models="loadModels"
-            :on-save-model-settings="saveModelSettings"
-          />
-        </section>
-
-        <!-- Memory (Host Node-synced) -->
-        <section class="space-y-4 border-t border-default pt-6">
-          <div>
-            <h2 class="text-base font-semibold">
-              Memory
-            </h2>
-            <p class="text-xs text-muted">
-              Search, edit, or forget long-term Memory Entries and manage the Rolling Summary.
-            </p>
-          </div>
-
-          <div
-            v-if="!pairedDevice"
-            class="rounded-lg border border-default p-4 text-sm text-muted"
-          >
-            Pair this device with a Host Node to view and manage Memory.
-          </div>
-
-          <MemorySettings
-            v-else
-            :summary="rollingSummary"
-            :loading="loadingSummary"
-            :resetting="resettingSummary"
-            :error-message="summaryErrorMessage"
-            :on-refresh="loadRollingSummary"
-            :on-reset="handleResetRollingSummary"
-            :memories="memories"
-            :loading-memories="loadingMemories"
-            :memories-error="memoriesErrorMessage"
-            :search-query="memorySearchQuery"
-            :selected-category="memoryCategory"
-            :include-invalidated="showInvalidatedMemories"
-            :on-search-memories="loadMemories"
-            :on-update-memory="handleUpdateMemory"
-            :on-forget-memory="handleForgetMemory"
-          />
-        </section>
-
-        <!-- Devices & Host (Host Node-synced) -->
-        <section class="space-y-4 border-t border-default pt-6">
-          <div>
-            <h2 class="text-base font-semibold">
-              Devices &amp; Host
-            </h2>
-            <p class="text-xs text-muted">
-              Live Host Node diagnostics, Quick Tunnel URL updates, and Paired Devices.
-            </p>
-          </div>
-
-          <div
-            v-if="!pairedDevice"
-            class="space-y-3 rounded-lg border border-default p-4 text-sm text-muted"
-          >
-            <p>This browser is not paired with a Host Node yet.</p>
-            <UButton
-              to="/pair"
-              size="sm"
+            <div
+              v-if="!pairedDevice"
+              class="rounded-lg border border-default p-4 text-sm text-muted"
             >
-              Pair this device
-            </UButton>
-          </div>
+              Pair this device with a Host Node to configure LLM providers and models.
+            </div>
 
-          <DevicesHostSettings
-            v-else
-            :active-host-url="activeHostUrl"
-            :current-device-id="pairedDevice.deviceId"
-            :diagnostics="diagnostics"
-            :loading-diagnostics="loadingDiagnostics"
-            :diagnostics-error="diagnosticsError"
-            :devices="devices"
-            :loading-devices="loading"
-            :revoking-id="revokingId"
-            :pruning-revoked="pruningRevoked"
-            :devices-error="errorMessage"
-            :on-refresh="refreshDevicesAndDiagnostics"
-            :on-revoke-device="handleRevoke"
-            :on-prune-revoked="handlePruneRevoked"
-            :on-update-host-url="handleUpdateHostUrl"
-            :on-disconnect-host="handleDisconnectHost"
-          />
-        </section>
-      </div>
+            <ModelsProvidersSettings
+              v-else
+              :providers="providers"
+              :provider-types="providerTypes"
+              :model-settings="modelSettings"
+              :models-cache="modelsCache"
+              :loading-models="loadingModels"
+              :on-create-provider="createProvider"
+              :on-save-key="saveKey"
+              :on-delete-key="deleteKey"
+              :on-verify-draft="verifyDraft"
+              :on-verify="verify"
+              :on-load-models="loadModels"
+              :on-save-model-settings="saveModelSettings"
+            />
+          </section>
+        </template>
+
+        <!-- Memory (Host Settings) -->
+        <template #memory>
+          <section class="space-y-4">
+            <div>
+              <h2 class="text-base font-semibold">
+                Memory
+              </h2>
+              <p class="text-xs text-muted">
+                Search, edit, or forget long-term Memory Entries and manage the Rolling Summary.
+              </p>
+            </div>
+
+            <div
+              v-if="!pairedDevice"
+              class="rounded-lg border border-default p-4 text-sm text-muted"
+            >
+              Pair this device with a Host Node to view and manage Memory.
+            </div>
+
+            <MemorySettings
+              v-else
+              :summary="rollingSummary"
+              :loading="loadingSummary"
+              :resetting="resettingSummary"
+              :error-message="summaryErrorMessage"
+              :on-refresh="loadRollingSummary"
+              :on-reset="handleResetRollingSummary"
+              :memories="memories"
+              :loading-memories="loadingMemories"
+              :memories-error="memoriesErrorMessage"
+              :search-query="memorySearchQuery"
+              :selected-category="memoryCategory"
+              :include-invalidated="showInvalidatedMemories"
+              :on-search-memories="loadMemories"
+              :on-update-memory="handleUpdateMemory"
+              :on-forget-memory="handleForgetMemory"
+            />
+          </section>
+        </template>
+
+        <!-- Devices & Host (Host Settings) -->
+        <template #devices>
+          <section class="space-y-4">
+            <div>
+              <h2 class="text-base font-semibold">
+                Devices &amp; Host
+              </h2>
+              <p class="text-xs text-muted">
+                Live Host Node diagnostics, Quick Tunnel URL updates, and Paired Devices.
+              </p>
+            </div>
+
+            <div
+              v-if="!pairedDevice"
+              class="space-y-3 rounded-lg border border-default p-4 text-sm text-muted"
+            >
+              <p>This browser is not paired with a Host Node yet.</p>
+              <UButton
+                to="/pair"
+                size="sm"
+              >
+                Pair this device
+              </UButton>
+            </div>
+
+            <DevicesHostSettings
+              v-else
+              :active-host-url="activeHostUrl"
+              :current-device-id="pairedDevice.deviceId"
+              :diagnostics="diagnostics"
+              :loading-diagnostics="loadingDiagnostics"
+              :diagnostics-error="diagnosticsError"
+              :devices="devices"
+              :loading-devices="loading"
+              :revoking-id="revokingId"
+              :pruning-revoked="pruningRevoked"
+              :devices-error="errorMessage"
+              :on-refresh="refreshDevicesAndDiagnostics"
+              :on-revoke-device="handleRevoke"
+              :on-prune-revoked="handlePruneRevoked"
+              :on-update-host-url="handleUpdateHostUrl"
+              :on-disconnect-host="handleDisconnectHost"
+            />
+          </section>
+        </template>
+      </UTabs>
     </template>
   </USlideover>
 </template>

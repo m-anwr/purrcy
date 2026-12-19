@@ -45,6 +45,11 @@ const USlideoverStub = defineComponent({
   template: '<div v-if="open" data-testid="slideover"><slot name="body" /></div>',
 })
 
+const UCardStub = defineComponent({
+  name: 'UCard',
+  template: '<div><slot name="header" /><slot /><slot name="footer" /></div>',
+})
+
 const EMPTY_SUMMARY: RollingSummaryResponse = {
   summary_text: '',
   last_summarized_turn_seq: 0,
@@ -183,6 +188,7 @@ describe('MemorySettings Tier 2 Memory Entries UI', () => {
           UButton: UButtonStub,
           UBadge: UBadgeStub,
           UAlert: UAlertStub,
+          UCard: UCardStub,
         },
       },
     })
@@ -309,6 +315,7 @@ describe('TurnTraceDrawer memory_trace rendering', () => {
           UButton: UButtonStub,
           UBadge: UBadgeStub,
           UAlert: UAlertStub,
+          UCard: UCardStub,
         },
       },
     })

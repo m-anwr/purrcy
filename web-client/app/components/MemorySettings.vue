@@ -194,12 +194,13 @@ async function handleConfirmReset(): Promise<void> {
 <template>
   <div class="space-y-4">
     <!-- Tier 2 Long-Term Memory Entries -->
-    <div
+    <UCard
       v-if="onSearchMemories"
+      variant="subtle"
       data-testid="long-term-memory-card"
-      class="space-y-3 rounded-xl border border-default bg-muted p-4"
+      :ui="{ header: 'flex items-start justify-between gap-3 p-4', body: 'space-y-3 p-4 pt-0' }"
     >
-      <div class="flex items-start justify-between gap-3">
+      <template #header>
         <div class="space-y-0.5">
           <div class="flex flex-wrap items-center gap-2">
             <h3 class="text-sm font-semibold text-highlighted">
@@ -227,7 +228,7 @@ async function handleConfirmReset(): Promise<void> {
         >
           Refresh
         </UButton>
-      </div>
+      </template>
 
       <UAlert
         v-if="memoriesError"
@@ -471,7 +472,7 @@ async function handleConfirmReset(): Promise<void> {
           </div>
         </li>
       </ul>
-    </div>
+    </UCard>
 
     <!-- Rolling Summary -->
     <UAlert
@@ -481,11 +482,12 @@ async function handleConfirmReset(): Promise<void> {
       :description="errorMessage"
     />
 
-    <div
+    <UCard
+      variant="subtle"
       data-testid="rolling-summary-card"
-      class="space-y-3 rounded-xl border border-default bg-muted p-4"
+      :ui="{ header: 'flex items-start justify-between gap-3 p-4', body: 'space-y-3 p-4 pt-0' }"
     >
-      <div class="flex items-start justify-between gap-3">
+      <template #header>
         <div class="space-y-0.5">
           <div class="flex flex-wrap items-center gap-2">
             <h3 class="text-sm font-semibold text-highlighted">
@@ -514,7 +516,7 @@ async function handleConfirmReset(): Promise<void> {
         >
           Refresh
         </UButton>
-      </div>
+      </template>
 
       <div
         v-if="hasSummary"
@@ -582,6 +584,6 @@ async function handleConfirmReset(): Promise<void> {
           Reset summary
         </UButton>
       </div>
-    </div>
+    </UCard>
   </div>
 </template>

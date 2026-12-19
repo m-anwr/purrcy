@@ -222,8 +222,14 @@ async function handleDeleteCard(provider: ProviderInfo): Promise<void> {
   }
 }
 
-async function handleProviderSelectChange(event: Event): Promise<void> {
-  const nextId = (event.target as HTMLSelectElement).value
+const providerSelectItems = computed(() =>
+  props.providers.map((p) => ({
+    label: `${p.name} (${providerTypeLabelMap.value[p.provider_type] ?? p.provider_type})`,
+    value: p.id,
+  })),
+)
+
+async function handleProviderSelectChange(nextId: string): Promise<void> {
   const prevProvider = props.providers.find((p) => p.id === selectedProviderId.value)
   const nextProvider = props.providers.find((p) => p.id === nextId)
   selectedProviderId.value = nextId
@@ -330,10 +336,13 @@ async function handleSaveModelSettings(): Promise<void> {
 </script>
 
 <template>
-  <div class="space-y-6">
+  <div class="space-y-4">
     <!-- Configured Provider Instances -->
-    <div class="space-y-3">
-      <div class="flex items-center justify-between gap-2">
+    <UCard
+      variant="subtle"
+      :ui="{ header: 'flex items-center justify-between gap-2 p-3.5', body: 'space-y-3 p-3.5 pt-0' }"
+    >
+      <template #header>
         <div>
           <h3 class="text-sm font-semibold text-highlighted">
             Providers
@@ -342,15 +351,16 @@ async function handleSaveModelSettings(): Promise<void> {
             Add one or more named provider instances (e.g. OpenRouter 1, Google Dev).
           </p>
         </div>
-        <button
-          type="button"
+        <UButton
+          size="xs"
+          icon="i-lucide-plus"
           data-testid="open-configure-provider-btn"
-          class="shrink-0 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-inverted hover:opacity-90"
+          class="shrink-0"
           @click="openAddProviderModal"
         >
-          + Configure provider
-        </button>
-      </div>
+          Configure provider
+        </UButton>
+      </template>
 
       <div
         v-if="providers.length === 0"
@@ -364,11 +374,13 @@ async function handleSaveModelSettings(): Promise<void> {
         v-else
         class="space-y-2"
       >
-        <li
+        <UCard
           v-for="provider in providers"
           :key="provider.id"
+          as="li"
+          variant="outline"
           :data-testid="`provider-card-${provider.id}`"
-          class="space-y-2 rounded-xl border border-default bg-muted p-3"
+          :ui="{ body: 'space-y-2 p-3' }"
         >
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0">
@@ -376,9 +388,13 @@ async function handleSaveModelSettings(): Promise<void> {
                 <span class="truncate text-sm font-semibold text-highlighted">
                   {{ provider.name }}
                 </span>
-                <span class="rounded-full bg-elevated px-2 py-0.5 text-[10px] font-medium text-default">
+                <UBadge
+                  color="neutral"
+                  variant="subtle"
+                  size="xs"
+                >
                   {{ providerTypeLabelMap[provider.provider_type] ?? provider.provider_type }}
-                </span>
+                </UBadge>
               </div>
               <p class="mt-0.5 font-mono text-[11px] text-muted">
                 <template v-if="provider.masked_suffix">
@@ -391,33 +407,36 @@ async function handleSaveModelSettings(): Promise<void> {
             </div>
 
             <div class="flex shrink-0 items-center gap-1.5">
-              <button
-                type="button"
+              <UButton
+                size="xs"
+                color="neutral"
+                variant="outline"
                 :data-testid="`provider-verify-${provider.id}`"
                 :disabled="providerBusy[provider.id]"
-                class="rounded-md border border-accented bg-default px-2 py-1 text-[11px] font-medium text-default hover:bg-elevated disabled:opacity-50"
                 @click="handleVerifyCard(provider)"
               >
                 Verify
-              </button>
-              <button
-                type="button"
+              </UButton>
+              <UButton
+                size="xs"
+                color="neutral"
+                variant="outline"
                 :data-testid="`provider-edit-${provider.id}`"
                 :disabled="providerBusy[provider.id]"
-                class="rounded-md border border-accented bg-default px-2 py-1 text-[11px] font-medium text-default hover:bg-elevated disabled:opacity-50"
                 @click="openEditProviderModal(provider)"
               >
                 Edit
-              </button>
-              <button
-                type="button"
+              </UButton>
+              <UButton
+                size="xs"
+                color="error"
+                variant="soft"
                 :data-testid="`provider-delete-${provider.id}`"
                 :disabled="providerBusy[provider.id]"
-                class="rounded-md border border-error/40 bg-error/10 px-2 py-1 text-[11px] font-medium text-error hover:bg-error/20 disabled:opacity-50"
                 @click="handleDeleteCard(provider)"
               >
                 Remove
-              </button>
+              </UButton>
             </div>
           </div>
 
@@ -428,20 +447,23 @@ async function handleSaveModelSettings(): Promise<void> {
           >
             {{ providerFeedback[provider.id]?.message }}
           </p>
-        </li>
+        </UCard>
       </ul>
-    </div>
+    </UCard>
 
-    <!-- Active Chat Model Selector -->
-    <div class="space-y-3 border-t border-default pt-5">
-      <div>
+    <!-- Model Routing -->
+    <UCard
+      variant="subtle"
+      :ui="{ header: 'p-3.5', body: 'space-y-3 p-3.5 pt-0' }"
+    >
+      <template #header>
         <h3 class="text-sm font-semibold text-highlighted">
-          Active Chat Model
+          Model Routing
         </h3>
         <p class="text-xs text-muted">
           Applies on the next Turn and syncs across all Paired Devices.
         </p>
-      </div>
+      </template>
 
       <div class="space-y-2.5">
         <div class="space-y-1">
@@ -449,36 +471,26 @@ async function handleSaveModelSettings(): Promise<void> {
             Provider instance
           </label>
           <div class="flex items-center gap-2">
-            <select
-              :value="selectedProviderId"
+            <USelect
+              :model-value="selectedProviderId"
+              :items="providerSelectItems"
               :disabled="providers.length === 0"
+              placeholder="Configure a provider first…"
               data-testid="active-provider-select"
-              class="min-w-0 flex-1 rounded-lg border border-accented bg-default px-2.5 py-1.5 text-xs text-highlighted focus:border-primary focus:outline-none disabled:opacity-50"
-              @change="handleProviderSelectChange"
-            >
-              <option
-                v-if="providers.length === 0"
-                value=""
-              >
-                Configure a provider first…
-              </option>
-              <option
-                v-for="p in providers"
-                :key="p.id"
-                :value="p.id"
-              >
-                {{ p.name }} ({{ providerTypeLabelMap[p.provider_type] ?? p.provider_type }})
-              </option>
-            </select>
-            <button
-              type="button"
+              class="min-w-0 flex-1"
+              @update:model-value="handleProviderSelectChange"
+            />
+            <UButton
+              size="sm"
+              color="neutral"
+              variant="outline"
               data-testid="refresh-models-btn"
-              :disabled="loadingModels || !selectedProviderId"
-              class="rounded-lg border border-accented bg-default px-2.5 py-1.5 text-xs font-medium text-default hover:bg-elevated disabled:opacity-50"
+              :loading="loadingModels"
+              :disabled="!selectedProviderId"
               @click="selectedProviderId && onLoadModels(selectedProviderId, true)"
             >
-              {{ loadingModels ? 'Loading…' : 'Discover' }}
-            </button>
+              Discover
+            </UButton>
           </div>
         </div>
 
@@ -516,22 +528,24 @@ async function handleSaveModelSettings(): Promise<void> {
       </div>
 
       <!-- Collapsible Advanced: Role Overrides & Fallbacks -->
-      <div class="rounded-xl border border-default bg-muted">
-        <button
-          type="button"
+      <UCollapsible
+        v-model:open="advancedOpen"
+        class="rounded-xl border border-default bg-muted"
+      >
+        <UButton
+          block
+          color="neutral"
+          variant="ghost"
           data-testid="toggle-advanced-routing"
-          :aria-expanded="advancedOpen"
-          class="flex w-full items-center justify-between px-3 py-2.5 text-left text-xs font-semibold text-default hover:text-highlighted"
-          @click="advancedOpen = !advancedOpen"
+          trailing-icon="i-lucide-chevron-down"
+          class="group justify-between px-3 py-2.5 text-xs font-semibold"
+          :ui="{ trailingIcon: 'transition-transform duration-200 group-data-[state=open]:rotate-180' }"
         >
-          <span>Advanced: Role Overrides &amp; Fallbacks</span>
-          <span class="text-muted">{{ advancedOpen ? '▾' : '▸' }}</span>
-        </button>
+          Advanced: Role Overrides &amp; Fallbacks
+        </UButton>
 
-        <div
-          v-if="advancedOpen"
-          class="space-y-4 border-t border-default p-3"
-        >
+        <template #content>
+          <div class="space-y-4 border-t border-default p-3">
           <div class="space-y-2.5">
             <p class="text-[11px] text-muted">
               Leave any optional role unset to inherit the active chat model.
@@ -654,46 +668,50 @@ async function handleSaveModelSettings(): Promise<void> {
                   </span>
                 </div>
                 <div class="flex shrink-0 items-center gap-1">
-                  <button
-                    type="button"
+                  <UButton
+                    size="xs"
+                    color="neutral"
+                    variant="ghost"
+                    square
+                    icon="i-lucide-arrow-up"
                     :disabled="idx === 0"
-                    class="rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-elevated disabled:opacity-30"
                     @click="moveFallback(idx, -1)"
-                  >
-                    ↑
-                  </button>
-                  <button
-                    type="button"
+                  />
+                  <UButton
+                    size="xs"
+                    color="neutral"
+                    variant="ghost"
+                    square
+                    icon="i-lucide-arrow-down"
                     :disabled="idx === fallbackEntries.length - 1"
-                    class="rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-elevated disabled:opacity-30"
                     @click="moveFallback(idx, 1)"
-                  >
-                    ↓
-                  </button>
-                  <button
-                    type="button"
-                    class="rounded px-1.5 py-0.5 text-[11px] text-error hover:bg-error/10"
+                  />
+                  <UButton
+                    size="xs"
+                    color="error"
+                    variant="ghost"
+                    square
+                    icon="i-lucide-x"
                     @click="removeFallbackModel(idx)"
-                  >
-                    ×
-                  </button>
+                  />
                 </div>
               </li>
             </ul>
           </div>
-        </div>
-      </div>
+          </div>
+        </template>
+      </UCollapsible>
 
       <div class="flex items-center gap-3">
-        <button
-          type="button"
+        <UButton
+          size="sm"
           data-testid="save-model-settings"
-          :disabled="savingModel || providers.length === 0"
-          class="rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-inverted hover:opacity-90 disabled:opacity-50"
+          :loading="savingModel"
+          :disabled="providers.length === 0"
           @click="handleSaveModelSettings"
         >
           {{ savingModel ? 'Saving…' : 'Save model routing' }}
-        </button>
+        </UButton>
         <p
           v-if="modelFeedback"
           class="text-xs"
@@ -702,7 +720,7 @@ async function handleSaveModelSettings(): Promise<void> {
           {{ modelFeedback.message }}
         </p>
       </div>
-    </div>
+    </UCard>
 
     <ProviderConfigModal
       v-model:open="modalOpen"

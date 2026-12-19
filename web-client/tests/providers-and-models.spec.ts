@@ -1,5 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
+import { defineComponent, h, ref, watch } from 'vue'
 import FloatingStatusStage from '../app/components/FloatingStatusStage.vue'
 import ModelsProvidersSettings from '../app/components/ModelsProvidersSettings.vue'
 import type {
@@ -17,6 +18,64 @@ import {
   shouldShowMissingProviderGuard,
 } from '../app/utils/providersClient'
 import { RealtimeSession, type WebSocketLike } from '../app/utils/realtimeSession'
+
+const UButtonStub = defineComponent({
+  name: 'UButton',
+  props: {
+    disabled: { type: Boolean, default: false },
+    loading: { type: Boolean, default: false },
+    type: { type: String, default: 'button' },
+  },
+  emits: ['click'],
+  template:
+    '<button :type="type" :disabled="disabled || loading" @click="$emit(\'click\', $event)"><slot /></button>',
+})
+
+const UBadgeStub = defineComponent({
+  name: 'UBadge',
+  template: '<span><slot /></span>',
+})
+
+const UCardStub = defineComponent({
+  name: 'UCard',
+  setup(_, { slots }) {
+    return () => h('div', [slots.header?.(), slots.default?.(), slots.footer?.()])
+  },
+})
+
+const UCollapsibleStub = defineComponent({
+  name: 'UCollapsible',
+  props: { open: { type: Boolean, default: false } },
+  emits: ['update:open'],
+  setup(props, { emit, slots }) {
+    const internal = ref(props.open)
+    watch(() => props.open, (v) => { internal.value = v })
+    return () =>
+      h('div', [
+        h('div', { onClick: () => { internal.value = !internal.value; emit('update:open', internal.value) } }, slots.default?.()),
+        internal.value ? h('div', slots.content?.()) : null,
+      ])
+  },
+})
+
+const USelectStub = defineComponent({
+  name: 'USelect',
+  props: {
+    modelValue: { type: String, default: '' },
+    items: { type: Array as () => Array<{ label: string, value: string }>, default: () => [] },
+  },
+  emits: ['update:modelValue'],
+  template:
+    '<select :value="modelValue" @change="$emit(\'update:modelValue\', $event.target.value)"><option v-for="i in items" :key="i.value" :value="i.value">{{ i.label }}</option></select>',
+})
+
+const MODELS_STUBS = {
+  UButton: UButtonStub,
+  UBadge: UBadgeStub,
+  UCard: UCardStub,
+  UCollapsible: UCollapsibleStub,
+  USelect: USelectStub,
+}
 
 function jsonResponse(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), {
@@ -181,6 +240,7 @@ describe('ModelsProvidersSettings component', () => {
     const onSaveModelSettings = vi.fn(async () => {})
 
     const wrapper = mount(ModelsProvidersSettings, {
+      global: { stubs: MODELS_STUBS },
       props: {
         providers: SAMPLE_PROVIDERS,
         providerTypes: SAMPLE_PROVIDER_TYPES,
@@ -290,6 +350,7 @@ describe('ModelsProvidersSettings component', () => {
 
   it('marks vision-capable models in the model dropdown', async () => {
     const wrapper = mount(ModelsProvidersSettings, {
+      global: { stubs: MODELS_STUBS },
       props: {
         providers: SAMPLE_PROVIDERS,
         providerTypes: SAMPLE_PROVIDER_TYPES,

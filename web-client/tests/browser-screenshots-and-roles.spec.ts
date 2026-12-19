@@ -1,6 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent } from 'vue'
+import { defineComponent, h, ref, watch } from 'vue'
 import BackgroundTaskTraceDrawer from '../app/components/BackgroundTaskTraceDrawer.vue'
 import ModelsProvidersSettings from '../app/components/ModelsProvidersSettings.vue'
 import TurnTraceDrawer from '../app/components/TurnTraceDrawer.vue'
@@ -50,6 +50,39 @@ const UAlertStub = defineComponent({
     description: { type: String, default: '' },
   },
   template: '<div data-testid="alert"><strong>{{ title }}</strong><span>{{ description }}</span></div>',
+})
+
+const UCardStub = defineComponent({
+  name: 'UCard',
+  setup(_, { slots }) {
+    return () => h('div', [slots.header?.(), slots.default?.(), slots.footer?.()])
+  },
+})
+
+const UCollapsibleStub = defineComponent({
+  name: 'UCollapsible',
+  props: { open: { type: Boolean, default: false } },
+  emits: ['update:open'],
+  setup(props, { emit, slots }) {
+    const internal = ref(props.open)
+    watch(() => props.open, (v) => { internal.value = v })
+    return () =>
+      h('div', [
+        h('div', { onClick: () => { internal.value = !internal.value; emit('update:open', internal.value) } }, slots.default?.()),
+        internal.value ? h('div', slots.content?.()) : null,
+      ])
+  },
+})
+
+const USelectStub = defineComponent({
+  name: 'USelect',
+  props: {
+    modelValue: { type: String, default: '' },
+    items: { type: Array as () => Array<{ label: string, value: string }>, default: () => [] },
+  },
+  emits: ['update:modelValue'],
+  template:
+    '<select :value="modelValue" @change="$emit(\'update:modelValue\', $event.target.value)"><option v-for="i in items" :key="i.value" :value="i.value">{{ i.label }}</option></select>',
 })
 
 const TURN_TRACE_WITH_SCREENSHOT: TurnTraceResponse = {
@@ -212,6 +245,16 @@ describe('Browser & Vision role pickers in ModelsProvidersSettings', () => {
     const onSaveModelSettings = vi.fn().mockResolvedValue(undefined)
 
     const wrapper = mount(ModelsProvidersSettings, {
+      global: {
+        stubs: {
+          UButton: UButtonStub,
+          UBadge: UBadgeStub,
+          UAlert: UAlertStub,
+          UCard: UCardStub,
+          UCollapsible: UCollapsibleStub,
+          USelect: USelectStub,
+        },
+      },
       props: {
         providers,
         providerTypes,

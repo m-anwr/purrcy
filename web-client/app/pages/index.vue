@@ -18,6 +18,7 @@ import { MAX_ATTACHMENTS } from '~/utils/attachmentsClient'
 import { canMoveTurnToBackground, getInspectableAssistantSeqs } from '~/utils/timeline'
 import MessageComposer from '~/components/MessageComposer.vue'
 import CompanionView from '~/components/CompanionView.vue'
+import type { SettingsTab } from '~/components/SettingsDrawer.vue'
 
 const { $pwa } = useNuxtApp()
 const { client, activeHostUrl, pairedDevice } = useAuth()
@@ -32,6 +33,11 @@ const {
 } = useProviders()
 
 const settingsOpen = ref(false)
+const settingsTab = ref<SettingsTab>('appearance')
+function openSettings(tab: SettingsTab = 'appearance'): void {
+  settingsTab.value = tab
+  settingsOpen.value = true
+}
 const traceDrawerOpen = ref(false)
 const inspectedTurnId = ref<string | null>(null)
 const bgTraceDrawerOpen = ref(false)
@@ -374,13 +380,13 @@ const effectiveActiveBackgroundTasks = computed(() =>
       :deleting-attachment-ids="deletingAttachmentIds"
       :attachment-delete-errors="attachmentDeleteErrors"
       @switch-mode="setAppMode('chat')"
-      @open-settings="settingsOpen = true"
+      @open-settings="openSettings()"
       @stop="cancelTurn"
       @move-to-background="backgroundTurn"
       @cancel-background-task="cancelBackgroundTask"
       @inspect-background-task="openBackgroundTaskTrace"
       @retry="manualRetry"
-      @action="settingsOpen = true"
+      @action="openSettings('models')"
       @approve="(id) => respondApproval(id, 'approve')"
       @approve-site-task="(id) => respondApproval(id, 'approve_site_task')"
       @reject="(id) => respondApproval(id, 'reject')"
@@ -477,7 +483,7 @@ const effectiveActiveBackgroundTasks = computed(() =>
           color="neutral"
           variant="soft"
           size="sm"
-          @click="settingsOpen = true"
+          @click="openSettings()"
         >
           Settings
         </UButton>
@@ -586,7 +592,7 @@ const effectiveActiveBackgroundTasks = computed(() =>
         @cancel-background-task="cancelBackgroundTask"
         @inspect-background-task="openBackgroundTaskTrace"
         @retry="manualRetry"
-        @action="settingsOpen = true"
+        @action="openSettings('models')"
         @approve="(id) => respondApproval(id, 'approve')"
         @approve-site-task="(id) => respondApproval(id, 'approve_site_task')"
         @reject="(id) => respondApproval(id, 'reject')"
@@ -632,7 +638,7 @@ const effectiveActiveBackgroundTasks = computed(() =>
     />
 
     <!-- Overlay Settings & Turn Trace drawers (keep live Timeline & WebSocket mounted) -->
-    <SettingsDrawer v-model:open="settingsOpen" />
+    <SettingsDrawer v-model:open="settingsOpen" v-model:tab="settingsTab" />
     <TurnTraceDrawer
       v-model:open="traceDrawerOpen"
       :turn-id="inspectedTurnId"

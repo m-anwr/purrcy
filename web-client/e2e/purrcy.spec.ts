@@ -227,7 +227,8 @@ test.describe.serial('Purrcy v1 full-stack E2E suite', () => {
     await page.getByRole('radio', { name: /Companion Shelf Dock/i }).click()
     await expect(page.locator('[data-stage-layout="dock"]')).toHaveCount(1)
 
-    // 2. Change Host Node-synced active chat model to openai/gpt-4.1
+    // 2. Change Host Node-synced active chat model to openai/gpt-4.1 (Models tab)
+    await page.getByRole('tab', { name: 'Models', exact: true }).click()
     await page.getByTestId('chat-model-select-trigger').click()
     await page
       .getByTestId('chat-model-select-dropdown')
@@ -241,6 +242,7 @@ test.describe.serial('Purrcy v1 full-stack E2E suite', () => {
     await expect(page.getByText('Connected', { exact: true })).toBeVisible()
     await expect(page.locator('[data-stage-layout="dock"]')).toHaveCount(1)
     await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    await page.getByRole('tab', { name: 'Models', exact: true }).click()
     await expect(page.getByTestId('chat-model-select-trigger')).toContainText('gpt-4.1')
     await page.keyboard.press('Escape')
 
@@ -256,6 +258,7 @@ test.describe.serial('Purrcy v1 full-stack E2E suite', () => {
 
       // Device B must see the Host Node-synced provider & active chat model (openai/gpt-4.1)
       await deviceB.getByRole('button', { name: 'Settings', exact: true }).click()
+      await deviceB.getByRole('tab', { name: 'Models', exact: true }).click()
       await expect(
         deviceB
           .locator('[data-testid^="provider-card-"]')

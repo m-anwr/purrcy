@@ -1,6 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
-import { defineComponent } from 'vue'
+import { defineComponent, h, ref, watch } from 'vue'
 import DevicesHostSettings from '../app/components/DevicesHostSettings.vue'
 import type { DiagnosticsResponse } from '../app/types/generated/types.gen'
 import { AuthClient } from '../app/utils/authClient'
@@ -39,6 +39,28 @@ const UInputStub = defineComponent({
   emits: ['update:modelValue'],
   template:
     '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
+})
+
+const UCardStub = defineComponent({
+  name: 'UCard',
+  setup(_, { slots }) {
+    return () => h('div', [slots.header?.(), slots.default?.(), slots.footer?.()])
+  },
+})
+
+const UCollapsibleStub = defineComponent({
+  name: 'UCollapsible',
+  props: { open: { type: Boolean, default: false } },
+  emits: ['update:open'],
+  setup(props, { emit, slots }) {
+    const internal = ref(props.open)
+    watch(() => props.open, (v) => { internal.value = v })
+    return () =>
+      h('div', [
+        h('div', { onClick: () => { internal.value = !internal.value; emit('update:open', internal.value) } }, slots.default?.()),
+        internal.value ? h('div', slots.content?.()) : null,
+      ])
+  },
 })
 
 function createMemoryStorage(): Storage {
@@ -250,6 +272,8 @@ describe('DevicesHostSettings component', () => {
           UBadge: UBadgeStub,
           UAlert: UAlertStub,
           UInput: UInputStub,
+          UCard: UCardStub,
+          UCollapsible: UCollapsibleStub,
         },
       },
     })
@@ -333,16 +357,22 @@ describe('DevicesHostSettings component', () => {
           UBadge: UBadgeStub,
           UAlert: UAlertStub,
           UInput: UInputStub,
+          UCard: UCardStub,
+          UCollapsible: UCollapsibleStub,
         },
       },
     })
 
-    // Main active list only has the active device
+    // Revoked devices live in a collapsed UCollapsible; expand it to reach Clear revoked.
     const disclosure = wrapper.find('[data-testid="revoked-devices-disclosure"]')
     expect(disclosure.exists()).toBe(true)
-    expect(disclosure.attributes('open')).toBeUndefined()
-    expect(disclosure.find('summary').text()).toContain('Revoked devices (2)')
+    const trigger = disclosure
+      .findAll('button')
+      .find((b) => b.text().includes('Revoked devices (2)'))
+    expect(trigger).toBeDefined()
+    expect(disclosure.findAll('button').some((b) => b.text().includes('Clear revoked'))).toBe(false)
 
+    await trigger!.trigger('click')
     const clearBtn = disclosure
       .findAll('button')
       .find((b) => b.text().includes('Clear revoked'))
@@ -351,7 +381,7 @@ describe('DevicesHostSettings component', () => {
     expect(onPruneRevoked).toHaveBeenCalledTimes(1)
   })
 
-  it('renders Browser Automation diagnostics card with status, channel, install hint, and origin policy disclosure', () => {
+  it('renders Browser Automation diagnostics card with status, channel, install hint, and origin policy disclosure', async () => {
     const wrapper = mount(DevicesHostSettings, {
       props: {
         activeHostUrl: 'https://old-cat.trycloudflare.com',
@@ -374,6 +404,8 @@ describe('DevicesHostSettings component', () => {
           UBadge: UBadgeStub,
           UAlert: UAlertStub,
           UInput: UInputStub,
+          UCard: UCardStub,
+          UCollapsible: UCollapsibleStub,
         },
       },
     })
@@ -387,7 +419,14 @@ describe('DevicesHostSettings component', () => {
 
     const originsDisclosure = browserCard.find('[data-testid="browser-origins-disclosure"]')
     expect(originsDisclosure.exists()).toBe(true)
-    expect(originsDisclosure.attributes('open')).toBeUndefined()
+    const originsTrigger = originsDisclosure
+      .findAll('button')
+      .find((b) => b.text().includes('Origin policy'))
+    expect(originsTrigger).toBeDefined()
+    // Collapsed by default: origin lists are not rendered until expanded.
+    expect(originsDisclosure.text()).not.toContain('https://docs.python.org')
+
+    await originsTrigger!.trigger('click')
     expect(originsDisclosure.text()).toContain('https://docs.python.org')
     expect(originsDisclosure.text()).toContain('https://blocked.example')
     expect(originsDisclosure.text()).toContain('config.toml')

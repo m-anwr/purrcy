@@ -103,7 +103,9 @@ test.describe.serial('Companion Mode', () => {
     await pairViaDeepLink(page, request, 'Companion Settings Device')
 
     await page.getByTestId('companion-settings-button').click()
+    await page.getByRole('tab', { name: 'Models', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Models & Providers' })).toBeVisible()
+    await page.getByRole('tab', { name: 'Appearance', exact: true }).click()
     await page.getByRole('radio', { name: /Chat Mode/ }).click()
     await page.keyboard.press('Escape')
     await expect(page.getByTestId('switch-to-companion-button')).toBeVisible()
