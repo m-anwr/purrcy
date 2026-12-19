@@ -5,7 +5,6 @@ import {
   AURA_URL,
   DESK_URL,
   POSE_URLS,
-  mascotOverlay,
   poseForMascot,
 } from '../utils/companionMascot'
 
@@ -31,7 +30,6 @@ let nextHeartId = 1
 
 const pose = computed(() => poseForMascot(props.mascotState, petted.value))
 const poseUrl = computed(() => POSE_URLS[pose.value])
-const overlay = computed(() => mascotOverlay(props.mascotState, petted.value))
 
 function spawnHeart(): void {
   const heart: Heart = {
@@ -169,23 +167,6 @@ onBeforeUnmount(() => {
         draggable="false"
       >
 
-      <div
-        v-if="overlay === 'zzz'"
-        aria-hidden="true"
-        class="pointer-events-none absolute right-[8%] top-[8%] font-semibold text-muted"
-      >
-        <span class="companion-zzz inline-block text-lg">z</span>
-        <span class="companion-zzz inline-block text-xl" style="animation-delay: 0.4s">z</span>
-        <span class="companion-zzz inline-block text-2xl" style="animation-delay: 0.8s">Z</span>
-      </div>
-      <div
-        v-if="overlay === 'sweat'"
-        aria-hidden="true"
-        class="pointer-events-none absolute right-[10%] top-[10%] text-2xl"
-      >
-        💧
-      </div>
-
       <div class="pointer-events-none absolute inset-0 overflow-visible">
         <span
           v-for="heart in hearts"
@@ -233,20 +214,10 @@ onBeforeUnmount(() => {
   100% { transform: translateY(-48px) scale(1.15); opacity: 0; }
 }
 
-.companion-zzz {
-  animation: companion-zzz 2.2s ease-in-out infinite;
-}
-
-@keyframes companion-zzz {
-  0%, 100% { opacity: 0.35; transform: translateY(0); }
-  50% { opacity: 0.9; transform: translateY(-4px); }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .companion-breathe,
   .companion-breathe.is-petting,
-  .companion-heart,
-  .companion-zzz {
+  .companion-heart {
     animation: none;
   }
 }

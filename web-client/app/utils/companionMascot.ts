@@ -38,20 +38,6 @@ export function poseForMascot(state: MascotState | 'idle', petted: boolean): Com
   return petted ? 'happy' : companionPose(state)
 }
 
-/** Dozing and embarrassed reuse existing poses with a small overlay. */
-export function mascotOverlay(state: MascotState | 'idle', petted: boolean): 'zzz' | 'sweat' | null {
-  if (petted) {
-    return null
-  }
-  if (state === 'dozing') {
-    return 'zzz'
-  }
-  if (state === 'embarrassed') {
-    return 'sweat'
-  }
-  return null
-}
-
 export function mascotStateLabel(state: MascotState | 'idle'): string {
   switch (state) {
     case 'greeting':

@@ -11,7 +11,6 @@ import {
 } from '../app/utils/appMode'
 import {
   companionPose,
-  mascotOverlay,
   mascotStateLabel,
   poseForMascot,
 } from '../app/utils/companionMascot'
@@ -51,13 +50,6 @@ describe('companion mascot pose mapping', () => {
     expect(companionPose('dozing')).toBe('happy')
     expect(companionPose('embarrassed')).toBe('alert')
     expect(poseForMascot('thinking', true)).toBe('happy')
-  })
-
-  it('adds overlays for dozing and embarrassed unless petted', () => {
-    expect(mascotOverlay('dozing', false)).toBe('zzz')
-    expect(mascotOverlay('embarrassed', false)).toBe('sweat')
-    expect(mascotOverlay('dozing', true)).toBeNull()
-    expect(mascotOverlay('thinking', false)).toBeNull()
     expect(mascotStateLabel('thinking')).toBe('Thinking…')
     expect(mascotStateLabel('idle')).toBe('Idle')
   })
