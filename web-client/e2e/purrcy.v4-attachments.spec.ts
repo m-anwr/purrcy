@@ -202,4 +202,43 @@ test.describe.serial('Markdown rendering', () => {
     await expect(remoteImgLink).toHaveAttribute('target', '_blank')
     await expect(remoteImgLink).toHaveAttribute('rel', 'noopener noreferrer')
   })
+
+  test('long inline code in list items wraps without horizontal scroll in both modes', async ({
+    page,
+    request,
+  }) => {
+    await ensureProviderConfigured(request)
+    await pairViaDeepLink(page, request, 'Long Code Device')
+    await page.setViewportSize({ width: 390, height: 844 })
+    await switchToChatMode(page)
+
+    await sendComposerPrompt(page, '[LONG_CODE_TEST]')
+    const bubble = page
+      .locator('article[data-role="assistant"] [data-testid="timeline-bubble-card"]')
+      .last()
+    const longCode = bubble.locator('ol li code').first()
+    await expect(longCode).toBeVisible({ timeout: 15_000 })
+
+    // Timeline scroller must not gain horizontal overflow
+    const timeline = page.locator('section[aria-label="Timeline"]')
+    await expect
+      .poll(() => timeline.evaluate(el => el.scrollWidth - el.clientWidth))
+      .toBeLessThanOrEqual(0)
+    const codeBox = await longCode.boundingBox()
+    const bubbleBox = await bubble.boundingBox()
+    expect(codeBox).not.toBeNull()
+    expect(bubbleBox).not.toBeNull()
+    expect(codeBox!.x + codeBox!.width).toBeLessThanOrEqual(bubbleBox!.x + bubbleBox!.width + 1)
+
+    // Companion Reading Sheet renders the same markdown without overflow
+    await page.getByTestId('switch-to-companion-button').click()
+    await page.getByTestId('read-more-button').click()
+    const sheet = page.getByTestId('reading-sheet')
+    await expect(sheet).toBeVisible()
+    await expect(sheet.getByTestId('reading-sheet-markdown').locator('ol li code').first()).toBeVisible()
+    const sheetScroller = sheet.locator('div.overflow-y-auto')
+    await expect
+      .poll(() => sheetScroller.evaluate(el => el.scrollWidth - el.clientWidth))
+      .toBeLessThanOrEqual(0)
+  })
 })
