@@ -75,7 +75,9 @@ from purrcy.tools import (
     BACKGROUND_SPAWN_TOOL_NAMES,
     BROWSER_HANDOFF_TOOL_NAME,
     MAX_TOOL_ITERATIONS,
+    MCP_MANAGEMENT_TOOL_SCHEMAS,
     READ_ONLY_BROWSER_TOOL_SCHEMAS,
+    SKILL_FOREGROUND_TOOL_SCHEMAS,
     TOOL_SCHEMAS,
     WEB_TOOL_SCHEMAS,
     LocalToolRunner,
@@ -468,14 +470,22 @@ class TurnOrchestrator:
         if self._background_tasks is not None:
             return self._tool_runner.get_foreground_tool_schemas()
         web_tools = WEB_TOOL_SCHEMAS if self._tool_runner.web_enabled else []
+        skill_tools = (
+            SKILL_FOREGROUND_TOOL_SCHEMAS if self._tool_runner.skills_enabled else []
+        )
+        mcp_tools = (
+            MCP_MANAGEMENT_TOOL_SCHEMAS if self._tool_runner.mcp_servers_enabled else []
+        )
         if self._tool_runner.browser_enabled:
             return [
                 *TOOL_SCHEMAS,
                 *web_tools,
+                *skill_tools,
+                *mcp_tools,
                 *READ_ONLY_BROWSER_TOOL_SCHEMAS,
                 ATTACH_IMAGE_TOOL_SCHEMA,
             ]
-        return [*TOOL_SCHEMAS, *web_tools, ATTACH_IMAGE_TOOL_SCHEMA]
+        return [*TOOL_SCHEMAS, *web_tools, *skill_tools, *mcp_tools, ATTACH_IMAGE_TOOL_SCHEMA]
 
     async def latest_seq(self) -> int:
         cursor = await self._db.connection.execute(
@@ -1810,7 +1820,7 @@ class TurnOrchestrator:
             active_tool_schemas = self._active_tool_schemas()
             assembled = await self._context_assembler.assemble(
                 active_turn_id=turn_id,
-                system_prompt=_SYSTEM_PROMPT,
+                system_prompt=_SYSTEM_PROMPT + self._tool_runner.skill_catalog_block(),
                 tool_schemas=active_tool_schemas,
                 retrieved_entries=retrieved_entries,
                 background_context_block=background_context_block,
@@ -2042,6 +2052,7 @@ class TurnOrchestrator:
                         )
                         continue
 
+                    await self._tool_runner.prepare_approval_preview(tc.name, parsed_args)
                     needs_gate = self._tool_runner.needs_approval(
                         tc.name,
                         parsed_args,

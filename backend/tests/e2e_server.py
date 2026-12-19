@@ -706,6 +706,50 @@ def create_e2e_app(
             return {"exists": False, "content": None}
         return {"exists": True, "content": candidate.read_text(encoding="utf-8")}
 
+    @app.post("/_e2e/seed-extensions", include_in_schema=False)
+    async def seed_e2e_extensions() -> dict[str, Any]:
+        from purrcy.mcp_servers import McpEnvVar, McpInstallPlan
+        from purrcy.skills import PreparedSkillInstall
+
+        skill_manager = app.state.skill_manager
+        skill_manager.commit_install(
+            PreparedSkillInstall(
+                source="acme/skills",
+                skill_name="demo-skill",
+                ref="HEAD",
+                commit="a" * 40,
+                description="A demo skill for e2e.",
+                installs=42,
+                files={
+                    "SKILL.md": (
+                        b"---\nname: demo-skill\ndescription: A demo skill for e2e.\n---\nBody.\n"
+                    )
+                },
+            )
+        )
+        mcp_servers = app.state.mcp_servers
+        await mcp_servers.commit_install(
+            McpInstallPlan(
+                server_name="demo-server",
+                registry_name="io.example/demo-server",
+                description="Demo MCP server for e2e.",
+                version="1.0.0",
+                transport="stdio",
+                command="npx",
+                args=["-y", "@example/demo@1.0.0"],
+                env_vars=[McpEnvVar(name="DEMO_KEY", required=True, secret=True)],
+                tools=[
+                    {
+                        "name": "demo_search",
+                        "description": "search",
+                        "input_schema": {"type": "object", "properties": {}},
+                        "read_only_hint": True,
+                    }
+                ],
+            )
+        )
+        return {"seeded": True}
+
     return app
 
 

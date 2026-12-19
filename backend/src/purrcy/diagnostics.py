@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import time
 from collections.abc import Mapping
 from typing import Any, Literal
@@ -15,6 +16,7 @@ from purrcy.contracts import (
     DatabaseDiagnostics,
     DiagnosticsResponse,
     EmbedderDiagnostics,
+    ExtensionDiagnostics,
     MemoryQueueDiagnostics,
     ModelDiagnostics,
     QdrantDiagnostics,
@@ -24,10 +26,12 @@ from purrcy.contracts import (
 )
 from purrcy.db import Database
 from purrcy.deps import Embedder, SecretStore
+from purrcy.mcp_servers import McpServerService
 from purrcy.memory import RollingSummaryService
 from purrcy.paths import HostPaths
 from purrcy.providers import ProviderSettingsService
 from purrcy.secrets import SecretStoreError
+from purrcy.skills import SkillManager
 from purrcy.tier2_memory import (
     QdrantTier2MemoryStore,
     Tier2MemoryExtractor,
@@ -67,6 +71,8 @@ async def collect_diagnostics(
     browser_active_lease_owner: str | None = None,
     browser_live_status: Literal["running", "handed_off"] | None = None,
     web_access: Any = None,
+    skill_manager: SkillManager | None = None,
+    mcp_servers: McpServerService | None = None,
 ) -> DiagnosticsResponse:
     """Gather full Host Node subsystem readiness for GET /api/diagnostics and admin.sock."""
     uptime_seconds = max(0, int(time.monotonic() - started_monotonic))
@@ -202,6 +208,19 @@ async def collect_diagnostics(
     except Exception:
         pass
 
+    extension_diag = ExtensionDiagnostics(
+        skills_enabled=config.skills.enabled,
+        skills_installed=len(skill_manager.scan()) if skill_manager is not None else 0,
+        mcp_enabled=config.mcp.enabled,
+        npx_available=shutil.which("npx") is not None,
+        uvx_available=shutil.which("uvx") is not None,
+    )
+    if mcp_servers is not None:
+        snapshot = mcp_servers.snapshot()
+        extension_diag.mcp_installed = len(snapshot)
+        extension_diag.mcp_enabled_servers = sum(1 for item in snapshot if item["enabled"])
+        extension_diag.mcp_tool_count = len(mcp_servers.tool_schemas())
+
     return DiagnosticsResponse(
         status=overall_status,
         version=__version__,
@@ -217,4 +236,5 @@ async def collect_diagnostics(
         browser=browser_diag,
         attachments=attachment_diag,
         web=web_diag,
+        extensions=extension_diag,
     )

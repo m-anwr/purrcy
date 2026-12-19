@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import type {
   DiagnosticsResponse,
+  McpServerExtensionItem,
   MemoryEntryItem,
   MemoryUpdateRequest,
   PairedDeviceInfo,
   RollingSummaryResponse,
+  SkillExtensionItem,
 } from '~/types/generated/types.gen'
 import type { MemoryFilterState } from './MemorySettings.vue'
 import type { ThemePreference } from '~/utils/themeMode'
@@ -22,8 +24,18 @@ import {
   updateMemory,
   type MemoryCategory,
 } from '~/utils/memoryClient'
+import {
+  fetchExtensions,
+  refreshMcpTools,
+  removeMcpServer,
+  removeSkill,
+  setMcpAutoApprove,
+  setMcpSecret,
+  setMcpServerEnabled,
+  setSkillDisabled,
+} from '~/utils/extensionsClient'
 
-export type SettingsTab = 'appearance' | 'models' | 'memory' | 'devices'
+export type SettingsTab = 'appearance' | 'models' | 'memory' | 'devices' | 'extensions'
 
 const open = defineModel<boolean>('open', { default: false })
 const tab = defineModel<SettingsTab>('tab', { default: 'appearance' })
@@ -33,6 +45,7 @@ const TAB_ITEMS = [
   { label: 'Models', value: 'models', icon: 'i-lucide-cpu', slot: 'models' },
   { label: 'Memory', value: 'memory', icon: 'i-lucide-brain', slot: 'memory' },
   { label: 'Devices', value: 'devices', icon: 'i-lucide-monitor-smartphone', slot: 'devices' },
+  { label: 'Extensions', value: 'extensions', icon: 'i-lucide-puzzle', slot: 'extensions' },
 ] satisfies Array<{ label: string, value: SettingsTab, icon: string, slot: string }>
 
 const { client, activeHostUrl, pairedDevice, disconnectHost } = useAuth()
@@ -134,6 +147,83 @@ const memoriesErrorMessage = ref<string | null>(null)
 const memorySearchQuery = ref('')
 const memoryCategory = ref<MemoryCategory | 'all'>('all')
 const showInvalidatedMemories = ref(false)
+
+const skills = ref<SkillExtensionItem[]>([])
+const mcpServers = ref<McpServerExtensionItem[]>([])
+const loadingExtensions = ref(false)
+const extensionsError = ref<string | null>(null)
+const extensionBusyName = ref<string | null>(null)
+
+const authorizedFetch = (hostUrl: string, path: string, init?: RequestInit) =>
+  client.authorizedFetch(hostUrl, path, init)
+
+async function loadExtensions() {
+  if (!pairedDevice.value) {
+    skills.value = []
+    mcpServers.value = []
+    return
+  }
+  loadingExtensions.value = true
+  extensionsError.value = null
+  try {
+    const response = await fetchExtensions(authorizedFetch, activeHostUrl.value)
+    skills.value = response.skills ?? []
+    mcpServers.value = response.mcp_servers ?? []
+  }
+  catch (err) {
+    extensionsError.value = err instanceof Error ? err.message : 'Unable to load Extensions'
+  }
+  finally {
+    loadingExtensions.value = false
+  }
+}
+
+async function runExtensionAction(name: string, action: () => Promise<unknown>) {
+  extensionBusyName.value = name
+  extensionsError.value = null
+  try {
+    await action()
+    await loadExtensions()
+  }
+  catch (err) {
+    extensionsError.value = err instanceof Error ? err.message : 'Unable to update Extension'
+  }
+  finally {
+    extensionBusyName.value = null
+  }
+}
+
+async function handleSetSkillDisabled(name: string, disabled: boolean) {
+  await runExtensionAction(name, () =>
+    setSkillDisabled(authorizedFetch, activeHostUrl.value, name, { disabled }))
+}
+
+async function handleRemoveSkill(name: string) {
+  await runExtensionAction(name, () => removeSkill(authorizedFetch, activeHostUrl.value, name))
+}
+
+async function handleSetMcpEnabled(name: string, enabled: boolean) {
+  await runExtensionAction(name, () =>
+    setMcpServerEnabled(authorizedFetch, activeHostUrl.value, name, { enabled }))
+}
+
+async function handleSetMcpAutoApprove(name: string, value: boolean) {
+  await runExtensionAction(name, () =>
+    setMcpAutoApprove(authorizedFetch, activeHostUrl.value, name, { auto_approve_readonly: value }))
+}
+
+async function handleSetMcpSecret(name: string, envName: string, value: string) {
+  await runExtensionAction(name, () =>
+    setMcpSecret(authorizedFetch, activeHostUrl.value, name, { env_name: envName, value }))
+}
+
+async function handleRefreshMcpTools(name: string) {
+  await runExtensionAction(name, () => refreshMcpTools(authorizedFetch, activeHostUrl.value, name))
+}
+
+async function handleRemoveMcpServer(name: string) {
+  await runExtensionAction(name, () => removeMcpServer(authorizedFetch, activeHostUrl.value, name))
+}
 
 async function loadMemories(filters?: MemoryFilterState) {
   if (!pairedDevice.value) {
@@ -338,6 +428,7 @@ watch(open, async (isOpen) => {
       void loadDiagnostics()
       void loadRollingSummary()
       void loadMemories()
+      void loadExtensions()
       await refreshProvidersAndModels()
       void loadAllConfiguredModels(false)
     }
@@ -362,6 +453,8 @@ watch(open, async (isOpen) => {
         class="w-full"
         :ui="{
           list: 'sticky top-0 z-10 w-full justify-start gap-1 border-b border-default bg-default px-4 py-2 sm:px-6',
+          trigger: 'group',
+          label: 'sr-only sm:not-sr-only group-data-[state=active]:not-sr-only',
           content: 'p-4 sm:p-6',
         }"
       >
@@ -581,6 +674,44 @@ watch(open, async (isOpen) => {
               :on-prune-revoked="handlePruneRevoked"
               :on-update-host-url="handleUpdateHostUrl"
               :on-disconnect-host="handleDisconnectHost"
+            />
+          </section>
+        </template>
+
+        <!-- Extensions (Host Settings: Skills & MCP Servers) -->
+        <template #extensions>
+          <section class="space-y-4">
+            <div>
+              <h2 class="text-base font-semibold">
+                Extensions
+              </h2>
+              <p class="text-xs text-muted">
+                Manage installed Skills and MCP Servers. Ask Purrcy in chat to find and install new ones.
+              </p>
+            </div>
+
+            <div
+              v-if="!pairedDevice"
+              class="rounded-lg border border-default p-4 text-sm text-muted"
+            >
+              Pair this device with a Host Node to manage Extensions.
+            </div>
+
+            <ExtensionsSettings
+              v-else
+              :skills="skills"
+              :mcp-servers="mcpServers"
+              :loading="loadingExtensions"
+              :error-message="extensionsError"
+              :busy-name="extensionBusyName"
+              :on-refresh="loadExtensions"
+              :on-set-skill-disabled="handleSetSkillDisabled"
+              :on-remove-skill="handleRemoveSkill"
+              :on-set-mcp-enabled="handleSetMcpEnabled"
+              :on-set-mcp-auto-approve="handleSetMcpAutoApprove"
+              :on-set-mcp-secret="handleSetMcpSecret"
+              :on-refresh-mcp-tools="handleRefreshMcpTools"
+              :on-remove-mcp-server="handleRemoveMcpServer"
             />
           </section>
         </template>

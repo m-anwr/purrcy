@@ -77,6 +77,12 @@ search_fallback_to_ddgs = false
 # Allow the isolated headless renderer as the last-resort fetch tier
 tier3_enabled = true
 
+[skills]
+enabled = true
+
+[mcp]
+enabled = true
+
 [logging]
 level = "INFO"
 to_file = true
@@ -147,6 +153,14 @@ class WebConfig(BaseModel):
     tier3_enabled: bool = True
 
 
+class SkillsConfig(BaseModel):
+    enabled: bool = True
+
+
+class McpConfig(BaseModel):
+    enabled: bool = True
+
+
 class LoggingConfig(BaseModel):
     level: str = "INFO"
     to_file: bool = True
@@ -162,6 +176,8 @@ class HostConfig(BaseModel):
     background_tasks: BackgroundTasksConfig = Field(default_factory=BackgroundTasksConfig)
     browser: BrowserConfig = Field(default_factory=BrowserConfig)
     web: WebConfig = Field(default_factory=WebConfig)
+    skills: SkillsConfig = Field(default_factory=SkillsConfig)
+    mcp: McpConfig = Field(default_factory=McpConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
 
 
@@ -213,6 +229,8 @@ _ENV_MAP: dict[str, tuple[str, str, type[Any]]] = {
     "PURRCY_WEB_SEARXNG_URL": ("web", "searxng_url", str),
     "PURRCY_WEB_SEARCH_FALLBACK_TO_DDGS": ("web", "search_fallback_to_ddgs", bool),
     "PURRCY_WEB_TIER3_ENABLED": ("web", "tier3_enabled", bool),
+    "PURRCY_SKILLS_ENABLED": ("skills", "enabled", bool),
+    "PURRCY_MCP_ENABLED": ("mcp", "enabled", bool),
     "PURRCY_LOGGING_LEVEL": ("logging", "level", str),
     "PURRCY_LOGGING_TO_FILE": ("logging", "to_file", bool),
 }

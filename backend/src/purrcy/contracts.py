@@ -96,6 +96,17 @@ class WebDiagnostics(BaseModel):
     tier3_available: bool = False
 
 
+class ExtensionDiagnostics(BaseModel):
+    skills_enabled: bool = True
+    skills_installed: int = 0
+    mcp_enabled: bool = True
+    mcp_installed: int = 0
+    mcp_enabled_servers: int = 0
+    mcp_tool_count: int = 0
+    npx_available: bool = False
+    uvx_available: bool = False
+
+
 class DiagnosticsResponse(BaseModel):
     status: Literal["ok", "degraded"]
     version: str
@@ -111,6 +122,70 @@ class DiagnosticsResponse(BaseModel):
     browser: BrowserDiagnostics
     attachments: AttachmentDiagnostics = Field(default_factory=AttachmentDiagnostics)
     web: WebDiagnostics = Field(default_factory=WebDiagnostics)
+    extensions: ExtensionDiagnostics = Field(default_factory=ExtensionDiagnostics)
+
+
+# --- Extensions (Skills & MCP Servers) REST contracts ---
+
+
+class SkillExtensionItem(BaseModel):
+    name: str
+    description: str = ""
+    bundled: bool = False
+    disabled: bool = False
+    source: str = ""
+    commit: str = ""
+
+
+class McpEnvVarStatus(BaseModel):
+    name: str
+    description: str = ""
+    required: bool = False
+    secret_set: bool = False
+
+
+class McpServerExtensionItem(BaseModel):
+    name: str
+    registry_name: str
+    description: str = ""
+    version: str = ""
+    transport: str
+    command: str = ""
+    args: list[str] = Field(default_factory=list)
+    url: str = ""
+    enabled: bool = True
+    auto_approve_readonly: bool = False
+    tool_count: int = 0
+    env_vars: list[McpEnvVarStatus] = Field(default_factory=list[McpEnvVarStatus])
+
+
+class ExtensionsListResponse(BaseModel):
+    skills: list[SkillExtensionItem] = Field(default_factory=list[SkillExtensionItem])
+    mcp_servers: list[McpServerExtensionItem] = Field(
+        default_factory=list[McpServerExtensionItem]
+    )
+
+
+class SkillDisabledRequest(BaseModel):
+    disabled: bool
+
+
+class McpEnabledRequest(BaseModel):
+    enabled: bool
+
+
+class McpAutoApproveRequest(BaseModel):
+    auto_approve_readonly: bool
+
+
+class McpSecretRequest(BaseModel):
+    env_name: str = Field(min_length=1, max_length=128)
+    value: str = Field(max_length=4096)
+
+
+class ExtensionOperationResponse(BaseModel):
+    status: str
+    hint: str = ""
 
 
 # --- Auth & Paired Device REST contracts ---

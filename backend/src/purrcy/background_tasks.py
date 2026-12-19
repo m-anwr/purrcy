@@ -745,7 +745,12 @@ class BackgroundTaskManager:
         include_recent_timeline: bool,
     ) -> list[dict[str, Any]]:
         """Assemble focused context for an Agent Task with read-only memory access."""
-        messages: list[dict[str, Any]] = [{"role": "system", "content": _AGENT_TASK_SYSTEM_PROMPT}]
+        messages: list[dict[str, Any]] = [
+            {
+                "role": "system",
+                "content": _AGENT_TASK_SYSTEM_PROMPT + self._tool_runner.skill_catalog_block(),
+            }
+        ]
 
         if include_rolling_summary:
             cursor = await self._db.connection.execute(
@@ -1452,6 +1457,7 @@ class BackgroundTaskManager:
                     tool_run_id=tool_run_id,
                     active_llm_role=llm_role,
                     progress_callback=_report_task_progress,
+                    is_foreground=False,
                 )
                 if not was_tainted and browser_context.web_tainted:
                     await self._mark_task_web_tainted(task_id)

@@ -30,6 +30,7 @@ from purrcy.ops import (
     uninstall_systemd_service,
 )
 from purrcy.paths import resolve_paths
+from purrcy.skills import SkillManager
 from purrcy.web_access import FetchedPage, WebAccess, WebStatus
 
 
@@ -197,6 +198,17 @@ def main(argv: list[str] | None = None) -> int:
         help="Print the fetch result as JSON",
     )
 
+    skills_parser = subparsers.add_parser(
+        "skills",
+        help="Manage the Host Node skill catalog",
+    )
+    skills_sub = skills_parser.add_subparsers(dest="skills_command", required=True)
+    skills_sub.add_parser("list", help="List installed skills")
+    skills_sub.add_parser(
+        "update-bundled",
+        help="Deliberately refresh bundled skill copies (e.g. find-skills) from this release",
+    )
+
     export_parser = subparsers.add_parser(
         "export-contracts",
         help="Export deterministic OpenAPI and WebSocket JSON Schema contracts",
@@ -225,7 +237,30 @@ def main(argv: list[str] | None = None) -> int:
         paths = resolve_paths()
         paths.ensure_dirs()
         load_or_create_config(paths.config_file)
+        SkillManager(paths.skills_dir).seed_bundled()
         print(f"Initialized config at {paths.config_file}")
+        return 0
+
+    if args.command == "skills":
+        paths = resolve_paths()
+        manager = SkillManager(paths.skills_dir)
+        if args.skills_command == "update-bundled":
+            updated = manager.update_bundled()
+            if updated:
+                print(f"Refreshed bundled skills: {', '.join(updated)}")
+            else:
+                print("No bundled skills shipped with this release.")
+            return 0
+        infos = manager.scan()
+        if not infos:
+            print(f"No skills installed in {manager.skills_dir}")
+            return 0
+        for info in infos:
+            marker = " (bundled)" if info.bundled else ""
+            description = info.description.strip().replace("\n", " ")
+            if len(description) > 100:
+                description = description[:99].rstrip() + "…"
+            print(f"{info.name}{marker}: {description}")
         return 0
 
     if args.command == "export-contracts":
@@ -358,6 +393,17 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"  Web:          {diag.web.search_provider} [{diag.web.search_status}] "
             f"tier3={tier3_label}"
+        )
+        ext = diag.extensions
+        runtimes = ", ".join(
+            name
+            for name, available in (("npx", ext.npx_available), ("uvx", ext.uvx_available))
+            if available
+        )
+        print(
+            f"  Extensions:   skills={ext.skills_installed}, "
+            f"mcp_servers={ext.mcp_installed} ({ext.mcp_enabled_servers} enabled, "
+            f"{ext.mcp_tool_count} tools), runtimes={runtimes or 'none'}"
         )
         return 0
 

@@ -478,6 +478,7 @@ export type DiagnosticsResponse = {
     attachments?: AttachmentDiagnostics;
     browser: BrowserDiagnostics;
     embedder: EmbedderDiagnostics;
+    extensions?: ExtensionDiagnostics;
     memory_queue: MemoryQueueDiagnostics;
     model: ModelDiagnostics;
     /**
@@ -530,6 +531,72 @@ export type EmbedderDiagnostics = {
 };
 
 /**
+ * ExtensionDiagnostics
+ */
+export type ExtensionDiagnostics = {
+    /**
+     * Mcp Enabled
+     */
+    mcp_enabled?: boolean;
+    /**
+     * Mcp Enabled Servers
+     */
+    mcp_enabled_servers?: number;
+    /**
+     * Mcp Installed
+     */
+    mcp_installed?: number;
+    /**
+     * Mcp Tool Count
+     */
+    mcp_tool_count?: number;
+    /**
+     * Npx Available
+     */
+    npx_available?: boolean;
+    /**
+     * Skills Enabled
+     */
+    skills_enabled?: boolean;
+    /**
+     * Skills Installed
+     */
+    skills_installed?: number;
+    /**
+     * Uvx Available
+     */
+    uvx_available?: boolean;
+};
+
+/**
+ * ExtensionOperationResponse
+ */
+export type ExtensionOperationResponse = {
+    /**
+     * Hint
+     */
+    hint?: string;
+    /**
+     * Status
+     */
+    status: string;
+};
+
+/**
+ * ExtensionsListResponse
+ */
+export type ExtensionsListResponse = {
+    /**
+     * Mcp Servers
+     */
+    mcp_servers?: Array<McpServerExtensionItem>;
+    /**
+     * Skills
+     */
+    skills?: Array<SkillExtensionItem>;
+};
+
+/**
  * HTTPValidationError
  */
 export type HttpValidationError = {
@@ -579,6 +646,116 @@ export type HealthResponse = {
  * MascotState
  */
 export type MascotState = 'greeting' | 'thinking' | 'executing' | 'alert' | 'completed' | 'dozing' | 'embarrassed';
+
+/**
+ * McpAutoApproveRequest
+ */
+export type McpAutoApproveRequest = {
+    /**
+     * Auto Approve Readonly
+     */
+    auto_approve_readonly: boolean;
+};
+
+/**
+ * McpEnabledRequest
+ */
+export type McpEnabledRequest = {
+    /**
+     * Enabled
+     */
+    enabled: boolean;
+};
+
+/**
+ * McpEnvVarStatus
+ */
+export type McpEnvVarStatus = {
+    /**
+     * Description
+     */
+    description?: string;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Required
+     */
+    required?: boolean;
+    /**
+     * Secret Set
+     */
+    secret_set?: boolean;
+};
+
+/**
+ * McpSecretRequest
+ */
+export type McpSecretRequest = {
+    /**
+     * Env Name
+     */
+    env_name: string;
+    /**
+     * Value
+     */
+    value: string;
+};
+
+/**
+ * McpServerExtensionItem
+ */
+export type McpServerExtensionItem = {
+    /**
+     * Args
+     */
+    args?: Array<string>;
+    /**
+     * Auto Approve Readonly
+     */
+    auto_approve_readonly?: boolean;
+    /**
+     * Command
+     */
+    command?: string;
+    /**
+     * Description
+     */
+    description?: string;
+    /**
+     * Enabled
+     */
+    enabled?: boolean;
+    /**
+     * Env Vars
+     */
+    env_vars?: Array<McpEnvVarStatus>;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Registry Name
+     */
+    registry_name: string;
+    /**
+     * Tool Count
+     */
+    tool_count?: number;
+    /**
+     * Transport
+     */
+    transport: string;
+    /**
+     * Url
+     */
+    url?: string;
+    /**
+     * Version
+     */
+    version?: string;
+};
 
 /**
  * MemoryEntryItem
@@ -1290,6 +1467,46 @@ export type SettingsUpdatedEvent = {
      * Type
      */
     type: 'settings.updated';
+};
+
+/**
+ * SkillDisabledRequest
+ */
+export type SkillDisabledRequest = {
+    /**
+     * Disabled
+     */
+    disabled: boolean;
+};
+
+/**
+ * SkillExtensionItem
+ */
+export type SkillExtensionItem = {
+    /**
+     * Bundled
+     */
+    bundled?: boolean;
+    /**
+     * Commit
+     */
+    commit?: string;
+    /**
+     * Description
+     */
+    description?: string;
+    /**
+     * Disabled
+     */
+    disabled?: boolean;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Source
+     */
+    source?: string;
 };
 
 /**
@@ -2078,6 +2295,232 @@ export type GetDiagnosticsResponses = {
 };
 
 export type GetDiagnosticsResponse = GetDiagnosticsResponses[keyof GetDiagnosticsResponses];
+
+export type ListExtensionsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/extensions';
+};
+
+export type ListExtensionsResponses = {
+    /**
+     * Successful Response
+     */
+    200: ExtensionsListResponse;
+};
+
+export type ListExtensionsResponse = ListExtensionsResponses[keyof ListExtensionsResponses];
+
+export type RemoveMcpServerData = {
+    body?: never;
+    path: {
+        /**
+         * Name
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/extensions/mcp/{name}';
+};
+
+export type RemoveMcpServerErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RemoveMcpServerError = RemoveMcpServerErrors[keyof RemoveMcpServerErrors];
+
+export type RemoveMcpServerResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type RemoveMcpServerResponse = RemoveMcpServerResponses[keyof RemoveMcpServerResponses];
+
+export type SetMcpAutoApproveData = {
+    body: McpAutoApproveRequest;
+    path: {
+        /**
+         * Name
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/extensions/mcp/{name}/auto-approve';
+};
+
+export type SetMcpAutoApproveErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type SetMcpAutoApproveError = SetMcpAutoApproveErrors[keyof SetMcpAutoApproveErrors];
+
+export type SetMcpAutoApproveResponses = {
+    /**
+     * Successful Response
+     */
+    200: ExtensionOperationResponse;
+};
+
+export type SetMcpAutoApproveResponse = SetMcpAutoApproveResponses[keyof SetMcpAutoApproveResponses];
+
+export type SetMcpServerEnabledData = {
+    body: McpEnabledRequest;
+    path: {
+        /**
+         * Name
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/extensions/mcp/{name}/enabled';
+};
+
+export type SetMcpServerEnabledErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type SetMcpServerEnabledError = SetMcpServerEnabledErrors[keyof SetMcpServerEnabledErrors];
+
+export type SetMcpServerEnabledResponses = {
+    /**
+     * Successful Response
+     */
+    200: ExtensionOperationResponse;
+};
+
+export type SetMcpServerEnabledResponse = SetMcpServerEnabledResponses[keyof SetMcpServerEnabledResponses];
+
+export type RefreshMcpToolsData = {
+    body?: never;
+    path: {
+        /**
+         * Name
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/extensions/mcp/{name}/refresh-tools';
+};
+
+export type RefreshMcpToolsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RefreshMcpToolsError = RefreshMcpToolsErrors[keyof RefreshMcpToolsErrors];
+
+export type RefreshMcpToolsResponses = {
+    /**
+     * Successful Response
+     */
+    200: ExtensionOperationResponse;
+};
+
+export type RefreshMcpToolsResponse = RefreshMcpToolsResponses[keyof RefreshMcpToolsResponses];
+
+export type SetMcpSecretData = {
+    body: McpSecretRequest;
+    path: {
+        /**
+         * Name
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/extensions/mcp/{name}/secrets';
+};
+
+export type SetMcpSecretErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type SetMcpSecretError = SetMcpSecretErrors[keyof SetMcpSecretErrors];
+
+export type SetMcpSecretResponses = {
+    /**
+     * Successful Response
+     */
+    200: ExtensionOperationResponse;
+};
+
+export type SetMcpSecretResponse = SetMcpSecretResponses[keyof SetMcpSecretResponses];
+
+export type RemoveSkillData = {
+    body?: never;
+    path: {
+        /**
+         * Name
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/extensions/skills/{name}';
+};
+
+export type RemoveSkillErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RemoveSkillError = RemoveSkillErrors[keyof RemoveSkillErrors];
+
+export type RemoveSkillResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type RemoveSkillResponse = RemoveSkillResponses[keyof RemoveSkillResponses];
+
+export type SetSkillDisabledData = {
+    body: SkillDisabledRequest;
+    path: {
+        /**
+         * Name
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/extensions/skills/{name}/disabled';
+};
+
+export type SetSkillDisabledErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type SetSkillDisabledError = SetSkillDisabledErrors[keyof SetSkillDisabledErrors];
+
+export type SetSkillDisabledResponses = {
+    /**
+     * Successful Response
+     */
+    200: ExtensionOperationResponse;
+};
+
+export type SetSkillDisabledResponse = SetSkillDisabledResponses[keyof SetSkillDisabledResponses];
 
 export type GetHealthData = {
     body?: never;

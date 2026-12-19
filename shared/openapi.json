@@ -934,6 +934,9 @@
           "embedder": {
             "$ref": "#/components/schemas/EmbedderDiagnostics"
           },
+          "extensions": {
+            "$ref": "#/components/schemas/ExtensionDiagnostics"
+          },
           "memory_queue": {
             "$ref": "#/components/schemas/MemoryQueueDiagnostics"
           },
@@ -1042,6 +1045,90 @@
         "title": "EmbedderDiagnostics",
         "type": "object"
       },
+      "ExtensionDiagnostics": {
+        "properties": {
+          "mcp_enabled": {
+            "default": true,
+            "title": "Mcp Enabled",
+            "type": "boolean"
+          },
+          "mcp_enabled_servers": {
+            "default": 0,
+            "title": "Mcp Enabled Servers",
+            "type": "integer"
+          },
+          "mcp_installed": {
+            "default": 0,
+            "title": "Mcp Installed",
+            "type": "integer"
+          },
+          "mcp_tool_count": {
+            "default": 0,
+            "title": "Mcp Tool Count",
+            "type": "integer"
+          },
+          "npx_available": {
+            "default": false,
+            "title": "Npx Available",
+            "type": "boolean"
+          },
+          "skills_enabled": {
+            "default": true,
+            "title": "Skills Enabled",
+            "type": "boolean"
+          },
+          "skills_installed": {
+            "default": 0,
+            "title": "Skills Installed",
+            "type": "integer"
+          },
+          "uvx_available": {
+            "default": false,
+            "title": "Uvx Available",
+            "type": "boolean"
+          }
+        },
+        "title": "ExtensionDiagnostics",
+        "type": "object"
+      },
+      "ExtensionOperationResponse": {
+        "properties": {
+          "hint": {
+            "default": "",
+            "title": "Hint",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "ExtensionOperationResponse",
+        "type": "object"
+      },
+      "ExtensionsListResponse": {
+        "properties": {
+          "mcp_servers": {
+            "items": {
+              "$ref": "#/components/schemas/McpServerExtensionItem"
+            },
+            "title": "Mcp Servers",
+            "type": "array"
+          },
+          "skills": {
+            "items": {
+              "$ref": "#/components/schemas/SkillExtensionItem"
+            },
+            "title": "Skills",
+            "type": "array"
+          }
+        },
+        "title": "ExtensionsListResponse",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1123,6 +1210,153 @@
         ],
         "title": "MascotState",
         "type": "string"
+      },
+      "McpAutoApproveRequest": {
+        "properties": {
+          "auto_approve_readonly": {
+            "title": "Auto Approve Readonly",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "auto_approve_readonly"
+        ],
+        "title": "McpAutoApproveRequest",
+        "type": "object"
+      },
+      "McpEnabledRequest": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "McpEnabledRequest",
+        "type": "object"
+      },
+      "McpEnvVarStatus": {
+        "properties": {
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "required": {
+            "default": false,
+            "title": "Required",
+            "type": "boolean"
+          },
+          "secret_set": {
+            "default": false,
+            "title": "Secret Set",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "McpEnvVarStatus",
+        "type": "object"
+      },
+      "McpSecretRequest": {
+        "properties": {
+          "env_name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Env Name",
+            "type": "string"
+          },
+          "value": {
+            "maxLength": 4096,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "env_name",
+          "value"
+        ],
+        "title": "McpSecretRequest",
+        "type": "object"
+      },
+      "McpServerExtensionItem": {
+        "properties": {
+          "args": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Args",
+            "type": "array"
+          },
+          "auto_approve_readonly": {
+            "default": false,
+            "title": "Auto Approve Readonly",
+            "type": "boolean"
+          },
+          "command": {
+            "default": "",
+            "title": "Command",
+            "type": "string"
+          },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "env_vars": {
+            "items": {
+              "$ref": "#/components/schemas/McpEnvVarStatus"
+            },
+            "title": "Env Vars",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "registry_name": {
+            "title": "Registry Name",
+            "type": "string"
+          },
+          "tool_count": {
+            "default": 0,
+            "title": "Tool Count",
+            "type": "integer"
+          },
+          "transport": {
+            "title": "Transport",
+            "type": "string"
+          },
+          "url": {
+            "default": "",
+            "title": "Url",
+            "type": "string"
+          },
+          "version": {
+            "default": "",
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "registry_name",
+          "transport"
+        ],
+        "title": "McpServerExtensionItem",
+        "type": "object"
       },
       "MemoryEntryItem": {
         "properties": {
@@ -2450,6 +2684,57 @@
           "scope"
         ],
         "title": "SettingsUpdatedEvent",
+        "type": "object"
+      },
+      "SkillDisabledRequest": {
+        "properties": {
+          "disabled": {
+            "title": "Disabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "disabled"
+        ],
+        "title": "SkillDisabledRequest",
+        "type": "object"
+      },
+      "SkillExtensionItem": {
+        "properties": {
+          "bundled": {
+            "default": false,
+            "title": "Bundled",
+            "type": "boolean"
+          },
+          "commit": {
+            "default": "",
+            "title": "Commit",
+            "type": "string"
+          },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "disabled": {
+            "default": false,
+            "title": "Disabled",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "default": "",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "SkillExtensionItem",
         "type": "object"
       },
       "StatusUpdateEvent": {
@@ -3807,6 +4092,387 @@
         "summary": "Get Diagnostics",
         "tags": [
           "system"
+        ]
+      }
+    },
+    "/api/extensions": {
+      "get": {
+        "operationId": "listExtensions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtensionsListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Extensions",
+        "tags": [
+          "extensions"
+        ]
+      }
+    },
+    "/api/extensions/mcp/{name}": {
+      "delete": {
+        "operationId": "removeMcpServer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove Mcp Server",
+        "tags": [
+          "extensions"
+        ]
+      }
+    },
+    "/api/extensions/mcp/{name}/auto-approve": {
+      "post": {
+        "operationId": "setMcpAutoApprove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpAutoApproveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtensionOperationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Mcp Auto Approve",
+        "tags": [
+          "extensions"
+        ]
+      }
+    },
+    "/api/extensions/mcp/{name}/enabled": {
+      "post": {
+        "operationId": "setMcpServerEnabled",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpEnabledRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtensionOperationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Mcp Server Enabled",
+        "tags": [
+          "extensions"
+        ]
+      }
+    },
+    "/api/extensions/mcp/{name}/refresh-tools": {
+      "post": {
+        "operationId": "refreshMcpTools",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtensionOperationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Refresh Mcp Tools",
+        "tags": [
+          "extensions"
+        ]
+      }
+    },
+    "/api/extensions/mcp/{name}/secrets": {
+      "post": {
+        "operationId": "setMcpSecret",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpSecretRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtensionOperationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Mcp Secret",
+        "tags": [
+          "extensions"
+        ]
+      }
+    },
+    "/api/extensions/skills/{name}": {
+      "delete": {
+        "operationId": "removeSkill",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove Skill",
+        "tags": [
+          "extensions"
+        ]
+      }
+    },
+    "/api/extensions/skills/{name}/disabled": {
+      "post": {
+        "operationId": "setSkillDisabled",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillDisabledRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtensionOperationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Skill Disabled",
+        "tags": [
+          "extensions"
         ]
       }
     },

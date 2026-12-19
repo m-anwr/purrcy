@@ -121,7 +121,7 @@ The **Companion Mode** panel below the mascot that shows the latest assistant **
 _Avoid_: Chat bubble, reply card, caption card
 
 **Settings Drawer**:
-The slide-over panel (a full-screen sheet on mobile) that holds all configuration, organized into Appearance, Models, Memory, and Devices tabs. It opens over the live **Timeline** without disconnecting the **Host Node**.
+The slide-over panel (a full-screen sheet on mobile) that holds all configuration, organized into Appearance, Models, Memory, Devices, and Extensions tabs. It opens over the live **Timeline** without disconnecting the **Host Node**.
 _Avoid_: Settings page, preferences modal, config screen
 
 **Device Setting**:
@@ -131,3 +131,15 @@ _Avoid_: Local setting, per-browser preference, client config
 **Host Setting**:
 A configuration owned by the **Host Node**—provider keys, model routing, **Memory Entries**, **Rolling Summary**, and **Paired Devices**—that syncs across every connected **Paired Device**.
 _Avoid_: Server setting, global setting, shared config
+
+**Skill**:
+A named package of reusable agent instructions in the Agent Skills format (a `SKILL.md` with optional supporting files) that the **Host Node** lists in its skill catalog and loads into a **Turn** or **Agent Task** on demand. Once installed it is trusted instruction content, not **Untrusted Web Content**.
+_Avoid_: Plugin, prompt pack, recipe, capability
+
+**MCP Server**:
+An external tool provider—a local subprocess or remote endpoint speaking the Model Context Protocol—whose tools the **Host Node** exposes as **Tool Runs** behind the **Approval Gate**, alongside its built-in tools.
+_Avoid_: Plugin server, connector, tool daemon, integration
+
+**Extension**:
+An installed **Skill** or **MCP Server**, managed (enabled, disabled, removed, configured) in the Extensions tab of the **Settings Drawer** and discoverable and installable only through conversation with an **Approval Gate**.
+_Avoid_: Add-on, plugin, package, marketplace item

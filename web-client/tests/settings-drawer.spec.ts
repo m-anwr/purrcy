@@ -193,6 +193,10 @@ const DevicesChildStub = defineComponent({
     + '<button type="button" data-testid="trigger-disconnect" @click="onDisconnectHost()">Disconnect</button>'
     + '</div>',
 })
+const ExtensionsChildStub = defineComponent({
+  name: 'ExtensionsSettings',
+  template: '<div data-testid="extensions-child">Extensions child</div>',
+})
 
 function json(payload: unknown): Response {
   return new Response(JSON.stringify(payload), {
@@ -221,6 +225,7 @@ describe('SettingsDrawer shell', () => {
       if (path === '/api/diagnostics') return json(SAMPLE_DIAGNOSTICS)
       if (path === '/api/memory/rolling-summary') return json({ summary_text: '', chunk_count: 0, updated_at: null })
       if (path.startsWith('/api/memory')) return json({ entries: [] })
+      if (path === '/api/extensions') return json({ skills: [], mcp_servers: [] })
       return json({})
     })
 
@@ -322,6 +327,7 @@ describe('SettingsDrawer shell', () => {
     ModelsProvidersSettings: ModelsChildStub,
     MemorySettings: MemoryChildStub,
     DevicesHostSettings: DevicesChildStub,
+    ExtensionsSettings: ExtensionsChildStub,
   }
 
   function mountDrawer(tab = 'appearance') {
@@ -347,18 +353,20 @@ describe('SettingsDrawer shell', () => {
     })
     await flushPromises()
 
-    // All four children stay mounted even while hidden (unmount-on-hide=false).
+    // All five children stay mounted even while hidden (unmount-on-hide=false).
     expect(wrapper.find('[data-testid="models-child"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="memory-child"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="devices-child"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="extensions-child"]').exists()).toBe(true)
 
-    for (const tab of ['models', 'memory', 'devices', 'appearance']) {
+    for (const tab of ['models', 'memory', 'devices', 'extensions', 'appearance']) {
       await wrapper.get(`[data-testid="settings-tab-${tab}"]`).trigger('click')
       await flushPromises()
       expect(wrapper.emitted('update:tab')?.at(-1)).toEqual([tab])
       expect(wrapper.find('[data-testid="models-child"]').exists()).toBe(true)
       expect(wrapper.find('[data-testid="memory-child"]').exists()).toBe(true)
       expect(wrapper.find('[data-testid="devices-child"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="extensions-child"]').exists()).toBe(true)
     }
 
     expect(WebSocketSpy).not.toHaveBeenCalled()

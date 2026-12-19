@@ -80,6 +80,7 @@ class McpToolDefinition:
     name: str
     description: str
     input_schema: dict[str, Any]
+    read_only_hint: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,15 +110,21 @@ def _empty_str_dict() -> dict[str, str]:
 
 @dataclass(frozen=True, slots=True)
 class McpServerConfig:
-    """Configuration for a local stdio MCP server."""
+    """Configuration for a local stdio or remote streamable-http MCP server."""
 
     name: str
-    command: str
+    command: str = ""
     args: list[str] = field(default_factory=_empty_str_list)
     env: dict[str, str] = field(default_factory=_empty_str_dict)
     cwd: Path | None = None
     allow_tools: frozenset[str] | None = None
     deny_tools: frozenset[str] = DEFAULT_DENY_TOOLS
+    url: str = ""
+    headers: dict[str, str] = field(default_factory=_empty_str_dict)
+
+    @property
+    def is_remote(self) -> bool:
+        return bool(self.url)
 
 
 def build_sanitized_mcp_env(
@@ -362,11 +369,14 @@ class _StdioMcpSessionHandle:
         res = await self._session.list_tools()
         tools: list[McpToolDefinition] = []
         for item in res.tools:
+            annotations = getattr(item, "annotations", None)
+            read_only_hint = bool(getattr(annotations, "read_only_hint", False))
             tools.append(
                 McpToolDefinition(
                     name=item.name,
                     description=item.description or "",
                     input_schema=dict(item.input_schema),
+                    read_only_hint=read_only_hint,
                 )
             )
         return tools
@@ -393,11 +403,48 @@ class _StdioMcpSessionHandle:
                     await task
 
 
+class _StreamableHttpMcpSessionHandle(_StdioMcpSessionHandle):
+    """Remote streamable-http MCP session sharing the stdio handle's lifecycle logic."""
+
+    async def _lifecycle(self) -> None:
+        import httpx2
+        from mcp.client.streamable_http import streamable_http_client
+
+        http_client = httpx2.AsyncClient(
+            headers=dict(self._config.headers),
+            timeout=httpx2.Timeout(60.0, connect=15.0),
+            follow_redirects=True,
+        )
+        try:
+            async with (
+                streamable_http_client(self._config.url, http_client=http_client) as (
+                    read_stream,
+                    write_stream,
+                ),
+                ClientSession(read_stream, write_stream) as session,
+            ):
+                await session.initialize()
+                self._session = session
+                self._ready.set()
+                await self._close_event.wait()
+        except BaseException as exc:
+            if not self._ready.is_set():
+                self._startup_error = exc
+                self._ready.set()
+        finally:
+            self._session = None
+            await http_client.aclose()
+
+
 SessionConnector = Callable[[McpServerConfig], Awaitable[_McpSessionHandle]]
 
 
-async def _default_stdio_connector(config: McpServerConfig) -> _McpSessionHandle:
-    handle = _StdioMcpSessionHandle(config)
+async def _default_connector(config: McpServerConfig) -> _McpSessionHandle:
+    handle: _McpSessionHandle = (
+        _StreamableHttpMcpSessionHandle(config)
+        if config.is_remote
+        else _StdioMcpSessionHandle(config)
+    )
     await handle.start()
     return handle
 
@@ -408,11 +455,15 @@ class McpClientManagerProtocol(Protocol):
 
     def register_server(self, config: McpServerConfig) -> None: ...
 
+    def unregister_server(self, server_name: str) -> None: ...
+
     def is_registered(self, server_name: str) -> bool: ...
 
     def is_running(self, server_name: str) -> bool: ...
 
     async def list_tools(self, server_name: str) -> list[dict[str, Any]]: ...
+
+    async def list_tool_definitions(self, server_name: str) -> list[McpToolDefinition]: ...
 
     async def call_tool(
         self,
@@ -441,7 +492,7 @@ class McpClientManager:
         browser_lease: BrowserLeaseManager | None = None,
     ) -> None:
         self._connector: SessionConnector = (
-            _default_stdio_connector if session_connector is None else session_connector
+            _default_connector if session_connector is None else session_connector
         )
         self._configs: dict[str, McpServerConfig] = {}
         self._sessions: dict[str, _McpSessionHandle] = {}
@@ -515,6 +566,9 @@ class McpClientManager:
         self._configs[config.name] = config
         self._locks.setdefault(config.name, asyncio.Lock())
 
+    def unregister_server(self, server_name: str) -> None:
+        self._configs.pop(server_name, None)
+
     def is_registered(self, server_name: str) -> bool:
         return server_name in self._configs
 
@@ -548,7 +602,7 @@ class McpClientManager:
                 with contextlib.suppress(Exception):
                     await session.close()
 
-    async def list_tools(self, server_name: str) -> list[dict[str, Any]]:
+    async def list_tool_definitions(self, server_name: str) -> list[McpToolDefinition]:
         config, session = await self._ensure_session(server_name)
         self._in_flight[server_name] = self._in_flight.get(server_name, 0) + 1
         try:
@@ -570,10 +624,12 @@ class McpClientManager:
             if server_name in self._sessions:
                 self._reset_idle_timer(server_name)
 
+        return [tool for tool in raw_tools if self._is_tool_allowed(config, tool.name)]
+
+    async def list_tools(self, server_name: str) -> list[dict[str, Any]]:
         return [
             mcp_tool_to_litellm_schema(tool)
-            for tool in raw_tools
-            if self._is_tool_allowed(config, tool.name)
+            for tool in await self.list_tool_definitions(server_name)
         ]
 
     async def call_tool(
@@ -648,6 +704,10 @@ class FakeMcpClientManager:
     def register_server(self, config: McpServerConfig) -> None:
         self._configs[config.name] = config
 
+    def unregister_server(self, server_name: str) -> None:
+        self._configs.pop(server_name, None)
+        self._running.discard(server_name)
+
     def is_registered(self, server_name: str) -> bool:
         return server_name in self._configs
 
@@ -701,12 +761,18 @@ class FakeMcpClientManager:
             return False
         return not (config.allow_tools is not None and tool_name not in config.allow_tools)
 
-    async def list_tools(self, server_name: str) -> list[dict[str, Any]]:
+    async def list_tool_definitions(self, server_name: str) -> list[McpToolDefinition]:
         config = self._ensure_started(server_name)
         return [
-            mcp_tool_to_litellm_schema(tool)
+            tool
             for tool in self._tools.get(server_name, [])
             if self._is_tool_allowed(config, tool.name)
+        ]
+
+    async def list_tools(self, server_name: str) -> list[dict[str, Any]]:
+        return [
+            mcp_tool_to_litellm_schema(tool)
+            for tool in await self.list_tool_definitions(server_name)
         ]
 
     async def call_tool(

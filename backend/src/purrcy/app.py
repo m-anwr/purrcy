@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, suppress
@@ -43,7 +44,14 @@ from purrcy.contracts import (
     DevicePruneResponse,
     DeviceRevokeResponse,
     DiagnosticsResponse,
+    ExtensionOperationResponse,
+    ExtensionsListResponse,
     HealthResponse,
+    McpAutoApproveRequest,
+    McpEnabledRequest,
+    McpEnvVarStatus,
+    McpSecretRequest,
+    McpServerExtensionItem,
     MemoryCategory,
     MemoryEntryItem,
     MemoryListResponse,
@@ -61,6 +69,8 @@ from purrcy.contracts import (
     RefreshRequest,
     RollingSummaryResponse,
     SettingsUpdatedEvent,
+    SkillDisabledRequest,
+    SkillExtensionItem,
     TimelineResponse,
     TokenResponse,
     TurnTraceResponse,
@@ -79,10 +89,12 @@ from purrcy.mcp_client import (
     build_playwright_server_config,
     build_web_renderer_server_config,
 )
+from purrcy.mcp_servers import McpServerService
 from purrcy.memory import RollingSummaryService
 from purrcy.paths import HostPaths, resolve_paths
 from purrcy.providers import ProviderSettingsService
 from purrcy.secrets import SecretStoreError
+from purrcy.skills import SkillInstallError, SkillManager
 from purrcy.tier2_memory import QdrantTier2MemoryStore, Tier2MemoryExtractor, Tier2MemoryStore
 from purrcy.tools import LocalToolRunner
 from purrcy.traces import StructuredTraceLogger, TurnTraceService
@@ -250,6 +262,19 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             headed_browser_launcher = (
                 resolved_deps.headed_browser_launcher or ProductionHeadedBrowserLauncher()
             )
+            mcp_servers = McpServerService(
+                db,
+                mcp_client,
+                secret_store=resolved_deps.secret_store,
+                enabled=config.mcp.enabled,
+            )
+            if config.mcp.enabled:
+                await mcp_servers.initialize()
+            app.state.mcp_servers = mcp_servers
+            skill_manager = SkillManager(paths.skills_dir)
+            if config.skills.enabled:
+                skill_manager.seed_bundled()
+            app.state.skill_manager = skill_manager
             tool_runner = LocalToolRunner(
                 db=db,
                 config=config.tools,
@@ -263,6 +288,10 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 env=resolved_deps.env,
                 web_config=config.web,
                 web_access=web_access,
+                skills_config=config.skills,
+                skill_manager=skill_manager,
+                mcp_config=config.mcp,
+                mcp_servers=mcp_servers,
             )
 
             approvals = ApprovalCoordinator(
@@ -348,6 +377,8 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                         else ("running" if mcp_client.is_running(PLAYWRIGHT_SERVER_NAME) else None)
                     ),
                     web_access=web_access,
+                    skill_manager=skill_manager,
+                    mcp_servers=mcp_servers,
                 )
 
             async def _acquire_browser_lease(owner: str, stop_headless: bool) -> dict[str, Any]:
@@ -673,6 +704,184 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
         store: AttachmentStore = request.app.state.attachments
         if not await store.delete(attachment_id):
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Attachment not found.")
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.get(
+        "/api/extensions",
+        response_model=ExtensionsListResponse,
+        operation_id="listExtensions",
+        tags=["extensions"],
+    )
+    async def list_extensions(
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> ExtensionsListResponse:
+        skill_manager: SkillManager = request.app.state.skill_manager
+        mcp_servers: McpServerService = request.app.state.mcp_servers
+        skills = [SkillExtensionItem(**item) for item in skill_manager.snapshot()]
+        servers: list[McpServerExtensionItem] = []
+        for item in mcp_servers.snapshot():
+            servers.append(
+                McpServerExtensionItem(
+                    name=str(item["name"]),
+                    registry_name=str(item["registry_name"]),
+                    description=str(item["description"]),
+                    version=str(item["version"]),
+                    transport=str(item["transport"]),
+                    command=str(item["command"]),
+                    args=cast(list[str], item["args"]),
+                    url=str(item["url"]),
+                    enabled=bool(item["enabled"]),
+                    auto_approve_readonly=bool(item["auto_approve_readonly"]),
+                    tool_count=int(item["tool_count"]),
+                    env_vars=[
+                        McpEnvVarStatus(**var)
+                        for var in cast(list[dict[str, Any]], item["env_vars"])
+                    ],
+                )
+            )
+        return ExtensionsListResponse(skills=skills, mcp_servers=servers)
+
+    @app.post(
+        "/api/extensions/skills/{name}/disabled",
+        response_model=ExtensionOperationResponse,
+        operation_id="setSkillDisabled",
+        tags=["extensions"],
+    )
+    async def set_skill_disabled(
+        name: str,
+        body: SkillDisabledRequest,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> ExtensionOperationResponse:
+        skill_manager: SkillManager = request.app.state.skill_manager
+        try:
+            skill_manager.set_disabled(name, body.disabled)
+        except SkillInstallError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, exc.hint) from exc
+        return ExtensionOperationResponse(status="ok")
+
+    @app.delete(
+        "/api/extensions/skills/{name}",
+        status_code=status.HTTP_204_NO_CONTENT,
+        operation_id="removeSkill",
+        tags=["extensions"],
+    )
+    async def remove_skill(
+        name: str,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> Response:
+        skill_manager: SkillManager = request.app.state.skill_manager
+        try:
+            skill_manager.remove(name)
+        except SkillInstallError as exc:
+            code = (
+                status.HTTP_409_CONFLICT
+                if exc.status.value == "name_conflict"
+                else status.HTTP_404_NOT_FOUND
+            )
+            raise HTTPException(code, exc.hint) from exc
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.post(
+        "/api/extensions/mcp/{name}/enabled",
+        response_model=ExtensionOperationResponse,
+        operation_id="setMcpServerEnabled",
+        tags=["extensions"],
+    )
+    async def set_mcp_server_enabled(
+        name: str,
+        body: McpEnabledRequest,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> ExtensionOperationResponse:
+        mcp_servers: McpServerService = request.app.state.mcp_servers
+        payload = json.loads(await mcp_servers.set_enabled(name, body.enabled))
+        if payload["status"] == "not_found":
+            raise HTTPException(status.HTTP_404_NOT_FOUND, payload["hint"])
+        if payload["status"] != "ok":
+            raise HTTPException(status.HTTP_409_CONFLICT, payload["hint"])
+        return ExtensionOperationResponse(status="ok")
+
+    @app.post(
+        "/api/extensions/mcp/{name}/auto-approve",
+        response_model=ExtensionOperationResponse,
+        operation_id="setMcpAutoApprove",
+        tags=["extensions"],
+    )
+    async def set_mcp_auto_approve(
+        name: str,
+        body: McpAutoApproveRequest,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> ExtensionOperationResponse:
+        mcp_servers: McpServerService = request.app.state.mcp_servers
+        if mcp_servers.server_record(name) is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "MCP server not installed.")
+        await mcp_servers.set_auto_approve_readonly(name, body.auto_approve_readonly)
+        return ExtensionOperationResponse(status="ok")
+
+    @app.post(
+        "/api/extensions/mcp/{name}/secrets",
+        response_model=ExtensionOperationResponse,
+        operation_id="setMcpSecret",
+        tags=["extensions"],
+    )
+    async def set_mcp_secret(
+        name: str,
+        body: McpSecretRequest,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> ExtensionOperationResponse:
+        mcp_servers: McpServerService = request.app.state.mcp_servers
+        record = mcp_servers.server_record(name)
+        if record is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "MCP server not installed.")
+        known = {
+            str(var.get("name") or "")
+            for var in cast(list[dict[str, Any]], json.loads(str(record["env_json"])))
+        }
+        if body.env_name not in known:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                f"Server '{name}' does not request env var '{body.env_name}'.",
+            )
+        await mcp_servers.set_secret(name, body.env_name, body.value)
+        return ExtensionOperationResponse(status="ok")
+
+    @app.post(
+        "/api/extensions/mcp/{name}/refresh-tools",
+        response_model=ExtensionOperationResponse,
+        operation_id="refreshMcpTools",
+        tags=["extensions"],
+    )
+    async def refresh_mcp_tools(
+        name: str,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> ExtensionOperationResponse:
+        mcp_servers: McpServerService = request.app.state.mcp_servers
+        payload = json.loads(await mcp_servers.refresh_tools(name))
+        if payload["status"] == "not_found":
+            raise HTTPException(status.HTTP_404_NOT_FOUND, payload["hint"])
+        return ExtensionOperationResponse(status=payload["status"], hint=payload["hint"])
+
+    @app.delete(
+        "/api/extensions/mcp/{name}",
+        status_code=status.HTTP_204_NO_CONTENT,
+        operation_id="removeMcpServer",
+        tags=["extensions"],
+    )
+    async def remove_mcp_server(
+        name: str,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> Response:
+        mcp_servers: McpServerService = request.app.state.mcp_servers
+        if mcp_servers.server_record(name) is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "MCP server not installed.")
+        await mcp_servers.remove(name)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.get(
