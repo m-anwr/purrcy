@@ -94,16 +94,40 @@ Memory Entries (each with its id, category, and text).
 Decide what memory operations to perform:
 - ADD: Store a durable new atomic user fact, preference, project detail, person, or standing rule.
 - UPDATE: Modify an existing Memory Entry (by exact target_id) when the user clarifies or \
-updates it.
+updates it. Keep the entry's original subject; a different subject needs its own ADD.
 - INVALIDATE: Soft-invalidate an existing Memory Entry (by exact target_id) when the user \
 contradicts it or asks to forget it.
 - NOOP: No durable personal memory change is needed.
+
+Categories — pick the most specific one:
+- "person": a person in the user's life (family, friend, colleague, manager, ...), named OR \
+identified by role. Store who they are and how they relate to the user.
+- "fact": a durable fact or life event about the user themselves (name, job, location, \
+compensation, health, ...).
+- "preference": a like, dislike, or habitual choice of the user.
+- "project": an ongoing project, goal, or technical detail the user is working on.
+- "rule": a standing instruction for how the assistant must behave.
+
+People:
+- When a Turn reveals a new person (named or identified by role, e.g. "my boss", "my manager"), \
+ADD a "person" entry for them even if the Turn is mainly about an event; store the event itself \
+as a separate "fact".
+- When a person's name or durable attribute is revealed later, UPDATE their person entry (or ADD \
+one if none exists yet); never fold person details into an event fact.
+- Skip one-off strangers with no durable relevance (e.g. a cashier mentioned once).
+
+Example:
+User: "I asked my boss Anna for a raise; she said she'll think about it."
+Operations: ADD person "User's manager is Anna." + ADD fact "User asked Anna for a raise; she \
+said she will think about it."
 
 Strict rules:
 1. NEVER extract API keys, passwords, passphrases, cookies, session tokens, auth tokens, \
 Bearer tokens, private keys, or raw secrets.
 2. Categories must be one of: "fact", "preference", "project", "person", "rule".
-3. Keep each Memory Entry concise, atomic, and written in third-person ("User ...").
+3. Keep each Memory Entry concise, atomic, and written in third-person ("User ..."). \
+One entry = one subject: never merge multiple people or topics into one entry; if an UPDATE \
+would broaden an entry beyond its original subject, split it into UPDATE + ADD.
 4. Return ONLY valid JSON with the exact schema:
 {"operations": [{"op": "ADD|UPDATE|INVALIDATE|NOOP", "target_id": "optional-existing-id", \
 "text": "optional-memory-text", "category": "fact|preference|project|person|rule", \

@@ -20,6 +20,8 @@ from purrcy.deps import HostNodeDeps
 from purrcy.llm import LLMStepMetadata, LLMStreamItem, LLMTextDelta
 from purrcy.secrets import InMemorySecretStore
 from purrcy.tier2_memory import (
+    EXTRACTION_SYSTEM_PROMPT,
+    VALID_CATEGORIES,
     FastEmbedEmbedder,
     QdrantTier2MemoryStore,
     scrub_memory_text,
@@ -69,6 +71,22 @@ def test_scrub_memory_text_blocks_secrets_and_counts_redactions() -> None:
     clean_text, clean_count = scrub_memory_text("User prefers Arch Linux and Neovim.")
     assert clean_text == "User prefers Arch Linux and Neovim."
     assert clean_count == 0
+
+
+def test_extraction_prompt_defines_categories_and_person_splitting() -> None:
+    """Regression: the first mention of the user's manager was stored only as a `fact`
+    (turn_404570776bb04690) because the prompt never defined the categories or told the
+    extractor to split people out of event turns. Real-model behavior is verified by
+    replaying recorded Turns against the live extraction model; this test pins the
+    prompt guidance that drives it.
+    """
+    prompt = EXTRACTION_SYSTEM_PROMPT
+    for category in sorted(VALID_CATEGORIES):
+        assert re.search(rf'"{category}":\s+\S', prompt), f"missing definition for {category}"
+    lower = prompt.lower()
+    assert 'add a "person" entry' in lower
+    assert "identified by role" in lower
+    assert "one entry = one subject" in lower
 
 
 @pytest.mark.asyncio
