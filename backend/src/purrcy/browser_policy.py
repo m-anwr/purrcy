@@ -433,6 +433,33 @@ def check_credential_upload_path(
     return None
 
 
+def check_credential_read_path(
+    raw_path: str | Path,
+    *,
+    home_dir: Path | None = None,
+) -> str | None:
+    """Return a hard-block reason if raw_path resolves to a sensitive credential location.
+
+    Unlike check_credential_upload_path this covers only credential roots, not
+    Purrcy's own directories (those are gated by path zone, not hard-blocked).
+    """
+    try:
+        resolved = Path(raw_path).expanduser().resolve()
+    except OSError:
+        return f"Unable to resolve path '{raw_path}'."
+
+    home = (home_dir or Path.home()).expanduser().resolve()
+    for rel in _SENSITIVE_HOME_REL_PATHS:
+        root = (home / rel).resolve()
+        if resolved == root or resolved.is_relative_to(root):
+            return f"Reading credential location (~/{rel}) is unconditionally blocked."
+    for sys_path in _SENSITIVE_SYSTEM_PATHS:
+        root = sys_path.resolve()
+        if resolved == root or resolved.is_relative_to(root):
+            return f"Reading credential location ({sys_path}) is unconditionally blocked."
+    return None
+
+
 def is_path_within_dir(
     raw_path: str | Path,
     *,

@@ -470,12 +470,8 @@ class TurnOrchestrator:
         if self._background_tasks is not None:
             return self._tool_runner.get_foreground_tool_schemas()
         web_tools = WEB_TOOL_SCHEMAS if self._tool_runner.web_enabled else []
-        skill_tools = (
-            SKILL_FOREGROUND_TOOL_SCHEMAS if self._tool_runner.skills_enabled else []
-        )
-        mcp_tools = (
-            MCP_MANAGEMENT_TOOL_SCHEMAS if self._tool_runner.mcp_servers_enabled else []
-        )
+        skill_tools = SKILL_FOREGROUND_TOOL_SCHEMAS if self._tool_runner.skills_enabled else []
+        mcp_tools = MCP_MANAGEMENT_TOOL_SCHEMAS if self._tool_runner.mcp_servers_enabled else []
         if self._tool_runner.browser_enabled:
             return [
                 *TOOL_SCHEMAS,
@@ -1449,8 +1445,11 @@ class TurnOrchestrator:
         browser_meta_json: str | None = None,
         screenshot_meta_json: str | None = None,
         tool_run_id: str | None = None,
+        approval_origin: str | None = None,
     ) -> None:
         resolved_run_id = tool_run_id or f"tr_{uuid4().hex[:16]}"
+        if approval_origin is None:
+            approval_origin = "rule" if approval_status == "auto" else "user"
         sanitized_meta = None if browser_meta_json is None else sanitize_text(browser_meta_json)
         await self._db.connection.execute(
             """
@@ -1458,9 +1457,9 @@ class TurnOrchestrator:
                 tool_run_id, turn_id, ordinal, tool_name, args_json,
                 approval_status, approval_id, exit_code, duration_ms,
                 output_text, truncated, created_at, browser_meta_json,
-                screenshot_meta_json
+                screenshot_meta_json, approval_origin
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 resolved_run_id,
@@ -1477,6 +1476,7 @@ class TurnOrchestrator:
                 _utc_now_iso(),
                 sanitized_meta,
                 screenshot_meta_json,
+                approval_origin,
             ),
         )
         await self._db.connection.commit()
@@ -1762,6 +1762,7 @@ class TurnOrchestrator:
         turn_id = active.turn_id
         metrics = _TurnMetrics()
         memory_trace_json: str | None = None
+        await self._tool_runner.refresh_autonomy_level()
         try:
             background_context_block: str | None = None
             synthetic_user_prompt: str | None = None
@@ -1820,7 +1821,11 @@ class TurnOrchestrator:
             active_tool_schemas = self._active_tool_schemas()
             assembled = await self._context_assembler.assemble(
                 active_turn_id=turn_id,
-                system_prompt=_SYSTEM_PROMPT + self._tool_runner.skill_catalog_block(),
+                system_prompt=(
+                    _SYSTEM_PROMPT
+                    + self._tool_runner.scratch_prompt_block()
+                    + self._tool_runner.skill_catalog_block()
+                ),
                 tool_schemas=active_tool_schemas,
                 retrieved_entries=retrieved_entries,
                 background_context_block=background_context_block,

@@ -161,9 +161,7 @@ class McpServerExtensionItem(BaseModel):
 
 class ExtensionsListResponse(BaseModel):
     skills: list[SkillExtensionItem] = Field(default_factory=list[SkillExtensionItem])
-    mcp_servers: list[McpServerExtensionItem] = Field(
-        default_factory=list[McpServerExtensionItem]
-    )
+    mcp_servers: list[McpServerExtensionItem] = Field(default_factory=list[McpServerExtensionItem])
 
 
 class SkillDisabledRequest(BaseModel):
@@ -274,12 +272,16 @@ class ScreenshotTraceMeta(BaseModel):
     available: bool
 
 
+ApprovalOrigin = Literal["user", "rule", "standing_approval", "turn_grant", "judge"]
+
+
 class ToolRunTraceItem(BaseModel):
     tool_run_id: str
     ordinal: int
     tool_name: str
     args_json: str
     approval_status: Literal["auto", "approved", "rejected", "expired"]
+    approval_origin: ApprovalOrigin | None = None
     approval_id: str | None = None
     exit_code: int | None = None
     duration_ms: int | None = None
@@ -449,6 +451,17 @@ class ModelSettingsUpdateRequest(BaseModel):
     role_providers: dict[str, str] = Field(default_factory=dict)
     fallback_models: list[str] = Field(default_factory=list)
     fallback_providers: list[str | None] = Field(default_factory=_empty_optional_str_list)
+
+
+class AutonomySettingsResponse(BaseModel):
+    level: Literal["careful", "balanced", "auto"]
+    scratch_dir: str
+    builtin_safe_commands: list[str] = Field(default_factory=list)
+    updated_at: str | None = None
+
+
+class AutonomySettingsUpdateRequest(BaseModel):
+    level: Literal["careful", "balanced", "auto"]
 
 
 # --- Client -> Host WebSocket events ---
@@ -683,7 +696,7 @@ class BackgroundUpdatedEvent(BaseModel):
 
 class SettingsUpdatedEvent(BaseModel):
     type: Literal["settings.updated"]
-    scope: Literal["providers", "model"]
+    scope: Literal["providers", "model", "autonomy"]
 
 
 ServerEvent = Annotated[

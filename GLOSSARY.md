@@ -21,8 +21,28 @@ One of the canonical agent lifecycle states (Greeting, Thinking, Executing, Aler
 _Avoid_: Avatar mood, status icon, spinner state
 
 **Approval Gate**:
-An explicit pause before a potentially destructive or external local action where the **Host Node** transitions to the Alert **Mascot State** and waits for user confirmation in the **Floating Status Stage**.
+An explicit pause before a potentially destructive or external local action, opened only when the active **Autonomy Level** policy requires it, where the **Host Node** transitions to the Alert **Mascot State** and waits for user confirmation in the **Floating Status Stage**.
 _Avoid_: Confirmation modal, permission dialog, safety prompt
+
+**Autonomy Level**:
+The **Host Setting**—Careful, Balanced (default), or Auto—that decides when an **Approval Gate** opens: Careful gates every side effect, Balanced applies deterministic rules plus **Standing Approvals** and **Turn Grants**, and Auto additionally consults the **Approval Judge** for actions the rules would still gate. A hard floor of actions stays gated at every level.
+_Avoid_: Auto mode, YOLO mode, permission level, trust mode
+
+**Scratch Directory**:
+The dedicated per-user temporary directory owned by the **Host Node** where file reads and writes never open an **Approval Gate**; it is a convenience zone, not a security sandbox.
+_Avoid_: Tmp dir, sandbox, workspace
+
+**Standing Approval**:
+A permanent, user-granted allowance—such as a safe shell command prefix—recorded as a **Host Setting** that lets matching **Tool Runs** skip the **Approval Gate** until the user revokes it.
+_Avoid_: Whitelist entry, always-allow rule, saved permission
+
+**Turn Grant**:
+A temporary allowance created at an **Approval Gate** that auto-approves matching **Tool Runs** for the remainder of the current **Turn** or **Agent Task**, then lapses.
+_Avoid_: Session approval, one-time grant, task permission
+
+**Approval Judge**:
+The inexpensive LLM consulted only under the Auto **Autonomy Level** that may answer allow or ask for a proposed **Tool Run** the rules would still gate; it never rejects on the user's behalf and never sees tool outputs or **Untrusted Web Content**.
+_Avoid_: Classifier, safety model, auto-approver
 
 **Turn**:
 A single interactive execution cycle on the **Timeline**, from an incoming user prompt (or reactive **Background Task** wakeup) through any **Tool Runs** and **Approval Gate** pauses, producing one or more assistant messages—splitting into a separate message whenever an **Approval Gate** opens.
@@ -41,7 +61,7 @@ A short-lived, single-use credential generated on the **Host Node** (and optiona
 _Avoid_: Invite code, API key, join token
 
 **Tool Run**:
-A single invocation of a local tool executed by the **Host Node** during a **Turn**, capturing its inputs, **Approval Gate** decision, outcome, and output separately from **Timeline** messages.
+A single invocation of a local tool executed by the **Host Node** during a **Turn**, capturing its inputs, how its **Approval Gate** was decided (user, rule, **Standing Approval**, **Turn Grant**, or **Approval Judge**), outcome, and output separately from **Timeline** messages.
 _Avoid_: Tool call log, action event, command history
 
 **Turn Trace**:
@@ -129,7 +149,7 @@ A preference stored only on the current **Paired Device**—theme, **Chat Mode**
 _Avoid_: Local setting, per-browser preference, client config
 
 **Host Setting**:
-A configuration owned by the **Host Node**—provider keys, model routing, **Memory Entries**, **Rolling Summary**, and **Paired Devices**—that syncs across every connected **Paired Device**.
+A configuration owned by the **Host Node**—provider keys, model routing, **Autonomy Level**, **Standing Approvals**, **Memory Entries**, **Rolling Summary**, and **Paired Devices**—that syncs across every connected **Paired Device**.
 _Avoid_: Server setting, global setting, shared config
 
 **Skill**:

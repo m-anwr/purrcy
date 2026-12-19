@@ -315,6 +315,65 @@
         "title": "AuthHelloEvent",
         "type": "object"
       },
+      "AutonomySettingsResponse": {
+        "properties": {
+          "builtin_safe_commands": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Builtin Safe Commands",
+            "type": "array"
+          },
+          "level": {
+            "enum": [
+              "careful",
+              "balanced",
+              "auto"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "scratch_dir": {
+            "title": "Scratch Dir",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "level",
+          "scratch_dir"
+        ],
+        "title": "AutonomySettingsResponse",
+        "type": "object"
+      },
+      "AutonomySettingsUpdateRequest": {
+        "properties": {
+          "level": {
+            "enum": [
+              "careful",
+              "balanced",
+              "auto"
+            ],
+            "title": "Level",
+            "type": "string"
+          }
+        },
+        "required": [
+          "level"
+        ],
+        "title": "AutonomySettingsUpdateRequest",
+        "type": "object"
+      },
       "BackgroundCancelEvent": {
         "properties": {
           "task_id": {
@@ -2668,7 +2727,8 @@
           "scope": {
             "enum": [
               "providers",
-              "model"
+              "model",
+              "autonomy"
             ],
             "title": "Scope",
             "type": "string"
@@ -3039,6 +3099,24 @@
               }
             ],
             "title": "Approval Id"
+          },
+          "approval_origin": {
+            "anyOf": [
+              {
+                "enum": [
+                  "user",
+                  "rule",
+                  "standing_approval",
+                  "turn_grant",
+                  "judge"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Origin"
           },
           "approval_status": {
             "enum": [
@@ -5100,6 +5178,76 @@
         "summary": "Verify Provider",
         "tags": [
           "providers"
+        ]
+      }
+    },
+    "/api/settings/autonomy": {
+      "get": {
+        "operationId": "getAutonomySettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutonomySettingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Autonomy Settings",
+        "tags": [
+          "settings"
+        ]
+      },
+      "put": {
+        "operationId": "updateAutonomySettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutonomySettingsUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutonomySettingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Autonomy Settings",
+        "tags": [
+          "settings"
         ]
       }
     },

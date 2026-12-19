@@ -321,7 +321,7 @@ class TestApprovalGateAndAllowlist:
                         encoding="utf-8"
                     ) == "Hello Purrcy!"
 
-    def test_shell_allowlist_auto_runs_safe_prefix_but_gates_chaining(self, tmp_path: Path) -> None:
+    def test_shell_allowlist_careful_gates_chaining(self, tmp_path: Path) -> None:
         workdir = tmp_path / "workspace"
         workdir.mkdir()
 
@@ -354,6 +354,12 @@ class TestApprovalGateAndAllowlist:
         with TestClient(app) as raw_client:
             client: Any = cast(Any, raw_client)
             token = _pair_device(client, app, "Desktop")
+            resp = client.put(
+                "/api/settings/autonomy",
+                json={"level": "careful"},
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            assert resp.status_code == 200
 
             with client.websocket_connect("/ws/agent") as ws:
                 ws.send_json({"type": "auth.hello", "token": token})

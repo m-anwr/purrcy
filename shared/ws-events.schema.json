@@ -801,7 +801,8 @@
         "scope": {
           "enum": [
             "providers",
-            "model"
+            "model",
+            "autonomy"
           ],
           "title": "Scope",
           "type": "string"

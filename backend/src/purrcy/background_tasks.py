@@ -25,6 +25,7 @@ from purrcy.browser_policy import (
 from purrcy.browser_screenshots import parse_screenshot_meta_json
 from purrcy.config import HostConfig
 from purrcy.contracts import (
+    ApprovalOrigin,
     BackgroundTaskKind,
     BackgroundTaskSnapshot,
     BackgroundTaskStatus,
@@ -659,6 +660,7 @@ class BackgroundTaskManager:
         browser_meta_json: str | None = None,
         screenshot_meta_json: str | None = None,
         tool_run_id: str | None = None,
+        approval_origin: str | None = None,
     ) -> None:
         """Persist a Tool Run completed by a promoted Turn under its Background Task."""
         await self._persist_agent_tool_run(
@@ -675,6 +677,7 @@ class BackgroundTaskManager:
             browser_meta_json=browser_meta_json,
             screenshot_meta_json=screenshot_meta_json,
             tool_run_id=tool_run_id,
+            approval_origin=approval_origin,
         )
 
     async def continue_promoted_agent_task(
@@ -748,7 +751,11 @@ class BackgroundTaskManager:
         messages: list[dict[str, Any]] = [
             {
                 "role": "system",
-                "content": _AGENT_TASK_SYSTEM_PROMPT + self._tool_runner.skill_catalog_block(),
+                "content": (
+                    _AGENT_TASK_SYSTEM_PROMPT
+                    + self._tool_runner.scratch_prompt_block()
+                    + self._tool_runner.skill_catalog_block()
+                ),
             }
         ]
 
@@ -865,8 +872,11 @@ class BackgroundTaskManager:
         browser_meta_json: str | None = None,
         screenshot_meta_json: str | None = None,
         tool_run_id: str | None = None,
+        approval_origin: str | None = None,
     ) -> None:
         resolved_run_id = tool_run_id or f"tr_{uuid4().hex[:16]}"
+        if approval_origin is None:
+            approval_origin = "rule" if approval_status == "auto" else "user"
         sanitized_args = sanitize_text(args_json)
         sanitized_output = sanitize_text(output_text)
         sanitized_meta = None if browser_meta_json is None else sanitize_text(browser_meta_json)
@@ -876,9 +886,9 @@ class BackgroundTaskManager:
                 tool_run_id, turn_id, background_task_id, ordinal, tool_name,
                 args_json, approval_status, approval_id, exit_code, duration_ms,
                 output_text, truncated, created_at, browser_meta_json,
-                screenshot_meta_json
+                screenshot_meta_json, approval_origin
             )
-            VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 resolved_run_id,
@@ -895,6 +905,7 @@ class BackgroundTaskManager:
                 _utc_now_iso(),
                 sanitized_meta,
                 screenshot_meta_json,
+                approval_origin,
             ),
         )
         await self._db.connection.commit()
@@ -1513,6 +1524,7 @@ class BackgroundTaskManager:
         llm_role: str = "chat",
     ) -> None:
         """Execute an Agent Task's LiteLLM + local tool loop (reusable for promoted Turns)."""
+        await self._tool_runner.refresh_autonomy_level()
         max_iterations = self._config.background_tasks.agent_max_iterations
         tool_ordinal = starting_tool_ordinal
         model_used: str | None = initial_model_used
@@ -1907,7 +1919,7 @@ class BackgroundTaskManager:
             """
             SELECT tool_run_id, ordinal, tool_name, args_json, approval_status, approval_id,
                    exit_code, duration_ms, output_text, truncated, created_at, browser_meta_json,
-                   screenshot_meta_json
+                   screenshot_meta_json, approval_origin
             FROM tool_runs
             WHERE background_task_id = ?
             ORDER BY ordinal ASC
@@ -1926,6 +1938,11 @@ class BackgroundTaskManager:
                 approval_status=cast(
                     Literal["auto", "approved", "rejected", "expired"],
                     str(tr["approval_status"]),
+                ),
+                approval_origin=(
+                    None
+                    if tr["approval_origin"] is None
+                    else cast(ApprovalOrigin, str(tr["approval_origin"]))
                 ),
                 approval_id=None if tr["approval_id"] is None else str(tr["approval_id"]),
                 exit_code=None if tr["exit_code"] is None else int(tr["exit_code"]),

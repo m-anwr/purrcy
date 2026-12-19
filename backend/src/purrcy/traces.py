@@ -15,7 +15,12 @@ from purrcy.browser_screenshots import (
     parse_screenshot_meta_json,
     prune_browser_trace_screenshots,
 )
-from purrcy.contracts import BrowserToolRunMeta, ToolRunTraceItem, TurnTraceResponse
+from purrcy.contracts import (
+    ApprovalOrigin,
+    BrowserToolRunMeta,
+    ToolRunTraceItem,
+    TurnTraceResponse,
+)
 from purrcy.db import Database
 
 _TRACE_LOGGER = logging.getLogger("purrcy.traces")
@@ -232,7 +237,7 @@ class TurnTraceService:
             """
             SELECT tool_run_id, ordinal, tool_name, args_json, approval_status, approval_id,
                    exit_code, duration_ms, output_text, truncated, created_at, browser_meta_json,
-                   screenshot_meta_json
+                   screenshot_meta_json, approval_origin
             FROM tool_runs
             WHERE turn_id = ?
             ORDER BY ordinal ASC
@@ -251,6 +256,11 @@ class TurnTraceService:
                 approval_status=cast(
                     Literal["auto", "approved", "rejected", "expired"],
                     str(tr["approval_status"]),
+                ),
+                approval_origin=(
+                    None
+                    if tr["approval_origin"] is None
+                    else cast(ApprovalOrigin, str(tr["approval_origin"]))
                 ),
                 approval_id=None if tr["approval_id"] is None else str(tr["approval_id"]),
                 exit_code=None if tr["exit_code"] is None else int(tr["exit_code"]),

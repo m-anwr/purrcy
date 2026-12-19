@@ -1,5 +1,7 @@
 # In-process LiteLLM Router, capability-tiered Approval Gate, and Turn Trace separation
 
+> The Approval Gate policy in this ADR is amended by [ADR-0011](./0011-autonomy-levels-and-layered-approval-policy.md) (Autonomy Levels, path zones, grants, and the Approval Judge). The capability tiers below remain the base layer; the Router and Turn Trace decisions are unchanged.
+
 The FastAPI **Host Node** embeds the LiteLLM Python SDK (`litellm.Router` + `acompletion`) directly in-process rather than running a separate LiteLLM Proxy daemon, injecting provider API keys from `SecretStore` at runtime and rebuilding the `Router` when settings or keys change. Local tool execution uses a default-safe capability-tier **Approval Gate** policy—read-only inspection tools run autonomously while filesystem writes and arbitrary shell commands pause for explicit user confirmation (with an optional user-configured safe-command allowlist)—instead of a command denylist. To honor clean historical **Timeline** bubbles while keeping failures easy to diagnose for both the user and Purrcy itself, every **Turn** persists a separate **Turn Trace** (model/fallback metadata, errors, and ordered **Tool Runs**) exposed over REST and readable by Purrcy via a read-only `turn_trace_read` tool.
 
 ## Considered Options

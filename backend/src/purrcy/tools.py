@@ -17,6 +17,13 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlsplit
 
+from purrcy.autonomy import (
+    DEFAULT_AUTONOMY_LEVEL,
+    AutonomyLevel,
+    classify_path,
+    get_autonomy_level,
+    resolve_scratch_dir,
+)
 from purrcy.browser_handoff import (
     DisplayUnavailableError,
     HeadedBrowserLauncher,
@@ -31,6 +38,7 @@ from purrcy.browser_policy import (
     BrowserApprovalPreview,
     BrowserExecutionContext,
     build_browser_approval_preview,
+    check_credential_read_path,
     check_credential_upload_path,
     detect_browser_downloads,
     evaluate_navigation_url,
@@ -66,6 +74,7 @@ from purrcy.mcp_servers import (
     parse_namespaced_tool_name,
 )
 from purrcy.paths import HostPaths
+from purrcy.shell_policy import shell_needs_gate
 from purrcy.skills import (
     PreparedSkillInstall,
     SkillInstallError,
@@ -1683,6 +1692,7 @@ class LocalToolRunner:
         skill_manager: SkillManager | None = None,
         mcp_config: McpConfig | None = None,
         mcp_servers: McpServerService | None = None,
+        scratch_dir: Path | None = None,
     ) -> None:
         self._db = db
         self._config = config
@@ -1727,6 +1737,28 @@ class LocalToolRunner:
         self._active_browser_url: str | None = None
         self._active_browser_title: str | None = None
         self._latest_snapshot_refs: dict[str, str] = {}
+        self._scratch_dir = (scratch_dir or resolve_scratch_dir(env)).expanduser().resolve()
+        self._autonomy_level: AutonomyLevel = DEFAULT_AUTONOMY_LEVEL
+
+    async def refresh_autonomy_level(self) -> AutonomyLevel:
+        """Reload the Autonomy Level Host Setting from the settings table."""
+        level, _ = await get_autonomy_level(self._db)
+        self._autonomy_level = level
+        return level
+
+    @property
+    def autonomy_level(self) -> AutonomyLevel:
+        return self._autonomy_level
+
+    @property
+    def scratch_dir(self) -> Path:
+        return self._scratch_dir
+
+    def scratch_prompt_block(self) -> str:
+        return (
+            f"Scratch space: a dedicated Scratch Directory at {self._scratch_dir} is available "
+            "for throwaway files and temporary command output; prefer it for temporary work.\n\n"
+        )
 
     @property
     def active_browser_url(self) -> str | None:
@@ -1875,6 +1907,21 @@ class LocalToolRunner:
 
     def check_pre_approval_block(self, tool_name: str, args: dict[str, Any]) -> str | None:
         """Return a structured JSON error if tool_name + args is unconditionally hard-blocked."""
+        if tool_name in ("file_read", "file_list"):
+            raw = str(args.get("path", "")).strip()
+            if not raw and tool_name == "file_list":
+                raw = "."
+            if raw:
+                resolved = self._resolve_path(raw)
+                reason = check_credential_read_path(resolved)
+                if reason is not None:
+                    return json.dumps(
+                        {
+                            "error": "blocked_credential_path",
+                            "path": str(resolved),
+                            "message": reason,
+                        }
+                    )
         if tool_name == "browser_navigate":
             raw_url = str(args.get("url", "")).strip()
             decision = evaluate_navigation_url(raw_url, self._browser_config)
@@ -2107,6 +2154,39 @@ class LocalToolRunner:
                 return True
             if tool_name in ("shell_run", "background_shell_spawn"):
                 return True
+        return self._local_needs_gate(tool_name, args)
+
+    def _path_zone(self, raw_path: str) -> str:
+        return classify_path(
+            self._resolve_path(raw_path),
+            scratch_dir=self._scratch_dir,
+            host_paths=self._host_paths,
+        )
+
+    def _local_needs_gate(self, tool_name: str, args: dict[str, Any]) -> bool:
+        """Layered local policy (ADR-0011): Careful keeps ADR-0003 behavior exactly."""
+        if self._autonomy_level == "careful":
+            return requires_approval(tool_name, args, self._config)
+        if tool_name == "file_write":
+            return self._path_zone(str(args.get("path", ""))) != "scratch"
+        if tool_name in ("file_read", "file_list"):
+            raw = str(args.get("path", "")).strip()
+            if not raw and tool_name == "file_list":
+                raw = "."
+            return self._path_zone(raw) in ("credential", "purrcy_protected")
+        if tool_name in ("shell_run", "background_shell_spawn"):
+            raw_cwd = args.get("working_dir")
+            working_dir = (
+                self._resolve_path(str(raw_cwd).strip())
+                if isinstance(raw_cwd, str) and raw_cwd.strip()
+                else self.default_working_dir
+            )
+            return shell_needs_gate(
+                str(args.get("command", "")),
+                allowlist_prefixes=self._config.shell_allowlist_prefixes,
+                scratch_dir=self._scratch_dir,
+                working_dir=working_dir,
+            )
         return requires_approval(tool_name, args, self._config)
 
     def build_approval_request(
@@ -2158,9 +2238,7 @@ class LocalToolRunner:
         if parsed_mcp_tool is not None:
             server_name, mcp_tool_name = parsed_mcp_tool
             summary = f"Run {mcp_tool_name} on MCP server {server_name}"
-            detail, _ = truncate_head_tail(
-                json.dumps(args, indent=2, sort_keys=True), 4096
-            )
+            detail, _ = truncate_head_tail(json.dumps(args, indent=2, sort_keys=True), 4096)
             return BrowserApprovalPreview(
                 action_summary=summary,
                 detail=detail,
@@ -2534,9 +2612,7 @@ class LocalToolRunner:
             try:
                 text = manager.load(name)
             except SkillInstallError as exc:
-                return self._package_output(
-                    exc.payload(), ok=False, exit_code=1, started=started
-                )
+                return self._package_output(exc.payload(), ok=False, exit_code=1, started=started)
             return self._package_output(text, ok=True, exit_code=0, started=started)
 
         if tool_name == SKILL_SEARCH_TOOL_NAME:
@@ -2554,9 +2630,7 @@ class LocalToolRunner:
             try:
                 hits = await manager.search(query, limit=limit)
             except SkillInstallError as exc:
-                return self._package_output(
-                    exc.payload(), ok=False, exit_code=1, started=started
-                )
+                return self._package_output(exc.payload(), ok=False, exit_code=1, started=started)
             duration_ms = int((time.monotonic() - started) * 1000)
             body = json.dumps(
                 [
@@ -2598,8 +2672,7 @@ class LocalToolRunner:
             return self._package_output(payload, ok=False, exit_code=1, started=started)
         prepared = (
             self._prepared_skill_install
-            if self._prepared_skill_install is not None
-            and self._prepared_skill_install_key == key
+            if self._prepared_skill_install is not None and self._prepared_skill_install_key == key
             else None
         )
         try:
@@ -2656,9 +2729,7 @@ class LocalToolRunner:
             try:
                 entries = await service.search(query, limit=limit)
             except McpInstallError as exc:
-                return self._package_output(
-                    exc.payload(), ok=False, exit_code=1, started=started
-                )
+                return self._package_output(exc.payload(), ok=False, exit_code=1, started=started)
             duration_ms = int((time.monotonic() - started) * 1000)
             body = json.dumps(
                 [
@@ -2684,9 +2755,7 @@ class LocalToolRunner:
             )
             llm_body, llm_truncated = truncate_head_tail(body, LLM_OUTPUT_MAX_BYTES)
             header = f"mcp_search status=ok results={len(entries)}"
-            wrapped = wrap_untrusted_content(
-                llm_body, origin="mcp-registry", kind="mcp_search"
-            )
+            wrapped = wrap_untrusted_content(llm_body, origin="mcp-registry", kind="mcp_search")
             db_body, db_truncated = truncate_head_tail(sanitize_text(body), DB_OUTPUT_MAX_BYTES)
             if browser_context is not None:
                 browser_context.mark_web_tainted()
@@ -2719,8 +2788,7 @@ class LocalToolRunner:
                 return self._package_output(payload, ok=False, exit_code=1, started=started)
             prepared = (
                 self._prepared_mcp_install
-                if self._prepared_mcp_install is not None
-                and self._prepared_mcp_install_key == key
+                if self._prepared_mcp_install is not None and self._prepared_mcp_install_key == key
                 else None
             )
             try:

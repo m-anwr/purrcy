@@ -165,6 +165,38 @@ export type AuthHelloEvent = {
 };
 
 /**
+ * AutonomySettingsResponse
+ */
+export type AutonomySettingsResponse = {
+    /**
+     * Builtin Safe Commands
+     */
+    builtin_safe_commands?: Array<string>;
+    /**
+     * Level
+     */
+    level: 'careful' | 'balanced' | 'auto';
+    /**
+     * Scratch Dir
+     */
+    scratch_dir: string;
+    /**
+     * Updated At
+     */
+    updated_at?: string | null;
+};
+
+/**
+ * AutonomySettingsUpdateRequest
+ */
+export type AutonomySettingsUpdateRequest = {
+    /**
+     * Level
+     */
+    level: 'careful' | 'balanced' | 'auto';
+};
+
+/**
  * BackgroundCancelEvent
  */
 export type BackgroundCancelEvent = {
@@ -1462,7 +1494,7 @@ export type SettingsUpdatedEvent = {
     /**
      * Scope
      */
-    scope: 'providers' | 'model';
+    scope: 'providers' | 'model' | 'autonomy';
     /**
      * Type
      */
@@ -1698,6 +1730,10 @@ export type ToolRunTraceItem = {
      * Approval Id
      */
     approval_id?: string | null;
+    /**
+     * Approval Origin
+     */
+    approval_origin?: ('user' | 'rule' | 'standing_approval' | 'turn_grant' | 'judge') | null;
     /**
      * Approval Status
      */
@@ -2870,6 +2906,47 @@ export type VerifyProviderResponses = {
 };
 
 export type VerifyProviderResponse = VerifyProviderResponses[keyof VerifyProviderResponses];
+
+export type GetAutonomySettingsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/settings/autonomy';
+};
+
+export type GetAutonomySettingsResponses = {
+    /**
+     * Successful Response
+     */
+    200: AutonomySettingsResponse;
+};
+
+export type GetAutonomySettingsResponse = GetAutonomySettingsResponses[keyof GetAutonomySettingsResponses];
+
+export type UpdateAutonomySettingsData = {
+    body: AutonomySettingsUpdateRequest;
+    path?: never;
+    query?: never;
+    url: '/api/settings/autonomy';
+};
+
+export type UpdateAutonomySettingsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type UpdateAutonomySettingsError = UpdateAutonomySettingsErrors[keyof UpdateAutonomySettingsErrors];
+
+export type UpdateAutonomySettingsResponses = {
+    /**
+     * Successful Response
+     */
+    200: AutonomySettingsResponse;
+};
+
+export type UpdateAutonomySettingsResponse = UpdateAutonomySettingsResponses[keyof UpdateAutonomySettingsResponses];
 
 export type GetModelSettingsData = {
     body?: never;

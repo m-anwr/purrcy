@@ -27,6 +27,11 @@ from purrcy.auth import (
     is_origin_allowed,
     resolve_client_ip,
 )
+from purrcy.autonomy import (
+    ensure_scratch_dir,
+    get_autonomy_level,
+    set_autonomy_level,
+)
 from purrcy.background_tasks import BackgroundTaskManager
 from purrcy.browser_handoff import CLI_LOGIN_LEASE_OWNER, ProductionHeadedBrowserLauncher
 from purrcy.browser_screenshots import (
@@ -36,6 +41,8 @@ from purrcy.browser_screenshots import (
 from purrcy.config import HostConfig, load_config_readonly, load_or_create_config
 from purrcy.contracts import (
     AttachmentItem,
+    AutonomySettingsResponse,
+    AutonomySettingsUpdateRequest,
     BackgroundTaskCancelResponse,
     BackgroundTaskListResponse,
     BackgroundTaskStatus,
@@ -94,6 +101,7 @@ from purrcy.memory import RollingSummaryService
 from purrcy.paths import HostPaths, resolve_paths
 from purrcy.providers import ProviderSettingsService
 from purrcy.secrets import SecretStoreError
+from purrcy.shell_policy import SAFE_COMMANDS
 from purrcy.skills import SkillInstallError, SkillManager
 from purrcy.tier2_memory import QdrantTier2MemoryStore, Tier2MemoryExtractor, Tier2MemoryStore
 from purrcy.tools import LocalToolRunner
@@ -293,6 +301,9 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 mcp_config=config.mcp,
                 mcp_servers=mcp_servers,
             )
+            ensure_scratch_dir(tool_runner.scratch_dir)
+            await tool_runner.refresh_autonomy_level()
+            app.state.tool_runner = tool_runner
 
             approvals = ApprovalCoordinator(
                 ws_manager=ws_manager,
@@ -1249,6 +1260,49 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
     ) -> ModelSettingsResponse:
         providers: ProviderSettingsService = request.app.state.providers
         return await providers.update_model_settings(body)
+
+    @app.get(
+        "/api/settings/autonomy",
+        response_model=AutonomySettingsResponse,
+        operation_id="getAutonomySettings",
+        tags=["settings"],
+    )
+    async def get_autonomy_settings(
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> AutonomySettingsResponse:
+        tool_runner: LocalToolRunner = request.app.state.tool_runner
+        level, updated_at = await get_autonomy_level(request.app.state.db)
+        return AutonomySettingsResponse(
+            level=level,
+            scratch_dir=str(tool_runner.scratch_dir),
+            builtin_safe_commands=sorted(SAFE_COMMANDS),
+            updated_at=updated_at,
+        )
+
+    @app.put(
+        "/api/settings/autonomy",
+        response_model=AutonomySettingsResponse,
+        operation_id="updateAutonomySettings",
+        tags=["settings"],
+    )
+    async def update_autonomy_settings(
+        body: AutonomySettingsUpdateRequest,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> AutonomySettingsResponse:
+        tool_runner: LocalToolRunner = request.app.state.tool_runner
+        updated_at = await set_autonomy_level(request.app.state.db, body.level)
+        await tool_runner.refresh_autonomy_level()
+        await request.app.state.ws_manager.broadcast_json(
+            SettingsUpdatedEvent(type="settings.updated", scope="autonomy").model_dump(mode="json")
+        )
+        return AutonomySettingsResponse(
+            level=body.level,
+            scratch_dir=str(tool_runner.scratch_dir),
+            builtin_safe_commands=sorted(SAFE_COMMANDS),
+            updated_at=updated_at,
+        )
 
     @app.websocket("/ws/agent")
     async def ws_agent(websocket: WebSocket) -> None:
