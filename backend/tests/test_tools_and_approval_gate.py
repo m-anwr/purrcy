@@ -718,7 +718,7 @@ class TestApprovalGateAndAllowlist:
                     LLMToolCall(
                         call_id="call_exp",
                         name="shell_run",
-                        arguments=json.dumps({"command": "echo should_not_run"}),
+                        arguments=json.dumps({"command": "touch should_not_run"}),
                     )
                 ],
                 [LLMTextDelta(delta="Approval expired; skipped command.")],
@@ -771,7 +771,7 @@ class TestApprovalGateAndAllowlist:
                     LLMToolCall(
                         call_id="call_wait",
                         name="shell_run",
-                        arguments=json.dumps({"command": "echo never"}),
+                        arguments=json.dumps({"command": "touch never"}),
                     )
                 ],
                 [LLMTextDelta(delta="Unreachable")],
@@ -812,7 +812,7 @@ class TestApprovalGateAndAllowlist:
                     LLMToolCall(
                         call_id="call_timer_1",
                         name="shell_run",
-                        arguments=json.dumps({"command": "echo start"}),
+                        arguments=json.dumps({"command": "touch start"}),
                     ),
                 ],
                 [LLMTextDelta(delta="That didn't go through — approval expired.")],

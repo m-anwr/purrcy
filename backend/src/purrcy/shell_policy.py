@@ -23,6 +23,8 @@ SAFE_COMMANDS: frozenset[str] = frozenset(
         "wc",
         "pwd",
         "which",
+        "echo",
+        "jq",
         "rg",
         "grep",
         "find",

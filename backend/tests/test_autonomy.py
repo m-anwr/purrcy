@@ -206,6 +206,14 @@ def test_parser_safe_commands_and_chains(tmp_path: Path) -> None:
     assert _gate("find . -name '*.py'", tmp_path) is False
     assert _gate("ps aux | grep purrcy", tmp_path) is False
     assert _gate("ls\npwd", tmp_path) is False
+    assert _gate("echo hello", tmp_path) is False
+    assert (
+        _gate(
+            "gwscli tasks list 2>&1 | jq -r '.tasks[]?' | head -20", tmp_path, allowlist=["gwscli"]
+        )
+        is False
+    )
+    assert _gate("echo hi > ~/notes.txt", tmp_path) is True
 
 
 def test_parser_gates_unsafe_segments(tmp_path: Path) -> None:

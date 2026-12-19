@@ -395,7 +395,7 @@ class FakeLLMRouter:
                 yield LLMToolCall(
                     call_id="e2e_call_shell",
                     name="shell_run",
-                    arguments=json.dumps({"command": "echo should-not-run"}),
+                    arguments=json.dumps({"command": "touch should-not-run"}),
                 )
                 return
 
