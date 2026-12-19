@@ -489,11 +489,14 @@ class HttpxTransport:
         import httpx
 
         request_timeout = httpx.Timeout(timeout, connect=min(CONNECT_TIMEOUT_SECONDS, timeout))
-        async with httpx.AsyncClient(
-            trust_env=False,
-            follow_redirects=False,
-            timeout=request_timeout,
-        ) as client, client.stream("GET", url) as response:
+        async with (
+            httpx.AsyncClient(
+                trust_env=False,
+                follow_redirects=False,
+                timeout=request_timeout,
+            ) as client,
+            client.stream("GET", url) as response,
+        ):
             headers = {k.lower(): v for k, v in response.headers.items()}
             status = int(response.status_code)
             if status in (301, 302, 303, 307, 308):
@@ -951,8 +954,7 @@ StageCallback = Callable[[str], Awaitable[None]]
 
 
 _EVAL_SCRIPT = (
-    "() => ({html: document.documentElement.outerHTML, "
-    "url: location.href, title: document.title})"
+    "() => ({html: document.documentElement.outerHTML, url: location.href, title: document.title})"
 )
 _EVAL_RESULT_RE = re.compile(r"### Result\s*\n(.*?)(?:\n### |\Z)", re.DOTALL)
 
@@ -1066,10 +1068,7 @@ class WebAccess:
         else:
             primary = DdgsSearchProvider()
         inner: SearchProvider = primary
-        if (
-            isinstance(primary, SearxngSearchProvider)
-            and self._config.search_fallback_to_ddgs
-        ):
+        if isinstance(primary, SearxngSearchProvider) and self._config.search_fallback_to_ddgs:
             inner = _FallbackSearchProvider(primary, DdgsSearchProvider())
         return CircuitBreakingSearchProvider(inner, self._search_breaker)
 
@@ -1190,9 +1189,7 @@ class WebAccess:
     @staticmethod
     def _count_attempt(context: Any, canonical: str) -> None:
         if hasattr(context, "web_fetch_attempts"):
-            context.web_fetch_attempts[canonical] = (
-                context.web_fetch_attempts.get(canonical, 0) + 1
-            )
+            context.web_fetch_attempts[canonical] = context.web_fetch_attempts.get(canonical, 0) + 1
 
     async def _fetch_inner(
         self,
@@ -1275,10 +1272,7 @@ class WebAccess:
     async def _tier1_and_2(
         self,
         decision: WebUrlDecision,
-    ) -> (
-        tuple[int, dict[str, str], str, str, str | None, str, str]
-        | FetchedPage
-    ):
+    ) -> tuple[int, dict[str, str], str, str, str | None, str, str] | FetchedPage:
         assert decision.url is not None and decision.host is not None and decision.port is not None
         loop = asyncio.get_running_loop()
         deadline = loop.time() + FETCH_TIMEOUT_SECONDS
@@ -1663,9 +1657,7 @@ class WebAccess:
             and now - _parse_dt(str(row["updated_at"])) < DOMAIN_TIER3_PREFERRED_TTL
         )
         blocked_until_raw = row["tier3_blocked_until"]
-        blocked = (
-            blocked_until_raw is not None and _parse_dt(str(blocked_until_raw)) > now
-        )
+        blocked = blocked_until_raw is not None and _parse_dt(str(blocked_until_raw)) > now
         return preferred, blocked
 
     async def _record_tier3_outcome(self, host: str, *, success: bool) -> None:
@@ -1784,4 +1776,3 @@ def provider_for_config(config: WebConfig) -> str:
     ):
         return "searxng"
     return "ddgs"
-

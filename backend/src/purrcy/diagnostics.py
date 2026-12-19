@@ -160,18 +160,14 @@ async def collect_diagnostics(
         blocked_origins=list(config.browser.blocked_origins),
     )
 
-    raw_web_diag: Any = (
-        web_access.diagnostics() if web_access is not None else None
-    )
+    raw_web_diag: Any = web_access.diagnostics() if web_access is not None else None
     if raw_web_diag is not None:
         search_status_raw = str(raw_web_diag.search_status)
         web_diag = WebDiagnostics(
             enabled=bool(raw_web_diag.enabled),
             search_provider=str(raw_web_diag.search_provider),
             search_status=(
-                search_status_raw
-                if search_status_raw in ("ok", "open", "unknown")
-                else "unknown"
+                search_status_raw if search_status_raw in ("ok", "open", "unknown") else "unknown"
             ),
             search_error=raw_web_diag.search_error,
             searxng_configured=bool(raw_web_diag.searxng_configured),

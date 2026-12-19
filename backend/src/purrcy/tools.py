@@ -1432,8 +1432,7 @@ def build_approval_preview(tool_name: str, args: dict[str, Any]) -> tuple[str, s
         summary = f"Fetch {host}" if host else "Fetch web page"
         lines = [
             f"url: {redact_url_query(raw_url) or '(missing)'}",
-            "reason: URL is not from the user's message or a prior web_search result in this "
-            "Turn.",
+            "reason: URL is not from the user's message or a prior web_search result in this Turn.",
         ]
         return summary, "\n".join(lines)
 
@@ -2133,9 +2132,7 @@ class LocalToolRunner:
             max_results = int(raw_max) if raw_max is not None else 5
         except (TypeError, ValueError):
             max_results = 5
-        result, sources = await self._web_access.search(
-            query, max_results, context=browser_context
-        )
+        result, sources = await self._web_access.search(query, max_results, context=browser_context)
         duration_ms = int((time.monotonic() - started) * 1000)
         if result.status != WebStatus.OK:
             payload = json.dumps(
@@ -2223,9 +2220,7 @@ class LocalToolRunner:
             if llm_truncated
             else ""
         )
-        db_output, db_truncated = truncate_head_tail(
-            f"{header}\n{body}", DB_OUTPUT_MAX_BYTES
-        )
+        db_output, db_truncated = truncate_head_tail(f"{header}\n{body}", DB_OUTPUT_MAX_BYTES)
         return ToolExecutionResult(
             ok=True,
             llm_output=f"{header}\n{wrapped}{truncation_hint}",

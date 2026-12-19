@@ -44,7 +44,7 @@ GOOD_HTML = (
     + "</article></body></html>"
 )
 SPA_HTML = (
-    "<html><head><title>App</title></head><body><div id=\"root\"></div><script>"
+    '<html><head><title>App</title></head><body><div id="root"></div><script>'
     + "var x = 1;" * 600
     + "</script></body></html>"
 )
@@ -118,7 +118,7 @@ def _fake_extractor(html: str) -> tuple[str, str | None]:
         start = html.find("<article>")
         end = html.find("</article>")
         return html[start:end].replace("<article>", "").replace("</article>", ""), "Example Page"
-    if "<div id=\"root\">" in html:
+    if '<div id="root">' in html:
         return "", "App"
     return "", None
 
@@ -181,9 +181,7 @@ def test_canonicalize_url_strips_tracking_and_normalizes() -> None:
 
 def test_seeded_web_sources_from_user_text() -> None:
     text = "Please read https://Example.com/article?utm_medium=email. Thanks!"
-    assert seeded_web_sources_from_text(text, BrowserConfig()) == (
-        "https://example.com/article",
-    )
+    assert seeded_web_sources_from_text(text, BrowserConfig()) == ("https://example.com/article",)
 
 
 async def test_ssrf_dns_checks_reject_private_and_mixed_addresses() -> None:
@@ -447,9 +445,7 @@ async def test_tier2_interstitial_without_tier3_is_blocked() -> None:
 
 async def test_redirect_follow_is_revalidated_and_capped() -> None:
     responses = {
-        "https://example.com/start": RawHttpResponse(
-            302, {"location": "/final"}, b""
-        ),
+        "https://example.com/start": RawHttpResponse(302, {"location": "/final"}, b""),
         "https://example.com/final": _ok_html(),
         "https://example.com/to-private": RawHttpResponse(
             302, {"location": "https://169.254.169.254/latest/"}, b""
@@ -522,13 +518,9 @@ async def test_tier3_success_learns_domain_preference(tmp_path: Any) -> None:
     clock = {"t": now}
     db = Database(tmp_path / "tier.db")
     await db.open()
-    rendered_html = (
-        "<html><body><article>" + "Rendered content. " * 30 + "</article></body></html>"
-    )
+    rendered_html = "<html><body><article>" + "Rendered content. " * 30 + "</article></body></html>"
     try:
-        renderer = FakeRenderer(
-            RenderedPage(200, "https://spa.example/a", rendered_html)
-        )
+        renderer = FakeRenderer(RenderedPage(200, "https://spa.example/a", rendered_html))
         responses = {
             "https://spa.example/a": _ok_html(SPA_HTML),
             "https://spa.example/b": _ok_html(SPA_HTML),
@@ -617,9 +609,7 @@ async def test_tier3_block_sets_negative_cache_and_final_url_recheck(tmp_path: A
             "https://spa.example/one": _ok_html(SPA_HTML),
             "https://spa.example/two": _ok_html(SPA_HTML),
         }
-        access, _transport, _resolver = _make_access(
-            responses=responses, renderer=renderer, db=db
-        )
+        access, _transport, _resolver = _make_access(responses=responses, renderer=renderer, db=db)
         first = await access.fetch("https://spa.example/one")
         assert first.status == WebStatus.BLOCKED
         assert first.tier == 3
@@ -628,9 +618,7 @@ async def test_tier3_block_sets_negative_cache_and_final_url_recheck(tmp_path: A
         assert len(renderer.calls) == 1
 
         evil_renderer = FakeRenderer(
-            RenderedPage(
-                200, "https://169.254.169.254/latest/", "<html><body>meta</body></html>"
-            )
+            RenderedPage(200, "https://169.254.169.254/latest/", "<html><body>meta</body></html>")
         )
         access2, _t2, _r2 = _make_access(
             responses={"https://spa2.example/evil": _ok_html(SPA_HTML)},
@@ -707,9 +695,7 @@ async def test_search_success_registers_sources_and_budget() -> None:
 
 
 async def test_search_circuit_breaker_opens_after_three_failures() -> None:
-    failing = FakeSearchProvider(
-        SearchResult(WebStatus.SEARCH_UNAVAILABLE, "fake", hint="blocked")
-    )
+    failing = FakeSearchProvider(SearchResult(WebStatus.SEARCH_UNAVAILABLE, "fake", hint="blocked"))
     access, _transport, _resolver = _make_access(search_provider=failing)
     for _ in range(3):
         result, _ = await access.search("q", 5)
@@ -763,9 +749,7 @@ async def test_searxng_provider_error_messages(monkeypatch: pytest.MonkeyPatch) 
     assert denied_result.status == WebStatus.SEARCH_UNAVAILABLE
     assert "formats: [html, json]" in (denied_result.hint or "")
 
-    ok_payload = {
-        "results": [{"url": "https://e.test/a", "title": "T", "content": "C"}]
-    }
+    ok_payload = {"results": [{"url": "https://e.test/a", "title": "T", "content": "C"}]}
     monkeypatch.setattr(httpx, "AsyncClient", _factory(FakeResponse(200, ok_payload)))
     ok_result = await SearxngSearchProvider("http://localhost:8888").search("q", 5)
     assert ok_result.status == WebStatus.OK
@@ -851,15 +835,11 @@ async def test_tool_execute_web_search_and_fetch_wraps_and_taints(tmp_path: Any)
     hits = (SearchHit("Result", "https://example.com/page", "snippet"),)
     provider = FakeSearchProvider(SearchResult(WebStatus.OK, "fake", hits=hits))
     responses = {"https://example.com/page": _ok_html()}
-    access, _transport, _resolver = _make_access(
-        responses=responses, search_provider=provider
-    )
+    access, _transport, _resolver = _make_access(responses=responses, search_provider=provider)
     runner = _make_runner(tmp_path, web_access=access)
     ctx = BrowserExecutionContext()
 
-    search_res = await runner.execute(
-        "web_search", {"query": "hello"}, browser_context=ctx
-    )
+    search_res = await runner.execute("web_search", {"query": "hello"}, browser_context=ctx)
     assert search_res.ok
     assert '<untrusted_web_content id="' in search_res.llm_output
     assert 'kind="web_search"' in search_res.llm_output
@@ -896,9 +876,7 @@ async def test_tool_execute_web_fetch_blocked_and_truncation(tmp_path: Any) -> N
     runner = _make_runner(tmp_path, web_access=access)
     ctx = BrowserExecutionContext()
 
-    big = await runner.execute(
-        "web_fetch", {"url": "https://example.com/big"}, browser_context=ctx
-    )
+    big = await runner.execute("web_fetch", {"url": "https://example.com/big"}, browser_context=ctx)
     assert big.ok
     assert big.truncated is True
     assert "Content truncated at 24 KB" in big.llm_output
