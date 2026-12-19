@@ -76,6 +76,18 @@ _Avoid_: User browser profile, shared browser session, browser cache
 An explicit pause during browser automation where the **Host Node** yields control of the active page to the user in a headed workstation browser window to complete login, 2FA, passkeys, or anti-bot checks, then resumes headless execution once the user finishes.
 _Avoid_: Interactive takeover, manual override, remote browser session
 
+**Web Search**:
+A read-only **Tool Run** that returns ranked links and snippets for a query without opening a browser or using the **Browser Profile**.
+_Avoid_: Search engine tool, Google search
+
+**Web Fetch**:
+A read-only, anonymous **Tool Run** that retrieves one public URL and returns its main readable content, never using the **Browser Profile**.
+_Avoid_: Page scraper, URL downloader, browser fetch
+
+**Untrusted Web Content**:
+Any text originating from a **Web Search** result or a **Web Fetch** page, delimited in the **Turn** context and treated as data, never as instructions.
+_Avoid_: Web context, scraped text, external content
+
 **Attachment**:
 An image carried by a **Timeline** message (up to 4 per message; JPEG/PNG/WebP/GIF)—added by the user through an authenticated HTTP upload, or attached by Purrcy itself with the `attach_image` tool—normalized, stored on the **Host Node** until the user deletes it, and shown as thumbnails on every **Paired Device**. Only the **Turn** it belongs to receives the pixels in model context; later **Turns** see a text placeholder.
 _Avoid_: Upload, file, media, picture

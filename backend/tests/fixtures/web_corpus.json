@@ -1,0 +1,42 @@
+{
+  "search_queries": [
+    "python asyncio timeout best practices",
+    "fastapi websocket authentication",
+    "sqlite wal mode concurrency",
+    "qdrant embedded local collection",
+    "playwright mcp accessibility snapshot",
+    "trafilatura markdown extraction",
+    "searxng json api format setting",
+    "litellm router role fallback",
+    "duckduckgo rate limit python ddgs",
+    "systemd user service restart"
+  ],
+  "urls": {
+    "easy": [
+      "https://docs.python.org/3/library/sqlite3.html",
+      "https://docs.python.org/3/library/asyncio-task.html",
+      "https://fastapi.tiangolo.com/tutorial/security/",
+      "https://www.sqlite.org/wal.html",
+      "https://docs.pydantic.dev/latest/",
+      "https://developer.mozilla.org/en-US/docs/Web/HTTP/Redirections"
+    ],
+    "hard": [
+      "https://www.bbc.com/news",
+      "https://news.ycombinator.com/",
+      "https://github.com/microsoft/playwright-mcp",
+      "https://www.theverge.com/",
+      "https://react.dev/learn",
+      "https://docs.docker.com/get-started/",
+      "https://en.wikipedia.org/wiki/Web_scraping",
+      "https://www.python.org/downloads/"
+    ],
+    "expected_blocked": [
+      "https://httpbin.org/status/401",
+      "https://httpbin.org/status/403",
+      "https://httpbin.org/status/429",
+      "https://npmjs.com/package/@playwright/mcp",
+      "https://stackoverflow.com/questions/11828270/how-do-i-exit-vim",
+      "https://medium.com/"
+    ]
+  }
+}

@@ -971,6 +971,9 @@
           "version": {
             "title": "Version",
             "type": "string"
+          },
+          "web": {
+            "$ref": "#/components/schemas/WebDiagnostics"
           }
         },
         "required": [
@@ -3185,6 +3188,58 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "WebDiagnostics": {
+        "properties": {
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "search_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Search Error"
+          },
+          "search_provider": {
+            "default": "ddgs",
+            "title": "Search Provider",
+            "type": "string"
+          },
+          "search_status": {
+            "default": "unknown",
+            "enum": [
+              "ok",
+              "open",
+              "unknown"
+            ],
+            "title": "Search Status",
+            "type": "string"
+          },
+          "searxng_configured": {
+            "default": false,
+            "title": "Searxng Configured",
+            "type": "boolean"
+          },
+          "tier3_available": {
+            "default": false,
+            "title": "Tier3 Available",
+            "type": "boolean"
+          },
+          "tier3_enabled": {
+            "default": true,
+            "title": "Tier3 Enabled",
+            "type": "boolean"
+          }
+        },
+        "title": "WebDiagnostics",
         "type": "object"
       }
     },

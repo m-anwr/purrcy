@@ -86,6 +86,16 @@ class AttachmentDiagnostics(BaseModel):
     total_bytes: int = 0
 
 
+class WebDiagnostics(BaseModel):
+    enabled: bool = True
+    search_provider: str = "ddgs"
+    search_status: Literal["ok", "open", "unknown"] = "unknown"
+    search_error: str | None = None
+    searxng_configured: bool = False
+    tier3_enabled: bool = True
+    tier3_available: bool = False
+
+
 class DiagnosticsResponse(BaseModel):
     status: Literal["ok", "degraded"]
     version: str
@@ -100,6 +110,7 @@ class DiagnosticsResponse(BaseModel):
     memory_queue: MemoryQueueDiagnostics
     browser: BrowserDiagnostics
     attachments: AttachmentDiagnostics = Field(default_factory=AttachmentDiagnostics)
+    web: WebDiagnostics = Field(default_factory=WebDiagnostics)
 
 
 # --- Auth & Paired Device REST contracts ---

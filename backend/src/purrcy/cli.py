@@ -23,12 +23,14 @@ from purrcy.browser_runtime import (
 )
 from purrcy.config import load_config_readonly, load_or_create_config
 from purrcy.contracts import DiagnosticsResponse, export_contracts, validate_mascot_manifest
+from purrcy.db import Database
 from purrcy.ops import (
     install_systemd_service,
     run_doctor,
     uninstall_systemd_service,
 )
 from purrcy.paths import resolve_paths
+from purrcy.web_access import FetchedPage, WebAccess, WebStatus
 
 
 def _call_admin_socket(
@@ -176,6 +178,23 @@ def main(argv: list[str] | None = None) -> int:
         nargs="?",
         default=None,
         help="Optional starting URL to open in the headed browser window",
+    )
+
+    web_parser = subparsers.add_parser(
+        "web",
+        help="Debug the web_search and web_fetch tools",
+    )
+    web_sub = web_parser.add_subparsers(dest="web_command", required=True)
+    web_fetch_parser = web_sub.add_parser(
+        "fetch",
+        help="Fetch a URL through the fixed web fetch ladder and print tier/timings",
+    )
+    web_fetch_parser.add_argument("url", type=str, help="Absolute http(s) URL to fetch")
+    web_fetch_parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help="Print the fetch result as JSON",
     )
 
     export_parser = subparsers.add_parser(
@@ -335,7 +354,61 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"  Browser:      {diag.browser.status} (channel={diag.browser.channel}){lease_suffix}"
         )
+        tier3_label = "available" if diag.web.tier3_available else "unavailable"
+        print(
+            f"  Web:          {diag.web.search_provider} [{diag.web.search_status}] "
+            f"tier3={tier3_label}"
+        )
         return 0
+
+    if args.command == "web":
+        paths = resolve_paths()
+        cfg = load_config_readonly(paths.config_file)
+        if args.web_command == "fetch":
+            import time as _time
+
+            async def _run_web_fetch() -> tuple[FetchedPage, int]:
+                db = Database(paths.db_file)
+                await db.open()
+                started = _time.monotonic()
+                try:
+                    access = WebAccess(
+                        config=cfg.web,
+                        browser_config=cfg.browser,
+                        db=db,
+                    )
+                    page = await access.fetch(args.url)
+                finally:
+                    await db.close()
+                return page, int((_time.monotonic() - started) * 1000)
+
+            page, duration_ms = asyncio.run(_run_web_fetch())
+            if args.as_json:
+                print(
+                    json.dumps(
+                        {
+                            **page.to_payload(),
+                            "duration_ms": duration_ms,
+                            "text_preview": page.text[:500],
+                        },
+                        indent=2,
+                        sort_keys=True,
+                    )
+                )
+            else:
+                print(
+                    f"status={page.status.value} tier={page.tier} "
+                    f"cached={'true' if page.cached else 'false'} duration_ms={duration_ms}"
+                )
+                print(f"url: {page.final_url}")
+                if page.title:
+                    print(f"title: {page.title}")
+                if page.hint:
+                    print(f"hint: {page.hint}")
+                if page.text:
+                    print("preview:")
+                    print(page.text[:500])
+            return 0 if page.status == WebStatus.OK else 1
 
     if args.command == "browser":
         paths = resolve_paths()

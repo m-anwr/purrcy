@@ -67,6 +67,16 @@ blocked_origins = []
 trace_screenshot_retention_days = 7
 trace_screenshot_max_mb = 250
 
+[web]
+enabled = true
+# Options: "auto", "ddgs", "searxng" (auto uses SearXNG when searxng_url is set)
+search_provider = "auto"
+searxng_url = ""
+# Never silently downgrade a configured SearXNG to ddgs unless enabled here
+search_fallback_to_ddgs = false
+# Allow the isolated headless renderer as the last-resort fetch tier
+tier3_enabled = true
+
 [logging]
 level = "INFO"
 to_file = true
@@ -129,6 +139,14 @@ class BrowserConfig(BaseModel):
     trace_screenshot_max_mb: int = Field(default=250, ge=10, le=10240)
 
 
+class WebConfig(BaseModel):
+    enabled: bool = True
+    search_provider: Literal["auto", "ddgs", "searxng"] = "auto"
+    searxng_url: str = ""
+    search_fallback_to_ddgs: bool = False
+    tier3_enabled: bool = True
+
+
 class LoggingConfig(BaseModel):
     level: str = "INFO"
     to_file: bool = True
@@ -143,6 +161,7 @@ class HostConfig(BaseModel):
     tools: ToolsConfig = Field(default_factory=ToolsConfig)
     background_tasks: BackgroundTasksConfig = Field(default_factory=BackgroundTasksConfig)
     browser: BrowserConfig = Field(default_factory=BrowserConfig)
+    web: WebConfig = Field(default_factory=WebConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
 
 
@@ -189,6 +208,11 @@ _ENV_MAP: dict[str, tuple[str, str, type[Any]]] = {
         int,
     ),
     "PURRCY_BROWSER_TRACE_SCREENSHOT_MAX_MB": ("browser", "trace_screenshot_max_mb", int),
+    "PURRCY_WEB_ENABLED": ("web", "enabled", bool),
+    "PURRCY_WEB_SEARCH_PROVIDER": ("web", "search_provider", str),
+    "PURRCY_WEB_SEARXNG_URL": ("web", "searxng_url", str),
+    "PURRCY_WEB_SEARCH_FALLBACK_TO_DDGS": ("web", "search_fallback_to_ddgs", bool),
+    "PURRCY_WEB_TIER3_ENABLED": ("web", "tier3_enabled", bool),
     "PURRCY_LOGGING_LEVEL": ("logging", "level", str),
     "PURRCY_LOGGING_TO_FILE": ("logging", "to_file", bool),
 }

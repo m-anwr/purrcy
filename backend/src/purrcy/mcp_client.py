@@ -19,6 +19,11 @@ from purrcy.config import BrowserConfig, HostConfig
 from purrcy.paths import HostPaths
 
 PLAYWRIGHT_SERVER_NAME = "playwright"
+WEB_RENDERER_SERVER_NAME = "playwright-web"
+
+WEB_RENDERER_TOOLS: frozenset[str] = frozenset(
+    {"browser_navigate", "browser_evaluate", "browser_close"}
+)
 
 DEFAULT_DENY_TOOLS: frozenset[str] = frozenset({"browser_run_code_unsafe"})
 
@@ -179,6 +184,46 @@ def build_playwright_server_config(
         args=build_playwright_mcp_args(paths, config),
         env=build_sanitized_mcp_env(env, playwright_browsers_dir=paths.playwright_browsers_dir),
         cwd=paths.browser_runtime_dir,
+        deny_tools=DEFAULT_DENY_TOOLS,
+    )
+
+
+def build_web_renderer_mcp_args(config: HostConfig) -> list[str]:
+    """Build @playwright/mcp args for the anonymous, isolated Tier 3 web renderer."""
+    args = [
+        "--headless",
+        "--isolated",
+        "--block-service-workers",
+        "--snapshot-mode",
+        "none",
+        "--timeout-navigation",
+        "20000",
+    ]
+    blocked = [item.strip() for item in config.browser.blocked_origins if item.strip()]
+    if blocked:
+        args.extend(["--blocked-origins", ";".join(blocked)])
+    if config.browser.channel in ("chromium", "chrome", "msedge"):
+        args.extend(["--browser", config.browser.channel])
+    return args
+
+
+def build_web_renderer_server_config(
+    paths: HostPaths,
+    config: HostConfig,
+    *,
+    env: Mapping[str, str] | None = None,
+) -> McpServerConfig | None:
+    """Build McpServerConfig for the isolated Tier 3 renderer using the installed runtime."""
+    binary = playwright_mcp_binary(paths.browser_runtime_dir)
+    if binary is None:
+        return None
+    return McpServerConfig(
+        name=WEB_RENDERER_SERVER_NAME,
+        command=str(binary),
+        args=build_web_renderer_mcp_args(config),
+        env=build_sanitized_mcp_env(env, playwright_browsers_dir=paths.playwright_browsers_dir),
+        cwd=paths.browser_runtime_dir,
+        allow_tools=WEB_RENDERER_TOOLS,
         deny_tools=DEFAULT_DENY_TOOLS,
     )
 

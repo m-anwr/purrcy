@@ -20,6 +20,7 @@ from purrcy.contracts import (
     QdrantDiagnostics,
     SecretStoreDiagnostics,
     TunnelDiagnostics,
+    WebDiagnostics,
 )
 from purrcy.db import Database
 from purrcy.deps import Embedder, SecretStore
@@ -65,6 +66,7 @@ async def collect_diagnostics(
     env: Mapping[str, str] | None = None,
     browser_active_lease_owner: str | None = None,
     browser_live_status: Literal["running", "handed_off"] | None = None,
+    web_access: Any = None,
 ) -> DiagnosticsResponse:
     """Gather full Host Node subsystem readiness for GET /api/diagnostics and admin.sock."""
     uptime_seconds = max(0, int(time.monotonic() - started_monotonic))
@@ -158,6 +160,34 @@ async def collect_diagnostics(
         blocked_origins=list(config.browser.blocked_origins),
     )
 
+    raw_web_diag: Any = (
+        web_access.diagnostics() if web_access is not None else None
+    )
+    if raw_web_diag is not None:
+        search_status_raw = str(raw_web_diag.search_status)
+        web_diag = WebDiagnostics(
+            enabled=bool(raw_web_diag.enabled),
+            search_provider=str(raw_web_diag.search_provider),
+            search_status=(
+                search_status_raw
+                if search_status_raw in ("ok", "open", "unknown")
+                else "unknown"
+            ),
+            search_error=raw_web_diag.search_error,
+            searxng_configured=bool(raw_web_diag.searxng_configured),
+            tier3_enabled=bool(raw_web_diag.tier3_enabled),
+            tier3_available=bool(raw_web_diag.tier3_available),
+        )
+    else:
+        from purrcy.web_access import provider_for_config
+
+        web_diag = WebDiagnostics(
+            enabled=config.web.enabled,
+            search_provider=provider_for_config(config.web),
+            searxng_configured=bool(config.web.searxng_url.strip()),
+            tier3_enabled=config.web.tier3_enabled,
+        )
+
     tunnel_ok = tunnel_diag.provider == "none" or tunnel_diag.ready
     overall_ok = sqlite_diag.ready and qdrant_diag.ready and secret_diag.ready and tunnel_ok
     overall_status: Literal["ok", "degraded"] = "ok" if overall_ok else "degraded"
@@ -190,4 +220,5 @@ async def collect_diagnostics(
         memory_queue=memory_queue_diag,
         browser=browser_diag,
         attachments=attachment_diag,
+        web=web_diag,
     )

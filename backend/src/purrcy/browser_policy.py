@@ -133,16 +133,38 @@ def _empty_origin_set() -> set[str]:
     return set()
 
 
+def _empty_count_map() -> dict[str, int]:
+    return {}
+
+
 @dataclass(slots=True)
 class BrowserExecutionContext:
-    """Per-Turn or per-Agent-Task browser origin, site-interaction grant, and web-taint state."""
+    """Per-Turn or per-Agent-Task browser origin, site-interaction grant, and web-taint state.
+
+    Also carries per-Turn web-tool provenance and budgets: URLs the model may fetch without
+    an Approval Gate (from the user's message or prior **Web Search** results in this Turn),
+    fetch attempt counts per canonical URL, blocked counts per domain, and the search count.
+    """
 
     approved_origins: set[str] = field(default_factory=_empty_origin_set)
     approved_interaction_origins: set[str] = field(default_factory=_empty_origin_set)
     web_tainted: bool = False
+    web_source_urls: set[str] = field(default_factory=_empty_origin_set)
+    web_fetch_attempts: dict[str, int] = field(default_factory=_empty_count_map)
+    web_blocked_domains: dict[str, int] = field(default_factory=_empty_count_map)
+    web_search_count: int = 0
 
     def mark_web_tainted(self) -> None:
         self.web_tainted = True
+
+    def register_web_sources(self, canonical_urls: Sequence[str]) -> None:
+        for url in canonical_urls:
+            cleaned = url.strip()
+            if cleaned:
+                self.web_source_urls.add(cleaned)
+
+    def is_web_source(self, canonical_url: str) -> bool:
+        return canonical_url in self.web_source_urls
 
     def grant_navigation_origin(self, raw_url_or_origin: str) -> str | None:
         norm = normalize_origin(raw_url_or_origin)
@@ -214,7 +236,7 @@ def _parse_ip(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None
     return ip
 
 
-def _is_cloud_metadata_host(host: str) -> bool:
+def is_cloud_metadata_host(host: str) -> bool:
     lowered = host.lower().rstrip(".")
     if lowered in _METADATA_HOSTNAMES:
         return True
@@ -222,6 +244,27 @@ def _is_cloud_metadata_host(host: str) -> bool:
     if ip is None:
         return False
     return ip.is_link_local
+
+
+_is_cloud_metadata_host = is_cloud_metadata_host
+
+
+def is_non_public_ip(host: str) -> bool:
+    """Return True when host (an IP literal) is non-public per SSRF policy."""
+    lowered = host.lower().rstrip(".")
+    if lowered == "localhost" or lowered.endswith(".localhost"):
+        return True
+    ip = _parse_ip(lowered)
+    if ip is None:
+        return False
+    return bool(
+        ip.is_loopback
+        or ip.is_private
+        or ip.is_link_local
+        or ip.is_unspecified
+        or ip.is_reserved
+        or ip.is_multicast
+    )
 
 
 def _is_loopback_or_private_host(host: str) -> bool:

@@ -72,10 +72,12 @@ from purrcy.diagnostics import collect_diagnostics
 from purrcy.lock import InstanceLock
 from purrcy.mcp_client import (
     PLAYWRIGHT_SERVER_NAME,
+    WEB_RENDERER_SERVER_NAME,
     BrowserLeaseManager,
     McpClientManager,
     McpClientManagerProtocol,
     build_playwright_server_config,
+    build_web_renderer_server_config,
 )
 from purrcy.memory import RollingSummaryService
 from purrcy.paths import HostPaths, resolve_paths
@@ -86,6 +88,7 @@ from purrcy.tools import LocalToolRunner
 from purrcy.traces import StructuredTraceLogger, TurnTraceService
 from purrcy.tunnels import TunnelSupervisor
 from purrcy.turns import TurnOrchestrator
+from purrcy.web_access import McpWebRenderer, WebAccess
 from purrcy.ws import ConnectionManager, handle_agent_websocket
 
 _bearer_scheme = HTTPBearer(auto_error=False)
@@ -221,6 +224,29 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 pw_cfg = build_playwright_server_config(paths, config, env=resolved_deps.env)
                 if pw_cfg is not None:
                     mcp_client.register_server(pw_cfg)
+            if (
+                config.web.enabled
+                and config.web.tier3_enabled
+                and not mcp_client.is_registered(WEB_RENDERER_SERVER_NAME)
+            ):
+                web_cfg = build_web_renderer_server_config(paths, config, env=resolved_deps.env)
+                if web_cfg is not None:
+                    mcp_client.register_server(web_cfg)
+            web_renderer = (
+                McpWebRenderer(mcp_client)
+                if (
+                    config.web.enabled
+                    and config.web.tier3_enabled
+                    and mcp_client.is_registered(WEB_RENDERER_SERVER_NAME)
+                )
+                else None
+            )
+            web_access = WebAccess(
+                config=config.web,
+                browser_config=config.browser,
+                db=db,
+                renderer=web_renderer,
+            )
             headed_browser_launcher = (
                 resolved_deps.headed_browser_launcher or ProductionHeadedBrowserLauncher()
             )
@@ -235,6 +261,8 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 headed_browser_launcher=headed_browser_launcher,
                 paths=paths,
                 env=resolved_deps.env,
+                web_config=config.web,
+                web_access=web_access,
             )
 
             approvals = ApprovalCoordinator(
@@ -319,6 +347,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                         )
                         else ("running" if mcp_client.is_running(PLAYWRIGHT_SERVER_NAME) else None)
                     ),
+                    web_access=web_access,
                 )
 
             async def _acquire_browser_lease(owner: str, stop_headless: bool) -> dict[str, Any]:

@@ -500,6 +500,7 @@ export type DiagnosticsResponse = {
      * Version
      */
     version: string;
+    web?: WebDiagnostics;
 };
 
 /**
@@ -1702,6 +1703,40 @@ export type ValidationError = {
      * Error Type
      */
     type: string;
+};
+
+/**
+ * WebDiagnostics
+ */
+export type WebDiagnostics = {
+    /**
+     * Enabled
+     */
+    enabled?: boolean;
+    /**
+     * Search Error
+     */
+    search_error?: string | null;
+    /**
+     * Search Provider
+     */
+    search_provider?: string;
+    /**
+     * Search Status
+     */
+    search_status?: 'ok' | 'open' | 'unknown';
+    /**
+     * Searxng Configured
+     */
+    searxng_configured?: boolean;
+    /**
+     * Tier3 Available
+     */
+    tier3_available?: boolean;
+    /**
+     * Tier3 Enabled
+     */
+    tier3_enabled?: boolean;
 };
 
 export type UploadAttachmentData = {
