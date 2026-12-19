@@ -50,6 +50,8 @@ const advancedOpen = ref(false)
 
 const utilityModelId = ref('')
 const utilityProviderId = ref<string | null>(null)
+const approvalJudgeModelId = ref('')
+const approvalJudgeProviderId = ref<string | null>(null)
 const summarizationModelId = ref('')
 const summarizationProviderId = ref<string | null>(null)
 const memoryExtractionModelId = ref('')
@@ -135,6 +137,8 @@ function syncFromSettings(settings: ModelSettingsResponse | null): void {
 
   utilityModelId.value = settings.roles.utility ?? ''
   utilityProviderId.value = settings.role_providers?.utility ?? null
+  approvalJudgeModelId.value = settings.roles.approval_judge ?? ''
+  approvalJudgeProviderId.value = settings.role_providers?.approval_judge ?? null
 
   summarizationModelId.value = settings.roles.summarization ?? ''
   summarizationProviderId.value = settings.role_providers?.summarization ?? null
@@ -306,6 +310,9 @@ async function handleSaveModelSettings(): Promise<void> {
     if (visionModelId.value.trim() && visionProviderId.value) {
       roleProviders.vision = visionProviderId.value
     }
+    if (approvalJudgeModelId.value.trim() && approvalJudgeProviderId.value) {
+      roleProviders.approval_judge = approvalJudgeProviderId.value
+    }
 
     await props.onSaveModelSettings({
       roles: {
@@ -315,6 +322,7 @@ async function handleSaveModelSettings(): Promise<void> {
         memory_extraction: memoryExtractionModelId.value.trim() || null,
         browser: browserModelId.value.trim() || null,
         vision: visionModelId.value.trim() || null,
+        approval_judge: approvalJudgeModelId.value.trim() || null,
       },
       role_providers: roleProviders,
       fallback_models: fallbackEntries.value.map((e) => e.modelId),
@@ -628,6 +636,22 @@ async function handleSaveModelSettings(): Promise<void> {
                 :placeholder="`Inherit chat (${chatModelId || 'unset'})`"
                 test-id="role-override-vision"
                 @select="(sel) => { visionProviderId = sel.providerId }"
+              />
+            </div>
+
+            <div class="space-y-1">
+              <label class="block text-[11px] font-medium text-default">
+                Approval judge model override (Auto level)
+              </label>
+              <ModelSearchSelect
+                v-model="approvalJudgeModelId"
+                :provider-id="approvalJudgeProviderId"
+                :options="allConfiguredModels"
+                :loading="loadingModels"
+                clearable
+                :placeholder="`Inherit utility (${utilityModelId || chatModelId || 'unset'})`"
+                test-id="role-override-approval-judge"
+                @select="(sel) => { approvalJudgeProviderId = sel.providerId }"
               />
             </div>
           </div>

@@ -338,6 +338,7 @@ describe('ModelsProvidersSettings component', () => {
         memory_extraction: null,
         browser: null,
         vision: null,
+        approval_judge: null,
       },
       role_providers: {
         chat: 'prov_or1',

@@ -108,6 +108,8 @@ describe('RealtimeSession Approval Gate Queue & Watchdog', () => {
         handoff_state: null,
         handoff_error: null,
         grant_scope_label: null,
+        standing_grant_label: null,
+        task_grant_label: null,
         risk_badge: null,
       },
     ])

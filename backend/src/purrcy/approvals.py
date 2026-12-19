@@ -23,7 +23,9 @@ from purrcy.tools import APPROVAL_TIMEOUT_SECONDS, build_approval_preview
 if TYPE_CHECKING:
     from purrcy.ws import ConnectionManager
 
-ApprovalDecision = Literal["approve", "approve_site_task", "reject", "expired"]
+ApprovalDecision = Literal[
+    "approve", "approve_site_task", "approve_standing", "approve_task", "reject", "expired"
+]
 
 _UNSET: Any = object()
 
@@ -95,6 +97,8 @@ class ApprovalCoordinator:
         action_summary: str | None = None,
         detail: str | None = None,
         grant_scope_label: str | None = None,
+        standing_grant_label: str | None = None,
+        task_grant_label: str | None = None,
         risk_badge: str | None = None,
     ) -> tuple[str, ApprovalDecision]:
         """Enqueue an Approval Gate, broadcast approval.request, and await its decision."""
@@ -127,6 +131,8 @@ class ApprovalCoordinator:
             detail=detail,
             expires_at=expires_at,
             grant_scope_label=grant_scope_label,
+            standing_grant_label=standing_grant_label,
+            task_grant_label=task_grant_label,
             risk_badge=risk_badge,
         )
         entry = _QueuedApproval(snapshot=snapshot, future=future)
@@ -326,7 +332,9 @@ class ApprovalCoordinator:
         self,
         *,
         approval_id: str,
-        decision: Literal["approve", "approve_site_task", "reject"],
+        decision: Literal[
+            "approve", "approve_site_task", "approve_standing", "approve_task", "reject"
+        ],
     ) -> bool:
         """Resolve any pending Approval Gate by ID; the first Paired Device response wins."""
         for entry in self._queue:
@@ -338,6 +346,10 @@ class ApprovalCoordinator:
                     entry.expiry_timer = None
                 effective_decision: ApprovalDecision = decision
                 if decision == "approve_site_task" and entry.snapshot.grant_scope_label is None:
+                    effective_decision = "approve"
+                if decision == "approve_standing" and entry.snapshot.standing_grant_label is None:
+                    effective_decision = "approve"
+                if decision == "approve_task" and entry.snapshot.task_grant_label is None:
                     effective_decision = "approve"
                 entry.future.set_result(effective_decision)
                 return True
@@ -408,6 +420,8 @@ class ApprovalCoordinator:
             handoff_state=snapshot.handoff_state,
             handoff_error=snapshot.handoff_error,
             grant_scope_label=snapshot.grant_scope_label,
+            standing_grant_label=snapshot.standing_grant_label,
+            task_grant_label=snapshot.task_grant_label,
             risk_badge=snapshot.risk_badge,
         )
         await self._ws_manager.broadcast_json(req_ev.model_dump(mode="json"))

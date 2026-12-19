@@ -67,6 +67,8 @@ const emit = defineEmits<{
   action: []
   approve: [approvalId: string]
   approveSiteTask: [approvalId: string]
+  approveStanding: [approvalId: string]
+  approveTask: [approvalId: string]
   reject: [approvalId: string]
   handoffAction: [approvalId: string, action: 'open_workstation' | 'resume' | 'cancel']
   openImage: [url: string, attachmentId: string]
@@ -647,6 +649,8 @@ onBeforeUnmount(() => {
             class="mt-3 text-left"
             @approve="emit('approve', $event)"
             @approve-site-task="emit('approveSiteTask', $event)"
+            @approve-standing="emit('approveStanding', $event)"
+            @approve-task="emit('approveTask', $event)"
             @reject="emit('reject', $event)"
             @handoff-action="(id, action) => emit('handoffAction', id, action)"
           />

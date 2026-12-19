@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from fastapi import WebSocket
 
+from purrcy.approval_judge import judge_action
 from purrcy.approvals import ApprovalCoordinator, ApprovalDecision
 from purrcy.attachment_sources import (
     ImageSourceError,
@@ -26,6 +27,7 @@ from purrcy.attachments import (
     AttachmentError,
     AttachmentStore,
 )
+from purrcy.autonomy import add_standing_approval
 from purrcy.background_tasks import (
     BackgroundTaskCapacityError,
     BackgroundTaskManager,
@@ -795,7 +797,9 @@ class TurnOrchestrator:
         self,
         *,
         approval_id: str,
-        decision: Literal["approve", "approve_site_task", "reject"],
+        decision: Literal[
+            "approve", "approve_site_task", "approve_standing", "approve_task", "reject"
+        ],
     ) -> bool:
         """Resolve any pending Approval Gate; the first connected Paired Device response wins."""
         return self._approvals.respond(approval_id=approval_id, decision=decision)
@@ -1417,6 +1421,7 @@ class TurnOrchestrator:
         """Pause Turn in Alert state, enqueue Approval Gate, and await decision or expiry."""
         await self._flush_buffered_assistant_message(active)
         await self._set_stage(active, MascotState.ALERT, "Needs your approval")
+        standing_label, task_label = self._tool_runner.grant_labels(tool_name, args)
         return await self._approvals.request_approval(
             source="turn",
             turn_id=active.turn_id,
@@ -1426,6 +1431,8 @@ class TurnOrchestrator:
             action_summary=preview.action_summary if preview is not None else None,
             detail=preview.detail if preview is not None else None,
             grant_scope_label=preview.grant_scope_label if preview is not None else None,
+            standing_grant_label=standing_label,
+            task_grant_label=task_label,
             risk_badge=preview.risk_badge if preview is not None else None,
         )
 
@@ -1446,6 +1453,7 @@ class TurnOrchestrator:
         screenshot_meta_json: str | None = None,
         tool_run_id: str | None = None,
         approval_origin: str | None = None,
+        approval_reason: str | None = None,
     ) -> None:
         resolved_run_id = tool_run_id or f"tr_{uuid4().hex[:16]}"
         if approval_origin is None:
@@ -1457,9 +1465,9 @@ class TurnOrchestrator:
                 tool_run_id, turn_id, ordinal, tool_name, args_json,
                 approval_status, approval_id, exit_code, duration_ms,
                 output_text, truncated, created_at, browser_meta_json,
-                screenshot_meta_json, approval_origin
+                screenshot_meta_json, approval_origin, approval_reason
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 resolved_run_id,
@@ -1477,6 +1485,7 @@ class TurnOrchestrator:
                 sanitized_meta,
                 screenshot_meta_json,
                 approval_origin,
+                approval_reason,
             ),
         )
         await self._db.connection.commit()
@@ -2058,13 +2067,33 @@ class TurnOrchestrator:
                         continue
 
                     await self._tool_runner.prepare_approval_preview(tc.name, parsed_args)
-                    needs_gate = self._tool_runner.needs_approval(
+                    needs_gate, auto_origin = self._tool_runner.gate_decision(
                         tc.name,
                         parsed_args,
                         browser_context=active.browser_context,
                     )
                     approval_id: str | None = None
                     approval_status: Literal["auto", "approved", "rejected", "expired"] = "auto"
+                    approval_reason: str | None = None
+
+                    if (
+                        needs_gate
+                        and self._tool_runner.autonomy_level == "auto"
+                        and not self._tool_runner.is_hard_floor(
+                            tc.name, parsed_args, active.browser_context
+                        )
+                    ):
+                        await self._set_stage(active, MascotState.THINKING, "Checking action…")
+                        judge_allow, judge_reason = await judge_action(
+                            router=self._llm_router,
+                            tool_name=tc.name,
+                            args=parsed_args,
+                            intent_text=user_text,
+                        )
+                        if judge_allow:
+                            needs_gate = False
+                            auto_origin = "judge"
+                            approval_reason = judge_reason
 
                     if needs_gate:
                         step_used_approval = True
@@ -2077,6 +2106,17 @@ class TurnOrchestrator:
                             args=parsed_args,
                             preview=preview,
                         )
+                        if decision == "approve_standing":
+                            item = self._tool_runner.standing_grant_for(tc.name, parsed_args)
+                            if item is not None:
+                                await add_standing_approval(self._db, item)
+                                await self._tool_runner.refresh_autonomy_level()
+                            decision = "approve"
+                        elif decision == "approve_task":
+                            grant_key = self._tool_runner.turn_grant_key(tc.name, parsed_args)
+                            if grant_key is not None:
+                                active.browser_context.local_turn_grants.add(grant_key)
+                            decision = "approve"
                         if (
                             active.backgrounded
                             and active.background_task_id is not None
@@ -2281,6 +2321,8 @@ class TurnOrchestrator:
                             browser_meta_json=browser_meta_json,
                             screenshot_meta_json=result.screenshot_meta_json,
                             tool_run_id=tool_run_id,
+                            approval_origin=auto_origin if approval_status == "auto" else None,
+                            approval_reason=approval_reason,
                         )
                     else:
                         await self._persist_tool_run(
@@ -2297,6 +2339,8 @@ class TurnOrchestrator:
                             browser_meta_json=browser_meta_json,
                             screenshot_meta_json=result.screenshot_meta_json,
                             tool_run_id=tool_run_id,
+                            approval_origin=auto_origin if approval_status == "auto" else None,
+                            approval_reason=approval_reason,
                         )
                     messages.append(
                         {

@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import {
   HOST_URL,
+  ensureProviderConfigured,
   listProviders,
   pairViaDeepLink,
   readWorkspaceFile,
@@ -162,6 +163,44 @@ test.describe.serial('Purrcy v1 full-stack E2E suite', () => {
     } finally {
       await setApprovalTimeout(request, 300)
     }
+  })
+
+  test('Standing Approval grant auto-approves the second command and persists', async ({
+    page,
+    request,
+  }) => {
+    await ensureProviderConfigured(request)
+    await pairViaDeepLink(page, request, 'Standing Approval Device')
+    await switchToChatMode(page)
+
+    const stage = page.locator('[data-stage-layout="center"]')
+    const approvalCard = stage.getByTestId('approval-gate-card')
+
+    await sendComposerPrompt(page, '[STANDING_GRANT] create two files')
+    await expect(approvalCard).toBeVisible()
+    await expect(stage.getByTestId('approval-tool-name')).toHaveText('shell_run')
+
+    const standingBtn = approvalCard.getByTestId('approval-approve-standing-btn')
+    await expect(standingBtn).toHaveText('Always allow `touch`')
+    await expect(approvalCard.getByTestId('approval-approve-task-btn')).toHaveText(
+      'Allow for this task',
+    )
+
+    // Neither file exists before the grant.
+    expect((await readWorkspaceFile(request, 'e2e-standing-a.txt')).exists).toBe(false)
+    expect((await readWorkspaceFile(request, 'e2e-standing-b.txt')).exists).toBe(false)
+
+    await standingBtn.click()
+    await waitForAssistantReply(page, 'Created both files via standing approval.')
+
+    // The second command auto-ran under the Standing Approval (no second gate).
+    expect((await readWorkspaceFile(request, 'e2e-standing-a.txt')).exists).toBe(true)
+    expect((await readWorkspaceFile(request, 'e2e-standing-b.txt')).exists).toBe(true)
+
+    // A later Turn with the same prefix runs without any Approval Gate.
+    await sendComposerPrompt(page, '[STANDING_GRANT] create two files again')
+    await waitForAssistantReply(page, 'Created both files via standing approval.')
+    await expect(approvalCard).toHaveCount(0)
   })
 
   test('Turn Trace and memory_trace debug drawer inspection', async ({ page, request }) => {

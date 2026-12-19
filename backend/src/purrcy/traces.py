@@ -237,7 +237,7 @@ class TurnTraceService:
             """
             SELECT tool_run_id, ordinal, tool_name, args_json, approval_status, approval_id,
                    exit_code, duration_ms, output_text, truncated, created_at, browser_meta_json,
-                   screenshot_meta_json, approval_origin
+                   screenshot_meta_json, approval_origin, approval_reason
             FROM tool_runs
             WHERE turn_id = ?
             ORDER BY ordinal ASC
@@ -261,6 +261,11 @@ class TurnTraceService:
                     None
                     if tr["approval_origin"] is None
                     else cast(ApprovalOrigin, str(tr["approval_origin"]))
+                ),
+                approval_reason=(
+                    None
+                    if tr["approval_reason"] is None
+                    else sanitize_text(str(tr["approval_reason"]))
                 ),
                 approval_id=None if tr["approval_id"] is None else str(tr["approval_id"]),
                 exit_code=None if tr["exit_code"] is None else int(tr["exit_code"]),

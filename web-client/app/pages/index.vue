@@ -156,9 +156,10 @@ const {
   onSettingsUpdated: (scope) => {
     if (scope === 'providers') {
       void refreshProviders()
-    } else {
+    } else if (scope === 'model') {
       void refreshModelSettings()
     }
+    // 'autonomy': the Autonomy settings card reloads when opened.
   },
 })
 
@@ -389,6 +390,8 @@ const effectiveActiveBackgroundTasks = computed(() =>
       @action="openSettings('models')"
       @approve="(id) => respondApproval(id, 'approve')"
       @approve-site-task="(id) => respondApproval(id, 'approve_site_task')"
+      @approve-standing="(id) => respondApproval(id, 'approve_standing')"
+      @approve-task="(id) => respondApproval(id, 'approve_task')"
       @reject="(id) => respondApproval(id, 'reject')"
       @handoff-action="(id, action) => sendHandoffAction(id, action)"
       @open-image="openImage"
@@ -595,6 +598,8 @@ const effectiveActiveBackgroundTasks = computed(() =>
         @action="openSettings('models')"
         @approve="(id) => respondApproval(id, 'approve')"
         @approve-site-task="(id) => respondApproval(id, 'approve_site_task')"
+        @approve-standing="(id) => respondApproval(id, 'approve_standing')"
+        @approve-task="(id) => respondApproval(id, 'approve_task')"
         @reject="(id) => respondApproval(id, 'reject')"
         @handoff-action="(id, action) => sendHandoffAction(id, action)"
       />

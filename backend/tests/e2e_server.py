@@ -378,6 +378,19 @@ class FakeLLMRouter:
                 )
                 return
 
+            if "[STANDING_GRANT]" in last_user_text:
+                yield LLMToolCall(
+                    call_id="e2e_standing_1",
+                    name="shell_run",
+                    arguments=json.dumps({"command": "touch e2e-standing-a.txt"}),
+                )
+                yield LLMToolCall(
+                    call_id="e2e_standing_2",
+                    name="shell_run",
+                    arguments=json.dumps({"command": "touch e2e-standing-b.txt"}),
+                )
+                return
+
             if "[REJECT_SHELL]" in last_user_text:
                 yield LLMToolCall(
                     call_id="e2e_call_shell",
@@ -505,6 +518,13 @@ class FakeLLMRouter:
             yield LLMTextDelta(
                 delta="Started 2 background tasks: Coalesce Task Alpha and Coalesce Task Beta."
             )
+            return
+
+        if "[STANDING_GRANT]" in last_user_text:
+            if tool_status in ("rejected", "expired", "error"):
+                yield LLMTextDelta(delta=f"Standing grant flow stopped ({tool_status}).")
+            else:
+                yield LLMTextDelta(delta="Created both files via standing approval.")
             return
 
         if "[BROWSER_SITE_APPROVAL]" in last_user_text:

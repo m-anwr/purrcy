@@ -43,9 +43,7 @@ class McpStatus(StrEnum):
     RUNTIME_MISSING = "runtime_missing"
 
 
-def mcp_status_payload(
-    status: McpStatus, *, retryable: bool, hint: str, **extra: Any
-) -> str:
+def mcp_status_payload(status: McpStatus, *, retryable: bool, hint: str, **extra: Any) -> str:
     return json.dumps(
         {"status": status.value, "retryable": retryable, "hint": hint, **extra},
         sort_keys=True,
@@ -461,9 +459,7 @@ class McpServerService:
                     "(Purrcy never installs runtimes), then retry.",
                 )
             pinned = (
-                f"{package.identifier}@{package.version}"
-                if package.version
-                else package.identifier
+                f"{package.identifier}@{package.version}" if package.version else package.identifier
             )
             if package.registry_type == "npm":
                 command, args = runtime, ["-y", pinned, *package.runtime_arguments]
@@ -473,9 +469,7 @@ class McpServerService:
         else:
             assert remote is not None
             if not remote.url.startswith("https://"):
-                raise McpInstallError(
-                    McpStatus.POLICY_DENIED, "Remote MCP servers must use https."
-                )
+                raise McpInstallError(McpStatus.POLICY_DENIED, "Remote MCP servers must use https.")
             command, args = "", _empty_str_list()
             plan_transport, url, env_vars = "streamable-http", remote.url, list(remote.headers)
 
@@ -524,10 +518,7 @@ class McpServerService:
             "args_json": json.dumps(args),
             "url": url,
             "env_json": json.dumps(
-                [
-                    {"name": v.name, "required": v.required, "secret": v.secret}
-                    for v in env_vars
-                ]
+                [{"name": v.name, "required": v.required, "secret": v.secret} for v in env_vars]
             ),
         }
         config = self.build_server_config(record, require_secrets=False)

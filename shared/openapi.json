@@ -121,6 +121,30 @@
             "title": "Source",
             "type": "string"
           },
+          "standing_grant_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Standing Grant Label"
+          },
+          "task_grant_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Task Grant Label"
+          },
           "tool_name": {
             "default": "",
             "title": "Tool Name",
@@ -187,6 +211,8 @@
             "enum": [
               "approve",
               "approve_site_task",
+              "approve_standing",
+              "approve_task",
               "reject",
               "expired"
             ],
@@ -238,6 +264,8 @@
             "enum": [
               "approve",
               "approve_site_task",
+              "approve_standing",
+              "approve_task",
               "reject"
             ],
             "title": "Decision",
@@ -324,6 +352,13 @@
             "title": "Builtin Safe Commands",
             "type": "array"
           },
+          "config_allowlist_prefixes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Config Allowlist Prefixes",
+            "type": "array"
+          },
           "level": {
             "enum": [
               "careful",
@@ -336,6 +371,13 @@
           "scratch_dir": {
             "title": "Scratch Dir",
             "type": "string"
+          },
+          "standing_approvals": {
+            "items": {
+              "$ref": "#/components/schemas/StandingApprovalItem"
+            },
+            "title": "Standing Approvals",
+            "type": "array"
           },
           "updated_at": {
             "anyOf": [
@@ -1657,6 +1699,17 @@
       "ModelRoleRouting": {
         "additionalProperties": true,
         "properties": {
+          "approval_judge": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Judge"
+          },
           "browser": {
             "anyOf": [
               {
@@ -2001,6 +2054,30 @@
             ],
             "title": "Source",
             "type": "string"
+          },
+          "standing_grant_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Standing Grant Label"
+          },
+          "task_grant_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Task Grant Label"
           },
           "tool_name": {
             "default": "",
@@ -2797,6 +2874,52 @@
         "title": "SkillExtensionItem",
         "type": "object"
       },
+      "StandingApprovalItem": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "shell_prefix",
+              "write_path"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "value"
+        ],
+        "title": "StandingApprovalItem",
+        "type": "object"
+      },
+      "StandingApprovalRequest": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "shell_prefix",
+              "write_path"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "value": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "value"
+        ],
+        "title": "StandingApprovalRequest",
+        "type": "object"
+      },
       "StatusUpdateEvent": {
         "properties": {
           "mascot_state": {
@@ -3117,6 +3240,17 @@
               }
             ],
             "title": "Approval Origin"
+          },
+          "approval_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Reason"
           },
           "approval_status": {
             "enum": [
@@ -5246,6 +5380,106 @@
           }
         ],
         "summary": "Update Autonomy Settings",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/settings/autonomy/standing-approvals": {
+      "delete": {
+        "operationId": "removeStandingApproval",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "value",
+            "required": true,
+            "schema": {
+              "title": "Value",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutonomySettingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove Standing Approval Endpoint",
+        "tags": [
+          "settings"
+        ]
+      },
+      "post": {
+        "operationId": "addStandingApproval",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StandingApprovalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutonomySettingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Add Standing Approval Endpoint",
         "tags": [
           "settings"
         ]

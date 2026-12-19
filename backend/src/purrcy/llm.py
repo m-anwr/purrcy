@@ -16,6 +16,7 @@ MODEL_ROLES: tuple[str, ...] = (
     "memory_extraction",
     "browser",
     "vision",
+    "approval_judge",
 )
 
 RouterFactory = Callable[[list[dict[str, Any]], list[dict[str, list[str]]]], Any]

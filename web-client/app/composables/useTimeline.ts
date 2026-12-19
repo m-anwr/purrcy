@@ -7,7 +7,7 @@ import {
 export interface UseTimelineOptions {
   onRestoreComposerDraft?: (text: string) => void
   onClearRestoredDraft?: (expectedText: string) => void
-  onSettingsUpdated?: (scope: 'providers' | 'model') => void
+  onSettingsUpdated?: (scope: 'providers' | 'model' | 'autonomy') => void
 }
 
 interface PurrcyWindowOverrides extends Window {
@@ -165,7 +165,7 @@ export function useTimeline(options: UseTimelineOptions = {}) {
     cancelBackgroundTask: (taskId: string) => session.cancelBackgroundTask(taskId),
     respondApproval: (
       approvalId: string,
-      decision: 'approve' | 'approve_site_task' | 'reject',
+      decision: 'approve' | 'approve_site_task' | 'approve_standing' | 'approve_task' | 'reject',
     ) => session.respondApproval(approvalId, decision),
     sendHandoffAction: (
       approvalId: string,

@@ -148,6 +148,7 @@ class BrowserExecutionContext:
 
     approved_origins: set[str] = field(default_factory=_empty_origin_set)
     approved_interaction_origins: set[str] = field(default_factory=_empty_origin_set)
+    local_turn_grants: set[str] = field(default_factory=_empty_origin_set)
     web_tainted: bool = False
     web_source_urls: set[str] = field(default_factory=_empty_origin_set)
     web_fetch_attempts: dict[str, int] = field(default_factory=_empty_count_map)

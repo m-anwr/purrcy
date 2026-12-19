@@ -456,9 +456,7 @@ class SkillManager:
 
     def set_disabled(self, name: str, disabled: bool) -> None:
         if not (self._skills_dir / name / "SKILL.md").is_file():
-            raise SkillInstallError(
-                SkillStatus.NOT_FOUND, f"Skill '{name}' is not installed."
-            )
+            raise SkillInstallError(SkillStatus.NOT_FOUND, f"Skill '{name}' is not installed.")
         names = self.disabled_names()
         if disabled:
             names.add(name)
@@ -481,9 +479,7 @@ class SkillManager:
             )
         directory = self._skills_dir / name
         if not directory.is_dir():
-            raise SkillInstallError(
-                SkillStatus.NOT_FOUND, f"Skill '{name}' is not installed."
-            )
+            raise SkillInstallError(SkillStatus.NOT_FOUND, f"Skill '{name}' is not installed.")
         if name in self.disabled_names():
             self.set_disabled(name, False)
         shutil.rmtree(directory)

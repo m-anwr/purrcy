@@ -22,6 +22,7 @@ from purrcy.autonomy import (
     AutonomyLevel,
     classify_path,
     get_autonomy_level,
+    get_standing_approvals,
     resolve_scratch_dir,
 )
 from purrcy.browser_handoff import (
@@ -57,7 +58,7 @@ from purrcy.browser_screenshots import (
     save_trace_screenshot,
 )
 from purrcy.config import BrowserConfig, McpConfig, SkillsConfig, ToolsConfig, WebConfig
-from purrcy.contracts import BrowserToolRunMeta
+from purrcy.contracts import BrowserToolRunMeta, StandingApprovalItem
 from purrcy.db import Database
 from purrcy.llm import registry_vision_capability
 from purrcy.mcp_client import (
@@ -74,7 +75,7 @@ from purrcy.mcp_servers import (
     parse_namespaced_tool_name,
 )
 from purrcy.paths import HostPaths
-from purrcy.shell_policy import shell_needs_gate
+from purrcy.shell_policy import command_prefix, shell_matches_floor, shell_needs_gate
 from purrcy.skills import (
     PreparedSkillInstall,
     SkillInstallError,
@@ -1739,11 +1740,13 @@ class LocalToolRunner:
         self._latest_snapshot_refs: dict[str, str] = {}
         self._scratch_dir = (scratch_dir or resolve_scratch_dir(env)).expanduser().resolve()
         self._autonomy_level: AutonomyLevel = DEFAULT_AUTONOMY_LEVEL
+        self._standing_approvals: list[StandingApprovalItem] = []
 
     async def refresh_autonomy_level(self) -> AutonomyLevel:
-        """Reload the Autonomy Level Host Setting from the settings table."""
+        """Reload the Autonomy Level and Standing Approvals Host Settings."""
         level, _ = await get_autonomy_level(self._db)
         self._autonomy_level = level
+        self._standing_approvals = await get_standing_approvals(self._db)
         return level
 
     @property
@@ -1753,6 +1756,10 @@ class LocalToolRunner:
     @property
     def scratch_dir(self) -> Path:
         return self._scratch_dir
+
+    @property
+    def config_allowlist_prefixes(self) -> list[str]:
+        return list(self._config.shell_allowlist_prefixes)
 
     def scratch_prompt_block(self) -> str:
         return (
@@ -2154,7 +2161,38 @@ class LocalToolRunner:
                 return True
             if tool_name in ("shell_run", "background_shell_spawn"):
                 return True
-        return self._local_needs_gate(tool_name, args)
+        return self._local_needs_gate(tool_name, args, browser_context)
+
+    def gate_decision(
+        self,
+        tool_name: str,
+        args: dict[str, Any],
+        *,
+        browser_context: BrowserExecutionContext | None = None,
+    ) -> tuple[bool, str]:
+        """Return (needs_gate, auto_origin) for a tool call under the active policy."""
+        needs_gate = self.needs_approval(tool_name, args, browser_context=browser_context)
+        if needs_gate:
+            return True, "user"
+        return False, self._auto_origin(tool_name, args, browser_context)
+
+    def _auto_origin(
+        self,
+        tool_name: str,
+        args: dict[str, Any],
+        browser_context: BrowserExecutionContext | None,
+    ) -> str:
+        if self._autonomy_level == "careful":
+            return "rule"
+        if tool_name in ("shell_run", "background_shell_spawn"):
+            return self._shell_gate_origin(
+                str(args.get("command", "")),
+                self._shell_working_dir(args),
+                browser_context,
+            )
+        if tool_name == "file_write":
+            return self._write_gate_origin(str(args.get("path", "")), browser_context)
+        return "rule"
 
     def _path_zone(self, raw_path: str) -> str:
         return classify_path(
@@ -2163,31 +2201,159 @@ class LocalToolRunner:
             host_paths=self._host_paths,
         )
 
-    def _local_needs_gate(self, tool_name: str, args: dict[str, Any]) -> bool:
+    def _shell_working_dir(self, args: dict[str, Any]) -> Path:
+        raw_cwd = args.get("working_dir")
+        if isinstance(raw_cwd, str) and raw_cwd.strip():
+            return self._resolve_path(str(raw_cwd).strip())
+        return self.default_working_dir
+
+    def _turn_grants(self, browser_context: BrowserExecutionContext | None) -> set[str]:
+        return browser_context.local_turn_grants if browser_context is not None else set()
+
+    def _shell_gate_origin(
+        self,
+        command: str,
+        working_dir: Path,
+        browser_context: BrowserExecutionContext | None,
+    ) -> str:
+        """Evaluate shell segments in layers: rule, Standing Approval, Turn Grant, else gate."""
+        config_prefixes = self._config.shell_allowlist_prefixes
+        standing_prefixes = [i.value for i in self._standing_approvals if i.kind == "shell_prefix"]
+        turn_prefixes = [
+            key[len("shell:") :]
+            for key in self._turn_grants(browser_context)
+            if key.startswith("shell:")
+        ]
+
+        def gates(prefixes: list[str]) -> bool:
+            return shell_needs_gate(
+                command,
+                allowlist_prefixes=config_prefixes,
+                scratch_dir=self._scratch_dir,
+                working_dir=working_dir,
+                extra_prefixes=prefixes,
+            )
+
+        if not gates([]):
+            return "rule"
+        if not gates(standing_prefixes):
+            return "standing_approval"
+        if not gates([*standing_prefixes, *turn_prefixes]):
+            return "turn_grant"
+        return "user"
+
+    def _write_gate_origin(
+        self, raw_path: str, browser_context: BrowserExecutionContext | None
+    ) -> str:
+        zone = self._path_zone(raw_path)
+        if zone == "scratch":
+            return "rule"
+        if zone == "other":
+            resolved = self._resolve_path(raw_path)
+            for item in self._standing_approvals:
+                if item.kind == "write_path" and resolved.is_relative_to(Path(item.value)):
+                    return "standing_approval"
+            if f"write:{resolved.parent}" in self._turn_grants(browser_context):
+                return "turn_grant"
+        return "user"
+
+    def _local_needs_gate(
+        self,
+        tool_name: str,
+        args: dict[str, Any],
+        browser_context: BrowserExecutionContext | None,
+    ) -> bool:
         """Layered local policy (ADR-0011): Careful keeps ADR-0003 behavior exactly."""
         if self._autonomy_level == "careful":
             return requires_approval(tool_name, args, self._config)
         if tool_name == "file_write":
-            return self._path_zone(str(args.get("path", ""))) != "scratch"
+            return self._write_gate_origin(str(args.get("path", "")), browser_context) == "user"
         if tool_name in ("file_read", "file_list"):
             raw = str(args.get("path", "")).strip()
             if not raw and tool_name == "file_list":
                 raw = "."
             return self._path_zone(raw) in ("credential", "purrcy_protected")
         if tool_name in ("shell_run", "background_shell_spawn"):
-            raw_cwd = args.get("working_dir")
-            working_dir = (
-                self._resolve_path(str(raw_cwd).strip())
-                if isinstance(raw_cwd, str) and raw_cwd.strip()
-                else self.default_working_dir
-            )
-            return shell_needs_gate(
+            origin = self._shell_gate_origin(
                 str(args.get("command", "")),
-                allowlist_prefixes=self._config.shell_allowlist_prefixes,
-                scratch_dir=self._scratch_dir,
-                working_dir=working_dir,
+                self._shell_working_dir(args),
+                browser_context,
             )
+            return origin == "user"
         return requires_approval(tool_name, args, self._config)
+
+    def standing_grant_for(
+        self, tool_name: str, args: dict[str, Any]
+    ) -> StandingApprovalItem | None:
+        """Return the Standing Approval a gate's 'Always allow' action would save, if useful."""
+        if tool_name in ("shell_run", "background_shell_spawn"):
+            command = str(args.get("command", ""))
+            prefix = command_prefix(command)
+            if prefix is None:
+                return None
+            # A grant that the floor or redirect policy would still gate is not offered.
+            if shell_needs_gate(
+                command,
+                allowlist_prefixes=[prefix],
+                scratch_dir=self._scratch_dir,
+                working_dir=self._shell_working_dir(args),
+            ):
+                return None
+            return StandingApprovalItem(kind="shell_prefix", value=prefix)
+        if tool_name == "file_write":
+            raw = str(args.get("path", ""))
+            if self._path_zone(raw) != "other":
+                return None
+            return StandingApprovalItem(
+                kind="write_path", value=str(self._resolve_path(raw).parent)
+            )
+        return None
+
+    def turn_grant_key(self, tool_name: str, args: dict[str, Any]) -> str | None:
+        """Return the per-Turn/task grant key a gate's 'Allow for this task' action would add."""
+        item = self.standing_grant_for(tool_name, args)
+        if item is None:
+            return None
+        if item.kind == "shell_prefix":
+            return f"shell:{item.value}"
+        return f"write:{item.value}"
+
+    def grant_labels(self, tool_name: str, args: dict[str, Any]) -> tuple[str | None, str | None]:
+        """Return (standing_grant_label, task_grant_label) for the Approval Gate card."""
+        item = self.standing_grant_for(tool_name, args)
+        if item is None:
+            return None, None
+        if item.kind == "shell_prefix":
+            return f"Always allow `{item.value}`", "Allow for this task"
+        return f"Always allow writes in {item.value}", "Allow for this task"
+
+    def is_hard_floor(
+        self,
+        tool_name: str,
+        args: dict[str, Any],
+        browser_context: BrowserExecutionContext | None = None,
+    ) -> bool:
+        """Return True when an action stays gated at every Autonomy Level (judge-ineligible)."""
+        if tool_name in (SKILL_INSTALL_TOOL_NAME, MCP_INSTALL_TOOL_NAME):
+            return True
+        if browser_context is not None and browser_context.web_tainted:
+            return True
+        if tool_name == BROWSER_HANDOFF_TOOL_NAME or tool_name in HIGH_RISK_BROWSER_TOOLS:
+            return True
+        if tool_name == "file_write":
+            return self._path_zone(str(args.get("path", ""))) not in ("scratch", "other")
+        if tool_name in ("file_read", "file_list"):
+            raw = str(args.get("path", "")).strip()
+            if not raw and tool_name == "file_list":
+                raw = "."
+            return self._path_zone(raw) in ("credential", "purrcy_protected")
+        if tool_name in ("shell_run", "background_shell_spawn"):
+            return shell_matches_floor(
+                str(args.get("command", "")),
+                scratch_dir=self._scratch_dir,
+                working_dir=self._shell_working_dir(args),
+            )
+        return False
 
     def build_approval_request(
         self,

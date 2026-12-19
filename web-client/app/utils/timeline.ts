@@ -413,6 +413,8 @@ export class TimelineController {
           handoff_state: event.handoff_state ?? null,
           handoff_error: event.handoff_error ?? null,
           grant_scope_label: event.grant_scope_label ?? null,
+          standing_grant_label: event.standing_grant_label ?? null,
+          task_grant_label: event.task_grant_label ?? null,
           risk_badge: event.risk_badge ?? null,
         }
         const existingIdx = this.pendingApprovals.findIndex(

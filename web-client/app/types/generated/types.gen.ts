@@ -53,6 +53,14 @@ export type ApprovalRequestEvent = {
      */
     source?: 'turn' | 'background_task';
     /**
+     * Standing Grant Label
+     */
+    standing_grant_label?: string | null;
+    /**
+     * Task Grant Label
+     */
+    task_grant_label?: string | null;
+    /**
      * Tool Name
      */
     tool_name?: string;
@@ -85,7 +93,7 @@ export type ApprovalResolvedEvent = {
     /**
      * Decision
      */
-    decision: 'approve' | 'approve_site_task' | 'reject' | 'expired';
+    decision: 'approve' | 'approve_site_task' | 'approve_standing' | 'approve_task' | 'reject' | 'expired';
     /**
      * Source
      */
@@ -111,7 +119,7 @@ export type ApprovalRespondEvent = {
     /**
      * Decision
      */
-    decision: 'approve' | 'approve_site_task' | 'reject';
+    decision: 'approve' | 'approve_site_task' | 'approve_standing' | 'approve_task' | 'reject';
     /**
      * Type
      */
@@ -173,6 +181,10 @@ export type AutonomySettingsResponse = {
      */
     builtin_safe_commands?: Array<string>;
     /**
+     * Config Allowlist Prefixes
+     */
+    config_allowlist_prefixes?: Array<string>;
+    /**
      * Level
      */
     level: 'careful' | 'balanced' | 'auto';
@@ -180,6 +192,10 @@ export type AutonomySettingsResponse = {
      * Scratch Dir
      */
     scratch_dir: string;
+    /**
+     * Standing Approvals
+     */
+    standing_approvals?: Array<StandingApprovalItem>;
     /**
      * Updated At
      */
@@ -926,6 +942,10 @@ export type ModelOption = {
  */
 export type ModelRoleRouting = {
     /**
+     * Approval Judge
+     */
+    approval_judge?: string | null;
+    /**
      * Browser
      */
     browser?: string | null;
@@ -949,7 +969,7 @@ export type ModelRoleRouting = {
      * Vision
      */
     vision?: string | null;
-    [key: string]: unknown | (string | null) | string | (string | null) | (string | null) | (string | null) | (string | null) | undefined;
+    [key: string]: unknown | (string | null) | (string | null) | string | (string | null) | (string | null) | (string | null) | (string | null) | undefined;
 };
 
 /**
@@ -1096,6 +1116,14 @@ export type PendingApprovalSnapshot = {
      * Source
      */
     source?: 'turn' | 'background_task';
+    /**
+     * Standing Grant Label
+     */
+    standing_grant_label?: string | null;
+    /**
+     * Task Grant Label
+     */
+    task_grant_label?: string | null;
     /**
      * Tool Name
      */
@@ -1542,6 +1570,34 @@ export type SkillExtensionItem = {
 };
 
 /**
+ * StandingApprovalItem
+ */
+export type StandingApprovalItem = {
+    /**
+     * Kind
+     */
+    kind: 'shell_prefix' | 'write_path';
+    /**
+     * Value
+     */
+    value: string;
+};
+
+/**
+ * StandingApprovalRequest
+ */
+export type StandingApprovalRequest = {
+    /**
+     * Kind
+     */
+    kind: 'shell_prefix' | 'write_path';
+    /**
+     * Value
+     */
+    value: string;
+};
+
+/**
  * StatusUpdateEvent
  */
 export type StatusUpdateEvent = {
@@ -1734,6 +1790,10 @@ export type ToolRunTraceItem = {
      * Approval Origin
      */
     approval_origin?: ('user' | 'rule' | 'standing_approval' | 'turn_grant' | 'judge') | null;
+    /**
+     * Approval Reason
+     */
+    approval_reason?: string | null;
     /**
      * Approval Status
      */
@@ -2947,6 +3007,65 @@ export type UpdateAutonomySettingsResponses = {
 };
 
 export type UpdateAutonomySettingsResponse = UpdateAutonomySettingsResponses[keyof UpdateAutonomySettingsResponses];
+
+export type RemoveStandingApprovalData = {
+    body?: never;
+    path?: never;
+    query: {
+        /**
+         * Kind
+         */
+        kind: string;
+        /**
+         * Value
+         */
+        value: string;
+    };
+    url: '/api/settings/autonomy/standing-approvals';
+};
+
+export type RemoveStandingApprovalErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RemoveStandingApprovalError = RemoveStandingApprovalErrors[keyof RemoveStandingApprovalErrors];
+
+export type RemoveStandingApprovalResponses = {
+    /**
+     * Successful Response
+     */
+    200: AutonomySettingsResponse;
+};
+
+export type RemoveStandingApprovalResponse = RemoveStandingApprovalResponses[keyof RemoveStandingApprovalResponses];
+
+export type AddStandingApprovalData = {
+    body: StandingApprovalRequest;
+    path?: never;
+    query?: never;
+    url: '/api/settings/autonomy/standing-approvals';
+};
+
+export type AddStandingApprovalErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type AddStandingApprovalError = AddStandingApprovalErrors[keyof AddStandingApprovalErrors];
+
+export type AddStandingApprovalResponses = {
+    /**
+     * Successful Response
+     */
+    200: AutonomySettingsResponse;
+};
+
+export type AddStandingApprovalResponse = AddStandingApprovalResponses[keyof AddStandingApprovalResponses];
 
 export type GetModelSettingsData = {
     body?: never;

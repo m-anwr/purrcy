@@ -35,7 +35,7 @@ import {
   setSkillDisabled,
 } from '~/utils/extensionsClient'
 
-export type SettingsTab = 'appearance' | 'models' | 'memory' | 'devices' | 'extensions'
+export type SettingsTab = 'appearance' | 'models' | 'memory' | 'devices' | 'autonomy' | 'extensions'
 
 const open = defineModel<boolean>('open', { default: false })
 const tab = defineModel<SettingsTab>('tab', { default: 'appearance' })
@@ -45,6 +45,7 @@ const TAB_ITEMS = [
   { label: 'Models', value: 'models', icon: 'i-lucide-cpu', slot: 'models' },
   { label: 'Memory', value: 'memory', icon: 'i-lucide-brain', slot: 'memory' },
   { label: 'Devices', value: 'devices', icon: 'i-lucide-monitor-smartphone', slot: 'devices' },
+  { label: 'Autonomy', value: 'autonomy', icon: 'i-lucide-shield-check', slot: 'autonomy' },
   { label: 'Extensions', value: 'extensions', icon: 'i-lucide-puzzle', slot: 'extensions' },
 ] satisfies Array<{ label: string, value: SettingsTab, icon: string, slot: string }>
 
@@ -674,6 +675,33 @@ watch(open, async (isOpen) => {
               :on-prune-revoked="handlePruneRevoked"
               :on-update-host-url="handleUpdateHostUrl"
               :on-disconnect-host="handleDisconnectHost"
+            />
+          </section>
+        </template>
+
+        <!-- Autonomy (Host Settings: Autonomy Level, Standing Approvals) -->
+        <template #autonomy>
+          <section class="space-y-4">
+            <div>
+              <h2 class="text-base font-semibold">
+                Autonomy
+              </h2>
+              <p class="text-xs text-muted">
+                How often Purrcy asks before acting. Syncs across all paired devices.
+              </p>
+            </div>
+
+            <div
+              v-if="!pairedDevice"
+              class="rounded-lg border border-default p-4 text-sm text-muted"
+            >
+              Pair this device with a Host Node to manage Autonomy.
+            </div>
+
+            <AutonomySettings
+              v-else
+              :active-host-url="activeHostUrl"
+              :authorized-fetch="authorizedFetch"
             />
           </section>
         </template>

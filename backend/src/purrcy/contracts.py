@@ -282,6 +282,7 @@ class ToolRunTraceItem(BaseModel):
     args_json: str
     approval_status: Literal["auto", "approved", "rejected", "expired"]
     approval_origin: ApprovalOrigin | None = None
+    approval_reason: str | None = None
     approval_id: str | None = None
     exit_code: int | None = None
     duration_ms: int | None = None
@@ -431,6 +432,7 @@ class ModelRoleRouting(BaseModel):
     memory_extraction: str | None = None
     browser: str | None = None
     vision: str | None = None
+    approval_judge: str | None = None
 
 
 def _empty_optional_str_list() -> list[str | None]:
@@ -453,15 +455,27 @@ class ModelSettingsUpdateRequest(BaseModel):
     fallback_providers: list[str | None] = Field(default_factory=_empty_optional_str_list)
 
 
+class StandingApprovalItem(BaseModel):
+    kind: Literal["shell_prefix", "write_path"]
+    value: str
+
+
 class AutonomySettingsResponse(BaseModel):
     level: Literal["careful", "balanced", "auto"]
     scratch_dir: str
     builtin_safe_commands: list[str] = Field(default_factory=list)
+    standing_approvals: list[StandingApprovalItem] = Field(default_factory=list)
+    config_allowlist_prefixes: list[str] = Field(default_factory=list)
     updated_at: str | None = None
 
 
 class AutonomySettingsUpdateRequest(BaseModel):
     level: Literal["careful", "balanced", "auto"]
+
+
+class StandingApprovalRequest(BaseModel):
+    kind: Literal["shell_prefix", "write_path"]
+    value: str = Field(min_length=1, max_length=512)
 
 
 # --- Client -> Host WebSocket events ---
@@ -492,7 +506,7 @@ class TurnBackgroundEvent(BaseModel):
 class ApprovalRespondEvent(BaseModel):
     type: Literal["approval.respond"]
     approval_id: str
-    decision: Literal["approve", "approve_site_task", "reject"]
+    decision: Literal["approve", "approve_site_task", "approve_standing", "approve_task", "reject"]
 
 
 HandoffAction = Literal["open_workstation", "resume", "cancel"]
@@ -612,6 +626,8 @@ class PendingApprovalSnapshot(BaseModel):
     handoff_state: HandoffState | None = None
     handoff_error: str | None = None
     grant_scope_label: str | None = None
+    standing_grant_label: str | None = None
+    task_grant_label: str | None = None
     risk_badge: str | None = None
 
 
@@ -669,7 +685,9 @@ class ApprovalRequestEvent(PendingApprovalSnapshot):
 class ApprovalResolvedEvent(BaseModel):
     type: Literal["approval.resolved"]
     approval_id: str
-    decision: Literal["approve", "approve_site_task", "reject", "expired"]
+    decision: Literal[
+        "approve", "approve_site_task", "approve_standing", "approve_task", "reject", "expired"
+    ]
     source: ApprovalSource = "turn"
     turn_id: str | None = None
     background_task_id: str | None = None

@@ -300,12 +300,15 @@ def shell_needs_gate(
     allowlist_prefixes: Sequence[str],
     scratch_dir: Path,
     working_dir: Path,
+    extra_prefixes: Sequence[str] = (),
 ) -> bool:
     """Return True when a shell command must open an Approval Gate at Balanced/Auto.
 
     Every segment of a pipeline or chain must independently be built-in safe or
-    allowlisted; the destructive floor and non-scratch output redirections force
-    a gate even for allowlisted commands. Unparseable input gates.
+    allowlisted (including Standing Approval / Turn Grant prefixes passed via
+    ``extra_prefixes``); the destructive floor and non-scratch output
+    redirections force a gate even for allowlisted commands. Unparseable input
+    gates.
     """
     stripped = command.strip()
     if not stripped:
@@ -313,6 +316,7 @@ def shell_needs_gate(
     segments = _tokenize_segments(stripped)
     if not segments:
         return True
+    prefixes = [*allowlist_prefixes, *extra_prefixes]
     for tokens in segments:
         words: list[str] = []
         redirects: list[tuple[str, str]] = []
@@ -333,6 +337,53 @@ def shell_needs_gate(
             return True
         if not _redirects_safe(redirects, scratch_dir=scratch_dir, working_dir=working_dir):
             return True
-        if not (_builtin_safe(words) or _allowlisted(words, allowlist_prefixes)):
+        if not (_builtin_safe(words) or _allowlisted(words, prefixes)):
+            return True
+    return False
+
+
+_SUBCOMMAND_TOOLS: frozenset[str] = frozenset(
+    {
+        "git",
+        "npm",
+        "pnpm",
+        "yarn",
+        "cargo",
+        "docker",
+        "kubectl",
+        "uv",
+        "pip",
+        "brew",
+        "gh",
+        "systemctl",
+    }
+)
+
+
+def command_prefix(command: str) -> str | None:
+    """Extract the Standing Approval prefix for a command (cmd, or cmd + subcommand)."""
+    stripped = command.strip()
+    if not stripped:
+        return None
+    try:
+        tokens = shlex.split(stripped)
+    except ValueError:
+        return None
+    if not tokens:
+        return None
+    cmd = tokens[0]
+    if cmd in _SUBCOMMAND_TOOLS and len(tokens) > 1 and not tokens[1].startswith("-"):
+        return f"{cmd} {tokens[1]}"
+    return cmd
+
+
+def shell_matches_floor(command: str, *, scratch_dir: Path, working_dir: Path) -> bool:
+    """Return True when any segment matches the destructive floor (or is unparseable)."""
+    segments = _tokenize_segments(command.strip())
+    if not segments:
+        return True
+    for tokens in segments:
+        words = [t for t in tokens if t not in _REDIRECT_OPS]
+        if _matches_floor(words, scratch_dir=scratch_dir, working_dir=working_dir):
             return True
     return False

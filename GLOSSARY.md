@@ -141,7 +141,7 @@ The **Companion Mode** panel below the mascot that shows the latest assistant **
 _Avoid_: Chat bubble, reply card, caption card
 
 **Settings Drawer**:
-The slide-over panel (a full-screen sheet on mobile) that holds all configuration, organized into Appearance, Models, Memory, Devices, and Extensions tabs. It opens over the live **Timeline** without disconnecting the **Host Node**.
+The slide-over panel (a full-screen sheet on mobile) that holds all configuration, organized into Appearance, Models, Memory, Devices, Autonomy, and Extensions tabs. It opens over the live **Timeline** without disconnecting the **Host Node**.
 _Avoid_: Settings page, preferences modal, config screen
 
 **Device Setting**:

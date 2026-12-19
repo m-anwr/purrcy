@@ -15,6 +15,8 @@ const props = withDefaults(
 const emit = defineEmits<{
   approve: [approvalId: string]
   approveSiteTask: [approvalId: string]
+  approveStanding: [approvalId: string]
+  approveTask: [approvalId: string]
   reject: [approvalId: string]
   handoffAction: [approvalId: string, action: 'open_workstation' | 'resume' | 'cancel']
 }>()
@@ -159,6 +161,24 @@ const isHandedOff = computed(
           @click="emit('approveSiteTask', approval.approval_id)"
         >
           {{ approval.grant_scope_label }}
+        </button>
+        <button
+          v-if="approval.task_grant_label"
+          type="button"
+          data-testid="approval-approve-task-btn"
+          class="rounded-lg bg-primary/15 px-3 py-1.5 text-xs font-semibold text-primary ring-1 ring-primary/40 hover:bg-primary/25"
+          @click="emit('approveTask', approval.approval_id)"
+        >
+          {{ approval.task_grant_label }}
+        </button>
+        <button
+          v-if="approval.standing_grant_label"
+          type="button"
+          data-testid="approval-approve-standing-btn"
+          class="rounded-lg bg-primary/15 px-3 py-1.5 text-xs font-semibold text-primary ring-1 ring-primary/40 hover:bg-primary/25"
+          @click="emit('approveStanding', approval.approval_id)"
+        >
+          {{ approval.standing_grant_label }}
         </button>
       </div>
     </template>

@@ -120,6 +120,30 @@
           "title": "Source",
           "type": "string"
         },
+        "standing_grant_label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Standing Grant Label"
+        },
+        "task_grant_label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Task Grant Label"
+        },
         "tool_name": {
           "default": "",
           "title": "Tool Name",
@@ -186,6 +210,8 @@
           "enum": [
             "approve",
             "approve_site_task",
+            "approve_standing",
+            "approve_task",
             "reject",
             "expired"
           ],
@@ -237,6 +263,8 @@
           "enum": [
             "approve",
             "approve_site_task",
+            "approve_standing",
+            "approve_task",
             "reject"
           ],
           "title": "Decision",
@@ -619,6 +647,30 @@
           ],
           "title": "Source",
           "type": "string"
+        },
+        "standing_grant_label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Standing Grant Label"
+        },
+        "task_grant_label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Task Grant Label"
         },
         "tool_name": {
           "default": "",

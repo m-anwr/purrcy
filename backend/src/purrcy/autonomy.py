@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from purrcy.browser_policy import check_credential_read_path
+from purrcy.contracts import StandingApprovalItem
 from purrcy.paths import HostPaths
 
 if TYPE_CHECKING:
@@ -25,6 +26,7 @@ AUTONOMY_LEVELS: tuple[AutonomyLevel, ...] = ("careful", "balanced", "auto")
 DEFAULT_AUTONOMY_LEVEL: AutonomyLevel = "balanced"
 
 _SETTINGS_KEY = "autonomy_level"
+_STANDING_APPROVALS_KEY = "standing_approvals"
 
 PathZone = Literal[
     "scratch",
@@ -75,6 +77,69 @@ async def set_autonomy_level(db: Database, level: AutonomyLevel) -> str:
     )
     await db.connection.commit()
     return now
+
+
+async def get_standing_approvals(db: Database) -> list[StandingApprovalItem]:
+    """Return the user's permanent Standing Approvals Host Setting."""
+    cursor = await db.connection.execute(
+        "SELECT value_json FROM settings WHERE key = ?",
+        (_STANDING_APPROVALS_KEY,),
+    )
+    row = await cursor.fetchone()
+    await cursor.close()
+    if row is None:
+        return []
+    try:
+        parsed = json.loads(str(row["value_json"]))
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(parsed, list):
+        return []
+    items: list[StandingApprovalItem] = []
+    for entry in parsed:
+        try:
+            items.append(StandingApprovalItem.model_validate(entry))
+        except ValueError:
+            continue
+    return items
+
+
+async def _write_standing_approvals(db: Database, items: list[StandingApprovalItem]) -> None:
+    now = datetime.now(UTC).isoformat()
+    payload = [item.model_dump(mode="json") for item in items]
+    await db.connection.execute(
+        """
+        INSERT INTO settings (key, value_json, updated_at)
+        VALUES (?, ?, ?)
+        ON CONFLICT(key) DO UPDATE SET
+            value_json = excluded.value_json,
+            updated_at = excluded.updated_at
+        """,
+        (_STANDING_APPROVALS_KEY, json.dumps(payload, sort_keys=True), now),
+    )
+    await db.connection.commit()
+
+
+async def add_standing_approval(
+    db: Database, item: StandingApprovalItem
+) -> list[StandingApprovalItem]:
+    """Add a Standing Approval (idempotent) and return the updated list."""
+    items = await get_standing_approvals(db)
+    if not any(i.kind == item.kind and i.value == item.value for i in items):
+        items.append(item)
+        await _write_standing_approvals(db, items)
+    return items
+
+
+async def remove_standing_approval(
+    db: Database, kind: str, value: str
+) -> list[StandingApprovalItem]:
+    """Revoke a Standing Approval and return the updated list."""
+    items = [
+        i for i in await get_standing_approvals(db) if not (i.kind == kind and i.value == value)
+    ]
+    await _write_standing_approvals(db, items)
+    return items
 
 
 def resolve_scratch_dir(env: Mapping[str, str] | None = None) -> Path:

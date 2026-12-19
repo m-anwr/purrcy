@@ -43,6 +43,8 @@ const emit = defineEmits<{
   action: []
   approve: [approvalId: string]
   approveSiteTask: [approvalId: string]
+  approveStanding: [approvalId: string]
+  approveTask: [approvalId: string]
   reject: [approvalId: string]
   handoffAction: [approvalId: string, action: 'open_workstation' | 'resume' | 'cancel']
   cancelBackgroundTask: [taskId: string]
@@ -340,6 +342,8 @@ const accentClasses = computed(() => {
             :approval="activeApproval"
             @approve="emit('approve', $event)"
             @approve-site-task="emit('approveSiteTask', $event)"
+            @approve-standing="emit('approveStanding', $event)"
+            @approve-task="emit('approveTask', $event)"
             @reject="emit('reject', $event)"
             @handoff-action="(id, action) => emit('handoffAction', id, action)"
           />
@@ -541,6 +545,8 @@ const accentClasses = computed(() => {
           class="pt-0.5"
           @approve="emit('approve', $event)"
           @approve-site-task="emit('approveSiteTask', $event)"
+          @approve-standing="emit('approveStanding', $event)"
+          @approve-task="emit('approveTask', $event)"
           @reject="emit('reject', $event)"
           @handoff-action="(id, action) => emit('handoffAction', id, action)"
         />
@@ -689,6 +695,8 @@ const accentClasses = computed(() => {
         class="pb-1"
         @approve="emit('approve', $event)"
         @approve-site-task="emit('approveSiteTask', $event)"
+        @approve-standing="emit('approveStanding', $event)"
+        @approve-task="emit('approveTask', $event)"
         @reject="emit('reject', $event)"
         @handoff-action="(id, action) => emit('handoffAction', id, action)"
       />

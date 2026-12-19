@@ -28,8 +28,11 @@ from purrcy.auth import (
     resolve_client_ip,
 )
 from purrcy.autonomy import (
+    add_standing_approval,
     ensure_scratch_dir,
     get_autonomy_level,
+    get_standing_approvals,
+    remove_standing_approval,
     set_autonomy_level,
 )
 from purrcy.background_tasks import BackgroundTaskManager
@@ -78,6 +81,8 @@ from purrcy.contracts import (
     SettingsUpdatedEvent,
     SkillDisabledRequest,
     SkillExtensionItem,
+    StandingApprovalItem,
+    StandingApprovalRequest,
     TimelineResponse,
     TokenResponse,
     TurnTraceResponse,
@@ -1277,6 +1282,8 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             level=level,
             scratch_dir=str(tool_runner.scratch_dir),
             builtin_safe_commands=sorted(SAFE_COMMANDS),
+            standing_approvals=await get_standing_approvals(request.app.state.db),
+            config_allowlist_prefixes=tool_runner.config_allowlist_prefixes,
             updated_at=updated_at,
         )
 
@@ -1301,6 +1308,65 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             level=body.level,
             scratch_dir=str(tool_runner.scratch_dir),
             builtin_safe_commands=sorted(SAFE_COMMANDS),
+            standing_approvals=await get_standing_approvals(request.app.state.db),
+            config_allowlist_prefixes=tool_runner.config_allowlist_prefixes,
+            updated_at=updated_at,
+        )
+
+    @app.post(
+        "/api/settings/autonomy/standing-approvals",
+        response_model=AutonomySettingsResponse,
+        operation_id="addStandingApproval",
+        tags=["settings"],
+    )
+    async def add_standing_approval_endpoint(
+        body: StandingApprovalRequest,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> AutonomySettingsResponse:
+        tool_runner: LocalToolRunner = request.app.state.tool_runner
+        await add_standing_approval(
+            request.app.state.db, StandingApprovalItem(kind=body.kind, value=body.value.strip())
+        )
+        await tool_runner.refresh_autonomy_level()
+        await request.app.state.ws_manager.broadcast_json(
+            SettingsUpdatedEvent(type="settings.updated", scope="autonomy").model_dump(mode="json")
+        )
+        level, updated_at = await get_autonomy_level(request.app.state.db)
+        return AutonomySettingsResponse(
+            level=level,
+            scratch_dir=str(tool_runner.scratch_dir),
+            builtin_safe_commands=sorted(SAFE_COMMANDS),
+            standing_approvals=await get_standing_approvals(request.app.state.db),
+            config_allowlist_prefixes=tool_runner.config_allowlist_prefixes,
+            updated_at=updated_at,
+        )
+
+    @app.delete(
+        "/api/settings/autonomy/standing-approvals",
+        response_model=AutonomySettingsResponse,
+        operation_id="removeStandingApproval",
+        tags=["settings"],
+    )
+    async def remove_standing_approval_endpoint(
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+        kind: Annotated[str, Query()],
+        value: Annotated[str, Query()],
+    ) -> AutonomySettingsResponse:
+        tool_runner: LocalToolRunner = request.app.state.tool_runner
+        await remove_standing_approval(request.app.state.db, kind, value)
+        await tool_runner.refresh_autonomy_level()
+        await request.app.state.ws_manager.broadcast_json(
+            SettingsUpdatedEvent(type="settings.updated", scope="autonomy").model_dump(mode="json")
+        )
+        level, updated_at = await get_autonomy_level(request.app.state.db)
+        return AutonomySettingsResponse(
+            level=level,
+            scratch_dir=str(tool_runner.scratch_dir),
+            builtin_safe_commands=sorted(SAFE_COMMANDS),
+            standing_approvals=await get_standing_approvals(request.app.state.db),
+            config_allowlist_prefixes=tool_runner.config_allowlist_prefixes,
             updated_at=updated_at,
         )
 

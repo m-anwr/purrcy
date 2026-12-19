@@ -271,3 +271,162 @@ def test_scratch_prompt_block_mentions_path(tmp_path: Path) -> None:
     block = runner.scratch_prompt_block()
     assert str(runner.scratch_dir) in block
     assert json.dumps(block)  # plain text, serializable
+
+
+# --- Standing Approvals and Turn Grants ---
+
+
+async def test_standing_approval_crud_and_shell_origin(tmp_path: Path) -> None:
+    runner = _runner(tmp_path)
+    await runner._db.open()  # pyright: ignore[reportPrivateUsage]
+    try:
+        from purrcy.autonomy import add_standing_approval, remove_standing_approval
+
+        args = {"command": "touch out.txt"}
+        assert runner.needs_approval("shell_run", args) is True
+
+        item = runner.standing_grant_for("shell_run", args)
+        assert item is not None and item.kind == "shell_prefix" and item.value == "touch"
+        await add_standing_approval(runner._db, item)  # pyright: ignore[reportPrivateUsage]
+        await runner.refresh_autonomy_level()
+
+        needs, origin = runner.gate_decision("shell_run", args)
+        assert needs is False and origin == "standing_approval"
+        # Floor still gates even with a standing approval.
+        assert runner.needs_approval("shell_run", {"command": "sudo touch x"}) is True
+
+        await remove_standing_approval(runner._db, "shell_prefix", "touch")  # pyright: ignore[reportPrivateUsage]
+        await runner.refresh_autonomy_level()
+        assert runner.needs_approval("shell_run", args) is True
+    finally:
+        await runner._db.close()  # pyright: ignore[reportPrivateUsage]
+
+
+async def test_turn_grant_scoped_to_context(tmp_path: Path) -> None:
+    from purrcy.browser_policy import BrowserExecutionContext
+
+    runner = _runner(tmp_path)
+    await runner._db.open()  # pyright: ignore[reportPrivateUsage]
+    try:
+        args = {"command": "touch out.txt"}
+        key = runner.turn_grant_key("shell_run", args)
+        assert key == "shell:touch"
+
+        ctx = BrowserExecutionContext()
+        assert runner.gate_decision("shell_run", args, browser_context=ctx) == (True, "user")
+        ctx.local_turn_grants.add(key)
+        assert runner.gate_decision("shell_run", args, browser_context=ctx) == (
+            False,
+            "turn_grant",
+        )
+        # A fresh context (next Turn) has no grant.
+        assert runner.needs_approval("shell_run", args) is True
+    finally:
+        await runner._db.close()  # pyright: ignore[reportPrivateUsage]
+
+
+async def test_write_grants_and_protected_floor(tmp_path: Path) -> None:
+    from purrcy.autonomy import add_standing_approval
+
+    runner = _runner(tmp_path)
+    await runner._db.open()  # pyright: ignore[reportPrivateUsage]
+    try:
+        target = tmp_path / "work" / "sub" / "note.txt"
+        args = {"path": str(target), "content": "x"}
+        item = runner.standing_grant_for("file_write", args)
+        assert item is not None and item.kind == "write_path"
+        assert item.value == str(target.parent)
+
+        await add_standing_approval(runner._db, item)  # pyright: ignore[reportPrivateUsage]
+        await runner.refresh_autonomy_level()
+        assert runner.gate_decision("file_write", args) == (False, "standing_approval")
+        sibling = {"path": str(tmp_path / "work" / "other.txt"), "content": "x"}
+        assert runner.needs_approval("file_write", sibling) is True
+
+        # Protected paths never offer grants and stay gated.
+        protected = {"path": str(runner._paths.config_file), "content": "x"}  # pyright: ignore[reportPrivateUsage]
+        assert runner.standing_grant_for("file_write", protected) is None
+        assert runner.grant_labels("file_write", protected) == (None, None)
+        assert runner.is_hard_floor("file_write", protected) is True
+    finally:
+        await runner._db.close()  # pyright: ignore[reportPrivateUsage]
+
+
+def test_grant_labels_suppressed_for_floor_commands(tmp_path: Path) -> None:
+    runner = _runner(tmp_path)
+    assert runner.grant_labels("shell_run", {"command": "sudo ls"}) == (None, None)
+    assert runner.grant_labels("shell_run", {"command": "touch x"}) == (
+        "Always allow `touch`",
+        "Allow for this task",
+    )
+    assert runner.grant_labels("shell_run", {"command": "git commit -m x"}) == (
+        "Always allow `git commit`",
+        "Allow for this task",
+    )
+    assert runner.grant_labels("skill_install", {"name": "x"}) == (None, None)
+
+
+def test_hard_floor_classification(tmp_path: Path) -> None:
+    from purrcy.browser_policy import BrowserExecutionContext
+
+    runner = _runner(tmp_path)
+    assert runner.is_hard_floor("shell_run", {"command": "sudo ls"}) is True
+    assert runner.is_hard_floor("shell_run", {"command": "touch x"}) is False
+    assert runner.is_hard_floor("skill_install", {"name": "x"}) is True
+    tainted = BrowserExecutionContext()
+    tainted.mark_web_tainted()
+    assert runner.is_hard_floor("shell_run", {"command": "touch x"}, tainted) is True
+
+
+# --- Approval Judge ---
+
+
+def test_judge_verdict_parsing() -> None:
+    from purrcy.approval_judge import _parse_verdict  # pyright: ignore[reportPrivateUsage]
+
+    assert _parse_verdict('{"verdict": "allow", "reason": "matches intent"}') == (
+        True,
+        "matches intent",
+    )
+    assert _parse_verdict('```json\n{"verdict": "ask", "reason": "unsure"}\n```')[0] is False
+    assert _parse_verdict("not json")[0] is False
+    assert _parse_verdict('{"verdict": "reject"}')[0] is False
+    assert _parse_verdict('{"verdict": "ALLOW"}')[0] is True
+
+
+async def test_judge_timeout_and_error_fall_back_to_ask() -> None:
+    import asyncio
+
+    from purrcy.approval_judge import judge_action
+
+    class _SlowRouter:
+        async def complete(self, role: str, messages: list[dict[str, str]]) -> str:
+            await asyncio.sleep(10)
+            return '{"verdict": "allow"}'
+
+    class _BrokenRouter:
+        async def complete(self, role: str, messages: list[dict[str, str]]) -> str:
+            raise RuntimeError("provider down")
+
+    import purrcy.approval_judge as judge_mod
+
+    original = judge_mod.JUDGE_TIMEOUT_SECONDS
+    judge_mod.JUDGE_TIMEOUT_SECONDS = 0.05
+    try:
+        allow, reason = await judge_action(
+            router=_SlowRouter(),  # pyright: ignore[reportArgumentType]
+            tool_name="shell_run",
+            args={"command": "touch x"},
+            intent_text="create a file",
+        )
+        assert allow is False and "timed out" in reason
+    finally:
+        judge_mod.JUDGE_TIMEOUT_SECONDS = original
+
+    allow, reason = await judge_action(
+        router=_BrokenRouter(),  # pyright: ignore[reportArgumentType]
+        tool_name="shell_run",
+        args={"command": "touch x"},
+        intent_text="create a file",
+    )
+    assert allow is False and "unavailable" in reason

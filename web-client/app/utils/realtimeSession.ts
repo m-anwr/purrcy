@@ -40,7 +40,7 @@ export interface RealtimeSessionOptions {
   onStateChange?: (snapshot: RealtimeSessionSnapshot) => void
   onRestoreComposerDraft?: (text: string) => void
   onClearRestoredDraft?: (expectedText: string) => void
-  onSettingsUpdated?: (scope: 'providers' | 'model') => void
+  onSettingsUpdated?: (scope: 'providers' | 'model' | 'autonomy') => void
   random?: () => number
   generateId?: () => string
   timers?: {
@@ -349,7 +349,7 @@ export class RealtimeSession {
 
   respondApproval(
     approvalId: string,
-    decision: 'approve' | 'approve_site_task' | 'reject',
+    decision: 'approve' | 'approve_site_task' | 'approve_standing' | 'approve_task' | 'reject',
   ): boolean {
     if (!approvalId) {
       return false

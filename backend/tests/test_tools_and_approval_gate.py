@@ -321,6 +321,250 @@ class TestApprovalGateAndAllowlist:
                         encoding="utf-8"
                     ) == "Hello Purrcy!"
 
+    def test_standing_approval_grant_persists_and_auto_approves_next_call(
+        self, tmp_path: Path
+    ) -> None:
+        workdir = tmp_path / "workspace"
+        workdir.mkdir()
+
+        llm = _ScriptedToolLLMRouter(
+            steps=[
+                [
+                    LLMToolCall(
+                        call_id="call_1",
+                        name="shell_run",
+                        arguments=json.dumps({"command": "touch first.txt"}),
+                    ),
+                    LLMToolCall(
+                        call_id="call_2",
+                        name="shell_run",
+                        arguments=json.dumps({"command": "touch second.txt"}),
+                    ),
+                ],
+                [LLMTextDelta(delta="Both files created.")],
+            ]
+        )
+        app = create_app(deps=_deps(tmp_path / "home", llm, working_dir=workdir))
+
+        with TestClient(app) as raw_client:
+            client: Any = cast(Any, raw_client)
+            token = _pair_device(client, app, "Desktop")
+
+            with client.websocket_connect("/ws/agent") as ws:
+                ws.send_json({"type": "auth.hello", "token": token})
+                ws.receive_json()
+
+                ws.send_json({"type": "prompt.send", "client_msg_id": "sa-1", "text": "Create"})
+                req = _recv_until(ws, lambda e: e["type"] == "approval.request")[-1]
+                assert req["standing_grant_label"] == "Always allow `touch`"
+                assert req["task_grant_label"] == "Allow for this task"
+                turn_id = req["turn_id"]
+                ws.send_json(
+                    {
+                        "type": "approval.respond",
+                        "approval_id": req["approval_id"],
+                        "decision": "approve_standing",
+                    }
+                )
+                _recv_until(
+                    ws,
+                    lambda e: e["type"] == "timeline.message" and e["role"] == "assistant",
+                )
+
+            assert (workdir / "first.txt").exists()
+            assert (workdir / "second.txt").exists()
+
+            trace = client.get(
+                f"/api/turns/{turn_id}/trace", headers={"Authorization": f"Bearer {token}"}
+            ).json()
+            origins = [r["approval_origin"] for r in trace["tool_runs"]]
+            assert origins == ["user", "standing_approval"]
+
+            standing = client.get(
+                "/api/settings/autonomy", headers={"Authorization": f"Bearer {token}"}
+            ).json()
+            assert {"kind": "shell_prefix", "value": "touch"} in standing["standing_approvals"]
+
+    def test_task_grant_auto_approves_within_turn_but_not_next_turn(self, tmp_path: Path) -> None:
+        workdir = tmp_path / "workspace"
+        workdir.mkdir()
+
+        llm = _ScriptedToolLLMRouter(
+            steps=[
+                [
+                    LLMToolCall(
+                        call_id="call_1",
+                        name="shell_run",
+                        arguments=json.dumps({"command": "touch a.txt"}),
+                    ),
+                    LLMToolCall(
+                        call_id="call_2",
+                        name="shell_run",
+                        arguments=json.dumps({"command": "touch b.txt"}),
+                    ),
+                ],
+                [LLMTextDelta(delta="Turn one done.")],
+                [
+                    LLMToolCall(
+                        call_id="call_3",
+                        name="shell_run",
+                        arguments=json.dumps({"command": "touch c.txt"}),
+                    )
+                ],
+                [LLMTextDelta(delta="Turn two done.")],
+            ]
+        )
+        app = create_app(deps=_deps(tmp_path / "home", llm, working_dir=workdir))
+
+        with TestClient(app) as raw_client:
+            client: Any = cast(Any, raw_client)
+            token = _pair_device(client, app, "Desktop")
+
+            with client.websocket_connect("/ws/agent") as ws:
+                ws.send_json({"type": "auth.hello", "token": token})
+                ws.receive_json()
+
+                ws.send_json({"type": "prompt.send", "client_msg_id": "tg-1", "text": "Create"})
+                req = _recv_until(ws, lambda e: e["type"] == "approval.request")[-1]
+                ws.send_json(
+                    {
+                        "type": "approval.respond",
+                        "approval_id": req["approval_id"],
+                        "decision": "approve_task",
+                    }
+                )
+                _recv_until(
+                    ws,
+                    lambda e: e["type"] == "timeline.message" and e["role"] == "assistant",
+                )
+                assert (workdir / "a.txt").exists()
+                assert (workdir / "b.txt").exists()
+
+                # Next Turn: the Turn Grant has lapsed, so a new gate opens.
+                ws.send_json({"type": "prompt.send", "client_msg_id": "tg-2", "text": "More"})
+                req2 = _recv_until(ws, lambda e: e["type"] == "approval.request")[-1]
+                ws.send_json(
+                    {
+                        "type": "approval.respond",
+                        "approval_id": req2["approval_id"],
+                        "decision": "reject",
+                    }
+                )
+                _recv_until(
+                    ws,
+                    lambda e: e["type"] == "timeline.message" and e["role"] == "assistant",
+                )
+        assert not (workdir / "c.txt").exists()
+
+    def test_auto_level_judge_allows_gated_command_and_records_reason(
+        self, tmp_path: Path
+    ) -> None:
+        workdir = tmp_path / "workspace"
+        workdir.mkdir()
+
+        class _JudgeRouter(_ScriptedToolLLMRouter):
+            async def complete(self, role: str, messages: list[dict[str, Any]]) -> str:
+                if role == "approval_judge":
+                    return json.dumps({"verdict": "allow", "reason": "Matches the user request."})
+                return ""
+
+        llm = _JudgeRouter(
+            steps=[
+                [
+                    LLMToolCall(
+                        call_id="call_1",
+                        name="shell_run",
+                        arguments=json.dumps({"command": "touch judged.txt"}),
+                    )
+                ],
+                [LLMTextDelta(delta="Created without asking.")],
+            ]
+        )
+        app = create_app(deps=_deps(tmp_path / "home", llm, working_dir=workdir))
+
+        with TestClient(app) as raw_client:
+            client: Any = cast(Any, raw_client)
+            token = _pair_device(client, app, "Desktop")
+            resp = client.put(
+                "/api/settings/autonomy",
+                json={"level": "auto"},
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            assert resp.status_code == 200
+
+            with client.websocket_connect("/ws/agent") as ws:
+                ws.send_json({"type": "auth.hello", "token": token})
+                ws.receive_json()
+
+                ws.send_json({"type": "prompt.send", "client_msg_id": "jd-1", "text": "Create"})
+                events = _recv_until(
+                    ws,
+                    lambda e: e["type"] == "timeline.message" and e["role"] == "assistant",
+                )
+                assert not any(e["type"] == "approval.request" for e in events)
+                turn_id = next(e["turn_id"] for e in events if e.get("turn_id"))
+
+            assert (workdir / "judged.txt").exists()
+            trace = client.get(
+                f"/api/turns/{turn_id}/trace", headers={"Authorization": f"Bearer {token}"}
+            ).json()
+            run = trace["tool_runs"][0]
+            assert run["approval_status"] == "auto"
+            assert run["approval_origin"] == "judge"
+            assert run["approval_reason"] == "Matches the user request."
+
+    def test_auto_level_judge_ask_still_opens_gate(self, tmp_path: Path) -> None:
+        workdir = tmp_path / "workspace"
+        workdir.mkdir()
+
+        class _AskJudgeRouter(_ScriptedToolLLMRouter):
+            async def complete(self, role: str, messages: list[dict[str, Any]]) -> str:
+                if role == "approval_judge":
+                    return json.dumps({"verdict": "ask", "reason": "Unsure."})
+                return ""
+
+        llm = _AskJudgeRouter(
+            steps=[
+                [
+                    LLMToolCall(
+                        call_id="call_1",
+                        name="shell_run",
+                        arguments=json.dumps({"command": "touch maybe.txt"}),
+                    )
+                ],
+                [LLMTextDelta(delta="Skipped.")],
+            ]
+        )
+        app = create_app(deps=_deps(tmp_path / "home", llm, working_dir=workdir))
+
+        with TestClient(app) as raw_client:
+            client: Any = cast(Any, raw_client)
+            token = _pair_device(client, app, "Desktop")
+            client.put(
+                "/api/settings/autonomy",
+                json={"level": "auto"},
+                headers={"Authorization": f"Bearer {token}"},
+            )
+
+            with client.websocket_connect("/ws/agent") as ws:
+                ws.send_json({"type": "auth.hello", "token": token})
+                ws.receive_json()
+
+                ws.send_json({"type": "prompt.send", "client_msg_id": "jd-2", "text": "Create"})
+                req = _recv_until(ws, lambda e: e["type"] == "approval.request")[-1]
+                ws.send_json(
+                    {
+                        "type": "approval.respond",
+                        "approval_id": req["approval_id"],
+                        "decision": "reject",
+                    }
+                )
+                _recv_until(
+                    ws,
+                    lambda e: e["type"] == "timeline.message" and e["role"] == "assistant",
+                )
+        assert not (workdir / "maybe.txt").exists()
+
     def test_shell_allowlist_careful_gates_chaining(self, tmp_path: Path) -> None:
         workdir = tmp_path / "workspace"
         workdir.mkdir()
