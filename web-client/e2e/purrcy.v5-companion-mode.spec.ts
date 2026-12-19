@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { COMPLETED_DISMISS_MS } from '../app/utils/timeline'
 import {
   ensureProviderConfigured,
   pairViaDeepLink,
@@ -93,6 +94,42 @@ test.describe.serial('Companion Mode', () => {
       { timeout: 15_000 },
     )
     await expect(pill).not.toContainText('bg')
+  })
+
+  test('switching to chat mode auto-scrolls the Timeline to the latest message', async ({
+    page,
+    request,
+  }) => {
+    await ensureProviderConfigured(request)
+    await pairViaDeepLink(page, request, 'Companion Scroll Device')
+
+    // Build enough history in companion mode that the Timeline must scroll
+    const filler = 'Lorem ipsum dolor sit amet, consectetur adipiscing elit. '.repeat(6)
+    for (let i = 1; i <= 6; i += 1) {
+      await sendComposerPrompt(page, `filler-${i} ${filler}`)
+      await expect(page.getByTestId('response-caption')).toContainText(`filler-${i}`, {
+        timeout: 15_000,
+      })
+    }
+
+    // Let the "All done!" stage dismiss first: its timer emits a state change
+    // that would scroll the Timeline incidentally and mask a missing auto-scroll.
+    await page.waitForTimeout(COMPLETED_DISMISS_MS + 300)
+
+    await page.getByTestId('switch-to-chat-button').click()
+    const timeline = page.locator('section[aria-label="Timeline"]')
+    await expect(timeline).toBeVisible()
+    const metrics = await timeline.evaluate(el => ({
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+    }))
+    expect(metrics.scrollHeight).toBeGreaterThan(metrics.clientHeight)
+    await expect
+      .poll(
+        () => timeline.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop),
+        { timeout: 2_000 },
+      )
+      .toBeLessThanOrEqual(4)
   })
 
   test('settings button opens drawer and mode setting switches interface', async ({

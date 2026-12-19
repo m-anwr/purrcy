@@ -196,14 +196,57 @@ const canMoveToBackground = computed(() =>
   ),
 )
 
+const timelineContentEl = ref<HTMLElement | null>(null)
+let stickToBottom = true
+let lastScrollTop = 0
+
+function handleTimelineScroll(): void {
+  const el = timelineScrollEl.value
+  if (!el) {
+    return
+  }
+  // Only scrolling up releases the pin; async content growth can leave a
+  // transient gap even while pinned, so a gap alone must not release it.
+  if (el.scrollTop < lastScrollTop - 1) {
+    stickToBottom = false
+  }
+  else if (el.scrollHeight - el.clientHeight - el.scrollTop <= 4) {
+    stickToBottom = true
+  }
+  lastScrollTop = el.scrollTop
+}
+
 function scrollToBottom(): void {
   nextTick(() => {
     const el = timelineScrollEl.value
     if (el) {
+      stickToBottom = true
       el.scrollTop = el.scrollHeight
+      lastScrollTop = el.scrollTop
     }
   })
 }
+
+// Markdown and attachment thumbs settle async; stay pinned while at the bottom.
+const contentObserver = typeof ResizeObserver !== 'undefined'
+  ? new ResizeObserver(() => {
+      const el = timelineScrollEl.value
+      if (el && stickToBottom) {
+        el.scrollTop = el.scrollHeight
+      }
+    })
+  : null
+
+watch(timelineContentEl, (el) => {
+  contentObserver?.disconnect()
+  if (el) {
+    contentObserver?.observe(el)
+  }
+}, { immediate: true })
+
+onBeforeUnmount(() => {
+  contentObserver?.disconnect()
+})
 
 watch(
   () => [messages.value.length, streamingText.value.length] as const,
@@ -211,6 +254,13 @@ watch(
     scrollToBottom()
   },
 )
+
+// Switching to chat mode mounts a fresh Timeline scroller; land on the latest message.
+watch(appMode, (mode) => {
+  if (mode === 'chat') {
+    scrollToBottom()
+  }
+})
 
 function handleFilesPicked(files: File[]): void {
   void addImageFiles(files)
@@ -493,13 +543,17 @@ const effectiveActiveBackgroundTasks = computed(() =>
       </div>
     </header>
 
-    <!-- Single-thread Timeline -->
+    <!-- Single-thread Timeline; overflow-anchor:none keeps scroll anchoring from fighting the bottom pin -->
     <section
       ref="timelineScrollEl"
-      class="min-h-0 flex-1 overflow-y-auto px-4 py-5"
+      class="min-h-0 flex-1 overflow-y-auto px-4 py-5 [overflow-anchor:none]"
       aria-label="Timeline"
+      @scroll="handleTimelineScroll"
     >
-      <div class="mx-auto flex w-full max-w-3xl flex-col gap-3">
+      <div
+        ref="timelineContentEl"
+        class="mx-auto flex w-full max-w-3xl flex-col gap-3"
+      >
         <div
           v-if="hasMoreHistory"
           class="flex justify-center pb-2"
