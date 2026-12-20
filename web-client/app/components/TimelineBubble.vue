@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { AttachmentItem } from '../types/generated/types.gen'
+import { useSpeech } from '../composables/useSpeech'
 import { CHAT_MARKDOWN_OPTIONS, CHAT_MARKDOWN_PLUGINS } from '../utils/chatMarkdown'
 import AttachmentThumb from './AttachmentThumb.vue'
 
@@ -46,11 +47,35 @@ const visibleAttachmentDeleteError = computed(() => {
 
 const actionsRevealed = ref(false)
 
+const {
+  supported: speechSupported,
+  speaking: speechSpeaking,
+  activeKey: speechActiveKey,
+  preference: speechPreference,
+  speak: speakMessage,
+  stop: stopSpeech,
+} = useSpeech()
+
+const speechKey = computed(() => `bubble:${props.turnId ?? ''}:${props.content}`)
+
 const authorLabel = computed(() => (props.role === 'user' ? 'You' : 'Purrcy'))
 
 const canInspectTrace = computed(
   () => props.role === 'assistant' && Boolean(props.turnId) && props.showInspectTrace,
 )
+
+const canSpeak = computed(
+  () => props.role === 'assistant'
+    && speechSupported.value
+    && speechPreference.value.enabled
+    && Boolean(props.content.trim()),
+)
+
+const isSpeakingThisMessage = computed(
+  () => speechSpeaking.value && speechActiveKey.value === speechKey.value,
+)
+
+const showBubbleActions = computed(() => canInspectTrace.value || canSpeak.value)
 
 const formattedTime = computed(() => {
   const date = new Date(props.createdAt)
@@ -61,7 +86,7 @@ const formattedTime = computed(() => {
 })
 
 function handleBubbleClick(): void {
-  if (!canInspectTrace.value) {
+  if (!showBubbleActions.value) {
     return
   }
   actionsRevealed.value = !actionsRevealed.value
@@ -73,6 +98,17 @@ function handleInspectTrace(): void {
   }
   actionsRevealed.value = false
   emit('inspectTrace', props.turnId)
+}
+
+function handleToggleSpeech(): void {
+  if (!canSpeak.value) {
+    return
+  }
+  if (isSpeakingThisMessage.value) {
+    stopSpeech()
+    return
+  }
+  speakMessage(props.content, speechKey.value)
 }
 </script>
 
@@ -165,10 +201,11 @@ function handleInspectTrace(): void {
       </div>
 
       <div
-        v-if="canInspectTrace"
-        class="mt-1 flex items-center px-1"
+        v-if="showBubbleActions"
+        class="mt-1 flex items-center gap-1 px-1"
       >
         <button
+          v-if="canInspectTrace"
           type="button"
           data-testid="inspect-trace-btn"
           class="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-muted transition-opacity hover:text-primary focus:text-primary focus:outline-none"
@@ -180,6 +217,28 @@ function handleInspectTrace(): void {
           @click.stop="handleInspectTrace"
         >
           Inspect trace
+        </button>
+        <button
+          v-if="canSpeak"
+          type="button"
+          data-testid="speak-reply-btn"
+          :aria-label="isSpeakingThisMessage ? 'Stop speaking this reply' : 'Speak this reply'"
+          :aria-pressed="isSpeakingThisMessage"
+          :title="isSpeakingThisMessage ? 'Stop speaking' : 'Speak reply'"
+          class="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-muted transition-opacity hover:text-primary focus:text-primary focus:outline-none"
+          :class="
+            actionsRevealed
+              ? 'opacity-100 pointer-events-auto'
+              : 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto'
+          "
+          @click.stop="handleToggleSpeech"
+        >
+          <UIcon
+            :name="isSpeakingThisMessage ? 'i-lucide-square' : 'i-lucide-volume-2'"
+            class="size-3"
+            aria-hidden="true"
+          />
+          {{ isSpeakingThisMessage ? 'Stop' : 'Speak' }}
         </button>
       </div>
     </div>

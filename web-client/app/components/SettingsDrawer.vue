@@ -35,7 +35,7 @@ import {
   setSkillDisabled,
 } from '~/utils/extensionsClient'
 
-export type SettingsTab = 'appearance' | 'models' | 'memory' | 'devices' | 'autonomy' | 'extensions'
+export type SettingsTab = 'appearance' | 'models' | 'memory' | 'devices' | 'autonomy' | 'extensions' | 'speech'
 
 const open = defineModel<boolean>('open', { default: false })
 const tab = defineModel<SettingsTab>('tab', { default: 'appearance' })
@@ -47,6 +47,7 @@ const TAB_ITEMS = [
   { label: 'Devices', value: 'devices', icon: 'i-lucide-monitor-smartphone', slot: 'devices' },
   { label: 'Autonomy', value: 'autonomy', icon: 'i-lucide-shield-check', slot: 'autonomy' },
   { label: 'Extensions', value: 'extensions', icon: 'i-lucide-puzzle', slot: 'extensions' },
+  { label: 'Voice', value: 'speech', icon: 'i-lucide-volume-2', slot: 'speech' },
 ] satisfies Array<{ label: string, value: SettingsTab, icon: string, slot: string }>
 
 const { client, activeHostUrl, pairedDevice, disconnectHost } = useAuth()
@@ -703,6 +704,22 @@ watch(open, async (isOpen) => {
               :active-host-url="activeHostUrl"
               :authorized-fetch="authorizedFetch"
             />
+          </section>
+        </template>
+
+        <!-- Voice (Device Setting, per-device localStorage) -->
+        <template #speech>
+          <section class="space-y-4">
+            <div>
+              <h2 class="text-base font-semibold">
+                Voice
+              </h2>
+              <p class="text-xs text-muted">
+                Saved on this device only. Speak Purrcy's replies aloud with your browser's built-in voices.
+              </p>
+            </div>
+
+            <SpeechSettings />
           </section>
         </template>
 

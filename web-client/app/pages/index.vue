@@ -31,6 +31,7 @@ const {
   refreshModelSettings,
   refreshAll: refreshProvidersAndModels,
 } = useProviders()
+const { preference: speechPreference, speak: speakReply } = useSpeech()
 
 const settingsOpen = ref(false)
 const settingsTab = ref<SettingsTab>('appearance')
@@ -261,6 +262,49 @@ watch(appMode, (mode) => {
     scrollToBottom()
   }
 })
+
+// Auto-speak only the final assistant reply of a Turn, once the Turn ends.
+// Historical messages, streaming chunks, and user bubbles never trigger speech.
+let sawActiveTurn = false
+let lastAutoSpokenSeq: number | null = null
+watch(
+  activeTurnId,
+  (next) => {
+    if (next) {
+      sawActiveTurn = true
+    }
+  },
+  { flush: 'sync' },
+)
+watch(
+  () => [
+    activeTurnId.value,
+    streamingText.value,
+    messages.value.length,
+    messages.value.at(-1)?.seq ?? null,
+    messages.value.at(-1)?.role ?? null,
+  ] as const,
+  () => {
+    if (activeTurnId.value) {
+      return
+    }
+    if (!sawActiveTurn || streamingText.value) {
+      return
+    }
+    sawActiveTurn = false
+    const last = messages.value.at(-1)
+    if (!last || last.role !== 'assistant' || last.seq === lastAutoSpokenSeq) {
+      return
+    }
+    lastAutoSpokenSeq = last.seq
+    const preference = speechPreference.value
+    if (!preference.enabled || !preference.autoSpeak) {
+      return
+    }
+    speakReply(last.content)
+  },
+  { flush: 'post' },
+)
 
 function handleFilesPicked(files: File[]): void {
   void addImageFiles(files)
