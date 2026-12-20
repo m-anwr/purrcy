@@ -2,8 +2,9 @@
  * Cat sound effects for Companion Mode.
  *
  * Recordings and licenses:
- * - meow.ogg: "Siamese cat meow" by freemaster2 (Wikimedia Commons / Freesound),
- *   CC0 1.0 Universal.
+ * - meow.ogg: "Cute Kitten Meow" by Breviceps (Freesound #448084), CC0 1.0
+ *   Universal / public domain. The author notes it is a human vocal
+ *   performance, not a real cat recording.
  * - purr.ogg: "Whiskers the cat purring while being petted" by Adam Cuerden,
  *   public domain.
  *
@@ -32,8 +33,13 @@ export const MEOW_VOLUME = 0.5
 export const PURR_FADE_IN_MS = 150
 export const PURR_FADE_OUT_MS = 500
 export const PURR_MEOW_COOLDOWN_MS = 4_000
-export const MEOW_MIN_INTERVAL_MS = 180_000
-export const MEOW_MAX_INTERVAL_MS = 360_000
+export const MEOW_MIN_INTERVAL_MS = 90_000
+export const MEOW_MAX_INTERVAL_MS = 240_000
+export const MEOW_RETRY_MIN_DELAY_MS = 5_000
+export const MEOW_RETRY_MAX_DELAY_MS = 15_000
+export const POST_PETTING_MEOW_MIN_DELAY_MS = 1_500
+export const POST_PETTING_MEOW_MAX_DELAY_MS = 4_000
+export const POST_PETTING_MEOW_PROBABILITY = 0.6
 
 const PURR_FADE_STEP_MS = 15
 /** Longer than meow.ogg, so two meows can never overlap back-to-back. */
@@ -54,6 +60,8 @@ let meowTimer: ReturnType<typeof setTimeout> | null = null
 let schedulerWanted = false
 let lastMeowAt: number | null = null
 const activeMeows = new Set<HTMLAudioElement>()
+let postPettingMeowTimer: ReturnType<typeof setTimeout> | null = null
+let pendingPostPettingDelayMs: number | null = null
 
 let unlocked = false
 
@@ -120,9 +128,11 @@ export function updateCatSoundPreference(patch: Partial<CatSoundPreference>): Ca
   if (!next.enabled) {
     haltPurr()
     stopActiveMeows()
+    clearPostPettingMeow()
   }
   else if (!next.meowEnabled) {
     stopActiveMeows()
+    clearPostPettingMeow()
   }
   syncScheduler()
   return { ...next }
@@ -213,6 +223,7 @@ function fadePurrTo(target: number, durationMs: number, onDone?: () => void): vo
 
 function haltPurr(): void {
   clearPurrFade()
+  clearPostPettingMeow()
   if (purrAudio) {
     try {
       purrAudio.pause()
@@ -238,6 +249,7 @@ export function startPurr(): void {
   if (!currentPreference().enabled) {
     return
   }
+  clearPostPettingMeow()
   if (purrState === 'playing') {
     return
   }
@@ -299,6 +311,7 @@ export function stopPurr(): void {
     purrVolume = 0
     purrState = 'idle'
     purrStoppedAt = Date.now()
+    schedulePendingPostPettingMeow()
   })
 }
 
@@ -360,9 +373,83 @@ export function playMeow(): void {
   playElement(element, release)
 }
 
+function randomDelay(minMs: number, maxMs: number): number {
+  const span = Math.max(0, maxMs - minMs)
+  return Math.round(minMs + Math.random() * span)
+}
+
 function nextMeowDelay(): number {
-  const span = Math.max(0, MEOW_MAX_INTERVAL_MS - MEOW_MIN_INTERVAL_MS)
-  return Math.round(MEOW_MIN_INTERVAL_MS + Math.random() * span)
+  return randomDelay(MEOW_MIN_INTERVAL_MS, MEOW_MAX_INTERVAL_MS)
+}
+
+function nextMeowRetryDelay(): number {
+  return randomDelay(MEOW_RETRY_MIN_DELAY_MS, MEOW_RETRY_MAX_DELAY_MS)
+}
+
+function clearPostPettingMeow(): void {
+  if (postPettingMeowTimer !== null) {
+    clearTimeout(postPettingMeowTimer)
+    postPettingMeowTimer = null
+  }
+  pendingPostPettingDelayMs = null
+}
+
+function schedulePendingPostPettingMeow(): void {
+  const delay = pendingPostPettingDelayMs
+  pendingPostPettingDelayMs = null
+  if (delay === null || postPettingMeowTimer !== null) {
+    return
+  }
+  postPettingMeowTimer = setTimeout(onPostPettingMeowTimer, delay)
+}
+
+function onPostPettingMeowTimer(): void {
+  postPettingMeowTimer = null
+  if (!isCatSoundSupported()) {
+    return
+  }
+  const pref = currentPreference()
+  if (!pref.enabled || !pref.meowEnabled) {
+    return
+  }
+  if (purrState !== 'idle') {
+    return
+  }
+  if (lastMeowAt !== null && Date.now() - lastMeowAt < MEOW_BACK_TO_BACK_GUARD_MS) {
+    return
+  }
+  playMeow()
+}
+
+/**
+ * Schedules an optional meow shortly after petting ends. The probability roll
+ * and delay happen now; the timer is anchored to when the purr actually stops
+ * so the meow never talks over the fade-out.
+ */
+export function schedulePostPettingMeow(): void {
+  clearPostPettingMeow()
+  if (!isCatSoundSupported()) {
+    return
+  }
+  const pref = currentPreference()
+  if (!pref.enabled || !pref.meowEnabled) {
+    return
+  }
+  if (Math.random() >= POST_PETTING_MEOW_PROBABILITY) {
+    return
+  }
+  const delay = randomDelay(POST_PETTING_MEOW_MIN_DELAY_MS, POST_PETTING_MEOW_MAX_DELAY_MS)
+  if (purrState === 'stopping') {
+    pendingPostPettingDelayMs = delay
+    return
+  }
+  if (purrState === 'idle') {
+    postPettingMeowTimer = setTimeout(onPostPettingMeowTimer, delay)
+  }
+}
+
+export function cancelPostPettingMeow(): void {
+  clearPostPettingMeow()
 }
 
 function clearSchedulerTimer(): void {
@@ -394,11 +481,11 @@ function canFireScheduledMeow(): boolean {
   return true
 }
 
-function armMeowScheduler(): void {
+function armMeowScheduler(delayMs = nextMeowDelay()): void {
   if (!schedulerAllowed() || meowTimer !== null) {
     return
   }
-  meowTimer = setTimeout(onMeowTimer, nextMeowDelay())
+  meowTimer = setTimeout(onMeowTimer, delayMs)
 }
 
 function onMeowTimer(): void {
@@ -408,8 +495,11 @@ function onMeowTimer(): void {
   }
   if (canFireScheduledMeow()) {
     playMeow()
+    armMeowScheduler()
   }
-  armMeowScheduler()
+  else {
+    armMeowScheduler(nextMeowRetryDelay())
+  }
 }
 
 function syncScheduler(): void {
@@ -420,7 +510,7 @@ function syncScheduler(): void {
   armMeowScheduler()
 }
 
-/** Starts scheduling occasional meows every 3–6 minutes. Idempotent. */
+/** Starts scheduling occasional meows every 1.5–4 minutes. Idempotent. */
 export function startMeowScheduler(): void {
   schedulerWanted = true
   armMeowScheduler()
@@ -429,6 +519,7 @@ export function startMeowScheduler(): void {
 export function stopMeowScheduler(): void {
   schedulerWanted = false
   clearSchedulerTimer()
+  clearPostPettingMeow()
 }
 
 /**
@@ -484,6 +575,7 @@ export function unlockAudio(): void {
  */
 export function resetCatSounds(): void {
   stopMeowScheduler()
+  clearPostPettingMeow()
   clearPurrFade()
   if (purrAudio) {
     try {

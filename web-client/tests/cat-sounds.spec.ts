@@ -8,8 +8,12 @@ import {
   DEFAULT_CAT_SOUND_PREFERENCE,
   MEOW_MAX_INTERVAL_MS,
   MEOW_MIN_INTERVAL_MS,
+  MEOW_RETRY_MAX_DELAY_MS,
+  MEOW_RETRY_MIN_DELAY_MS,
   MEOW_URL,
   MEOW_VOLUME,
+  POST_PETTING_MEOW_MAX_DELAY_MS,
+  POST_PETTING_MEOW_MIN_DELAY_MS,
   PURR_FADE_IN_MS,
   PURR_FADE_OUT_MS,
   PURR_URL,
@@ -280,7 +284,14 @@ describe('meow scheduler', () => {
     vi.useFakeTimers()
   })
 
-  it('fires within the 3-6 minute bounds and never back-to-back', () => {
+  it('uses the new 1.5-4 minute background interval bounds', () => {
+    expect(MEOW_MIN_INTERVAL_MS).toBe(90_000)
+    expect(MEOW_MAX_INTERVAL_MS).toBe(240_000)
+    expect(MEOW_RETRY_MIN_DELAY_MS).toBe(5_000)
+    expect(MEOW_RETRY_MAX_DELAY_MS).toBe(15_000)
+  })
+
+  it('fires within the 1.5-4 minute bounds and never back-to-back', () => {
     const random = vi.spyOn(Math, 'random').mockReturnValue(0)
 
     startMeowScheduler()
@@ -306,7 +317,7 @@ describe('meow scheduler', () => {
     expect(playedMeows()).toHaveLength(before + 1)
   })
 
-  it('skips a scheduled meow while the purr is active', () => {
+  it('skips a scheduled meow while the purr is active and retries shortly after it stops', () => {
     vi.spyOn(Math, 'random').mockReturnValue(0)
     startMeowScheduler()
 
@@ -317,13 +328,14 @@ describe('meow scheduler', () => {
 
     stopPurr()
     vi.advanceTimersByTime(PURR_FADE_OUT_MS)
-    vi.advanceTimersByTime(MEOW_MIN_INTERVAL_MS - 600)
     expect(playedMeows()).toHaveLength(0)
-    vi.advanceTimersByTime(200)
+    vi.advanceTimersByTime(MEOW_RETRY_MIN_DELAY_MS - PURR_FADE_OUT_MS - 1)
+    expect(playedMeows()).toHaveLength(0)
+    vi.advanceTimersByTime(1)
     expect(playedMeows()).toHaveLength(1)
   })
 
-  it('skips a scheduled meow inside the cooldown after the purr stops', () => {
+  it('skips a scheduled meow inside the cooldown after the purr stops and retries in the short window', () => {
     vi.spyOn(Math, 'random').mockReturnValue(0)
     startMeowScheduler()
 
@@ -334,7 +346,9 @@ describe('meow scheduler', () => {
     vi.advanceTimersByTime(500)
     expect(playedMeows()).toHaveLength(0)
 
-    vi.advanceTimersByTime(MEOW_MIN_INTERVAL_MS)
+    vi.advanceTimersByTime(MEOW_RETRY_MIN_DELAY_MS - 1)
+    expect(playedMeows()).toHaveLength(0)
+    vi.advanceTimersByTime(1)
     expect(playedMeows()).toHaveLength(1)
   })
 
@@ -381,6 +395,43 @@ describe('Companion Mode wiring', () => {
     vi.advanceTimersByTime(PURR_FADE_OUT_MS)
     expect(purr.pause).toHaveBeenCalled()
     expect(purr.volume).toBe(0)
+
+    wrapper.unmount()
+  })
+
+  it('meows shortly after petting ends when the 60% roll hits', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    const wrapper = mount(CompanionMascot, {
+      props: { mascotState: 'idle' },
+    })
+
+    await wrapper.find('[data-testid="companion-mascot"]').trigger('pointerdown')
+    vi.advanceTimersByTime(PURR_FADE_IN_MS)
+    window.dispatchEvent(new Event('pointerup'))
+    vi.advanceTimersByTime(PURR_FADE_OUT_MS)
+    const before = playedMeows().length
+
+    vi.advanceTimersByTime(POST_PETTING_MEOW_MIN_DELAY_MS - 100)
+    expect(playedMeows()).toHaveLength(before)
+    vi.advanceTimersByTime(100)
+    expect(playedMeows()).toHaveLength(before + 1)
+
+    wrapper.unmount()
+  })
+
+  it('does not meow after petting when the 60% roll misses', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.99)
+    const wrapper = mount(CompanionMascot, {
+      props: { mascotState: 'idle' },
+    })
+
+    await wrapper.find('[data-testid="companion-mascot"]').trigger('pointerdown')
+    vi.advanceTimersByTime(PURR_FADE_IN_MS)
+    window.dispatchEvent(new Event('pointerup'))
+    vi.advanceTimersByTime(PURR_FADE_OUT_MS)
+    const before = playedMeows().length
+    vi.advanceTimersByTime(POST_PETTING_MEOW_MAX_DELAY_MS + 10_000)
+    expect(playedMeows()).toHaveLength(before)
 
     wrapper.unmount()
   })

@@ -350,7 +350,7 @@ onBeforeUnmount(() => {
         <label class="flex items-center justify-between gap-3 text-sm">
           <span>
             <span class="block font-medium">Occasional meow</span>
-            <span class="block text-xs text-muted">A random meow every 3–6 minutes in Companion Mode.</span>
+            <span class="block text-xs text-muted">A random meow every 1.5–4 minutes in Companion Mode, and sometimes after petting.</span>
           </span>
           <button
             type="button"
