@@ -6,6 +6,7 @@ import type {
   PendingApprovalSnapshot,
   TimelineMessageItem,
 } from '../types/generated/types.gen'
+import { useSpeech } from '../composables/useSpeech'
 import { CHAT_MARKDOWN_OPTIONS, CHAT_MARKDOWN_PLUGINS } from '../utils/chatMarkdown'
 import { POSE_URLS, mascotStateLabel, poseForMascot } from '../utils/companionMascot'
 import {
@@ -149,6 +150,39 @@ const canInspectLatest = computed(() => {
   const msg = latestAssistant.value
   return Boolean(msg && msg.turn_id && props.inspectableAssistantSeqs.has(msg.seq))
 })
+
+const {
+  supported,
+  speaking,
+  activeKey,
+  preference,
+  speak,
+  stop,
+} = useSpeech()
+
+const speechKey = computed(() => `companion:${latestAssistant.value?.seq ?? ''}`)
+
+const canSpeak = computed(
+  () =>
+    Boolean(latestAssistant.value?.content.trim())
+    && supported.value
+    && preference.value.enabled,
+)
+
+const isSpeakingLatest = computed(
+  () => speaking.value && activeKey.value === speechKey.value,
+)
+
+function handleToggleSpeech(): void {
+  if (!canSpeak.value || !latestAssistant.value) {
+    return
+  }
+  if (isSpeakingLatest.value) {
+    stop()
+    return
+  }
+  speak(latestAssistant.value.content, speechKey.value)
+}
 
 const visibleAttachmentDeleteError = computed(() => {
   for (const att of latestAttachments.value) {
@@ -490,16 +524,33 @@ onBeforeUnmount(() => {
             Attachment removed
           </p>
           <div
-            v-if="canInspectLatest && latestAssistant.turn_id"
-            class="mt-3 flex items-center"
+            v-if="canInspectLatest || canSpeak"
+            class="mt-3 flex flex-wrap items-center gap-2"
           >
             <button
+              v-if="canInspectLatest && latestAssistant.turn_id"
               type="button"
               data-testid="companion-inspect-trace"
               class="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-muted transition hover:text-primary focus:text-primary focus:outline-none"
               @click="emit('inspectTrace', latestAssistant.turn_id)"
             >
               Inspect trace
+            </button>
+            <button
+              v-if="canSpeak"
+              type="button"
+              data-testid="companion-sheet-speak-btn"
+              :aria-label="isSpeakingLatest ? 'Stop speaking this reply' : 'Speak this reply'"
+              :aria-pressed="isSpeakingLatest"
+              class="inline-flex items-center gap-1.5 rounded-full border border-default bg-muted px-4 py-1.5 text-xs font-bold text-primary transition hover:bg-elevated active:scale-95"
+              @click="handleToggleSpeech"
+            >
+              <UIcon
+                :name="isSpeakingLatest ? 'i-lucide-square' : 'i-lucide-volume-2'"
+                class="size-3.5"
+                aria-hidden="true"
+              />
+              <span>{{ isSpeakingLatest ? 'Stop' : 'Speak' }}</span>
             </button>
           </div>
         </div>
@@ -665,10 +716,11 @@ onBeforeUnmount(() => {
             {{ captionText }}
           </p>
           <div
-            v-if="hasMore"
-            class="mt-3 flex justify-center"
+            v-if="hasMore || canSpeak"
+            class="mt-3 flex flex-wrap items-center justify-center gap-2"
           >
             <button
+              v-if="hasMore"
               type="button"
               data-testid="read-more-button"
               class="inline-flex items-center gap-1.5 rounded-full border border-default bg-muted px-4 py-1.5 text-xs font-bold text-primary transition hover:bg-elevated active:scale-95"
@@ -679,6 +731,22 @@ onBeforeUnmount(() => {
                 name="i-lucide-arrow-up-right"
                 class="size-3.5"
               />
+            </button>
+            <button
+              v-if="canSpeak"
+              type="button"
+              data-testid="companion-speak-btn"
+              :aria-label="isSpeakingLatest ? 'Stop speaking this reply' : 'Speak this reply'"
+              :aria-pressed="isSpeakingLatest"
+              class="inline-flex items-center gap-1.5 rounded-full border border-default bg-muted px-4 py-1.5 text-xs font-bold text-primary transition hover:bg-elevated active:scale-95"
+              @click="handleToggleSpeech"
+            >
+              <UIcon
+                :name="isSpeakingLatest ? 'i-lucide-square' : 'i-lucide-volume-2'"
+                class="size-3.5"
+                aria-hidden="true"
+              />
+              <span>{{ isSpeakingLatest ? 'Stop' : 'Speak' }}</span>
             </button>
           </div>
         </template>

@@ -1,6 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import MessageComposer from '../app/components/MessageComposer.vue'
 import CompanionView from '../app/components/CompanionView.vue'
 import {
@@ -304,5 +304,177 @@ describe('CompanionView response box', () => {
     expect(providerWrapper.find('[data-testid="stage-action-btn"]').text()).toBe('Configure provider')
     await providerWrapper.find('[data-testid="stage-action-btn"]').trigger('click')
     expect(providerWrapper.emitted('action')).toHaveLength(1)
+  })
+})
+
+class MockUtterance {
+  text: string
+  lang = ''
+  rate = 1
+  pitch = 1
+  voice: unknown = null
+  onend: ((event: Event) => void) | null = null
+  onerror: ((event: Event) => void) | null = null
+
+  constructor(text: string) {
+    this.text = text
+  }
+}
+
+describe('CompanionView speech controls', () => {
+  const baseProps = {
+    paired: true,
+    connectionStatus: 'connected',
+    isOffline: false,
+    isDisconnected: false,
+    missingProvider: false,
+    statusText: 'Ready when you are.',
+    mascotState: 'greeting' as const,
+    activeTurnId: null,
+  }
+
+  const assistantReply = {
+    seq: 2,
+    message_id: 'm2',
+    turn_id: 't1',
+    role: 'assistant' as const,
+    content: '## Full answer\n\nDetails',
+    caption: 'Short caption',
+    created_at: '2026-12-17T00:00:00Z',
+    attachments: [],
+  }
+
+  let speakMock: ReturnType<typeof vi.fn>
+  let cancelMock: ReturnType<typeof vi.fn>
+
+  function installSpeech() {
+    speakMock = vi.fn()
+    cancelMock = vi.fn()
+    Object.defineProperty(window, 'speechSynthesis', {
+      configurable: true,
+      writable: true,
+      value: {
+        getVoices: vi.fn(() => []),
+        speak: speakMock,
+        cancel: cancelMock,
+        pause: vi.fn(),
+        resume: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        speaking: false,
+        pending: false,
+        paused: false,
+      },
+    })
+    vi.stubGlobal('SpeechSynthesisUtterance', MockUtterance)
+  }
+
+  beforeEach(() => {
+    localStorage.clear()
+    installSpeech()
+  })
+
+  afterEach(() => {
+    Reflect.deleteProperty(window, 'speechSynthesis')
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  function mountView(props: Record<string, unknown> = {}) {
+    return mount(CompanionView, {
+      props: { ...baseProps, ...props },
+      global: {
+        stubs: {
+          UIcon: true,
+          UButton: true,
+          Markdown: { props: ['value'], template: '<div class="markdown-stub">{{ value }}</div>' },
+          ApprovalGateCard: true,
+          BackgroundTaskTray: true,
+          AttachmentThumb: true,
+          CompanionMascot: { template: '<div data-testid="companion-mascot-stub" />' },
+        },
+      },
+    })
+  }
+
+  it('renders the speak button in the caption row when speech is supported', () => {
+    const wrapper = mountView({
+      messages: [{ ...assistantReply, caption: null, content: 'Short reply' }],
+    })
+    expect(wrapper.find('[data-testid="read-more-button"]').exists()).toBe(false)
+    const speakButton = wrapper.find('[data-testid="companion-speak-btn"]')
+    expect(speakButton.exists()).toBe(true)
+    expect(speakButton.text()).toContain('Speak')
+    expect(speakButton.attributes('aria-label')).toBe('Speak this reply')
+    expect(speakButton.attributes('aria-pressed')).toBe('false')
+    wrapper.unmount()
+  })
+
+  it('renders the speak button beside Inspect trace inside the reading sheet', async () => {
+    const wrapper = mountView({
+      messages: [assistantReply],
+      inspectableAssistantSeqs: new Set([2]),
+    })
+    await wrapper.find('[data-testid="read-more-button"]').trigger('click')
+    await nextTick()
+    const sheet = wrapper.find('[data-testid="reading-sheet"]')
+    expect(sheet.exists()).toBe(true)
+    expect(sheet.find('[data-testid="companion-inspect-trace"]').exists()).toBe(true)
+    expect(sheet.find('[data-testid="companion-sheet-speak-btn"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('toggles the label from Speak to Stop and speaks the full reply content', async () => {
+    const wrapper = mountView({ messages: [assistantReply] })
+    const speakButton = wrapper.find('[data-testid="companion-speak-btn"]')
+    expect(speakButton.text()).toContain('Speak')
+
+    await speakButton.trigger('click')
+    await nextTick()
+
+    expect(speakButton.text()).toContain('Stop')
+    expect(speakButton.attributes('aria-label')).toBe('Stop speaking this reply')
+    expect(speakButton.attributes('aria-pressed')).toBe('true')
+    expect(speakMock).toHaveBeenCalled()
+    const spoken = speakMock.mock.calls
+      .map(call => (call[0] as MockUtterance).text)
+      .join(' ')
+    expect(spoken).toContain('Full answer')
+    expect(spoken).toContain('Details')
+    expect(spoken).not.toContain('Short caption')
+    wrapper.unmount()
+  })
+
+  it('calls speechSynthesis.cancel() when the Stop button is pressed', async () => {
+    const wrapper = mountView({ messages: [assistantReply] })
+    const speakButton = wrapper.find('[data-testid="companion-speak-btn"]')
+
+    await speakButton.trigger('click')
+    await nextTick()
+    expect(speakButton.text()).toContain('Stop')
+
+    await speakButton.trigger('click')
+    await nextTick()
+
+    expect(cancelMock).toHaveBeenCalled()
+    expect(speakButton.text()).toContain('Speak')
+    expect(speakButton.attributes('aria-pressed')).toBe('false')
+    wrapper.unmount()
+  })
+
+  it('hides speak buttons in both rows when speech is unsupported', async () => {
+    Reflect.deleteProperty(window, 'speechSynthesis')
+    const wrapper = mountView({
+      messages: [assistantReply],
+      inspectableAssistantSeqs: new Set([2]),
+    })
+    expect(wrapper.find('[data-testid="companion-speak-btn"]').exists()).toBe(false)
+
+    await wrapper.find('[data-testid="read-more-button"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="reading-sheet"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="companion-inspect-trace"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="companion-sheet-speak-btn"]').exists()).toBe(false)
+    wrapper.unmount()
   })
 })
