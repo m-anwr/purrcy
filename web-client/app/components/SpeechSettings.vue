@@ -1,6 +1,16 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { useSpeech } from '../composables/useSpeech'
+import {
+  getCatSoundPreference,
+  isCatSoundSupported,
+  playMeow,
+  startPurr,
+  stopPurr,
+  unlockAudio,
+  updateCatSoundPreference,
+  type CatSoundPreference,
+} from '../utils/catSounds'
 
 const SAMPLE_LINE = 'Hello! I am Purrcy. What would you like to do today?'
 
@@ -75,6 +85,71 @@ function togglePreview(): void {
   }
   speak(SAMPLE_LINE, 'speech-preview')
 }
+
+const catSoundSupported = isCatSoundSupported()
+const catSounds = ref<CatSoundPreference>(getCatSoundPreference())
+const testingPurr = ref(false)
+let purrTestTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearPurrTestTimer(): void {
+  if (purrTestTimer !== null) {
+    clearTimeout(purrTestTimer)
+    purrTestTimer = null
+  }
+}
+
+function stopPurrTest(): void {
+  clearPurrTestTimer()
+  if (testingPurr.value) {
+    testingPurr.value = false
+    stopPurr()
+  }
+}
+
+function toggleCatSounds(): void {
+  if (!catSoundSupported) {
+    return
+  }
+  const next = updateCatSoundPreference({ enabled: !catSounds.value.enabled })
+  catSounds.value = next
+  if (!next.enabled) {
+    stopPurrTest()
+  }
+}
+
+function toggleMeow(): void {
+  if (!catSoundSupported) {
+    return
+  }
+  catSounds.value = updateCatSoundPreference({ meowEnabled: !catSounds.value.meowEnabled })
+}
+
+function testPurr(): void {
+  if (!catSoundSupported || !catSounds.value.enabled) {
+    return
+  }
+  unlockAudio()
+  stopPurrTest()
+  testingPurr.value = true
+  startPurr()
+  purrTestTimer = setTimeout(() => {
+    purrTestTimer = null
+    testingPurr.value = false
+    stopPurr()
+  }, 1200)
+}
+
+function testMeow(): void {
+  if (!catSoundSupported || !catSounds.value.enabled || !catSounds.value.meowEnabled) {
+    return
+  }
+  unlockAudio()
+  playMeow()
+}
+
+onBeforeUnmount(() => {
+  stopPurrTest()
+})
 </script>
 
 <template>
@@ -228,5 +303,104 @@ function togglePreview(): void {
       />
       {{ previewSpeaking ? 'Stop' : 'Say something' }}
     </button>
+
+    <div class="space-y-4 border-t border-default pt-4">
+      <div>
+        <h3 class="text-xs font-semibold uppercase tracking-wide text-muted">
+          Cat sounds
+        </h3>
+        <p class="mt-1 text-[11px] text-muted">
+          Purrs while you pet the cat in Companion Mode, plus an occasional meow.
+        </p>
+      </div>
+
+      <div
+        v-if="!catSoundSupported"
+        role="status"
+        data-testid="cat-sounds-unsupported"
+        class="rounded-lg border border-default bg-elevated px-3 py-2 text-xs text-muted"
+      >
+        Cat sounds are not available in this browser.
+      </div>
+
+      <div class="space-y-3">
+        <label class="flex items-center justify-between gap-3 text-sm">
+          <span>
+            <span class="block font-medium">Enable cat sounds</span>
+            <span class="block text-xs text-muted">Purrs on petting and occasional meows.</span>
+          </span>
+          <button
+            type="button"
+            role="switch"
+            :aria-checked="catSounds.enabled"
+            aria-label="Enable cat sounds"
+            :disabled="!catSoundSupported"
+            data-testid="cat-sounds-enabled-toggle"
+            class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border border-default transition-colors disabled:opacity-50"
+            :class="catSounds.enabled ? 'bg-primary' : 'bg-elevated'"
+            @click="toggleCatSounds"
+          >
+            <span
+              class="inline-block size-4 rounded-full bg-default shadow-xs transition-transform"
+              :class="catSounds.enabled ? 'translate-x-5' : 'translate-x-1'"
+            />
+          </button>
+        </label>
+
+        <label class="flex items-center justify-between gap-3 text-sm">
+          <span>
+            <span class="block font-medium">Occasional meow</span>
+            <span class="block text-xs text-muted">A random meow every 3–6 minutes in Companion Mode.</span>
+          </span>
+          <button
+            type="button"
+            role="switch"
+            :aria-checked="catSounds.meowEnabled"
+            aria-label="Enable occasional meow"
+            :disabled="!catSoundSupported || !catSounds.enabled"
+            data-testid="cat-meow-enabled-toggle"
+            class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border border-default transition-colors disabled:opacity-50"
+            :class="catSounds.meowEnabled ? 'bg-primary' : 'bg-elevated'"
+            @click="toggleMeow"
+          >
+            <span
+              class="inline-block size-4 rounded-full bg-default shadow-xs transition-transform"
+              :class="catSounds.meowEnabled ? 'translate-x-5' : 'translate-x-1'"
+            />
+          </button>
+        </label>
+      </div>
+
+      <div class="flex flex-wrap gap-2">
+        <button
+          type="button"
+          :disabled="!catSoundSupported || !catSounds.enabled"
+          data-testid="cat-purr-test-btn"
+          class="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-sm font-medium text-inverted transition-opacity disabled:opacity-50"
+          @click="testPurr"
+        >
+          <UIcon
+            name="i-lucide-volume-2"
+            class="size-4"
+            aria-hidden="true"
+          />
+          Test purr
+        </button>
+        <button
+          type="button"
+          :disabled="!catSoundSupported || !catSounds.enabled || !catSounds.meowEnabled"
+          data-testid="cat-meow-test-btn"
+          class="inline-flex items-center gap-1.5 rounded-lg border border-default bg-elevated px-3 py-1.5 text-sm font-medium text-highlighted transition-opacity disabled:opacity-50"
+          @click="testMeow"
+        >
+          <UIcon
+            name="i-lucide-volume-2"
+            class="size-4"
+            aria-hidden="true"
+          />
+          Test meow
+        </button>
+      </div>
+    </div>
   </div>
 </template>

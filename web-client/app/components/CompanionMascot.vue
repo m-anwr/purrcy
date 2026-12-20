@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { MascotState } from '../types/generated/types.gen'
+import { startPurr, stopPurr, unlockAudio } from '../utils/catSounds'
 import {
   AURA_URL,
   DESK_URL,
@@ -49,6 +50,8 @@ function startPetting(): void {
     clearTimeout(lingerTimer.value)
     lingerTimer.value = null
   }
+  unlockAudio()
+  startPurr()
   if (petted.value) {
     return
   }
@@ -69,6 +72,7 @@ function endPetting(): void {
   if (!petted.value) {
     return
   }
+  stopPurr()
   if (heartInterval.value) {
     clearInterval(heartInterval.value)
     heartInterval.value = null
@@ -108,6 +112,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('pointerup', onPointerUp)
   window.removeEventListener('pointercancel', onPointerUp)
+  stopPurr()
   if (heartInterval.value) {
     clearInterval(heartInterval.value)
   }

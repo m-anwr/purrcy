@@ -7,6 +7,7 @@ import type {
   TimelineMessageItem,
 } from '../types/generated/types.gen'
 import { useSpeech } from '../composables/useSpeech'
+import { startMeowScheduler, stopMeowScheduler } from '../utils/catSounds'
 import { CHAT_MARKDOWN_OPTIONS, CHAT_MARKDOWN_PLUGINS } from '../utils/chatMarkdown'
 import { POSE_URLS, mascotStateLabel, poseForMascot } from '../utils/companionMascot'
 import {
@@ -362,11 +363,13 @@ function onDragEnd(): void {
 
 onMounted(() => {
   window.addEventListener('resize', measureOverflow)
+  startMeowScheduler()
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', measureOverflow)
   cleanupDrag()
+  stopMeowScheduler()
 })
 </script>
 
