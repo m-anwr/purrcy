@@ -113,7 +113,10 @@ class WebPushTransport:
         ttl_seconds: int,
         urgency: str,
     ) -> PushSendResult:
-        headers: dict[str, Any] = {"Urgency": "high" if urgency == "urgent" else "normal"}
+        # Always high: FCM/Chrome defer Urgency: normal messages while the device
+        # is locked or dozing (observed: a timer push arrived only at unlock).
+        # Volume is already bounded by Quiet Hours and the hourly cap.
+        headers: dict[str, Any] = {"Urgency": "high"}
         subscription_info: dict[str, Any] = {
             "endpoint": endpoint,
             "keys": {"p256dh": p256dh, "auth": auth},

@@ -492,6 +492,7 @@ class TestWebPushTransportKeyHandling:
             urgency="normal",
         )
         assert result.ok
+        assert captured["headers"]["Urgency"] == "high"
         key = captured["vapid_private_key"]
         assert isinstance(key, Vapid01)
         headers = cast(Any, key).sign(
