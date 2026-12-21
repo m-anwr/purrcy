@@ -478,6 +478,64 @@ class StandingApprovalRequest(BaseModel):
     value: str = Field(min_length=1, max_length=512)
 
 
+# --- Web Push (ADR-0014) ---
+
+NotificationSource = Literal["approval", "turn", "task_failure", "routine", "test"]
+NotificationUrgency = Literal["normal", "urgent"]
+
+
+class Notification(BaseModel):
+    """Transport-agnostic outbound alert; the Web Push payload is this JSON verbatim.
+
+    A Notification is a wake-up hint pointing at Timeline/snapshot state via ``ref``
+    (a Timeline ``seq`` as string, an ``approval_id``, or a Background Task id),
+    never a durable event log.
+    """
+
+    source: NotificationSource
+    title: str = Field(max_length=80)
+    body: str = Field(max_length=200)
+    ref: str | None = None
+    host_id: str
+    tag: str
+    urgency: NotificationUrgency = "normal"
+    ttl_seconds: int = Field(default=86400, ge=0, le=86400)
+    dedupe_key: str
+    created_at: str
+
+
+class PushVapidKeyResponse(BaseModel):
+    public_key: str
+    host_id: str
+
+
+class PushSubscriptionRequest(BaseModel):
+    endpoint: str = Field(min_length=1, max_length=2048)
+    p256dh: str = Field(min_length=1, max_length=256)
+    auth: str = Field(min_length=1, max_length=256)
+    user_agent: str = Field(default="", max_length=512)
+
+
+class PushSubscriptionResponse(BaseModel):
+    device_id: str
+    registered: bool
+
+
+class PushSettingsResponse(BaseModel):
+    quiet_hours_start: str = "22:00"
+    quiet_hours_end: str = "08:00"
+    rate_limit_per_hour: int = Field(default=6, ge=1, le=60)
+    detail: Literal["full", "private"] = "full"
+    updated_at: str | None = None
+
+
+class PushSettingsUpdateRequest(BaseModel):
+    quiet_hours_start: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    quiet_hours_end: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    rate_limit_per_hour: int = Field(ge=1, le=60)
+    detail: Literal["full", "private"]
+
+
 # --- Client -> Host WebSocket events ---
 
 
@@ -528,6 +586,11 @@ class PingEvent(BaseModel):
     ts: int
 
 
+class ClientPresenceEvent(BaseModel):
+    type: Literal["client.presence"]
+    state: Literal["visible", "hidden"]
+
+
 ClientEvent = Annotated[
     AuthHelloEvent
     | PromptSendEvent
@@ -536,7 +599,8 @@ ClientEvent = Annotated[
     | ApprovalRespondEvent
     | HandoffActionEvent
     | BackgroundCancelEvent
-    | PingEvent,
+    | PingEvent
+    | ClientPresenceEvent,
     Field(discriminator="type"),
 ]
 
@@ -714,7 +778,7 @@ class BackgroundUpdatedEvent(BaseModel):
 
 class SettingsUpdatedEvent(BaseModel):
     type: Literal["settings.updated"]
-    scope: Literal["providers", "model", "autonomy"]
+    scope: Literal["providers", "model", "autonomy", "push"]
 
 
 ServerEvent = Annotated[

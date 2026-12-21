@@ -142,6 +142,18 @@ def main(argv: list[str] | None = None) -> int:
     revoke_parser.add_argument("device_id", type=str, help="Paired Device ID to revoke")
     devices_sub.add_parser("prune", help="Delete all revoked Paired Devices")
 
+    push_parser = subparsers.add_parser("push", help="Manage Web Push (VAPID)")
+    push_sub = push_parser.add_subparsers(dest="push_command", required=True)
+    push_reset_parser = push_sub.add_parser(
+        "reset-keys",
+        help="Rotate VAPID keys (invalidates every Push Subscription on all devices)",
+    )
+    push_reset_parser.add_argument(
+        "--yes",
+        action="store_true",
+        help="Skip the confirmation prompt",
+    )
+
     browser_parser = subparsers.add_parser(
         "browser",
         help="Manage Purrcy browser automation runtime and Browser Profile",
@@ -343,6 +355,31 @@ def main(argv: list[str] | None = None) -> int:
             deleted_count = int(resp.get("deleted_count", 0))
             label = "Paired Device" if deleted_count == 1 else "Paired Devices"
             print(f"Deleted {deleted_count} revoked {label}.")
+            return 0
+
+    if args.command == "push":
+        paths = resolve_paths()
+        if args.push_command == "reset-keys":
+            if not args.yes:
+                answer = input(
+                    "Rotating VAPID keys invalidates every Push Subscription; "
+                    "each device must re-enable notifications. Continue? [y/N] "
+                )
+                if answer.strip().lower() not in ("y", "yes"):
+                    print("Aborted.")
+                    return 1
+            resp = _call_admin_socket(
+                paths.admin_sock,
+                {"action": "push.reset_keys"},
+                "Failed to reset VAPID keys",
+            )
+            if resp is None:
+                return 1
+            deleted = int(resp.get("deleted_subscriptions", 0))
+            print(
+                f"VAPID keys reset; deleted {deleted} Push Subscription(s). "
+                "New keys are generated on next use. Re-enable notifications on each device."
+            )
             return 0
 
     if args.command == "status":

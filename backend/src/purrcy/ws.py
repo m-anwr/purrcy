@@ -17,6 +17,7 @@ from purrcy.contracts import (
     AuthHelloEvent,
     BackgroundCancelEvent,
     ClientEvent,
+    ClientPresenceEvent,
     HandoffActionEvent,
     PingEvent,
     PongEvent,
@@ -37,11 +38,17 @@ class ConnectionManager:
 
     def __init__(self) -> None:
         self._connections: dict[str, set[WebSocket]] = {}
+        self._visible: dict[str, set[WebSocket]] = {}
 
     def register(self, device_id: str, websocket: WebSocket) -> None:
         self._connections.setdefault(device_id, set()).add(websocket)
 
     def unregister(self, device_id: str, websocket: WebSocket) -> None:
+        visible = self._visible.get(device_id)
+        if visible is not None:
+            visible.discard(websocket)
+            if not visible:
+                self._visible.pop(device_id, None)
         sockets = self._connections.get(device_id)
         if not sockets:
             return
@@ -49,8 +56,25 @@ class ConnectionManager:
         if not sockets:
             self._connections.pop(device_id, None)
 
+    def set_presence(self, device_id: str, websocket: WebSocket, state: str) -> None:
+        """Track client.presence so Web Push skips devices actively watching the app."""
+        visible = self._visible.setdefault(device_id, set())
+        if state == "visible":
+            visible.add(websocket)
+        else:
+            visible.discard(websocket)
+            if not visible:
+                self._visible.pop(device_id, None)
+
+    def visible_device_ids(self) -> set[str]:
+        return {device_id for device_id, sockets in self._visible.items() if sockets}
+
+    def connected_device_ids(self) -> set[str]:
+        return set(self._connections)
+
     async def disconnect_device(self, device_id: str) -> None:
         """Immediately close all active WebSockets for a revoked Paired Device."""
+        self._visible.pop(device_id, None)
         sockets = list(self._connections.pop(device_id, set()))
         for ws in sockets:
             with contextlib.suppress(Exception):
@@ -67,6 +91,7 @@ class ConnectionManager:
         """Gracefully close all connected WebSockets on Host Node shutdown."""
         all_sockets = [ws for sockets in list(self._connections.values()) for ws in list(sockets)]
         self._connections.clear()
+        self._visible.clear()
         for ws in all_sockets:
             with contextlib.suppress(Exception):
                 await ws.close(code=1001, reason="Host Node shutting down")
@@ -133,6 +158,8 @@ async def handle_agent_websocket(websocket: WebSocket) -> None:
             if isinstance(event, PingEvent):
                 pong = PongEvent(type="pong", ts=event.ts)
                 await websocket.send_json(pong.model_dump(mode="json"))
+            elif isinstance(event, ClientPresenceEvent):
+                ws_manager.set_presence(device_id, websocket, event.state)
             elif isinstance(event, PromptSendEvent):
                 await turns.submit_prompt(
                     client_msg_id=event.client_msg_id,

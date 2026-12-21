@@ -69,9 +69,7 @@ def _entry(
                 registry_type="npm",
                 identifier="@example/demo-mcp",
                 version="1.2.3",
-                environment_variables=[
-                    McpEnvVar(name="DEMO_API_KEY", required=True, secret=True)
-                ],
+                environment_variables=[McpEnvVar(name="DEMO_API_KEY", required=True, secret=True)],
             )
         ],
         remotes=remotes or [],
@@ -147,9 +145,7 @@ def testparse_registry_server_shapes() -> None:
                 "identifier": "@example/demo",
                 "version": "2.0.0",
                 "runtimeArguments": ["--flag"],
-                "environmentVariables": [
-                    {"name": "KEY", "isRequired": True, "isSecret": True}
-                ],
+                "environmentVariables": [{"name": "KEY", "isRequired": True, "isSecret": True}],
             }
         ],
         "remotes": [

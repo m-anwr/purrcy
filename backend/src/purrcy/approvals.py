@@ -59,6 +59,18 @@ class ApprovalCoordinator:
         self._ws_manager = ws_manager
         self._default_turn_timeout_seconds = default_turn_timeout_seconds
         self._queue: list[_QueuedApproval] = []
+        self._on_approval_opened: Callable[[PendingApprovalSnapshot], Awaitable[None]] | None = None
+
+    def set_on_approval_opened(
+        self, callback: Callable[[PendingApprovalSnapshot], Awaitable[None]] | None
+    ) -> None:
+        """Register a Web Push hook fired once when a new Approval Gate opens."""
+        self._on_approval_opened = callback
+
+    async def _notify_opened(self, snapshot: PendingApprovalSnapshot) -> None:
+        if self._on_approval_opened is not None:
+            with contextlib.suppress(Exception):
+                await self._on_approval_opened(snapshot)
 
     @property
     def has_active_headed_handoff(self) -> bool:
@@ -149,6 +161,9 @@ class ApprovalCoordinator:
         await self._broadcast_request(entry.snapshot)
 
         try:
+            # Inside the guarded block: a cancellation during the push hook must
+            # still remove the gate and broadcast approval.resolved.
+            await self._notify_opened(entry.snapshot)
             decision = await future
         except asyncio.CancelledError:
             self._remove_entry(entry)
@@ -220,6 +235,9 @@ class ApprovalCoordinator:
         await self._broadcast_request(entry.snapshot)
 
         try:
+            # Inside the guarded block: a cancellation during the push hook must
+            # still remove the gate and broadcast approval.resolved.
+            await self._notify_opened(entry.snapshot)
             decision = await future
         except asyncio.CancelledError:
             await self._cleanup_handoff_resources(entry)

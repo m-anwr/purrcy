@@ -913,6 +913,7 @@
             "approval.respond": "#/components/schemas/ApprovalRespondEvent",
             "auth.hello": "#/components/schemas/AuthHelloEvent",
             "background.cancel": "#/components/schemas/BackgroundCancelEvent",
+            "client.presence": "#/components/schemas/ClientPresenceEvent",
             "handoff.action": "#/components/schemas/HandoffActionEvent",
             "ping": "#/components/schemas/PingEvent",
             "prompt.send": "#/components/schemas/PromptSendEvent",
@@ -945,8 +946,34 @@
           },
           {
             "$ref": "#/components/schemas/PingEvent"
+          },
+          {
+            "$ref": "#/components/schemas/ClientPresenceEvent"
           }
         ]
+      },
+      "ClientPresenceEvent": {
+        "properties": {
+          "state": {
+            "enum": [
+              "visible",
+              "hidden"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "type": {
+            "const": "client.presence",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "state"
+        ],
+        "title": "ClientPresenceEvent",
+        "type": "object"
       },
       "DatabaseDiagnostics": {
         "properties": {
@@ -1874,6 +1901,86 @@
         "title": "ModelSettingsUpdateRequest",
         "type": "object"
       },
+      "Notification": {
+        "description": "Transport-agnostic outbound alert; the Web Push payload is this JSON verbatim.\n\nA Notification is a wake-up hint pointing at Timeline/snapshot state via ``ref``\n(a Timeline ``seq`` as string, an ``approval_id``, or a Background Task id),\nnever a durable event log.",
+        "properties": {
+          "body": {
+            "maxLength": 200,
+            "title": "Body",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "dedupe_key": {
+            "title": "Dedupe Key",
+            "type": "string"
+          },
+          "host_id": {
+            "title": "Host Id",
+            "type": "string"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          },
+          "source": {
+            "enum": [
+              "approval",
+              "turn",
+              "task_failure",
+              "routine",
+              "test"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "tag": {
+            "title": "Tag",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 80,
+            "title": "Title",
+            "type": "string"
+          },
+          "ttl_seconds": {
+            "default": 86400,
+            "maximum": 86400.0,
+            "minimum": 0.0,
+            "title": "Ttl Seconds",
+            "type": "integer"
+          },
+          "urgency": {
+            "default": "normal",
+            "enum": [
+              "normal",
+              "urgent"
+            ],
+            "title": "Urgency",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "title",
+          "body",
+          "host_id",
+          "tag",
+          "dedupe_key",
+          "created_at"
+        ],
+        "title": "Notification",
+        "type": "object"
+      },
       "PairRequest": {
         "properties": {
           "code": {
@@ -2536,6 +2643,156 @@
         "title": "ProviderVerifyResponse",
         "type": "object"
       },
+      "PushSettingsResponse": {
+        "properties": {
+          "detail": {
+            "default": "full",
+            "enum": [
+              "full",
+              "private"
+            ],
+            "title": "Detail",
+            "type": "string"
+          },
+          "quiet_hours_end": {
+            "default": "08:00",
+            "title": "Quiet Hours End",
+            "type": "string"
+          },
+          "quiet_hours_start": {
+            "default": "22:00",
+            "title": "Quiet Hours Start",
+            "type": "string"
+          },
+          "rate_limit_per_hour": {
+            "default": 6,
+            "maximum": 60.0,
+            "minimum": 1.0,
+            "title": "Rate Limit Per Hour",
+            "type": "integer"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "title": "PushSettingsResponse",
+        "type": "object"
+      },
+      "PushSettingsUpdateRequest": {
+        "properties": {
+          "detail": {
+            "enum": [
+              "full",
+              "private"
+            ],
+            "title": "Detail",
+            "type": "string"
+          },
+          "quiet_hours_end": {
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+            "title": "Quiet Hours End",
+            "type": "string"
+          },
+          "quiet_hours_start": {
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+            "title": "Quiet Hours Start",
+            "type": "string"
+          },
+          "rate_limit_per_hour": {
+            "maximum": 60.0,
+            "minimum": 1.0,
+            "title": "Rate Limit Per Hour",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "quiet_hours_start",
+          "quiet_hours_end",
+          "rate_limit_per_hour",
+          "detail"
+        ],
+        "title": "PushSettingsUpdateRequest",
+        "type": "object"
+      },
+      "PushSubscriptionRequest": {
+        "properties": {
+          "auth": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Auth",
+            "type": "string"
+          },
+          "endpoint": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "p256dh": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "P256Dh",
+            "type": "string"
+          },
+          "user_agent": {
+            "default": "",
+            "maxLength": 512,
+            "title": "User Agent",
+            "type": "string"
+          }
+        },
+        "required": [
+          "endpoint",
+          "p256dh",
+          "auth"
+        ],
+        "title": "PushSubscriptionRequest",
+        "type": "object"
+      },
+      "PushSubscriptionResponse": {
+        "properties": {
+          "device_id": {
+            "title": "Device Id",
+            "type": "string"
+          },
+          "registered": {
+            "title": "Registered",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "device_id",
+          "registered"
+        ],
+        "title": "PushSubscriptionResponse",
+        "type": "object"
+      },
+      "PushVapidKeyResponse": {
+        "properties": {
+          "host_id": {
+            "title": "Host Id",
+            "type": "string"
+          },
+          "public_key": {
+            "title": "Public Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "public_key",
+          "host_id"
+        ],
+        "title": "PushVapidKeyResponse",
+        "type": "object"
+      },
       "QdrantDiagnostics": {
         "properties": {
           "error": {
@@ -2805,7 +3062,8 @@
             "enum": [
               "providers",
               "model",
-              "autonomy"
+              "autonomy",
+              "push"
             ],
             "title": "Scope",
             "type": "string"
@@ -5312,6 +5570,198 @@
         "summary": "Verify Provider",
         "tags": [
           "providers"
+        ]
+      }
+    },
+    "/api/push/settings": {
+      "get": {
+        "operationId": "getPushSettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushSettingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Push Settings",
+        "tags": [
+          "push"
+        ]
+      },
+      "put": {
+        "operationId": "updatePushSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushSettingsUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushSettingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Push Settings",
+        "tags": [
+          "push"
+        ]
+      }
+    },
+    "/api/push/subscription": {
+      "delete": {
+        "operationId": "deletePushSubscription",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushSubscriptionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Push Subscription",
+        "tags": [
+          "push"
+        ]
+      },
+      "put": {
+        "operationId": "registerPushSubscription",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushSubscriptionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushSubscriptionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Register Push Subscription",
+        "tags": [
+          "push"
+        ]
+      }
+    },
+    "/api/push/test": {
+      "post": {
+        "operationId": "sendTestPush",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Notification"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Send Test Push",
+        "tags": [
+          "push"
+        ]
+      }
+    },
+    "/api/push/vapid-key": {
+      "get": {
+        "operationId": "getPushVapidKey",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushVapidKeyResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Push Vapid Key",
+        "tags": [
+          "push"
         ]
       }
     },

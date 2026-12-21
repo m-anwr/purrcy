@@ -15,6 +15,11 @@ import {
   fetchTurnTrace,
 } from '~/utils/tracesClient'
 import { MAX_ATTACHMENTS } from '~/utils/attachmentsClient'
+import {
+  clearStaleNotifications,
+  getStoredPushHost,
+  retryPendingPushRegistration,
+} from '~/utils/pushNotifications'
 import { canMoveTurnToBackground, getInspectableAssistantSeqs } from '~/utils/timeline'
 import MessageComposer from '~/components/MessageComposer.vue'
 import CompanionView from '~/components/CompanionView.vue'
@@ -35,6 +40,7 @@ const { preference: speechPreference, speak: speakReply } = useSpeech()
 
 const settingsOpen = ref(false)
 const settingsTab = ref<SettingsTab>('appearance')
+const route = useRoute()
 function openSettings(tab: SettingsTab = 'appearance'): void {
   settingsTab.value = tab
   settingsOpen.value = true
@@ -101,17 +107,23 @@ const composerBlockedByMissingProvider = computed(() =>
 onMounted(() => {
   if (pairedDevice.value) {
     void refreshProvidersAndModels()
+    void retryPendingPushRegistration({
+      hostUrl: activeHostUrl.value,
+      authorizedFetch: authFetch,
+    })
+  }
+  const initialRef = typeof route.query.ref === 'string' ? route.query.ref : null
+  const refHostId = typeof route.query.host_id === 'string' ? route.query.host_id : null
+  const storedHost = typeof localStorage !== 'undefined' ? getStoredPushHost(localStorage) : null
+  // Ignore deep links minted for a different Host Node than this browser's push host.
+  if (initialRef && (!refHostId || !storedHost || refHostId === storedHost.hostId)) {
+    handleNotificationRef(initialRef)
+  }
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', onServiceWorkerMessage)
+    void clearStalePushNotifications()
   }
 })
-
-watch(
-  () => [activeHostUrl.value, pairedDevice.value?.deviceId ?? null] as const,
-  ([, deviceId]) => {
-    if (deviceId) {
-      void refreshProvidersAndModels()
-    }
-  },
-)
 
 watch(draft, (value) => {
   saveComposerDraft(value)
@@ -119,6 +131,7 @@ watch(draft, (value) => {
 
 const {
   messages,
+  latestSeq,
   activeTurnId,
   streamingText,
   mascotState,
@@ -163,6 +176,79 @@ const {
     // 'autonomy': the Autonomy settings card reloads when opened.
   },
 })
+
+const pendingDeepLinkRef = ref<string | null>(null)
+
+function handleNotificationRef(ref: string | null): void {
+  if (!ref) return
+  if (/^\d+$/.test(ref)) {
+    pendingDeepLinkRef.value = ref
+    setAppMode('chat')
+    void nextTick(() => scrollToDeepLink())
+  } else if (ref.startsWith('bg_')) {
+    openBackgroundTaskTrace(ref)
+  }
+  // apr_ refs need no routing: Approval Gates surface via session.snapshot.
+}
+
+function scrollToDeepLink(): void {
+  const ref = pendingDeepLinkRef.value
+  if (!ref) return
+  const el = timelineScrollEl.value?.querySelector(`[data-seq="${ref}"]`)
+  if (el) {
+    el.scrollIntoView({ block: 'center' })
+    pendingDeepLinkRef.value = null
+  }
+}
+
+function onServiceWorkerMessage(event: MessageEvent): void {
+  const data = event.data as { type?: string, ref?: string | null } | null
+  if (data?.type === 'purrcy:notification-click') {
+    handleNotificationRef(data.ref ?? null)
+  }
+}
+
+async function clearStalePushNotifications(): Promise<void> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return
+  try {
+    const registration = await navigator.serviceWorker.ready
+    await clearStaleNotifications(
+      registration,
+      latestSeq.value,
+      new Set(pendingApprovals.value.map((item) => item.approval_id)),
+    )
+  } catch {
+    // No active service worker (dev mode); nothing to clean up.
+  }
+}
+
+watch(
+  () =>
+    [latestSeq.value, pendingApprovals.value.map((item) => item.approval_id).join(',')] as const,
+  () => {
+    void clearStalePushNotifications()
+  },
+)
+
+watch(
+  () => [messages.value.length, pendingDeepLinkRef.value] as const,
+  () => {
+    if (pendingDeepLinkRef.value) {
+      void nextTick(() => scrollToDeepLink())
+    }
+  },
+  { flush: 'post' },
+)
+
+watch(
+  () => [activeHostUrl.value, pairedDevice.value?.deviceId ?? null] as const,
+  ([, deviceId]) => {
+    if (deviceId) {
+      void refreshProvidersAndModels()
+    }
+  },
+)
+
 
 const {
   composerImages,
@@ -247,6 +333,9 @@ watch(timelineContentEl, (el) => {
 
 onBeforeUnmount(() => {
   contentObserver?.disconnect()
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    navigator.serviceWorker.removeEventListener('message', onServiceWorkerMessage)
+  }
 })
 
 watch(
@@ -648,6 +737,7 @@ const effectiveActiveBackgroundTasks = computed(() =>
         <TimelineBubble
           v-for="msg in messages"
           :key="msg.seq"
+          :seq="msg.seq"
           :role="msg.role"
           :content="msg.content"
           :created-at="msg.created_at"

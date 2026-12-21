@@ -659,24 +659,29 @@ watch(open, async (isOpen) => {
               </UButton>
             </div>
 
-            <DevicesHostSettings
-              v-else
-              :active-host-url="activeHostUrl"
-              :current-device-id="pairedDevice.deviceId"
-              :diagnostics="diagnostics"
-              :loading-diagnostics="loadingDiagnostics"
-              :diagnostics-error="diagnosticsError"
-              :devices="devices"
-              :loading-devices="loading"
-              :revoking-id="revokingId"
-              :pruning-revoked="pruningRevoked"
-              :devices-error="errorMessage"
-              :on-refresh="refreshDevicesAndDiagnostics"
-              :on-revoke-device="handleRevoke"
-              :on-prune-revoked="handlePruneRevoked"
-              :on-update-host-url="handleUpdateHostUrl"
-              :on-disconnect-host="handleDisconnectHost"
-            />
+            <template v-else>
+              <PushNotificationsCard
+                :active-host-url="activeHostUrl"
+                :authorized-fetch="(hostUrl: string, path: string, init?: RequestInit) => client.authorizedFetch(hostUrl, path, init)"
+              />
+              <DevicesHostSettings
+                :active-host-url="activeHostUrl"
+                :current-device-id="pairedDevice.deviceId"
+                :diagnostics="diagnostics"
+                :loading-diagnostics="loadingDiagnostics"
+                :diagnostics-error="diagnosticsError"
+                :devices="devices"
+                :loading-devices="loading"
+                :revoking-id="revokingId"
+                :pruning-revoked="pruningRevoked"
+                :devices-error="errorMessage"
+                :on-refresh="refreshDevicesAndDiagnostics"
+                :on-revoke-device="handleRevoke"
+                :on-prune-revoked="handlePruneRevoked"
+                :on-update-host-url="handleUpdateHostUrl"
+                :on-disconnect-host="handleDisconnectHost"
+              />
+            </template>
           </section>
         </template>
 

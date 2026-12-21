@@ -11,6 +11,7 @@ from purrcy.browser_handoff import HeadedBrowserLauncher
 from purrcy.llm import LiteLLMRouter, LLMStreamItem
 from purrcy.mcp_client import McpClientManagerProtocol
 from purrcy.providers import HttpProviderDiscoveryClient, ProviderDiscoveryClient
+from purrcy.push import NotificationTransport
 
 
 @runtime_checkable
@@ -241,6 +242,7 @@ class HostNodeDeps:
     approval_timeout_seconds: float = 300.0
     mcp_client_manager: McpClientManagerProtocol | None = None
     headed_browser_launcher: HeadedBrowserLauncher | None = None
+    push_transport: NotificationTransport | None = None
 
 
 def build_production_deps(env: Mapping[str, str] | None = None) -> HostNodeDeps:

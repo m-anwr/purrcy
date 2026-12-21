@@ -83,6 +83,12 @@ enabled = true
 [mcp]
 enabled = true
 
+[push]
+enabled = true
+# VAPID JWT "sub" claim: a contact URL or mailto the push services can reach.
+# Defaults to a non-PII project URL; override with your own contact if desired.
+subject = "https://app.purrcy.ai"
+
 [logging]
 level = "INFO"
 to_file = true
@@ -161,6 +167,11 @@ class McpConfig(BaseModel):
     enabled: bool = True
 
 
+class PushConfig(BaseModel):
+    enabled: bool = True
+    subject: str = "https://app.purrcy.ai"
+
+
 class LoggingConfig(BaseModel):
     level: str = "INFO"
     to_file: bool = True
@@ -178,6 +189,7 @@ class HostConfig(BaseModel):
     web: WebConfig = Field(default_factory=WebConfig)
     skills: SkillsConfig = Field(default_factory=SkillsConfig)
     mcp: McpConfig = Field(default_factory=McpConfig)
+    push: PushConfig = Field(default_factory=PushConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
 
 
@@ -231,6 +243,8 @@ _ENV_MAP: dict[str, tuple[str, str, type[Any]]] = {
     "PURRCY_WEB_TIER3_ENABLED": ("web", "tier3_enabled", bool),
     "PURRCY_SKILLS_ENABLED": ("skills", "enabled", bool),
     "PURRCY_MCP_ENABLED": ("mcp", "enabled", bool),
+    "PURRCY_PUSH_ENABLED": ("push", "enabled", bool),
+    "PURRCY_PUSH_SUBJECT": ("push", "subject", str),
     "PURRCY_LOGGING_LEVEL": ("logging", "level", str),
     "PURRCY_LOGGING_TO_FILE": ("logging", "to_file", bool),
 }

@@ -68,6 +68,7 @@ from purrcy.contracts import (
     MemoryUpdateRequest,
     ModelSettingsResponse,
     ModelSettingsUpdateRequest,
+    Notification,
     PairRequest,
     ProviderCreateRequest,
     ProviderInfo,
@@ -76,6 +77,11 @@ from purrcy.contracts import (
     ProviderModelsResponse,
     ProviderVerifyRequest,
     ProviderVerifyResponse,
+    PushSettingsResponse,
+    PushSettingsUpdateRequest,
+    PushSubscriptionRequest,
+    PushSubscriptionResponse,
+    PushVapidKeyResponse,
     RefreshRequest,
     RollingSummaryResponse,
     SettingsUpdatedEvent,
@@ -105,6 +111,7 @@ from purrcy.mcp_servers import McpServerService
 from purrcy.memory import RollingSummaryService
 from purrcy.paths import HostPaths, resolve_paths
 from purrcy.providers import ProviderSettingsService
+from purrcy.push import PushEndpointError, PushService, PushSubscriptionMissingError
 from purrcy.secrets import SecretStoreError
 from purrcy.shell_policy import SAFE_COMMANDS
 from purrcy.skills import SkillInstallError, SkillManager
@@ -162,6 +169,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
         tunnel_supervisor: TunnelSupervisor | None = None
         turns: TurnOrchestrator | None = None
         approvals: ApprovalCoordinator | None = None
+        push_service: PushService | None = None
         background_tasks: BackgroundTaskManager | None = None
         mcp_client: McpClientManagerProtocol | None = None
         browser_lease: BrowserLeaseManager | None = None
@@ -201,10 +209,24 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             ):
                 retention_task = asyncio.create_task(_retention_loop())
 
+            push = PushService(
+                db=db,
+                secret_store=resolved_deps.secret_store,
+                ws_manager=ws_manager,
+                config=config.push,
+                transport=resolved_deps.push_transport,
+                trace_logger=trace_logger,
+            )
+            push_service = push
+
+            async def _on_device_revoked(device_id: str) -> None:
+                await ws_manager.disconnect_device(device_id)
+                await push.delete_subscription(device_id)
+
             auth = AuthService(
                 db=db,
                 secret_store=resolved_deps.secret_store,
-                on_device_revoked=ws_manager.disconnect_device,
+                on_device_revoked=_on_device_revoked,
             )
             auth.ensure_signing_key()
             rolling_summary = RollingSummaryService(
@@ -345,6 +367,17 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 tier2_extractor=tier2_extractor,
                 attachments=attachments,
             )
+            approvals.set_on_approval_opened(push.notify_approval_opened)
+            background_tasks.set_on_task_failed(
+                lambda task_id, title, status, error: push.notify_task_failed(
+                    task_id=task_id, title=title, status=status, error_message=error
+                )
+            )
+            turns.set_on_final_assistant_message(
+                lambda item, task_ids: push.notify_turn_message(item, reactive_task_ids=task_ids)
+            )
+
+            app.state.push = push
 
             async def _broadcast_settings_update(event: SettingsUpdatedEvent) -> None:
                 await ws_manager.broadcast_json(event.model_dump(mode="json"))
@@ -416,6 +449,10 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 released = browser_lease.release(owner)
                 return {"ok": True, "released": released}
 
+            async def _reset_push_keys() -> dict[str, Any]:
+                deleted = await push.reset_keys()
+                return {"ok": True, "deleted_subscriptions": deleted}
+
             admin_server = AdminSocketServer(
                 sock_path=paths.admin_sock,
                 auth=auth,
@@ -424,6 +461,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 get_diagnostics=_get_diagnostics,
                 acquire_browser_lease=_acquire_browser_lease,
                 release_browser_lease=_release_browser_lease,
+                reset_push_keys=_reset_push_keys,
             )
             await admin_server.start()
 
@@ -472,6 +510,8 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                     await background_tasks.shutdown()
                 if approvals is not None:
                     approvals.shutdown()
+                if push_service is not None:
+                    push_service.shutdown()
                 if mcp_client is not None:
                     await mcp_client.shutdown()
             finally:
@@ -663,6 +703,109 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             before_seq=before_seq,
             limit=limit,
         )
+
+    @app.get(
+        "/api/push/vapid-key",
+        response_model=PushVapidKeyResponse,
+        operation_id="getPushVapidKey",
+        tags=["push"],
+    )
+    async def get_push_vapid_key(
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> PushVapidKeyResponse:
+        push: PushService = request.app.state.push
+        if not request.app.state.config.push.enabled:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND, "Web Push is disabled on this Host Node."
+            )
+        return await push.ensure_vapid_keys()
+
+    @app.put(
+        "/api/push/subscription",
+        response_model=PushSubscriptionResponse,
+        operation_id="registerPushSubscription",
+        tags=["push"],
+    )
+    async def register_push_subscription(
+        body: PushSubscriptionRequest,
+        request: Request,
+        device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> PushSubscriptionResponse:
+        push: PushService = request.app.state.push
+        try:
+            await push.upsert_subscription(
+                device_id=device_id,
+                endpoint=body.endpoint,
+                p256dh=body.p256dh,
+                auth=body.auth,
+                user_agent=body.user_agent,
+            )
+        except PushEndpointError as exc:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+        return PushSubscriptionResponse(device_id=device_id, registered=True)
+
+    @app.delete(
+        "/api/push/subscription",
+        response_model=PushSubscriptionResponse,
+        operation_id="deletePushSubscription",
+        tags=["push"],
+    )
+    async def delete_push_subscription(
+        request: Request,
+        device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> PushSubscriptionResponse:
+        push: PushService = request.app.state.push
+        deleted = await push.delete_subscription(device_id)
+        return PushSubscriptionResponse(device_id=device_id, registered=deleted)
+
+    @app.post(
+        "/api/push/test",
+        response_model=Notification,
+        operation_id="sendTestPush",
+        tags=["push"],
+    )
+    async def send_test_push(
+        request: Request,
+        device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> Notification:
+        push: PushService = request.app.state.push
+        try:
+            return await push.send_test(device_id)
+        except PushSubscriptionMissingError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+
+    @app.get(
+        "/api/push/settings",
+        response_model=PushSettingsResponse,
+        operation_id="getPushSettings",
+        tags=["push"],
+    )
+    async def get_push_settings(
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> PushSettingsResponse:
+        push: PushService = request.app.state.push
+        return await push.get_settings()
+
+    @app.put(
+        "/api/push/settings",
+        response_model=PushSettingsResponse,
+        operation_id="updatePushSettings",
+        tags=["push"],
+    )
+    async def update_push_settings(
+        body: PushSettingsUpdateRequest,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> PushSettingsResponse:
+        push: PushService = request.app.state.push
+        settings = await push.update_settings(body)
+        ws_manager: ConnectionManager = request.app.state.ws_manager
+        await ws_manager.broadcast_json(
+            SettingsUpdatedEvent(type="settings.updated", scope="push").model_dump(mode="json")
+        )
+        return settings
 
     @app.post(
         "/api/attachments",

@@ -285,11 +285,18 @@ class BackgroundTaskManager:
         self._browser_traces_dir = browser_traces_dir
         self._trace_logger = trace_logger
         self._on_task_finished = on_task_finished
+        self._on_task_failed: Callable[[str, str, str, str | None], Awaitable[None]] | None = None
         self._active: dict[str, _RunningBackgroundTask] = {}
         self._shutting_down = False
 
     def set_on_task_finished(self, callback: Callable[[], Awaitable[None]] | None) -> None:
         self._on_task_finished = callback
+
+    def set_on_task_failed(
+        self, callback: Callable[[str, str, str, str | None], Awaitable[None]] | None
+    ) -> None:
+        """Register a Web Push hook for failed/timed-out tasks (task_id, title, status, error)."""
+        self._on_task_failed = callback
 
     @property
     def max_concurrent(self) -> int:
@@ -1821,6 +1828,22 @@ class BackgroundTaskManager:
             except Exception:
                 logger.exception(
                     "Failed to trigger completion callback for Background Task %s", task_id
+                )
+
+        if notify and status in ("failed", "timed_out") and self._on_task_failed is not None:
+            title = running_entry.snapshot.title if running_entry is not None else ""
+            if not title:
+                cursor = await self._db.connection.execute(
+                    "SELECT title FROM background_tasks WHERE id = ?", (task_id,)
+                )
+                row = await cursor.fetchone()
+                await cursor.close()
+                title = str(row["title"]) if row is not None else task_id
+            try:
+                await self._on_task_failed(task_id, title, status, sanitized_error)
+            except Exception:
+                logger.exception(
+                    "Failed to trigger failure callback for Background Task %s", task_id
                 )
 
     async def _finalize_agent_task(

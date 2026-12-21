@@ -40,7 +40,7 @@ export interface RealtimeSessionOptions {
   onStateChange?: (snapshot: RealtimeSessionSnapshot) => void
   onRestoreComposerDraft?: (text: string) => void
   onClearRestoredDraft?: (expectedText: string) => void
-  onSettingsUpdated?: (scope: 'providers' | 'model' | 'autonomy') => void
+  onSettingsUpdated?: (scope: 'providers' | 'model' | 'autonomy' | 'push') => void
   random?: () => number
   generateId?: () => string
   timers?: {
@@ -417,10 +417,17 @@ export class RealtimeSession {
   }
 
   handleVisibilityChange(visible: boolean): void {
+    if (this.connectionStatus === 'connected') {
+      this.sendPresence(visible)
+    }
     if (visible && this.canAutoReconnect()) {
       this.clearReconnectTimer()
       this.connect()
     }
+  }
+
+  private sendPresence(visible: boolean): void {
+    this.sendWsEvent({ type: 'client.presence', state: visible ? 'visible' : 'hidden' })
   }
 
   private canAutoReconnect(): boolean {
@@ -478,6 +485,7 @@ export class RealtimeSession {
         } else if (event.latest_seq > localLatest) {
           void this.fetchTimeline(localLatest > 0 ? { afterSeq: localLatest } : {})
         }
+        this.sendPresence(typeof document === 'undefined' || document.visibilityState === 'visible')
         this.emitState()
         return
       }

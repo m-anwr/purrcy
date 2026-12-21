@@ -456,9 +456,7 @@ class TestApprovalGateAndAllowlist:
                 )
         assert not (workdir / "c.txt").exists()
 
-    def test_auto_level_judge_allows_gated_command_and_records_reason(
-        self, tmp_path: Path
-    ) -> None:
+    def test_auto_level_judge_allows_gated_command_and_records_reason(self, tmp_path: Path) -> None:
         workdir = tmp_path / "workspace"
         workdir.mkdir()
 

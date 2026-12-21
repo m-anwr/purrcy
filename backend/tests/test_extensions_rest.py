@@ -77,9 +77,7 @@ def _client(tmp_path: Path, *, seed_skill: bool = False, seed_mcp: bool = False)
         _seed_skill(home, "demo-skill")
     if seed_mcp:
         _seed_mcp(home)
-    app = create_app(
-        _make_deps(home, _RoleRecordingLLMRouter(), FakeMcpClientManager())
-    )
+    app = create_app(_make_deps(home, _RoleRecordingLLMRouter(), FakeMcpClientManager()))
     client = TestClient(app)
     client.__enter__()
     headers = {"Authorization": f"Bearer {_pair(client, app)}"}

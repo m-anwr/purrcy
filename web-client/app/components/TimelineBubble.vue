@@ -10,6 +10,7 @@ const props = withDefaults(
     role: 'user' | 'assistant'
     content: string
     createdAt: string
+    seq?: number | null
     turnId?: string | null
     showInspectTrace?: boolean
     attachments?: AttachmentItem[]
@@ -19,6 +20,7 @@ const props = withDefaults(
     attachmentDeleteErrors?: Record<string, string>
   }>(),
   {
+    seq: null,
     turnId: null,
     showInspectTrace: true,
     attachments: () => [],
@@ -117,6 +119,7 @@ function handleToggleSpeech(): void {
     class="group flex w-full"
     :class="role === 'user' ? 'justify-end' : 'justify-start'"
     :data-role="role"
+    :data-seq="seq ?? undefined"
   >
     <div
       class="flex max-w-[86%] flex-col sm:max-w-[75%]"

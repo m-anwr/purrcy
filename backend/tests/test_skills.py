@@ -132,7 +132,7 @@ def test_parse_frontmatter_flat_and_quoted() -> None:
     assert name == "demo-skill"
     assert description == "A demo skill for tests."
     assert body.startswith("# Demo Skill")
-    quoted = '---\nname: "x-y"\ndescription: \'Has: colon\'\n---\nBody'
+    quoted = "---\nname: \"x-y\"\ndescription: 'Has: colon'\n---\nBody"
     name, description, _ = parse_skill_frontmatter(quoted)
     assert name == "x-y"
     assert description == "Has: colon"
@@ -379,9 +379,7 @@ async def test_tool_schemas_and_catalog_block(tmp_path: Path) -> None:
     manager = _manager(tmp_path)
     _write_skill(manager.skills_dir, "demo-skill")
     runner = _runner(tmp_path, manager)
-    foreground = {
-        schema["function"]["name"] for schema in runner.get_foreground_tool_schemas()
-    }
+    foreground = {schema["function"]["name"] for schema in runner.get_foreground_tool_schemas()}
     agent = {schema["function"]["name"] for schema in runner.get_agent_task_tool_schemas()}
     assert {"skill_load", "skill_search", "skill_install"} <= foreground
     assert "skill_load" in agent

@@ -465,7 +465,23 @@ export type ClientEvent = ({
     type: 'background.cancel';
 } & BackgroundCancelEvent) | ({
     type: 'ping';
-} & PingEvent);
+} & PingEvent) | ({
+    type: 'client.presence';
+} & ClientPresenceEvent);
+
+/**
+ * ClientPresenceEvent
+ */
+export type ClientPresenceEvent = {
+    /**
+     * State
+     */
+    state: 'visible' | 'hidden';
+    /**
+     * Type
+     */
+    type: 'client.presence';
+};
 
 /**
  * DatabaseDiagnostics
@@ -1025,6 +1041,57 @@ export type ModelSettingsUpdateRequest = {
 };
 
 /**
+ * Notification
+ * Transport-agnostic outbound alert; the Web Push payload is this JSON verbatim.
+ *
+ * A Notification is a wake-up hint pointing at Timeline/snapshot state via ``ref``
+ * (a Timeline ``seq`` as string, an ``approval_id``, or a Background Task id),
+ * never a durable event log.
+ */
+export type Notification = {
+    /**
+     * Body
+     */
+    body: string;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Dedupe Key
+     */
+    dedupe_key: string;
+    /**
+     * Host Id
+     */
+    host_id: string;
+    /**
+     * Ref
+     */
+    ref?: string | null;
+    /**
+     * Source
+     */
+    source: 'approval' | 'turn' | 'task_failure' | 'routine' | 'test';
+    /**
+     * Tag
+     */
+    tag: string;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Ttl Seconds
+     */
+    ttl_seconds?: number;
+    /**
+     * Urgency
+     */
+    urgency?: 'normal' | 'urgent';
+};
+
+/**
  * PairRequest
  */
 export type PairRequest = {
@@ -1369,6 +1436,104 @@ export type ProviderVerifyResponse = {
 };
 
 /**
+ * PushSettingsResponse
+ */
+export type PushSettingsResponse = {
+    /**
+     * Detail
+     */
+    detail?: 'full' | 'private';
+    /**
+     * Quiet Hours End
+     */
+    quiet_hours_end?: string;
+    /**
+     * Quiet Hours Start
+     */
+    quiet_hours_start?: string;
+    /**
+     * Rate Limit Per Hour
+     */
+    rate_limit_per_hour?: number;
+    /**
+     * Updated At
+     */
+    updated_at?: string | null;
+};
+
+/**
+ * PushSettingsUpdateRequest
+ */
+export type PushSettingsUpdateRequest = {
+    /**
+     * Detail
+     */
+    detail: 'full' | 'private';
+    /**
+     * Quiet Hours End
+     */
+    quiet_hours_end: string;
+    /**
+     * Quiet Hours Start
+     */
+    quiet_hours_start: string;
+    /**
+     * Rate Limit Per Hour
+     */
+    rate_limit_per_hour: number;
+};
+
+/**
+ * PushSubscriptionRequest
+ */
+export type PushSubscriptionRequest = {
+    /**
+     * Auth
+     */
+    auth: string;
+    /**
+     * Endpoint
+     */
+    endpoint: string;
+    /**
+     * P256Dh
+     */
+    p256dh: string;
+    /**
+     * User Agent
+     */
+    user_agent?: string;
+};
+
+/**
+ * PushSubscriptionResponse
+ */
+export type PushSubscriptionResponse = {
+    /**
+     * Device Id
+     */
+    device_id: string;
+    /**
+     * Registered
+     */
+    registered: boolean;
+};
+
+/**
+ * PushVapidKeyResponse
+ */
+export type PushVapidKeyResponse = {
+    /**
+     * Host Id
+     */
+    host_id: string;
+    /**
+     * Public Key
+     */
+    public_key: string;
+};
+
+/**
  * QdrantDiagnostics
  */
 export type QdrantDiagnostics = {
@@ -1522,7 +1687,7 @@ export type SettingsUpdatedEvent = {
     /**
      * Scope
      */
-    scope: 'providers' | 'model' | 'autonomy';
+    scope: 'providers' | 'model' | 'autonomy' | 'push';
     /**
      * Type
      */
@@ -2966,6 +3131,120 @@ export type VerifyProviderResponses = {
 };
 
 export type VerifyProviderResponse = VerifyProviderResponses[keyof VerifyProviderResponses];
+
+export type GetPushSettingsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/push/settings';
+};
+
+export type GetPushSettingsResponses = {
+    /**
+     * Successful Response
+     */
+    200: PushSettingsResponse;
+};
+
+export type GetPushSettingsResponse = GetPushSettingsResponses[keyof GetPushSettingsResponses];
+
+export type UpdatePushSettingsData = {
+    body: PushSettingsUpdateRequest;
+    path?: never;
+    query?: never;
+    url: '/api/push/settings';
+};
+
+export type UpdatePushSettingsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type UpdatePushSettingsError = UpdatePushSettingsErrors[keyof UpdatePushSettingsErrors];
+
+export type UpdatePushSettingsResponses = {
+    /**
+     * Successful Response
+     */
+    200: PushSettingsResponse;
+};
+
+export type UpdatePushSettingsResponse = UpdatePushSettingsResponses[keyof UpdatePushSettingsResponses];
+
+export type DeletePushSubscriptionData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/push/subscription';
+};
+
+export type DeletePushSubscriptionResponses = {
+    /**
+     * Successful Response
+     */
+    200: PushSubscriptionResponse;
+};
+
+export type DeletePushSubscriptionResponse = DeletePushSubscriptionResponses[keyof DeletePushSubscriptionResponses];
+
+export type RegisterPushSubscriptionData = {
+    body: PushSubscriptionRequest;
+    path?: never;
+    query?: never;
+    url: '/api/push/subscription';
+};
+
+export type RegisterPushSubscriptionErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RegisterPushSubscriptionError = RegisterPushSubscriptionErrors[keyof RegisterPushSubscriptionErrors];
+
+export type RegisterPushSubscriptionResponses = {
+    /**
+     * Successful Response
+     */
+    200: PushSubscriptionResponse;
+};
+
+export type RegisterPushSubscriptionResponse = RegisterPushSubscriptionResponses[keyof RegisterPushSubscriptionResponses];
+
+export type SendTestPushData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/push/test';
+};
+
+export type SendTestPushResponses = {
+    /**
+     * Successful Response
+     */
+    200: Notification;
+};
+
+export type SendTestPushResponse = SendTestPushResponses[keyof SendTestPushResponses];
+
+export type GetPushVapidKeyData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/push/vapid-key';
+};
+
+export type GetPushVapidKeyResponses = {
+    /**
+     * Successful Response
+     */
+    200: PushVapidKeyResponse;
+};
+
+export type GetPushVapidKeyResponse = GetPushVapidKeyResponses[keyof GetPushVapidKeyResponses];
 
 export type GetAutonomySettingsData = {
     body?: never;

@@ -98,6 +98,7 @@ export default defineNuxtConfig({
       ],
     },
     workbox: {
+      importScripts: ['push-sw.js'],
       globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff2}'],
       globIgnores: [
         '**/node_modules/**/*',

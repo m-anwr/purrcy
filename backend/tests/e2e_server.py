@@ -464,8 +464,8 @@ class FakeLLMRouter:
                         "1. Open the OAuth console.\n"
                         "2. `gwscli auth setup --oauth_client_file=$HOME/Downloads/"
                         "client_secret_9999.apps.googleusercontent.com.json`\n"
-                        "3. `gwscli auth login \"calendar.list_events\" "
-                        "\"calendar.create_event\"`\n"
+                        '3. `gwscli auth login "calendar.list_events" '
+                        '"calendar.create_event"`\n'
                     )
                 )
                 return

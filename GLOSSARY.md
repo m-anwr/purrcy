@@ -52,6 +52,22 @@ _Avoid_: Request, job, thread, exchange
 A lightweight real-time message emitted by the **Host Node** carrying the current **Mascot State** and short progress label so connected clients can update the **Floating Status Stage** using their local mascot assets.
 _Avoid_: Status frame, sprite frame, activity packet
 
+**Notification**:
+A short outbound alert sent to a **Paired Device** when Purrcy needs attention or finished work while the user is away; it points at existing **Timeline** or **Approval Gate** state rather than carrying its own durable record.
+_Avoid_: Alert, event, push message
+
+**Push Subscription**:
+A browser-granted allowance for the **Host Node** to deliver **Notifications** to one **Paired Device** through the browser's push service; at most one per **Paired Device**, lapsing when the device is revoked or the browser withdraws it.
+_Avoid_: Push token, device token, notification channel
+
+**Presence**:
+A **Paired Device**'s self-reported state of being actively looked at (visible) or backgrounded (hidden), used to decide whether a **Notification** should be sent.
+_Avoid_: Online status, focus state, activity flag
+
+**Quiet Hours**:
+A **Host Setting** window during which ordinary **Notifications** are not sent, while urgent ones still go through.
+_Avoid_: Do-not-disturb mode, sleep mode, mute schedule
+
 **Paired Device**:
 An enrolled client instance (Web/PWA browser or mobile app) authorized to connect to a **Host Node** and revocable independently.
 _Avoid_: Session, client account, user device
@@ -87,6 +103,10 @@ _Avoid_: Subagent, child agent, background thread
 **Shell Task**:
 A **Background Task** that executes a detached local shell command on the **Host Node** and captures its output and exit status without blocking the active **Turn**.
 _Avoid_: Background process, detached job, async command
+
+**Routine**:
+A named, scheduled **Agent Task** that Purrcy runs unattended to check things the user cares about, staying silent unless it finds something worth reporting.
+_Avoid_: Cron job, scheduled task, timer task
 
 **Browser Profile**:
 Purrcy's dedicated, persistent browser data directory isolated from the user's daily personal browser, holding only cookies and authenticated sessions the user explicitly authorizes for Purrcy.

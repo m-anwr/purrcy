@@ -460,8 +460,29 @@ class TurnOrchestrator:
         self._followup_task: asyncio.Task[None] | None = None
         self._followup_recheck_needed = False
         self._shutting_down = False
+        self._on_final_assistant_message: (
+            Callable[[TimelineMessageItem, list[str]], Awaitable[None]] | None
+        ) = None
         if self._background_tasks is not None:
             self._background_tasks.set_on_task_finished(self.notify_background_completion)
+
+    def set_on_final_assistant_message(
+        self, callback: Callable[[TimelineMessageItem, list[str]], Awaitable[None]] | None
+    ) -> None:
+        """Register a Web Push hook for final assistant messages (item, drained task ids)."""
+        self._on_final_assistant_message = callback
+
+    async def _notify_final_assistant(
+        self,
+        item: TimelineMessageItem,
+        delivered_notifications: list[BackgroundTaskNotification] | None,
+    ) -> None:
+        if self._on_final_assistant_message is not None:
+            with contextlib.suppress(Exception):
+                await self._on_final_assistant_message(
+                    item,
+                    [note.task_id for note in (delivered_notifications or [])],
+                )
 
     def _active_tool_schemas(self) -> list[dict[str, Any]]:
         """Return the tool schemas exposed to the active Turn.
@@ -2465,6 +2486,7 @@ class TurnOrchestrator:
             await self._ws_manager.broadcast_json(
                 _item_to_ws_event(assistant_item).model_dump(mode="json")
             )
+            await self._notify_final_assistant(assistant_item, delivered_notifications)
             if self._tier2_extractor is not None:
                 full_assistant_text = "\n\n".join(
                     seg

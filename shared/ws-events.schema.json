@@ -486,6 +486,29 @@
       "title": "BackgroundUpdatedEvent",
       "type": "object"
     },
+    "ClientPresenceEvent": {
+      "properties": {
+        "state": {
+          "enum": [
+            "visible",
+            "hidden"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "type": {
+          "const": "client.presence",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "state"
+      ],
+      "title": "ClientPresenceEvent",
+      "type": "object"
+    },
     "HandoffActionEvent": {
       "properties": {
         "action": {
@@ -854,7 +877,8 @@
           "enum": [
             "providers",
             "model",
-            "autonomy"
+            "autonomy",
+            "push"
           ],
           "title": "Scope",
           "type": "string"
@@ -1109,6 +1133,7 @@
           "approval.respond": "#/$defs/ApprovalRespondEvent",
           "auth.hello": "#/$defs/AuthHelloEvent",
           "background.cancel": "#/$defs/BackgroundCancelEvent",
+          "client.presence": "#/$defs/ClientPresenceEvent",
           "handoff.action": "#/$defs/HandoffActionEvent",
           "ping": "#/$defs/PingEvent",
           "prompt.send": "#/$defs/PromptSendEvent",
@@ -1141,6 +1166,9 @@
         },
         {
           "$ref": "#/$defs/PingEvent"
+        },
+        {
+          "$ref": "#/$defs/ClientPresenceEvent"
         }
       ],
       "title": "Client Event"

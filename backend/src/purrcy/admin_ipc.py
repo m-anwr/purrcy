@@ -40,6 +40,7 @@ class AdminSocketServer:
         get_diagnostics: Callable[[], Awaitable[DiagnosticsResponse]] | None = None,
         acquire_browser_lease: Callable[[str, bool], Awaitable[dict[str, Any]]] | None = None,
         release_browser_lease: Callable[[str], Awaitable[dict[str, Any]]] | None = None,
+        reset_push_keys: Callable[[], Awaitable[dict[str, Any]]] | None = None,
     ) -> None:
         self._sock_path = sock_path
         self._auth = auth
@@ -48,6 +49,7 @@ class AdminSocketServer:
         self._get_diagnostics = get_diagnostics
         self._acquire_browser_lease = acquire_browser_lease
         self._release_browser_lease = release_browser_lease
+        self._reset_push_keys = reset_push_keys
         self._server: asyncio.AbstractServer | None = None
 
     def _effective_host_url(self) -> str:
@@ -180,6 +182,11 @@ class AdminSocketServer:
             if not isinstance(owner, str) or not owner.strip():
                 return {"ok": False, "error": "owner is required"}
             return await self._release_browser_lease(owner.strip())
+
+        if action == "push.reset_keys":
+            if self._reset_push_keys is None:
+                return {"ok": False, "error": "Web Push is not configured"}
+            return await self._reset_push_keys()
 
         return {"ok": False, "error": f"Unknown admin action: {action!r}"}
 
