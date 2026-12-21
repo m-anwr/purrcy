@@ -98,7 +98,9 @@ class WebPushTransport:
     """Production adapter sending aes128gcm payloads via pywebpush's async path."""
 
     def __init__(self, vapid_private_pem: str, subject: str) -> None:
-        self._vapid_private_pem = vapid_private_pem
+        # pywebpush's string path expects raw base64 DER, not PEM; pass a Vapid
+        # instance instead (it accepts Vapid01 subclasses) and fail fast on bad keys.
+        self._vapid: Any = cast(Any, Vapid).from_pem(vapid_private_pem.encode("ascii"))
         self._subject = subject
 
     async def send(
@@ -121,7 +123,7 @@ class WebPushTransport:
                 await webpush_async(
                     subscription_info=subscription_info,
                     data=payload,
-                    vapid_private_key=self._vapid_private_pem,
+                    vapid_private_key=self._vapid,
                     vapid_claims={"sub": self._subject},
                     ttl=ttl_seconds,
                     headers=headers,

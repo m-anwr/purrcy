@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import time
 from collections.abc import AsyncIterator, Callable
 from datetime import datetime
 from pathlib import Path
@@ -457,6 +458,56 @@ class TestTriggers:
         await _insert_device(push_fx.db, "dev_a")
         with pytest.raises(PushSubscriptionMissingError):
             await push_fx.service.send_test("dev_a")
+
+
+class TestWebPushTransportKeyHandling:
+    async def test_transport_passes_vapid_instance_not_pem_string(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Regression: pywebpush's string path expects raw base64 DER, not PEM.
+
+        Passing the PEM string made every send fail with an ASN.1 parse error
+        before any network I/O. The transport must pass a Vapid instance.
+        """
+        from py_vapid import Vapid, Vapid01
+
+        import purrcy.push as push_module
+
+        vapid: Any = Vapid()
+        vapid.generate_keys()
+        pem = str(vapid.private_pem().decode("ascii"))
+        captured: dict[str, Any] = {}
+
+        async def fake_webpush_async(**kwargs: Any) -> None:
+            captured.update(kwargs)
+
+        monkeypatch.setattr(push_module, "webpush_async", fake_webpush_async)
+        transport = push_module.WebPushTransport(pem, "https://app.purrcy.ai")
+        result = await transport.send(
+            endpoint="https://push.example.com/x",
+            p256dh="p256dh-key",
+            auth="auth-secret",
+            payload="{}",
+            ttl_seconds=60,
+            urgency="normal",
+        )
+        assert result.ok
+        key = captured["vapid_private_key"]
+        assert isinstance(key, Vapid01)
+        headers = key.sign(
+            {
+                "sub": "https://app.purrcy.ai",
+                "aud": "https://push.example.com",
+                "exp": int(time.time()) + 3600,
+            }
+        )
+        assert "Authorization" in headers
+
+    def test_transport_rejects_invalid_pem_at_construction(self) -> None:
+        from purrcy.push import WebPushTransport
+
+        with pytest.raises(ValueError):
+            WebPushTransport("not a pem", "https://app.purrcy.ai")
 
 
 class TestPushRest:
