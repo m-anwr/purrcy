@@ -469,7 +469,7 @@ class TestWebPushTransportKeyHandling:
         Passing the PEM string made every send fail with an ASN.1 parse error
         before any network I/O. The transport must pass a Vapid instance.
         """
-        from py_vapid import Vapid, Vapid01
+        from py_vapid import Vapid, Vapid01  # pyright: ignore[reportMissingTypeStubs]
 
         import purrcy.push as push_module
 
@@ -494,7 +494,7 @@ class TestWebPushTransportKeyHandling:
         assert result.ok
         key = captured["vapid_private_key"]
         assert isinstance(key, Vapid01)
-        headers = key.sign(
+        headers = cast(Any, key).sign(
             {
                 "sub": "https://app.purrcy.ai",
                 "aud": "https://push.example.com",
