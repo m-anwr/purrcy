@@ -123,6 +123,9 @@ onMounted(() => {
     navigator.serviceWorker.addEventListener('message', onServiceWorkerMessage)
     void clearStalePushNotifications()
   }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onPageVisibilityChange)
+  }
 })
 
 watch(draft, (value) => {
@@ -208,7 +211,14 @@ function onServiceWorkerMessage(event: MessageEvent): void {
   }
 }
 
+function isPageVisible(): boolean {
+  return typeof document === 'undefined' || document.visibilityState === 'visible'
+}
+
 async function clearStalePushNotifications(): Promise<void> {
+  // Only clear what the user has actually seen: a hidden-but-alive PWA still
+  // receives Timeline frames over WS and must not close a notification it just showed.
+  if (!isPageVisible()) return
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return
   try {
     const registration = await navigator.serviceWorker.ready
@@ -219,6 +229,12 @@ async function clearStalePushNotifications(): Promise<void> {
     )
   } catch {
     // No active service worker (dev mode); nothing to clean up.
+  }
+}
+
+function onPageVisibilityChange(): void {
+  if (isPageVisible()) {
+    void clearStalePushNotifications()
   }
 }
 
@@ -335,6 +351,9 @@ onBeforeUnmount(() => {
   contentObserver?.disconnect()
   if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
     navigator.serviceWorker.removeEventListener('message', onServiceWorkerMessage)
+  }
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', onPageVisibilityChange)
   }
 })
 

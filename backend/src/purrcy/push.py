@@ -120,7 +120,7 @@ class WebPushTransport:
         }
         for attempt in range(2):
             try:
-                await webpush_async(
+                response = await webpush_async(
                     subscription_info=subscription_info,
                     data=payload,
                     vapid_private_key=self._vapid,
@@ -129,7 +129,8 @@ class WebPushTransport:
                     headers=headers,
                     timeout=SEND_TIMEOUT_SECONDS,
                 )
-                return PushSendResult(status_code=201)
+                status = getattr(response, "status", None)
+                return PushSendResult(status_code=int(status) if isinstance(status, int) else 201)
             except WebPushException as exc:
                 response = cast(Any, exc).response
                 code: int | None = int(response.status_code) if response is not None else None
@@ -454,6 +455,7 @@ class PushService:
             # Never cache: reset_keys() must take effect on the next delivery.
             transport = WebPushTransport(pem, self._config.subject)
         sent = 0
+        statuses: list[int | None] = []
         for row in rows:
             result = await transport.send(
                 endpoint=str(row["endpoint"]),
@@ -463,6 +465,7 @@ class PushService:
                 ttl_seconds=notification.ttl_seconds,
                 urgency=notification.urgency,
             )
+            statuses.append(result.status_code)
             if result.ok:
                 sent += 1
                 await self._db.connection.execute(
@@ -487,6 +490,7 @@ class PushService:
                 dedupe_key=notification.dedupe_key,
                 targets=len(rows),
                 sent=sent,
+                statuses=statuses,
             )
         return sent
 
