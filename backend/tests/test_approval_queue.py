@@ -337,7 +337,9 @@ class TestSharedApprovalGateQueue:
                     LLMToolCall(
                         call_id="call_exp",
                         name="shell_run",
-                        arguments=json.dumps({"command": "echo hi"}),
+                        # `echo` is a built-in safe command (auto-approved); use a
+                        # non-safe command so the foreground gate actually opens.
+                        arguments=json.dumps({"command": "touch gate_expiry_probe.txt"}),
                     )
                 ],
                 [LLMTextDelta(delta="Timed out.")],

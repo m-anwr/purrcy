@@ -178,8 +178,12 @@ def test_rest_list_and_sanitized_background_task_trace(tmp_path: Path) -> None:
                     arguments=json.dumps(
                         {
                             "title": f"Deploy with {secret_api_key}",
+                            # `echo` alone is a built-in safe command (auto-approved);
+                            # wrap it in `sh -c` so the spawn opens an Approval Gate
+                            # while still emitting the secrets for redaction checks.
                             "command": (
-                                f"echo 'token={secret_api_key} {secret_bearer} {secret_gh}'"
+                                f"sh -c 'echo \"token={secret_api_key} "
+                                f"{secret_bearer} {secret_gh}\"'"
                             ),
                         }
                     ),
