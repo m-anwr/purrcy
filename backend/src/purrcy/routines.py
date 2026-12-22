@@ -23,6 +23,7 @@ from purrcy.background_tasks import BackgroundTaskCapacityError, BackgroundTaskM
 from purrcy.contracts import NotificationUrgency
 from purrcy.db import Database
 from purrcy.traces import sanitize_text
+from purrcy.workspace_read import GwsCatalogError, discover_gws_read_commands
 
 logger = logging.getLogger(__name__)
 _MISSED_AFTER = timedelta(hours=1)
@@ -356,7 +357,26 @@ class RoutineService:
         )
         try:
             source_data = None
-            if routine.source_file is not None:
+            gws_commands: list[str] | None = None
+            if routine.workspace_read:
+                try:
+                    gws_commands = await discover_gws_read_commands()
+                except GwsCatalogError as exc:
+                    logger.warning("gwscli discovery failed for Routine %s: %s", routine.id, exc)
+                    await self._fail(
+                        routine.id,
+                        routine.name,
+                        f"Could not discover read-only gwscli commands: {exc}",
+                    )
+                    return
+                if not gws_commands:
+                    await self._fail(
+                        routine.id,
+                        routine.name,
+                        "gwscli reported no read-only commands. Check the gwscli installation.",
+                    )
+                    return
+            elif routine.source_file is not None:
                 source_data = await asyncio.to_thread(
                     _read_source_file, self._scratch_dir / routine.source_file
                 )
@@ -369,6 +389,7 @@ class RoutineService:
                 ),
                 routine_data=source_data,
                 routine_workspace=routine.workspace_read,
+                routine_gws_commands=gws_commands,
                 include_rolling_summary=False,
                 role_hint="chat",
             )
@@ -448,10 +469,11 @@ class RoutineService:
         except KeyError:
             return
         count = row["consecutive_errors"] + 1
+        clean_error = sanitize_text(error)[:500]
         await self._write(
             """UPDATE routines SET last_outcome = 'failed', last_error = ?,
                consecutive_errors = ? WHERE id = ?""",
-            error,
+            clean_error,
             count,
             routine_id,
         )

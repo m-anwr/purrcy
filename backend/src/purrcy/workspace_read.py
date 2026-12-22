@@ -20,7 +20,8 @@ _MAX_ARGS = 24
 _MAX_ARG_LENGTH = 4096
 _MAX_OUTPUT_BYTES = 96 * 1024
 _TIMEOUT_SECONDS = 30.0
-_CATALOG_TIMEOUT_SECONDS = 5.0
+_CATALOG_TIMEOUT_SECONDS = 15.0
+_CATALOG_ATTEMPTS = 2
 
 
 class GwsCatalogError(RuntimeError):
@@ -97,17 +98,11 @@ async def _run_process(binary: str, args: Sequence[str], *, timeout: float) -> t
     )
 
 
-async def discover_gws_read_commands(*, timeout: float = _CATALOG_TIMEOUT_SECONDS) -> list[str]:
-    """Discover read-only gwscli commands from the installed CLI's own annotations."""
-    binary = _find_gwscli()
-    if binary is None:
-        raise GwsCatalogError("gwscli is not installed or not on the Host Node PATH.")
+async def _discover_gws_read_commands_once(binary: str, *, timeout: float) -> list[str]:
     try:
         code, stdout, stderr = await _run_process(binary, ["commands"], timeout=timeout)
     except TimeoutError as exc:
         raise GwsCatalogError(f"gwscli commands discovery timed out: {exc}") from exc
-    except GwsCatalogError:
-        raise
     if code != 0:
         detail = sanitize_text(stderr or stdout or f"gwscli exited with code {code}")
         raise GwsCatalogError(detail or f"gwscli commands exited with code {code}")
@@ -136,6 +131,27 @@ async def discover_gws_read_commands(*, timeout: float = _CATALOG_TIMEOUT_SECOND
             if normalized:
                 discovered.add(normalized)
     return sorted(discovered)
+
+
+async def discover_gws_read_commands(
+    *,
+    timeout: float = _CATALOG_TIMEOUT_SECONDS,
+    attempts: int = _CATALOG_ATTEMPTS,
+) -> list[str]:
+    """Discover read-only gwscli commands, retrying transient discovery failures."""
+    binary = _find_gwscli()
+    if binary is None:
+        raise GwsCatalogError("gwscli is not installed or not on the Host Node PATH.")
+    last_error: GwsCatalogError | None = None
+    for attempt in range(max(1, attempts)):
+        try:
+            return await _discover_gws_read_commands_once(binary, timeout=timeout)
+        except GwsCatalogError as exc:
+            last_error = exc
+            if attempt + 1 < attempts:
+                await asyncio.sleep(0.25)
+    assert last_error is not None
+    raise last_error
 
 
 def build_gws_read_tool_schema(commands: Sequence[str]) -> dict[str, Any]:
@@ -232,14 +248,16 @@ async def run_gws_read(
             allowed_commands = await discover_gws_read_commands()
         except GwsCatalogError as exc:
             return WorkspaceReadResult(False, f"Error: {exc}", None)
-    allowed = {" ".join(item.split()) for item in allowed_commands}
+    allowed = sorted({" ".join(item.split()) for item in allowed_commands})
     if command not in allowed:
-        return WorkspaceReadResult(
-            False,
-            f"Error: '{command}' is not in the current read-only gwscli command catalog.",
-            None,
-            policy_rejected=True,
-        )
+        if allowed:
+            message = (
+                f"Error: '{command}' is not in the current read-only gwscli command catalog. "
+                f"Available read-only commands: {', '.join(allowed)}."
+            )
+        else:
+            message = "Error: No read-only gwscli commands are currently available."
+        return WorkspaceReadResult(False, message, None, policy_rejected=True)
     binary = _find_gwscli()
     if binary is None:
         return WorkspaceReadResult(

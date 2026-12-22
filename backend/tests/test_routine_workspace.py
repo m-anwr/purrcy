@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
@@ -20,7 +21,7 @@ from purrcy.llm import LLMStreamItem, LLMTextDelta, LLMToolCall
 from purrcy.routines import RoutineDefinition, RoutineService
 from purrcy.secrets import InMemorySecretStore
 from purrcy.tunnels import NoneTunnelProvider
-from purrcy.workspace_read import run_gws_read
+from purrcy.workspace_read import discover_gws_read_commands, run_gws_read
 
 
 def _write_fake_gwscli(bin_dir: Path, log_file: Path) -> None:
@@ -170,7 +171,7 @@ async def test_routine_checks_gmail_calendar_and_tasks_only_with_readonly_gwscli
     bin_dir.mkdir()
     log_file = tmp_path / "gws-calls.jsonl"
     _write_fake_gwscli(bin_dir, log_file)
-    monkeypatch.setenv("PATH", f"{bin_dir}:{__import__('os').environ.get('PATH', '')}")
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ.get('PATH', '')}")
 
     router = _WorkspaceRouter()
     now = datetime(2026, 12, 22, 7, 55, tzinfo=UTC)  # 09:55 in Africa/Cairo.
@@ -291,3 +292,88 @@ def test_workspace_routine_cannot_combine_scratch_file_source() -> None:
             workspace_read=True,
             source_file="events.ics",
         )
+
+
+async def test_workspace_discovery_retries_transient_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    counter = tmp_path / "count"
+    script = bin_dir / "gwscli"
+    script.write_text(
+        f"""#!{sys.executable}
+import json, sys
+from pathlib import Path
+p = Path({str(counter)!r})
+n = int(p.read_text()) if p.exists() else 0
+p.write_text(str(n + 1))
+if n == 0:
+    print("transient catalog failure", file=sys.stderr)
+    sys.exit(1)
+print(json.dumps({{"commands": [{{"command": "gmail search_threads",
+    "annotations": {{"readOnlyHint": True}}}}]}}))
+""",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ.get('PATH', '')}")
+    commands = await discover_gws_read_commands(attempts=2, timeout=2.0)
+    assert commands == ["gmail search_threads"]
+    assert counter.read_text() == "2"
+
+
+async def test_failed_gwscli_discovery_fails_routine_cleanly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    script = bin_dir / "gwscli"
+    script.write_text(
+        f"""#!{sys.executable}
+import sys
+if sys.argv[1:] == ["commands"]:
+    print("simulated catalog failure", file=sys.stderr)
+    sys.exit(1)
+sys.exit(2)
+""",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ.get('PATH', '')}")
+    now = datetime(2026, 12, 22, 7, 55, tzinfo=UTC)
+    app = create_app(
+        HostNodeDeps(
+            llm_router=_WorkspaceRouter(),
+            embedder=_Embedder(),
+            secret_store=InMemorySecretStore(),
+            tunnel_provider=NoneTunnelProvider(),
+            env={
+                "PURRCY_HOME": str(tmp_path / "home"),
+                "PURRCY_SCRATCH_DIR": str(tmp_path / "scratch"),
+            },
+            routine_clock=lambda: now,
+        )
+    )
+    async with LifespanManager(app):
+        routine = await app.state.routines.create(
+            RoutineDefinition(
+                name="Workspace discovery failure",
+                brief="Check workspace",
+                timezone="Africa/Cairo",
+                cron="0 10 * * *",
+                workspace_read=True,
+            )
+        )
+        failed = await app.state.routines.run_now(routine.id)
+        assert failed.last_outcome == "failed"
+        assert failed.last_error is not None
+        assert "Could not discover read-only gwscli commands" in failed.last_error
+        assert "simulated catalog failure" in failed.last_error
+        cursor = await app.state.db.connection.execute(
+            "SELECT COUNT(*) AS total FROM background_tasks WHERE routine_id = ?",
+            (routine.id,),
+        )
+        row = await cursor.fetchone()
+        await cursor.close()
+        assert int(row["total"]) == 0

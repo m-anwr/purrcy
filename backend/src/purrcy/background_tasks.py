@@ -65,9 +65,7 @@ from purrcy.traces import StructuredTraceLogger, parse_browser_meta_json, saniti
 from purrcy.web_access import seeded_web_sources_from_text
 from purrcy.workspace_read import (
     GWS_READ_TOOL_NAME,
-    GwsCatalogError,
     build_gws_read_tool_schema,
-    discover_gws_read_commands,
     run_gws_read,
 )
 
@@ -374,17 +372,12 @@ class BackgroundTaskManager:
             return False
         return tool_name in _ROUTINE_WEB_TOOL_NAMES and self._tool_runner.web_enabled
 
-    async def _routine_tool_schemas(self, task_id: str) -> list[dict[str, Any]]:
+    def _routine_tool_schemas(self, task_id: str) -> list[dict[str, Any]]:
         running = self._active.get(task_id)
         if running is None:
             return []
         if running.routine_workspace:
-            try:
-                commands = await discover_gws_read_commands()
-            except GwsCatalogError:
-                commands = []
-            running.routine_gws_commands = commands
-            return [build_gws_read_tool_schema(commands)]
+            return [build_gws_read_tool_schema(running.routine_gws_commands or [])]
         if running.routine_local_only or not self._tool_runner.web_enabled:
             return []
         return list(WEB_TOOL_SCHEMAS)
@@ -544,12 +537,15 @@ class BackgroundTaskManager:
         routine_source_text: str = "",
         routine_data: str | None = None,
         routine_workspace: bool = False,
+        routine_gws_commands: list[str] | None = None,
     ) -> BackgroundTaskSnapshot:
         """Launch an Agent Task; routine_source_text is only the owner's saved brief."""
         if self._llm_router is None:
             raise ValueError("LLM router is not configured for Agent Tasks.")
         if routine_id is not None:
             origin_turn_id = None  # A routine is never a continuation of a Timeline Turn.
+        if routine_workspace and not routine_gws_commands:
+            raise ValueError("Workspace Routines require discovered read-only gwscli commands.")
 
         cleaned_brief = brief.strip()
         if not cleaned_brief:
@@ -597,6 +593,7 @@ class BackgroundTaskManager:
             routine_id=routine_id,
             routine_local_only=routine_data is not None,
             routine_workspace=routine_workspace,
+            routine_gws_commands=routine_gws_commands,
         )
         self._active[task_id] = running
 
@@ -1822,7 +1819,7 @@ class BackgroundTaskManager:
                 await self._tool_runner.refresh_autonomy_level()
             routine_tool_schemas: list[dict[str, Any]] | None = None
             if is_routine:
-                routine_tool_schemas = await self._routine_tool_schemas(task_id)
+                routine_tool_schemas = self._routine_tool_schemas(task_id)
             if pending_tool_calls:
                 tool_ordinal = await self._execute_agent_tool_calls(
                     task_id=task_id,
