@@ -1227,10 +1227,11 @@ def routine_tool_schemas(definition_schema: dict[str, Any]) -> list[dict[str, An
             "IANA time zone if a local-time schedule is requested and the zone is unknown. Use "
             "attention mode unless the user requests a report every time. Routines have three "
             "source modes: default public web sources; source_file for one explicitly selected "
-            "Scratch file; or workspace_read=true for read-only Gmail, Google Calendar, and "
-            "Google Tasks through the local gwscli. Set workspace_read=true when the user asks "
-            "to check mail, calendar, or tasks. Never set both source_file and workspace_read. "
-            "If gwscli is not installed or authorized, say so and ask the user to sign in."
+            "Scratch file; or workspace_read=true for whatever read-only Google Workspace "
+            "commands the installed gwscli advertises (for example Gmail, Calendar, Tasks, or "
+            "Drive). Set workspace_read=true when the user asks to check Google Workspace data. "
+            "Never set both source_file and workspace_read. If gwscli is not installed or "
+            "authorized, say so and ask the user to sign in."
         ),
         "routine_edit": (
             "Propose replacement settings for an existing Routine. Look up its ID and current "

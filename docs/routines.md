@@ -10,7 +10,7 @@ Purrcy shows the brief, schedule, time zone, and next run before you approve. To
 
 Use chat to choose one source mode:
 
-- **Google Workspace:** Ask to check Gmail, Google Calendar, and/or Google Tasks. Purrcy uses the local `gwscli` CLI with a read-only allowlist. It can list and search threads, read calendar events, and list tasks, but cannot send email, change events, complete tasks, or run shell commands. The Google account must already be authorized with `gwscli auth login`; check it with `gwscli auth status`.
+- **Google Workspace:** Ask to check Gmail, Google Calendar, Google Tasks, Drive, or other Workspace data. Purrcy discovers available commands dynamically from the installed `gwscli` and exposes only commands it marks read-only (`readOnlyHint: true`). It cannot send email, change events, complete tasks, or run shell commands. Run `gwscli auth status` to check authorization; use `gwscli auth login` if a source needs access.
 - **Scratch file:** Name one text, Markdown, ICS, CSV, or JSON file in the Scratch Directory. For a calendar export or task list, put it there first. Purrcy reads the latest copy each run; it does not sync the file for you. Find the directory path in **Settings → Autonomy**.
 - **Public web:** With neither of those selected, a Routine can use `web_search` and `web_fetch`.
 

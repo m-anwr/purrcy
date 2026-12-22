@@ -91,8 +91,8 @@ onMounted(() => {
           Routines
         </h3>
         <p class="text-xs text-muted">
-          Ask Purrcy in chat to set up recurring checks of Gmail, Google Calendar, Google Tasks,
-          public sources, or a file you choose from the Scratch Directory.
+          Ask Purrcy in chat to set up recurring checks of Google Workspace, public sources, or
+          a file you choose from the Scratch Directory.
         </p>
       </div>
       <UButton

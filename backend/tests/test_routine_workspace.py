@@ -29,6 +29,18 @@ def _write_fake_gwscli(bin_dir: Path, log_file: Path) -> None:
         f"""#!{sys.executable}
 import json, sys
 args = sys.argv[1:]
+if args == ["commands"]:
+    print(json.dumps({{"commands": [
+        {{"command": "gmail search_threads", "service": "gmail", "tool": "search_threads",
+          "annotations": {{"readOnlyHint": True}}}},
+        {{"command": "gmail send_message", "service": "gmail", "tool": "send_message",
+          "annotations": {{"readOnlyHint": False}}}},
+        {{"command": "calendar list_events", "service": "calendar", "tool": "list_events",
+          "annotations": {{"readOnlyHint": True}}}},
+        {{"command": "tasks list_tasks", "service": "tasks", "tool": "list_tasks",
+          "annotations": {{"readOnlyHint": True}}}},
+    ]}}))
+    sys.exit(0)
 with open({str(log_file)!r}, "a", encoding="utf-8") as handle:
     handle.write(json.dumps(args) + "\\n")
 if args[:2] == ["gmail", "search_threads"]:
@@ -49,6 +61,7 @@ else:
 class _WorkspaceRouter:
     def __init__(self) -> None:
         self.tool_names_seen: list[str] = []
+        self.tools_seen: list[dict[str, Any]] = []
         self.report = ""
         self._step = 0
 
@@ -66,6 +79,7 @@ class _WorkspaceRouter:
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
     ) -> AsyncIterator[LLMStreamItem]:
+        self.tools_seen = tools
         self.tool_names_seen = [str(tool.get("function", {}).get("name", "")) for tool in tools]
         calls = [
             {
@@ -202,6 +216,12 @@ async def test_routine_checks_gmail_calendar_and_tasks_only_with_readonly_gwscli
             assert completed.last_outcome == "report", completed.last_error
             assert router.report == "Overdue invoice; dentist today; renew passport."
             assert router.tool_names_seen == ["gwscli_read"]
+            command_schema = router.tools_seen[0]["function"]["parameters"]["properties"]["command"]
+            assert command_schema["enum"] == [
+                "calendar list_events",
+                "gmail search_threads",
+                "tasks list_tasks",
+            ]
 
             timeline = await client.get("/api/timeline", headers=headers)
             messages = timeline.json()["messages"]
@@ -255,9 +275,11 @@ async def test_workspace_read_rejects_writes_and_global_flags() -> None:
         }
     )
     assert not write.ok
-    assert "Only these read-only gwscli commands are allowed" in write.output
+    assert write.policy_rejected
+    assert "not in the current read-only gwscli command catalog" in write.output
     assert not token.ok
-    assert "--oauth_token is not allowed" in token.output
+    assert token.policy_rejected
+    assert "Authentication token flags are not allowed" in token.output
 
 
 def test_workspace_routine_cannot_combine_scratch_file_source() -> None:

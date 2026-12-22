@@ -3011,7 +3011,7 @@
           },
           "workspace_read": {
             "default": false,
-            "description": "Set true when the user asks to check Gmail, Google Calendar, or Google Tasks. Uses read-only gwscli and disables web tools. Do not combine with source_file.",
+            "description": "Set true when the user asks to check Google Workspace data such as Gmail, Calendar, Tasks, or Drive. Uses read-only gwscli commands discovered at runtime and disables web tools. Do not combine with source_file.",
             "title": "Workspace Read",
             "type": "boolean"
           }

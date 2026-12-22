@@ -1648,7 +1648,7 @@ export type RoutineSnapshot = {
     timezone?: string;
     /**
      * Workspace Read
-     * Set true when the user asks to check Gmail, Google Calendar, or Google Tasks. Uses read-only gwscli and disables web tools. Do not combine with source_file.
+     * Set true when the user asks to check Google Workspace data such as Gmail, Calendar, Tasks, or Drive. Uses read-only gwscli commands discovered at runtime and disables web tools. Do not combine with source_file.
      */
     workspace_read?: boolean;
 };

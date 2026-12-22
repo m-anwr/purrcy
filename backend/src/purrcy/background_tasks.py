@@ -65,9 +65,10 @@ from purrcy.traces import StructuredTraceLogger, parse_browser_meta_json, saniti
 from purrcy.web_access import seeded_web_sources_from_text
 from purrcy.workspace_read import (
     GWS_READ_TOOL_NAME,
-    GWS_READ_TOOL_SCHEMA,
+    GwsCatalogError,
+    build_gws_read_tool_schema,
+    discover_gws_read_commands,
     run_gws_read,
-    validate_gws_read_args,
 )
 
 logger = logging.getLogger(__name__)
@@ -155,6 +156,7 @@ class _RunningBackgroundTask:
     routine_id: str | None = None
     routine_local_only: bool = False
     routine_workspace: bool = False
+    routine_gws_commands: list[str] | None = None
 
 
 def _utc_now_iso() -> str:
@@ -372,12 +374,17 @@ class BackgroundTaskManager:
             return False
         return tool_name in _ROUTINE_WEB_TOOL_NAMES and self._tool_runner.web_enabled
 
-    def _routine_tool_schemas(self, task_id: str) -> list[dict[str, Any]]:
+    async def _routine_tool_schemas(self, task_id: str) -> list[dict[str, Any]]:
         running = self._active.get(task_id)
         if running is None:
             return []
         if running.routine_workspace:
-            return [GWS_READ_TOOL_SCHEMA]
+            try:
+                commands = await discover_gws_read_commands()
+            except GwsCatalogError:
+                commands = []
+            running.routine_gws_commands = commands
+            return [build_gws_read_tool_schema(commands)]
         if running.routine_local_only or not self._tool_runner.web_enabled:
             return []
         return list(WEB_TOOL_SCHEMAS)
@@ -1260,10 +1267,13 @@ class BackgroundTaskManager:
                         }
                     )
                     continue
-                try:
-                    validate_gws_read_args(parsed_args)
-                except ValueError as exc:
-                    error_text = f"Error: {exc}"
+                running_routine = self._active.get(task_id)
+                allowed_commands = (
+                    running_routine.routine_gws_commands if running_routine is not None else None
+                )
+                started_gws = time.monotonic()
+                read_result = await run_gws_read(parsed_args, allowed_commands=allowed_commands)
+                if read_result.policy_rejected:
                     await self._persist_agent_tool_run(
                         task_id=task_id,
                         ordinal=tool_ordinal,
@@ -1273,19 +1283,21 @@ class BackgroundTaskManager:
                         approval_id=None,
                         approval_origin="rule",
                         exit_code=None,
-                        duration_ms=0,
-                        output_text=error_text,
+                        duration_ms=int((time.monotonic() - started_gws) * 1000),
+                        output_text=read_result.output,
                         truncated=False,
                     )
                     messages.append(
-                        {"role": "tool", "tool_call_id": tc.call_id, "content": error_text}
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc.call_id,
+                            "content": read_result.output,
+                        }
                     )
                     continue
                 await self._update_task_snapshot(
                     task_id, progress_preview="Reading Google Workspace…"
                 )
-                started_gws = time.monotonic()
-                read_result = await run_gws_read(parsed_args)
                 result = package_tool_output(
                     read_result.output,
                     ok=read_result.ok,
@@ -1808,6 +1820,9 @@ class BackgroundTaskManager:
         try:
             if not is_routine:
                 await self._tool_runner.refresh_autonomy_level()
+            routine_tool_schemas: list[dict[str, Any]] | None = None
+            if is_routine:
+                routine_tool_schemas = await self._routine_tool_schemas(task_id)
             if pending_tool_calls:
                 tool_ordinal = await self._execute_agent_tool_calls(
                     task_id=task_id,
@@ -1827,7 +1842,7 @@ class BackgroundTaskManager:
                 prune_stale_browser_screenshots(messages)
                 await self._update_task_snapshot(task_id, progress_preview="Thinking...")
                 if is_routine:
-                    tool_schemas = self._routine_tool_schemas(task_id)
+                    tool_schemas = routine_tool_schemas or []
                 else:
                     tool_schemas = self._tool_runner.get_agent_task_tool_schemas()
                 step_text, tool_calls, step_model = await self._agent_llm_step(
