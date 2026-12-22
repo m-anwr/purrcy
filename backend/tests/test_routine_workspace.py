@@ -1,0 +1,271 @@
+"""Tests for read-only Google Workspace access in scheduled Routines."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from asgi_lifespan import LifespanManager
+
+from purrcy.app import create_app
+from purrcy.deps import HostNodeDeps
+from purrcy.llm import LLMStreamItem, LLMTextDelta, LLMToolCall
+from purrcy.routines import RoutineDefinition, RoutineService
+from purrcy.secrets import InMemorySecretStore
+from purrcy.tunnels import NoneTunnelProvider
+from purrcy.workspace_read import run_gws_read
+
+
+def _write_fake_gwscli(bin_dir: Path, log_file: Path) -> None:
+    script = bin_dir / "gwscli"
+    script.write_text(
+        f"""#!{sys.executable}
+import json, sys
+args = sys.argv[1:]
+with open({str(log_file)!r}, "a", encoding="utf-8") as handle:
+    handle.write(json.dumps(args) + "\\n")
+if args[:2] == ["gmail", "search_threads"]:
+    print(json.dumps({{"threads": [{{"id": "t1", "subject": "Invoice overdue"}}]}}))
+elif args[:2] == ["calendar", "list_events"]:
+    print(json.dumps({{"items": [{{"id": "e1", "summary": "Dentist"}}]}}))
+elif args[:2] == ["tasks", "list_tasks"]:
+    print(json.dumps({{"tasks": [{{"id": "task1", "title": "Renew passport"}}]}}))
+else:
+    print("unexpected command", file=sys.stderr)
+    sys.exit(2)
+""",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+
+
+class _WorkspaceRouter:
+    def __init__(self) -> None:
+        self.tool_names_seen: list[str] = []
+        self.report = ""
+        self._step = 0
+
+    async def complete(self, role: str, messages: list[dict[str, Any]]) -> str:
+        return "ok"
+
+    async def stream_complete(
+        self, role: str, messages: list[dict[str, Any]]
+    ) -> AsyncIterator[str]:
+        yield "ok"
+
+    async def stream_with_tools(
+        self,
+        role: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+    ) -> AsyncIterator[LLMStreamItem]:
+        self.tool_names_seen = [str(tool.get("function", {}).get("name", "")) for tool in tools]
+        calls = [
+            {
+                "command": "gmail search_threads",
+                "args": [
+                    "--query",
+                    "in:inbox is:unread newer_than:1d",
+                    "--pageSize",
+                    "10",
+                    "--view",
+                    "THREAD_VIEW_MINIMAL",
+                ],
+            },
+            {
+                "command": "calendar list_events",
+                "args": [
+                    "--startTime",
+                    "2026-12-22T00:00:00",
+                    "--endTime",
+                    "2026-12-23T00:00:00",
+                    "--timeZone",
+                    "Africa/Cairo",
+                    "--pageSize",
+                    "10",
+                    "--orderBy",
+                    "startTime",
+                ],
+            },
+            {"command": "tasks list_tasks", "args": ["--pageSize", "20"]},
+        ]
+        if self._step < len(calls):
+            call = calls[self._step]
+            self._step += 1
+            yield LLMToolCall(
+                call_id=f"call_gws_{self._step}",
+                name="gwscli_read",
+                arguments=json.dumps(call),
+            )
+            return
+        if self._step == len(calls):
+            self._step += 1
+            yield LLMToolCall(
+                call_id="call_forbidden_shell",
+                name="shell_run",
+                arguments=json.dumps({"command": "gwscli gmail send_message"}),
+            )
+            return
+        if self._step == len(calls) + 1:
+            self._step += 1
+            yield LLMToolCall(
+                call_id="call_forbidden_write",
+                name="gwscli_read",
+                arguments=json.dumps({"command": "gmail send_message", "args": ["--body", "nope"]}),
+            )
+            return
+        tool_output = "\n".join(
+            str(message.get("content", "")) for message in messages if message.get("role") == "tool"
+        )
+        found = all(
+            marker in tool_output for marker in ("Invoice overdue", "Dentist", "Renew passport")
+        )
+        self.report = (
+            "Overdue invoice; dentist today; renew passport."
+            if found
+            else "Workspace data was not returned by the tools."
+        )
+        yield LLMTextDelta(
+            delta=json.dumps(
+                {
+                    "outcome": "report",
+                    "report": self.report,
+                    "dedupe_key": "workspace-check-1",
+                }
+            )
+        )
+
+
+class _Embedder:
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        return [[0.0] for _ in texts]
+
+
+@pytest.mark.asyncio
+async def test_routine_checks_gmail_calendar_and_tasks_only_with_readonly_gwscli(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log_file = tmp_path / "gws-calls.jsonl"
+    _write_fake_gwscli(bin_dir, log_file)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{__import__('os').environ.get('PATH', '')}")
+
+    router = _WorkspaceRouter()
+    now = datetime(2026, 12, 22, 7, 55, tzinfo=UTC)  # 09:55 in Africa/Cairo.
+    app = create_app(
+        HostNodeDeps(
+            llm_router=router,
+            embedder=_Embedder(),
+            secret_store=InMemorySecretStore(),
+            tunnel_provider=NoneTunnelProvider(),
+            env={
+                "PURRCY_HOME": str(tmp_path / "home"),
+                "PURRCY_SCRATCH_DIR": str(tmp_path / "scratch"),
+            },
+            routine_clock=lambda: now,
+        )
+    )
+    async with LifespanManager(app):
+        pairing = app.state.auth.create_pairing_code()
+        http = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=http, base_url="http://test") as client:
+            pair = await client.post(
+                "/api/auth/pair",
+                json={"code": pairing.code, "device_name": "Workspace Test"},
+            )
+            headers = {"Authorization": f"Bearer {pair.json()['access_token']}"}
+            routines: RoutineService = app.state.routines
+            routine = await routines.create(
+                RoutineDefinition(
+                    name="Daily workspace check",
+                    brief="Check my Gmail, Google Calendar, and Google Tasks.",
+                    timezone="Africa/Cairo",
+                    cron="0 10 * * *",
+                    workspace_read=True,
+                )
+            )
+            assert routine.workspace_read is True
+            now += timedelta(minutes=5)
+            await routines.tick()
+            async with asyncio.timeout(5):
+                while (await routines.get(routine.id)).last_outcome == "running":
+                    await asyncio.sleep(0.01)
+            completed = await routines.get(routine.id)
+            assert completed.last_outcome == "report", completed.last_error
+            assert router.report == "Overdue invoice; dentist today; renew passport."
+            assert router.tool_names_seen == ["gwscli_read"]
+
+            timeline = await client.get("/api/timeline", headers=headers)
+            messages = timeline.json()["messages"]
+            assert any(
+                message["role"] == "assistant" and router.report in message["content"]
+                for message in messages
+            )
+            calls = [
+                json.loads(line)
+                for line in log_file.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+            assert [call[:2] for call in calls] == [
+                ["gmail", "search_threads"],
+                ["calendar", "list_events"],
+                ["tasks", "list_tasks"],
+            ]
+            async with app.state.db.connection.execute(
+                """SELECT tool_name, approval_status, output_text
+                   FROM tool_runs WHERE background_task_id = (
+                       SELECT id FROM background_tasks
+                       WHERE routine_id = ? ORDER BY rowid DESC LIMIT 1
+                   ) ORDER BY ordinal""",
+                (routine.id,),
+            ) as cursor:
+                rows = list(await cursor.fetchall())
+            assert [row["tool_name"] for row in rows] == [
+                "gwscli_read",
+                "gwscli_read",
+                "gwscli_read",
+                "shell_run",
+                "gwscli_read",
+            ]
+            assert [row["approval_status"] for row in rows] == [
+                "auto",
+                "auto",
+                "auto",
+                "rejected",
+                "rejected",
+            ]
+            assert "gmail send_message" not in json.dumps(calls)
+            assert len(calls) == 3
+
+
+async def test_workspace_read_rejects_writes_and_global_flags() -> None:
+    write = await run_gws_read({"command": "gmail send_message", "args": []})
+    token = await run_gws_read(
+        {
+            "command": "gmail search_threads",
+            "args": ["--query", "-is:unread", "--oauth_token", "x"],
+        }
+    )
+    assert not write.ok
+    assert "Only these read-only gwscli commands are allowed" in write.output
+    assert not token.ok
+    assert "--oauth_token is not allowed" in token.output
+
+
+def test_workspace_routine_cannot_combine_scratch_file_source() -> None:
+    with pytest.raises(ValueError, match="Choose either a Scratch file or Google Workspace"):
+        RoutineDefinition(
+            name="Conflicting source",
+            brief="Check both",
+            cron="0 10 * * *",
+            workspace_read=True,
+            source_file="events.ics",
+        )

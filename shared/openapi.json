@@ -3008,6 +3008,12 @@
             "minLength": 1,
             "title": "Timezone",
             "type": "string"
+          },
+          "workspace_read": {
+            "default": false,
+            "description": "Set true when the user asks to check Gmail, Google Calendar, or Google Tasks. Uses read-only gwscli and disables web tools. Do not combine with source_file.",
+            "title": "Workspace Read",
+            "type": "boolean"
           }
         },
         "required": [

@@ -8,9 +8,13 @@ Purrcy shows the brief, schedule, time zone, and next run before you approve. To
 
 ## What a Routine can check
 
-Routines can read public web sources or one text file you explicitly choose from the Scratch Directory. For a calendar export or task list, put the file there and name it in the request. Purrcy reads the latest copy each run; it does not sync the file for you. Find the directory path in **Settings → Autonomy**.
+Use chat to choose one source mode:
 
-A Routine cannot sign in, read live private calendar or email accounts, send messages, or change files or events. The contents of a selected file are shared with the model that performs the check; don't select a file containing secrets.
+- **Google Workspace:** Ask to check Gmail, Google Calendar, and/or Google Tasks. Purrcy uses the local `gwscli` CLI with a read-only allowlist. It can list and search threads, read calendar events, and list tasks, but cannot send email, change events, complete tasks, or run shell commands. The Google account must already be authorized with `gwscli auth login`; check it with `gwscli auth status`.
+- **Scratch file:** Name one text, Markdown, ICS, CSV, or JSON file in the Scratch Directory. For a calendar export or task list, put it there first. Purrcy reads the latest copy each run; it does not sync the file for you. Find the directory path in **Settings → Autonomy**.
+- **Public web:** With neither of those selected, a Routine can use `web_search` and `web_fetch`.
+
+Workspace and Scratch-file Routines do not get public web tools, and workspace Routines do not get shell or file tools. This keeps untrusted public content away from private mail and calendar data. The contents of a selected file or Workspace response are given to the model that performs the check; don't select a file containing secrets.
 
 ## Reports and controls
 

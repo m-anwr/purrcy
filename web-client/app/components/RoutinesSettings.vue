@@ -91,8 +91,8 @@ onMounted(() => {
           Routines
         </h3>
         <p class="text-xs text-muted">
-          Ask Purrcy in chat to set up recurring checks of public sources or a file you choose
-          from the Scratch Directory.
+          Ask Purrcy in chat to set up recurring checks of Gmail, Google Calendar, Google Tasks,
+          public sources, or a file you choose from the Scratch Directory.
         </p>
       </div>
       <UButton
@@ -136,7 +136,10 @@ onMounted(() => {
           </UBadge>
         </div>
         <div class="space-y-0.5 text-xs text-muted">
-          <p v-if="routine.source_file">
+          <p v-if="routine.workspace_read">
+            Google Workspace (read-only)
+          </p>
+          <p v-else-if="routine.source_file">
             Source: {{ routine.source_file }}
           </p>
           <p v-if="routine.enabled && routine.next_run_at">

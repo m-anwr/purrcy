@@ -1225,9 +1225,12 @@ def routine_tool_schemas(definition_schema: dict[str, Any]) -> list[dict[str, An
             "Propose a read-only Routine for a recurring check, not a one-off reminder. Use a "
             "five-field cron expression or an interval of at least 15 minutes. Ask for the user's "
             "IANA time zone if a local-time schedule is requested and the zone is unknown. Use "
-            "attention mode unless the user requests a report every time. Routines can check "
-            "public sources or one explicitly selected Scratch file, but cannot access live "
-            "private calendar, email, or other extensions. Be honest about those limits."
+            "attention mode unless the user requests a report every time. Routines have three "
+            "source modes: default public web sources; source_file for one explicitly selected "
+            "Scratch file; or workspace_read=true for read-only Gmail, Google Calendar, and "
+            "Google Tasks through the local gwscli. Set workspace_read=true when the user asks "
+            "to check mail, calendar, or tasks. Never set both source_file and workspace_read. "
+            "If gwscli is not installed or authorized, say so and ask the user to sign in."
         ),
         "routine_edit": (
             "Propose replacement settings for an existing Routine. Look up its ID and current "
@@ -1378,6 +1381,7 @@ _TOOL_STAGE_LABELS: dict[str, str] = {
     "attach_image": "Attaching image...",
     "web_search": "Searching the web…",
     "web_fetch": "Reading…",
+    "gwscli_read": "Reading Google Workspace…",
     "skill_load": "Loading skill…",
     "skill_search": "Searching skills…",
     "skill_install": "Installing skill…",
