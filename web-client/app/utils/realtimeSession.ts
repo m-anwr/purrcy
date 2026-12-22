@@ -1,4 +1,5 @@
 import type {
+  BackgroundTaskListResponse,
   ClientEvent,
   ServerEvent,
   SessionSnapshotEvent,
@@ -284,6 +285,29 @@ export class RealtimeSession {
     }
   }
 
+  async reconcileBackgroundTasks(): Promise<boolean> {
+    const token = this.options.getAccessToken()
+    const hostUrl = this.options.getHostUrl()
+    if (!token || !hostUrl) {
+      return false
+    }
+    try {
+      const resp = await this.options.authorizedFetch(
+        hostUrl,
+        '/api/background-tasks?active_only=true&limit=100',
+        { method: 'GET' },
+      )
+      if (!resp.ok) {
+        return false
+      }
+      const data = (await resp.json()) as BackgroundTaskListResponse
+      this.controller.reconcileBackgroundTasks(data.tasks ?? [])
+      return true
+    } catch {
+      return false
+    }
+  }
+
   async loadOlder(): Promise<void> {
     const first = this.controller.getState().messages[0]
     if (!first || !this.hasMoreHistory || this.loadingHistory) {
@@ -419,6 +443,9 @@ export class RealtimeSession {
   handleVisibilityChange(visible: boolean): void {
     if (this.connectionStatus === 'connected') {
       this.sendPresence(visible)
+    }
+    if (visible) {
+      void this.reconcileBackgroundTasks()
     }
     if (visible && this.canAutoReconnect()) {
       this.clearReconnectTimer()

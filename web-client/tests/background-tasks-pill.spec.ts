@@ -131,6 +131,52 @@ describe('Background Tasks state in TimelineController & RealtimeSession', () =>
     session.dispose()
   })
 
+  it('clears stale active background tasks when reconciling against REST', async () => {
+    const sockets: MockWebSocket[] = []
+    const authorizedFetch = vi.fn(async (_host: string, path: string) => {
+      if (path.startsWith('/api/background-tasks')) {
+        return new Response(JSON.stringify({ tasks: [], total: 0 }))
+      }
+      return new Response(JSON.stringify({ messages: [], latest_seq: 0, has_more: false }))
+    })
+    const session = new RealtimeSession({
+      getHostUrl: () => 'http://127.0.0.1:8787',
+      getAccessToken: () => 'tok_1',
+      refreshAccessToken: async () => false,
+      authorizedFetch,
+      createWebSocket: () => {
+        const ws = new MockWebSocket()
+        sockets.push(ws)
+        return ws
+      },
+    })
+    session.connect()
+    const ws = sockets[0]!
+    ws.open()
+    ws.receive({
+      type: 'session.snapshot',
+      latest_seq: 0,
+      turn_id: null,
+      mascot_state: null,
+      stage_text: null,
+      buffered_text: null,
+      pending_approvals: [],
+      active_background_tasks: [makeTask({ task_id: 'bg_stale', title: 'Stale Routine' })],
+    })
+    expect(session.getState().timeline.activeBackgroundTasks).toHaveLength(1)
+
+    const reconciled = await session.reconcileBackgroundTasks()
+    expect(reconciled).toBe(true)
+    expect(authorizedFetch).toHaveBeenCalledWith(
+      'http://127.0.0.1:8787',
+      '/api/background-tasks?active_only=true&limit=100',
+      { method: 'GET' },
+    )
+    expect(session.getState().timeline.activeBackgroundTasks).toHaveLength(0)
+    expect(session.getState().timeline.stageVisible).toBe(false)
+    session.dispose()
+  })
+
   it('returns to executing background stage when a foreground Turn completes while tasks are running', () => {
     vi.useFakeTimers()
     const controller = new TimelineController()

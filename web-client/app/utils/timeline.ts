@@ -505,6 +505,28 @@ export class TimelineController {
     this.emit()
   }
 
+  reconcileBackgroundTasks(tasks: readonly BackgroundTaskSnapshot[]): void {
+    const next = tasks.filter((task) => isActiveBackgroundStatus(task.status))
+    const previousById = new Map(this.activeBackgroundTasks.map((task) => [task.task_id, task]))
+    const changed = next.length !== this.activeBackgroundTasks.length
+      || next.some((task) => {
+        const previous = previousById.get(task.task_id)
+        return !previous
+          || previous.status !== task.status
+          || previous.progress_preview !== task.progress_preview
+          || previous.result_summary !== task.result_summary
+          || previous.title !== task.title
+      })
+    if (!changed) {
+      return
+    }
+    this.activeBackgroundTasks = next
+    if (this.activeTurnId === null && this.completedTimer === null) {
+      this.applyIdleStageState(true)
+    }
+    this.emit()
+  }
+
   private clearWatchdogFlags(clearRetry: boolean): void {
     this.watchdogSlow = false
     this.preWatchdogStageText = null

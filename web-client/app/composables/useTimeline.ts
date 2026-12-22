@@ -23,6 +23,7 @@ export function useTimeline(options: UseTimelineOptions = {}) {
 
   const elapsedSeconds = ref(0)
   let elapsedTimer: ReturnType<typeof setInterval> | null = null
+  let backgroundReconcileTimer: ReturnType<typeof setInterval> | null = null
 
   const testTimers =
     typeof window !== 'undefined'
@@ -86,6 +87,30 @@ export function useTimeline(options: UseTimelineOptions = {}) {
     },
   )
 
+  function stopBackgroundReconcile(): void {
+    if (backgroundReconcileTimer !== null) {
+      clearInterval(backgroundReconcileTimer)
+      backgroundReconcileTimer = null
+    }
+  }
+
+  watch(
+    () => snapshot.value.timeline.activeBackgroundTasks.length,
+    (count) => {
+      if (count === 0) {
+        stopBackgroundReconcile()
+        return
+      }
+      if (backgroundReconcileTimer !== null) {
+        return
+      }
+      void session.reconcileBackgroundTasks()
+      backgroundReconcileTimer = setInterval(() => {
+        void session.reconcileBackgroundTasks()
+      }, 5000)
+    },
+  )
+
   const onWindowOnline = () => session.handleOnline()
   const onWindowOffline = () => session.handleOffline()
   const onVisibilityChange = () => {
@@ -134,6 +159,7 @@ export function useTimeline(options: UseTimelineOptions = {}) {
       clearInterval(elapsedTimer)
       elapsedTimer = null
     }
+    stopBackgroundReconcile()
     session.dispose()
   })
 

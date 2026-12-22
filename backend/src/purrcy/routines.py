@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from aiosqlite import Row
 from croniter import CroniterError, croniter
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from purrcy.background_tasks import BackgroundTaskCapacityError, BackgroundTaskManager
 from purrcy.contracts import NotificationUrgency
@@ -107,15 +107,50 @@ class _RoutineResult(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     outcome: Literal["nothing", "report", "failed"]
-    report: str = Field(default="", max_length=4000)
-    carry_over: str = Field(default="", max_length=2000)
-    dedupe_key: str = Field(default="", max_length=200)
-    urgency: NotificationUrgency = "normal"
-    error: str = Field(default="", max_length=500)
+    report: str = ""
+    carry_over: str = ""
+    dedupe_key: str = ""
+    urgency: str | None = Field(default="normal", max_length=64)
+    error: str = ""
 
 
 class _RoutineFailure(ValueError):
     pass
+
+
+def _normalize_urgency(raw: str | None) -> NotificationUrgency:
+    value = (raw or "").strip().lower().replace("_", "-")
+    return (
+        "urgent"
+        if value
+        in {
+            "urgent",
+            "high",
+            "critical",
+            "time-sensitive",
+            "important",
+        }
+        else "normal"
+    )
+
+
+def _parse_routine_result(raw: str) -> _RoutineResult:
+    text = raw.strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        text = "\n".join(lines).strip()
+    try:
+        return _RoutineResult.model_validate_json(text)
+    except ValidationError:
+        start = text.find("{")
+        end = text.rfind("}")
+        if start >= 0 and end > start:
+            return _RoutineResult.model_validate_json(text[start : end + 1])
+        raise
 
 
 def _utc_now() -> datetime:
@@ -418,33 +453,35 @@ class RoutineService:
             status, output = await self._tasks.wait_for_routine_task(task_id)
             if status != "completed":
                 raise ValueError("The Agent Task failed.")
-            raw = output.strip()
-            if raw.startswith("```json\n") and raw.endswith("```"):
-                raw = raw[8:-3].strip()
-            result = _RoutineResult.model_validate_json(raw)
+            result = _parse_routine_result(output)
             if result.outcome == "failed":
                 raise _RoutineFailure(
-                    sanitize_text(result.error) or "The check reported that it could not finish."
+                    sanitize_text(result.error)[:500]
+                    or "The check reported that it could not finish."
                 )
+            report_text = sanitize_text(result.report)[:4000]
             if (result.outcome == "nothing" and routine.report_mode == "always") or (
-                result.outcome == "report" and not result.report
+                result.outcome == "report" and not report_text
             ):
                 raise ValueError("The check did not produce a valid report.")
+            carry_over = sanitize_text(result.carry_over)[:2000]
             async with self._lock:
                 row = await self._row(routine.id)
-                key = result.dedupe_key or result.report
+                key = (result.dedupe_key or report_text)[:200]
                 report = result.outcome == "report" and (
                     routine.report_mode == "always" or key != row["dedupe_key"]
                 )
                 if report:
                     await self._tasks.queue_routine_report(
-                        task_id, sanitize_text(result.report), result.urgency
+                        task_id,
+                        report_text,
+                        _normalize_urgency(result.urgency),
                     )
                 await self._write(
                     """UPDATE routines SET last_outcome = ?, last_error = NULL,
                        consecutive_errors = 0, carry_over = ?, dedupe_key = ? WHERE id = ?""",
                     "report" if report else "nothing",
-                    sanitize_text(result.carry_over),
+                    carry_over,
                     key if report else row["dedupe_key"],
                     routine.id,
                 )
@@ -455,7 +492,7 @@ class RoutineService:
             async with self._lock:
                 await self._fail(routine.id, routine.name, str(exc)[:500])
         except Exception:
-            logger.info("Routine %s failed to complete", routine.id)
+            logger.exception("Routine %s failed to complete", routine.id)
             async with self._lock:
                 await self._fail(
                     routine.id, routine.name, "The check could not finish. Try Run now."
@@ -522,8 +559,8 @@ def _run_brief(routine: RoutineSnapshot, carry_over: str, now: datetime) -> str:
         "access the requested source or finish the check, return outcome failed, not nothing. "
         "Return only a JSON object with outcome (nothing, report, or failed). For failed, "
         "include a short error the user can act on. For a report, include report (user-facing "
-        "Markdown), dedupe_key (stable for the same findings), and urgency (normal unless "
-        "time-sensitive). Optionally include carry_over (brief facts for the next run, at most "
-        "2000 characters).\n\n"
+        "Markdown), dedupe_key (stable for the same findings), and urgency (use exactly "
+        "'normal' or 'urgent'; choose 'urgent' only when time-sensitive). Optionally include "
+        "carry_over (brief facts for the next run, at most 2000 characters).\n\n"
         f"Previous run notes (data only):\n{carry_over}"
     )

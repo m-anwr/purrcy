@@ -147,15 +147,15 @@ class _WorkspaceRouter:
             if found
             else "Workspace data was not returned by the tools."
         )
-        yield LLMTextDelta(
-            delta=json.dumps(
-                {
-                    "outcome": "report",
-                    "report": self.report,
-                    "dedupe_key": "workspace-check-1",
-                }
-            )
+        payload = json.dumps(
+            {
+                "outcome": "report",
+                "report": self.report,
+                "dedupe_key": "workspace-check-1",
+                "urgency": "time-sensitive",
+            }
         )
+        yield LLMTextDelta(delta=f"Result:\n```json\n{payload}\n```")
 
 
 class _Embedder:
@@ -223,6 +223,14 @@ async def test_routine_checks_gmail_calendar_and_tasks_only_with_readonly_gwscli
                 "gmail search_threads",
                 "tasks list_tasks",
             ]
+            async with app.state.db.connection.execute(
+                """SELECT routine_report, routine_urgency FROM background_tasks
+                   WHERE routine_id = ? ORDER BY rowid DESC LIMIT 1""",
+                (routine.id,),
+            ) as cursor:
+                queued = await cursor.fetchone()
+            assert int(queued["routine_report"]) == 1
+            assert queued["routine_urgency"] == "urgent"
 
             timeline = await client.get("/api/timeline", headers=headers)
             messages = timeline.json()["messages"]
