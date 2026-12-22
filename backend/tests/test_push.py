@@ -7,7 +7,7 @@ import base64
 import contextlib
 import time
 from collections.abc import AsyncIterator, Callable
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
@@ -512,6 +512,143 @@ class TestWebPushTransportKeyHandling:
 
 
 class TestPushRest:
+    async def test_scheduled_routine_reports_to_timeline_and_existing_push(
+        self, tmp_path: Path
+    ) -> None:
+        from purrcy.routines import RoutineDefinition, RoutineService
+        from purrcy.tunnels import NoneTunnelProvider
+
+        transport = _FakeTransport()
+        now = datetime(2026, 3, 7, 14, 55, tzinfo=UTC)  # 9:55 a.m. before DST starts.
+
+        class Router:
+            async def complete(self, role: str, messages: list[dict[str, Any]]) -> str:
+                return "ok"
+
+            async def stream_complete(
+                self, role: str, messages: list[dict[str, Any]]
+            ) -> AsyncIterator[str]:
+                brief = str(messages[-1]["content"])
+                if "Quiet check" in brief:
+                    yield '{"outcome":"nothing"}'
+                else:
+                    assert "12:00 Lunch" in brief and "12:00 Planning" in brief
+                    yield (
+                        '{"outcome":"report","report":"Two meetings overlap at noon.",'
+                        '"dedupe_key":"overlap-noon"}'
+                    )
+
+        class Embedder:
+            async def embed(self, texts: list[str]) -> list[list[float]]:
+                return [[0.0] for _ in texts]
+
+        app = create_app(
+            HostNodeDeps(
+                llm_router=Router(),
+                embedder=Embedder(),
+                secret_store=InMemorySecretStore(),
+                tunnel_provider=NoneTunnelProvider(),
+                env={
+                    "PURRCY_HOME": str(tmp_path / "home"),
+                    "PURRCY_SCRATCH_DIR": str(tmp_path / "scratch"),
+                },
+                push_transport=transport,
+                routine_clock=lambda: now,
+            )
+        )
+        async with LifespanManager(app):
+            pairing = app.state.auth.create_pairing_code()
+            http = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=http, base_url="http://test") as client:
+                pair = await client.post(
+                    "/api/auth/pair", json={"code": pairing.code, "device_name": "Push Device"}
+                )
+                headers = {"Authorization": f"Bearer {pair.json()['access_token']}"}
+                registered = await client.put(
+                    "/api/push/subscription",
+                    headers=headers,
+                    json={
+                        "endpoint": "https://example.com/push/routine",
+                        "p256dh": "k",
+                        "auth": "a",
+                    },
+                )
+                assert registered.status_code == 200
+                quiet_hours = await client.put(
+                    "/api/push/settings",
+                    headers=headers,
+                    json={
+                        "quiet_hours_start": "00:00",
+                        "quiet_hours_end": "00:00",
+                        "rate_limit_per_hour": 6,
+                        "detail": "full",
+                    },
+                )
+                assert quiet_hours.status_code == 200
+                scratch_dir: Path = app.state.tool_runner.scratch_dir
+                (scratch_dir / "events.txt").write_text("12:00 Lunch\n12:00 Planning\n")
+                routines: RoutineService = app.state.routines
+                for name in ("Calendar conflict", "Quiet check"):
+                    await routines.create(
+                        RoutineDefinition(
+                            name=name,
+                            cron="0 10 * * *",
+                            timezone="America/New_York",
+                            brief=f"{name}: inspect today",
+                            source_file="events.txt" if name == "Calendar conflict" else None,
+                        )
+                    )
+
+                now += timedelta(minutes=5)
+                await routines.tick()
+                async with asyncio.timeout(5):
+                    while not transport.sent or any(
+                        row.last_outcome not in ("report", "nothing")
+                        for row in await routines.list()
+                    ):
+                        await asyncio.sleep(0.01)
+                listing = await client.get("/api/routines", headers=headers)
+                assert listing.status_code == 200
+                assert {r["name"]: r["last_outcome"] for r in listing.json()} == {
+                    "Calendar conflict": "report",
+                    "Quiet check": "nothing",
+                }
+                timeline = await client.get("/api/timeline", headers=headers)
+                (message,) = timeline.json()["messages"]
+                assert "Two meetings overlap at noon." in message["content"]
+                (sent,) = transport.sent
+                assert sent["payload"].source == "routine"
+                assert sent["payload"].ref == str(message["seq"])
+
+                assert {row.next_run_at for row in await routines.list()} == {
+                    datetime(2026, 3, 8, 14, 0, tzinfo=UTC)
+                }
+                now += timedelta(hours=23, minutes=20)  # Woke 20 minutes late.
+                await routines.tick()
+                async with asyncio.timeout(5):
+                    while any(row.last_outcome == "running" for row in await routines.list()):
+                        await asyncio.sleep(0.01)
+                assert all(row.last_outcome == "nothing" for row in await routines.list())
+                assert {row.last_run_at for row in await routines.list()} == {now}
+                assert len(transport.sent) == 1
+
+                now += timedelta(days=1, minutes=40)  # Exactly one hour late.
+                await routines.tick()
+                assert all(row.last_outcome == "missed" for row in await routines.list())
+                assert len(transport.sent) == 1
+
+                (scratch_dir / "events.txt").unlink()
+                calendar = next(
+                    row for row in await routines.list() if row.name == "Calendar conflict"
+                )
+                for count in (1, 1, 2, 2):
+                    failed = await client.post(f"/api/routines/{calendar.id}/run", headers=headers)
+                    assert failed.json()["last_outcome"] == "failed"
+                    assert len(transport.sent) == count
+                alert = transport.sent[-1]["payload"]
+                assert alert.source == "routine"
+                assert alert.urgency == "urgent"
+
     async def test_push_endpoints_end_to_end(self, tmp_path: Path) -> None:
         transport = _FakeTransport()
 

@@ -105,7 +105,7 @@ A **Background Task** that executes a detached local shell command on the **Host
 _Avoid_: Background process, detached job, async command
 
 **Routine**:
-A named, scheduled **Agent Task** that Purrcy runs unattended to check things the user cares about, staying silent unless it finds something worth reporting.
+A named, scheduled **Agent Task** that Purrcy runs unattended to check things the user cares about. It stays silent unless it finds something worth reporting or the user asks for a report every run.
 _Avoid_: Cron job, scheduled task, timer task
 
 **Browser Profile**:

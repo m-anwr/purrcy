@@ -1,0 +1,44 @@
+import { mount } from '@vue/test-utils'
+import { expect, it, vi } from 'vitest'
+import RoutinesSettings from '../app/components/RoutinesSettings.vue'
+import type { RoutineSnapshot } from '../app/types/generated/types.gen'
+
+it('shows the result of a check and lets the user pause and run the Routine', async () => {
+  const routine: RoutineSnapshot = {
+    id: 'routine_1',
+    name: 'Calendar conflicts',
+    brief: 'Check events.ics for conflicts.',
+    timezone: 'America/New_York',
+    enabled: true,
+    next_run_at: '2026-03-08T14:00:00Z',
+    last_run_at: '2026-03-07T15:00:00Z',
+    last_outcome: 'nothing',
+    last_error: null,
+  }
+  const authorizedFetch = vi.fn(async (_host: string, path: string, init?: RequestInit) => {
+    if (init?.method === 'PATCH') {
+      expect(path).toBe('/api/routines/routine_1')
+      expect(init.body).toBe('{"enabled":false}')
+      return new Response(JSON.stringify({ ...routine, enabled: false, next_run_at: null }))
+    }
+    if (init?.method === 'POST') {
+      expect(path).toBe('/api/routines/routine_1/run')
+      return new Response(JSON.stringify({ detail: 'Background Tasks are busy.' }), { status: 409 })
+    }
+    expect(path).toBe('/api/routines')
+    return new Response(JSON.stringify([routine]))
+  })
+  const wrapper = mount(RoutinesSettings, {
+    props: { activeHostUrl: 'http://localhost:8787', authorizedFetch },
+    global: {
+      stubs: { UButton: { template: '<button><slot /></button>' }, UBadge: true },
+    },
+  })
+  await vi.waitFor(() => expect(wrapper.text()).toContain('Nothing to report'))
+  expect(wrapper.text()).toContain('America/New_York')
+  await wrapper.get('[aria-label="Pause Calendar conflicts"]').trigger('click')
+  await vi.waitFor(() => expect(wrapper.find('[aria-label="Resume Calendar conflicts"]').exists()).toBe(true))
+  expect(wrapper.text()).not.toContain('Next run:')
+  await wrapper.get('[aria-label="Run now: Calendar conflicts"]').trigger('click')
+  await vi.waitFor(() => expect(wrapper.get('[role="alert"]').text()).toBe('Background Tasks are busy.'))
+})

@@ -631,6 +631,34 @@ class PushService:
         if notification is not None:
             await self.deliver(notification)
 
+    async def notify_routine_report(self, item: TimelineMessageItem, urgent: bool) -> None:
+        notification = await self._build(
+            source="routine",
+            title="Purrcy",
+            body=item.caption or item.content,
+            ref=str(item.seq),
+            tag=f"routine:{item.seq}",
+            urgency="urgent" if urgent else "normal",
+            ttl_seconds=86400,
+            dedupe_key=f"routine:{item.seq}",
+        )
+        if notification is not None:
+            await self.deliver(notification)
+
+    async def notify_routine_failure(self, routine_id: str, name: str) -> None:
+        notification = await self._build(
+            source="routine",
+            title="Routine needs attention",
+            body=f"{name} could not finish three checks in a row. Check Routines in Settings.",
+            ref=None,
+            tag=f"routine-failure:{routine_id}",
+            urgency="urgent",
+            ttl_seconds=86400,
+            dedupe_key=f"routine-failure:{routine_id}",
+        )
+        if notification is not None:
+            await self.deliver(notification)
+
     async def notify_task_failed(
         self,
         *,

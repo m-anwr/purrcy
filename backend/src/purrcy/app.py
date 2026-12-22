@@ -112,6 +112,7 @@ from purrcy.memory import RollingSummaryService
 from purrcy.paths import HostPaths, resolve_paths
 from purrcy.providers import ProviderSettingsService
 from purrcy.push import PushEndpointError, PushService, PushSubscriptionMissingError
+from purrcy.routines import RoutineBusyError, RoutineEnabledRequest, RoutineService, RoutineSnapshot
 from purrcy.secrets import SecretStoreError
 from purrcy.shell_policy import SAFE_COMMANDS
 from purrcy.skills import SkillInstallError, SkillManager
@@ -171,6 +172,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
         approvals: ApprovalCoordinator | None = None
         push_service: PushService | None = None
         background_tasks: BackgroundTaskManager | None = None
+        routines: RoutineService | None = None
         mcp_client: McpClientManagerProtocol | None = None
         browser_lease: BrowserLeaseManager | None = None
         rolling_summary: RollingSummaryService | None = None
@@ -376,7 +378,16 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             turns.set_on_final_assistant_message(
                 lambda item, task_ids: push.notify_turn_message(item, reactive_task_ids=task_ids)
             )
-
+            turns.set_on_routine_report(push.notify_routine_report)
+            routines = RoutineService(
+                db,
+                background_tasks,
+                scratch_dir=tool_runner.scratch_dir,
+                now=resolved_deps.routine_clock,
+                notify_failure=push.notify_routine_failure,
+            )
+            turns.set_routines(routines)
+            app.state.routines = routines
             app.state.push = push
 
             async def _broadcast_settings_update(event: SettingsUpdatedEvent) -> None:
@@ -493,8 +504,12 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 port=config.server.port,
                 tunnel_provider=config.tunnel.provider,
             )
+            await routines.start()
+            await turns.notify_background_completion()
             yield
         finally:
+            if routines is not None:
+                await routines.shutdown()
             if warmup_task is not None and not warmup_task.done():
                 warmup_task.cancel()
                 with suppress(asyncio.CancelledError):
@@ -806,6 +821,43 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             SettingsUpdatedEvent(type="settings.updated", scope="push").model_dump(mode="json")
         )
         return settings
+
+    @app.get("/api/routines", operation_id="listRoutines", tags=["routines"])
+    async def list_routines(
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> list[RoutineSnapshot]:
+        service: RoutineService = request.app.state.routines
+        return await service.list()
+
+    @app.patch("/api/routines/{routine_id}", operation_id="setRoutineEnabled", tags=["routines"])
+    async def set_routine_enabled(
+        routine_id: str,
+        body: RoutineEnabledRequest,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> RoutineSnapshot:
+        service: RoutineService = request.app.state.routines
+        try:
+            return await service.set_enabled(routine_id, body.enabled)
+        except KeyError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Routine not found.") from exc
+        except ValueError as exc:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+
+    @app.post("/api/routines/{routine_id}/run", operation_id="runRoutine", tags=["routines"])
+    async def run_routine(
+        routine_id: str,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> RoutineSnapshot:
+        service: RoutineService = request.app.state.routines
+        try:
+            return await service.run_now(routine_id)
+        except KeyError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Routine not found.") from exc
+        except RoutineBusyError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
 
     @app.post(
         "/api/attachments",

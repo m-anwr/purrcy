@@ -129,6 +129,15 @@ SKILL_TOOL_NAMES: frozenset[str] = frozenset(
 MCP_SEARCH_TOOL_NAME = "mcp_search"
 MCP_INSTALL_TOOL_NAME = "mcp_install"
 MCP_MANAGEMENT_TOOL_NAMES: frozenset[str] = frozenset({MCP_SEARCH_TOOL_NAME, MCP_INSTALL_TOOL_NAME})
+ROUTINE_MUTATION_VERBS = {
+    "routine_create": "Create",
+    "routine_edit": "Edit",
+    "routine_pause": "Pause",
+    "routine_resume": "Resume",
+    "routine_delete": "Delete",
+}
+ROUTINE_TOOL_NAMES = frozenset({"routine_list", *ROUTINE_MUTATION_VERBS})
+ROUTINE_FOREGROUND_ONLY = "Routine tools are only available in an interactive conversation."
 READ_ONLY_TOOLS: frozenset[str] = frozenset(
     {
         "file_read",
@@ -142,6 +151,7 @@ READ_ONLY_TOOLS: frozenset[str] = frozenset(
         "skill_load",
         "skill_search",
         "mcp_search",
+        "routine_list",
     }
 )
 WEB_TAINT_ESCALATED_READ_TOOLS: frozenset[str] = frozenset(
@@ -156,7 +166,14 @@ AUTO_APPROVED_TOOLS: frozenset[str] = (
     READ_ONLY_TOOLS | BACKGROUND_MANAGEMENT_TOOLS | frozenset({"background_agent_spawn"})
 )
 SIDE_EFFECT_TOOLS: frozenset[str] = frozenset(
-    {"file_write", "shell_run", "background_shell_spawn", "skill_install", "mcp_install"}
+    {
+        "file_write",
+        "shell_run",
+        "background_shell_spawn",
+        "skill_install",
+        "mcp_install",
+        *ROUTINE_MUTATION_VERBS,
+    }
 )
 BACKGROUND_SPAWN_TOOL_NAMES: frozenset[str] = frozenset(
     {"background_agent_spawn", "background_shell_spawn"}
@@ -1199,6 +1216,55 @@ MCP_MANAGEMENT_TOOL_SCHEMAS: list[dict[str, Any]] = [
     MCP_INSTALL_TOOL_SCHEMA,
 ]
 
+
+def routine_tool_schemas(definition_schema: dict[str, Any]) -> list[dict[str, Any]]:
+    """Conversational Routine tools; use the service's definition schema for schedule inputs."""
+    descriptions = {
+        "routine_list": "List Routines with their settings, status, and next run times.",
+        "routine_create": (
+            "Propose a read-only Routine for a recurring check, not a one-off reminder. Use a "
+            "five-field cron expression or an interval of at least 15 minutes. Ask for the user's "
+            "IANA time zone if a local-time schedule is requested and the zone is unknown. Use "
+            "attention mode unless the user requests a report every time. Routines can check "
+            "public sources or one explicitly selected Scratch file, but cannot access live "
+            "private calendar, email, or other extensions. Be honest about those limits."
+        ),
+        "routine_edit": (
+            "Propose replacement settings for an existing Routine. Look up its ID and current "
+            "settings with routine_list, and preserve fields the user didn't ask to change. "
+            "Supply exactly one of cron or interval_minutes."
+        ),
+        "routine_pause": "Propose pausing an existing Routine without deleting its settings.",
+        "routine_resume": "Propose resuming a paused Routine.",
+        "routine_delete": "Propose deleting an existing Routine permanently.",
+    }
+    schemas: list[dict[str, Any]] = []
+    for name, description in descriptions.items():
+        properties: dict[str, Any] = {}
+        if name not in ("routine_list", "routine_create"):
+            properties["routine_id"] = {"type": "string", "description": "ID from routine_list."}
+        if name in ("routine_create", "routine_edit"):
+            properties["definition"] = definition_schema
+        if name in ROUTINE_MUTATION_VERBS:
+            description += " Only use at the user's request; the change requires explicit approval."
+        schemas.append(
+            {
+                "type": "function",
+                "function": {
+                    "name": name,
+                    "description": description,
+                    "parameters": {
+                        "type": "object",
+                        "properties": properties,
+                        "required": list(properties),
+                        "additionalProperties": False,
+                    },
+                },
+            }
+        )
+    return schemas
+
+
 BROWSER_HANDOFF_TOOL_SCHEMA: dict[str, Any] = {
     "type": "function",
     "function": {
@@ -1317,6 +1383,12 @@ _TOOL_STAGE_LABELS: dict[str, str] = {
     "skill_install": "Installing skill…",
     "mcp_search": "Searching MCP servers…",
     "mcp_install": "Installing MCP server…",
+    "routine_list": "Listing Routines…",
+    "routine_create": "Saving Routine…",
+    "routine_edit": "Updating Routine…",
+    "routine_pause": "Pausing Routine…",
+    "routine_resume": "Resuming Routine…",
+    "routine_delete": "Deleting Routine…",
 }
 
 _BROWSER_STAGE_TEMPLATES: dict[str, str] = {
@@ -1914,6 +1986,9 @@ class LocalToolRunner:
 
     def check_pre_approval_block(self, tool_name: str, args: dict[str, Any]) -> str | None:
         """Return a structured JSON error if tool_name + args is unconditionally hard-blocked."""
+        if tool_name in ROUTINE_TOOL_NAMES:
+            # Only the interactive Turn dispatcher handles these; Agent Tasks cannot open a gate.
+            return json.dumps({"status": "policy_denied", "message": ROUTINE_FOREGROUND_ONLY})
         if tool_name in ("file_read", "file_list"):
             raw = str(args.get("path", "")).strip()
             if not raw and tool_name == "file_list":
@@ -2334,7 +2409,10 @@ class LocalToolRunner:
         browser_context: BrowserExecutionContext | None = None,
     ) -> bool:
         """Return True when an action stays gated at every Autonomy Level (judge-ineligible)."""
-        if tool_name in (SKILL_INSTALL_TOOL_NAME, MCP_INSTALL_TOOL_NAME):
+        if tool_name in ROUTINE_MUTATION_VERBS or tool_name in (
+            SKILL_INSTALL_TOOL_NAME,
+            MCP_INSTALL_TOOL_NAME,
+        ):
             return True
         if browser_context is not None and browser_context.web_tainted:
             return True

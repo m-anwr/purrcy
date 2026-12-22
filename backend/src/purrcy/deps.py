@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import os
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Protocol, runtime_checkable
 
 from purrcy.browser_handoff import HeadedBrowserLauncher
@@ -243,6 +244,7 @@ class HostNodeDeps:
     mcp_client_manager: McpClientManagerProtocol | None = None
     headed_browser_launcher: HeadedBrowserLauncher | None = None
     push_transport: NotificationTransport | None = None
+    routine_clock: Callable[[], datetime] | None = None
 
 
 def build_production_deps(env: Mapping[str, str] | None = None) -> HostNodeDeps:

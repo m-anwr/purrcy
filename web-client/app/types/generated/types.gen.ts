@@ -1580,6 +1580,75 @@ export type RollingSummaryResponse = {
 };
 
 /**
+ * RoutineEnabledRequest
+ */
+export type RoutineEnabledRequest = {
+    /**
+     * Enabled
+     */
+    enabled: boolean;
+};
+
+/**
+ * RoutineSnapshot
+ */
+export type RoutineSnapshot = {
+    /**
+     * Brief
+     */
+    brief: string;
+    /**
+     * Cron
+     */
+    cron?: string | null;
+    /**
+     * Enabled
+     */
+    enabled: boolean;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Interval Minutes
+     */
+    interval_minutes?: number | null;
+    /**
+     * Last Error
+     */
+    last_error: string | null;
+    /**
+     * Last Outcome
+     */
+    last_outcome: ('running' | 'nothing' | 'report' | 'failed' | 'missed') | null;
+    /**
+     * Last Run At
+     */
+    last_run_at: string | null;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Next Run At
+     */
+    next_run_at: string | null;
+    /**
+     * Report Mode
+     */
+    report_mode?: 'attention' | 'always';
+    /**
+     * Source File
+     * Explicitly requested filename in the Scratch Directory, with no path. Used as read-only data instead of web tools, e.g. events.ics or tasks.md.
+     */
+    source_file?: string | null;
+    /**
+     * Timezone
+     */
+    timezone?: string;
+};
+
+/**
  * ScreenshotTraceMeta
  */
 export type ScreenshotTraceMeta = {
@@ -3245,6 +3314,83 @@ export type GetPushVapidKeyResponses = {
 };
 
 export type GetPushVapidKeyResponse = GetPushVapidKeyResponses[keyof GetPushVapidKeyResponses];
+
+export type ListRoutinesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/routines';
+};
+
+export type ListRoutinesResponses = {
+    /**
+     * Response Listroutines
+     * Successful Response
+     */
+    200: Array<RoutineSnapshot>;
+};
+
+export type ListRoutinesResponse = ListRoutinesResponses[keyof ListRoutinesResponses];
+
+export type SetRoutineEnabledData = {
+    body: RoutineEnabledRequest;
+    path: {
+        /**
+         * Routine Id
+         */
+        routine_id: string;
+    };
+    query?: never;
+    url: '/api/routines/{routine_id}';
+};
+
+export type SetRoutineEnabledErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type SetRoutineEnabledError = SetRoutineEnabledErrors[keyof SetRoutineEnabledErrors];
+
+export type SetRoutineEnabledResponses = {
+    /**
+     * Successful Response
+     */
+    200: RoutineSnapshot;
+};
+
+export type SetRoutineEnabledResponse = SetRoutineEnabledResponses[keyof SetRoutineEnabledResponses];
+
+export type RunRoutineData = {
+    body?: never;
+    path: {
+        /**
+         * Routine Id
+         */
+        routine_id: string;
+    };
+    query?: never;
+    url: '/api/routines/{routine_id}/run';
+};
+
+export type RunRoutineErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RunRoutineError = RunRoutineErrors[keyof RunRoutineErrors];
+
+export type RunRoutineResponses = {
+    /**
+     * Successful Response
+     */
+    200: RoutineSnapshot;
+};
+
+export type RunRoutineResponse = RunRoutineResponses[keyof RunRoutineResponses];
 
 export type GetAutonomySettingsData = {
     body?: never;

@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from fastapi import WebSocket
 
@@ -63,6 +64,7 @@ from purrcy.llm import (
 )
 from purrcy.mcp_client import BrowserLeaseManager
 from purrcy.memory import RollingSummaryService, Tier1ContextAssembler
+from purrcy.routines import RoutineDefinition, RoutineService, RoutineSnapshot
 from purrcy.tier2_memory import (
     DEFAULT_RETRIEVAL_TOP_K,
     DEFAULT_SCORE_THRESHOLD,
@@ -79,6 +81,9 @@ from purrcy.tools import (
     MAX_TOOL_ITERATIONS,
     MCP_MANAGEMENT_TOOL_SCHEMAS,
     READ_ONLY_BROWSER_TOOL_SCHEMAS,
+    ROUTINE_FOREGROUND_ONLY,
+    ROUTINE_MUTATION_VERBS,
+    ROUTINE_TOOL_NAMES,
     SKILL_FOREGROUND_TOOL_SCHEMAS,
     TOOL_SCHEMAS,
     WEB_TOOL_SCHEMAS,
@@ -87,6 +92,7 @@ from purrcy.tools import (
     build_screenshot_user_message,
     prune_stale_browser_screenshots,
     prune_stale_browser_snapshots,
+    routine_tool_schemas,
     tool_stage_label,
 )
 from purrcy.traces import StructuredTraceLogger, sanitize_text
@@ -118,7 +124,7 @@ _SYSTEM_PROMPT = (
     "For long-running commands, timers, waits, test suites, builds, or scripts, use "
     "background_shell_spawn instead of manually detaching processes inside shell_run so the user "
     "can keep chatting immediately while the command runs in the background. "
-    "When the user asks for a timer or reminder (for example 'remind me in 2 minutes'), call "
+    "For a one-off timer or reminder (for example 'remind me in 2 minutes'), call "
     "background_shell_spawn once with a short descriptive title (such as "
     "'Kettle reminder (2 min)') and a sleep command that prints the reminder text; confirm in one "
     "short sentence and do not "
@@ -287,6 +293,8 @@ class _ActiveTurn:
     stage_text: str
     started_at: str
     user_text: str = ""
+    interactive: bool = False
+    routine_approval_pending: bool = False
     started_monotonic: float = 0.0
     buffered_text: str = ""
     visible_text: str = ""
@@ -302,6 +310,17 @@ class _ActiveTurn:
     attachment_ids: list[str] = field(default_factory=_empty_str_list)
     assistant_attachment_ids: list[str] = field(default_factory=_empty_str_list)
     llm_role: str = "chat"
+
+
+@dataclass(frozen=True, slots=True)
+class _RoutineChange:
+    preview: BrowserApprovalPreview
+    current: RoutineSnapshot | None
+    definition: RoutineDefinition | None
+
+
+def _routine_settings(snapshot: RoutineSnapshot) -> dict[str, Any]:
+    return snapshot.model_dump(include=set(RoutineDefinition.model_fields) | {"enabled"})
 
 
 def _derive_promoted_title(user_text: str) -> str:
@@ -448,6 +467,7 @@ class TurnOrchestrator:
             default_turn_timeout_seconds=approval_timeout_seconds,
         )
         self._background_tasks = background_tasks
+        self._routines: RoutineService | None = None
         self._browser_lease = browser_lease
         self._trace_logger = trace_logger
         self._rolling_summary = rolling_summary
@@ -463,8 +483,20 @@ class TurnOrchestrator:
         self._on_final_assistant_message: (
             Callable[[TimelineMessageItem, list[str]], Awaitable[None]] | None
         ) = None
+        self._on_routine_report: Callable[[TimelineMessageItem, bool], Awaitable[None]] | None = (
+            None
+        )
         if self._background_tasks is not None:
             self._background_tasks.set_on_task_finished(self.notify_background_completion)
+
+    def set_on_routine_report(
+        self, callback: Callable[[TimelineMessageItem, bool], Awaitable[None]]
+    ) -> None:
+        self._on_routine_report = callback
+
+    def set_routines(self, service: RoutineService) -> None:
+        """Enable Routine management in interactive Turns."""
+        self._routines = service
 
     def set_on_final_assistant_message(
         self, callback: Callable[[TimelineMessageItem, list[str]], Awaitable[None]] | None
@@ -484,27 +516,28 @@ class TurnOrchestrator:
                     [note.task_id for note in (delivered_notifications or [])],
                 )
 
-    def _active_tool_schemas(self) -> list[dict[str, Any]]:
-        """Return the tool schemas exposed to the active Turn.
-
-        The attach_image tool is always available; Background Task tools only appear
-        when a Background Task manager is configured.
-        """
+    def _active_tool_schemas(self, *, interactive: bool = False) -> list[dict[str, Any]]:
+        """Return the tool schemas exposed to the active Turn."""
+        routines = (
+            routine_tool_schemas(RoutineDefinition.model_json_schema())
+            if interactive and self._routines is not None
+            else []
+        )
         if self._background_tasks is not None:
-            return self._tool_runner.get_foreground_tool_schemas()
+            return [*self._tool_runner.get_foreground_tool_schemas(), *routines]
         web_tools = WEB_TOOL_SCHEMAS if self._tool_runner.web_enabled else []
         skill_tools = SKILL_FOREGROUND_TOOL_SCHEMAS if self._tool_runner.skills_enabled else []
         mcp_tools = MCP_MANAGEMENT_TOOL_SCHEMAS if self._tool_runner.mcp_servers_enabled else []
-        if self._tool_runner.browser_enabled:
-            return [
-                *TOOL_SCHEMAS,
-                *web_tools,
-                *skill_tools,
-                *mcp_tools,
-                *READ_ONLY_BROWSER_TOOL_SCHEMAS,
-                ATTACH_IMAGE_TOOL_SCHEMA,
-            ]
-        return [*TOOL_SCHEMAS, *web_tools, *skill_tools, *mcp_tools, ATTACH_IMAGE_TOOL_SCHEMA]
+        browser_tools = READ_ONLY_BROWSER_TOOL_SCHEMAS if self._tool_runner.browser_enabled else []
+        return [
+            *TOOL_SCHEMAS,
+            *web_tools,
+            *skill_tools,
+            *mcp_tools,
+            *browser_tools,
+            ATTACH_IMAGE_TOOL_SCHEMA,
+            *routines,
+        ]
 
     async def latest_seq(self) -> int:
         cursor = await self._db.connection.execute(
@@ -646,7 +679,9 @@ class TurnOrchestrator:
             injected_notifications: list[BackgroundTaskNotification] = []
             if self._background_tasks is not None:
                 injected_notifications = (
-                    await self._background_tasks.list_undelivered_notifications()
+                    await self._background_tasks.list_undelivered_notifications(
+                        include_routines=False
+                    )
                 )
 
             turn_id = f"turn_{uuid4().hex[:16]}"
@@ -686,6 +721,7 @@ class TurnOrchestrator:
                 stage_text=initial_stage_text,
                 started_at=started_at,
                 user_text=cleaned_text,
+                interactive=True,
                 started_monotonic=started_monotonic,
                 browser_context=turn_browser_context,
                 attachment_ids=cleaned_attachment_ids,
@@ -857,6 +893,7 @@ class TurnOrchestrator:
                 active is None
                 or active.turn_id != turn_id
                 or active.backgrounded
+                or active.routine_approval_pending
                 or active.has_emitted_delta
                 or active.spawned_background_task
                 or active.task is None
@@ -969,58 +1006,103 @@ class TurnOrchestrator:
                         continue
                     return
 
-                turn_id = f"turn_{uuid4().hex[:16]}"
-                started_at = _utc_now_iso()
-                started_monotonic = time.monotonic()
+                routine_reports = [note for note in undelivered if note.routine_id is not None]
+                if not routine_reports:
+                    await self._start_background_followup(undelivered)
+                    return
+                published = await self._publish_routine_reports(routine_reports)
 
-                await self._db.connection.execute(
-                    """
-                    INSERT INTO turns (turn_id, status, started_at)
-                    VALUES (?, 'running', ?)
-                    """,
-                    (turn_id, started_at),
+            # Reports are already committed. Push I/O must not delay foreground admission.
+            if self._on_routine_report is not None:
+                for item, urgent in published:
+                    with contextlib.suppress(Exception):
+                        await self._on_routine_report(item, urgent)
+
+    async def _start_background_followup(
+        self, undelivered: list[BackgroundTaskNotification]
+    ) -> None:
+        assert self._background_tasks is not None
+        turn_id = f"turn_{uuid4().hex[:16]}"
+        started_at = _utc_now_iso()
+        started_monotonic = time.monotonic()
+        await self._db.connection.execute(
+            "INSERT INTO turns (turn_id, status, started_at) VALUES (?, 'running', ?)",
+            (turn_id, started_at),
+        )
+        await self._db.connection.commit()
+
+        stage_text = "Reviewing background task results..."
+        active = _ActiveTurn(
+            turn_id=turn_id,
+            mascot_state=MascotState.THINKING,
+            stage_text=stage_text,
+            started_at=started_at,
+            user_text="Background task follow-up",
+            started_monotonic=started_monotonic,
+            browser_context=BrowserExecutionContext(
+                web_tainted=any(item.web_tainted for item in undelivered)
+            ),
+        )
+        self._active = active
+        if self._trace_logger is not None:
+            self._trace_logger.emit(
+                "turn.started",
+                turn_id=turn_id,
+                reactive_task_ids=[item.task_id for item in undelivered],
+            )
+        status_ev = StatusUpdateEvent(
+            type="status.update",
+            turn_id=turn_id,
+            mascot_state=MascotState.THINKING,
+            stage_text=stage_text,
+            started_at=started_at,
+        )
+        await self._ws_manager.broadcast_json(status_ev.model_dump(mode="json"))
+        active.task = asyncio.create_task(
+            self._run_turn(
+                active=active,
+                user_text="",
+                started_monotonic=started_monotonic,
+                reactive_notifications=undelivered,
+                active_background_tasks=self._background_tasks.active_snapshots(),
+            )
+        )
+
+    async def _publish_routine_reports(
+        self, reports: list[BackgroundTaskNotification]
+    ) -> list[tuple[TimelineMessageItem, bool]]:
+        """Publish completed reports under the admission lock, without another model call."""
+        assert self._background_tasks is not None
+        turn_id = f"turn_{uuid4().hex[:16]}"
+        now = _utc_now_iso()
+        await self._db.connection.execute(
+            """INSERT INTO turns (turn_id, status, started_at, completed_at)
+               VALUES (?, 'completed', ?, ?)""",
+            (turn_id, now, now),
+        )
+        published: list[tuple[TimelineMessageItem, bool]] = []
+        for note in reports:
+            item = await self._insert_message(
+                turn_id=turn_id,
+                role="assistant",
+                content=note.result_summary,
+                caption=" ".join(note.result_summary.split())[:180],
+                client_msg_id=None,
+                created_at=now,
+            )
+            published.append((item, note.routine_urgency == "urgent"))
+        await self._background_tasks.mark_notifications_delivered(
+            [note.task_id for note in reports]
+        )
+        for index, (item, _) in enumerate(published):
+            await self._ws_manager.broadcast_json(
+                _item_to_ws_event(item, is_final=index == len(published) - 1).model_dump(
+                    mode="json"
                 )
-                await self._db.connection.commit()
-
-                stage_text = "Reviewing background task results..."
-                initial_web_tainted = any(item.web_tainted for item in undelivered)
-                active = _ActiveTurn(
-                    turn_id=turn_id,
-                    mascot_state=MascotState.THINKING,
-                    stage_text=stage_text,
-                    started_at=started_at,
-                    user_text="Background task follow-up",
-                    started_monotonic=started_monotonic,
-                    browser_context=BrowserExecutionContext(web_tainted=initial_web_tainted),
-                )
-                self._active = active
-
-                if self._trace_logger is not None:
-                    self._trace_logger.emit(
-                        "turn.started",
-                        turn_id=turn_id,
-                        reactive_task_ids=[item.task_id for item in undelivered],
-                    )
-
-                status_ev = StatusUpdateEvent(
-                    type="status.update",
-                    turn_id=turn_id,
-                    mascot_state=MascotState.THINKING,
-                    stage_text=stage_text,
-                    started_at=started_at,
-                )
-                await self._ws_manager.broadcast_json(status_ev.model_dump(mode="json"))
-
-                active.task = asyncio.create_task(
-                    self._run_turn(
-                        active=active,
-                        user_text="",
-                        started_monotonic=started_monotonic,
-                        reactive_notifications=undelivered,
-                        active_background_tasks=self._background_tasks.active_snapshots(),
-                    )
-                )
-                return
+            )
+        if self._rolling_summary is not None:
+            self._rolling_summary.schedule_check()
+        return published
 
     async def shutdown(self) -> None:
         self._shutting_down = True
@@ -1111,6 +1193,141 @@ class TurnOrchestrator:
                 await _emit_step_delta(delta)
 
         return step_text, tool_calls
+
+    def _routine_tool_block(self, active: _ActiveTurn, tool_name: str) -> str | None:
+        if not active.interactive or active.backgrounded:
+            message = ROUTINE_FOREGROUND_ONLY
+        elif self._routines is None:
+            message = "Routines are not enabled on this Host Node."
+        elif tool_name in ROUTINE_MUTATION_VERBS and active.browser_context.web_tainted:
+            message = "Routine changes cannot follow untrusted content. Ask again in a new Turn."
+        else:
+            return None
+        return json.dumps({"status": "policy_denied", "message": message})
+
+    async def _prepare_turn_tool_call(
+        self, active: _ActiveTurn, tool_name: str, args: dict[str, Any]
+    ) -> tuple[str | None, _RoutineChange | None]:
+        if tool_name not in ROUTINE_TOOL_NAMES:
+            return self._tool_runner.check_pre_approval_block(tool_name, args), None
+        block = self._routine_tool_block(active, tool_name)
+        service = self._routines
+        if block is not None or tool_name not in ROUTINE_MUTATION_VERBS or service is None:
+            return block, None
+        try:
+            change = await self._prepare_routine_change(tool_name, args, service)
+        except (KeyError, ValueError) as exc:
+            return json.dumps({"status": "error", "message": str(exc)}), None
+        return self._routine_tool_block(active, tool_name), change
+
+    async def _prepare_routine_change(
+        self, tool_name: str, args: dict[str, Any], service: RoutineService
+    ) -> _RoutineChange:
+        current: RoutineSnapshot | None = None
+        definition: RoutineDefinition | None = None
+        details: dict[str, Any] = {}
+        if tool_name != "routine_create":
+            routine_id = args.get("routine_id")
+            if not isinstance(routine_id, str) or not routine_id:
+                raise ValueError("Use a routine_id from routine_list.")
+            current = await service.get(routine_id)
+            details["routine_id"] = current.id
+            details["current_settings"] = _routine_settings(current)
+        if tool_name in ("routine_create", "routine_edit"):
+            definition = RoutineDefinition.model_validate(args.get("definition"))
+            details["proposed_settings"] = definition.model_dump()
+
+        schedule = definition or current
+        assert schedule is not None
+        if tool_name == "routine_delete":
+            details["next_run_preview"] = "None (deleted)"
+        elif tool_name == "routine_pause":
+            details["next_run_preview"] = "None (paused)"
+        elif tool_name == "routine_resume" and current is not None and current.enabled:
+            details["next_run_preview"] = (
+                current.next_run_at.astimezone(ZoneInfo(schedule.timezone)).isoformat()
+                if current.next_run_at is not None
+                else None
+            )
+        else:
+            next_run = service.preview(schedule).astimezone(ZoneInfo(schedule.timezone))
+            details["next_run_preview"] = next_run.isoformat()
+            if tool_name == "routine_edit" and current is not None and not current.enabled:
+                details["next_run_preview"] = "None (paused)"
+                details["example_next_run_if_enabled"] = next_run.isoformat()
+
+        # Describe the validated operation, not a model-supplied summary or timestamp.
+        name = current.name if current is not None else schedule.name
+        verb = ROUTINE_MUTATION_VERBS[tool_name]
+        preview = BrowserApprovalPreview(
+            action_summary=f"{verb} Routine {json.dumps(name, ensure_ascii=False)}",
+            detail=json.dumps(details, ensure_ascii=False, indent=2),
+            grant_scope_label=None,
+            risk_badge=None,
+        )
+        return _RoutineChange(preview=preview, current=current, definition=definition)
+
+    async def _execute_routine_tool(
+        self,
+        active: _ActiveTurn,
+        tool_name: str,
+        change: _RoutineChange | None,
+        *,
+        approved: bool,
+    ) -> ToolExecutionResult:
+        started = time.monotonic()
+        ok = False
+        try:
+            async with self._admission_lock:
+                # A Turn may have been promoted while awaiting a status broadcast.
+                block = self._routine_tool_block(active, tool_name)
+                service = self._routines
+                if block is not None:
+                    output = block
+                elif service is not None and tool_name == "routine_list":
+                    output = json.dumps(
+                        [item.model_dump(mode="json") for item in await service.list()]
+                    )
+                    ok = True
+                elif service is not None and approved and change is not None:
+                    snapshot = await self._apply_routine_change(service, tool_name, change)
+                    output = (
+                        snapshot.model_dump_json()
+                        if snapshot is not None
+                        else json.dumps({"status": "deleted"})
+                    )
+                    ok = True
+                else:
+                    output = json.dumps(
+                        {"status": "policy_denied", "message": "Approval required."}
+                    )
+        except (KeyError, ValueError) as exc:
+            output = json.dumps({"status": "error", "message": str(exc)})
+        return package_tool_output(
+            output, ok=ok, exit_code=0 if ok else None, started_monotonic=started
+        )
+
+    async def _apply_routine_change(
+        self, service: RoutineService, tool_name: str, change: _RoutineChange
+    ) -> RoutineSnapshot | None:
+        if tool_name == "routine_create" and change.definition is not None:
+            return await service.create(change.definition)
+        current = change.current
+        if current is None or tool_name not in ROUTINE_MUTATION_VERBS:
+            raise ValueError("No validated Routine change to apply.")
+        latest = await service.get(current.id)
+        if _routine_settings(latest) != _routine_settings(current):
+            raise ValueError(
+                "The Routine settings changed while awaiting approval. Review them again."
+            )
+        if tool_name == "routine_edit" and change.definition is not None:
+            return await service.update(current.id, change.definition)
+        if tool_name in ("routine_pause", "routine_resume"):
+            return await service.set_enabled(current.id, tool_name == "routine_resume")
+        if tool_name == "routine_delete":
+            await service.delete(current.id)
+            return None
+        raise ValueError("No validated Routine change to apply.")
 
     async def _execute_background_shell_spawn(
         self,
@@ -1440,22 +1657,26 @@ class TurnOrchestrator:
         preview: BrowserApprovalPreview | None = None,
     ) -> tuple[str, ApprovalDecision]:
         """Pause Turn in Alert state, enqueue Approval Gate, and await decision or expiry."""
-        await self._flush_buffered_assistant_message(active)
-        await self._set_stage(active, MascotState.ALERT, "Needs your approval")
-        standing_label, task_label = self._tool_runner.grant_labels(tool_name, args)
-        return await self._approvals.request_approval(
-            source="turn",
-            turn_id=active.turn_id,
-            tool_name=tool_name,
-            args=args,
-            timeout_seconds=self._approval_timeout_seconds,
-            action_summary=preview.action_summary if preview is not None else None,
-            detail=preview.detail if preview is not None else None,
-            grant_scope_label=preview.grant_scope_label if preview is not None else None,
-            standing_grant_label=standing_label,
-            task_grant_label=task_label,
-            risk_badge=preview.risk_badge if preview is not None else None,
-        )
+        active.routine_approval_pending = tool_name in ROUTINE_MUTATION_VERBS
+        try:
+            await self._flush_buffered_assistant_message(active)
+            await self._set_stage(active, MascotState.ALERT, "Needs your approval")
+            standing_label, task_label = self._tool_runner.grant_labels(tool_name, args)
+            return await self._approvals.request_approval(
+                source="turn",
+                turn_id=active.turn_id,
+                tool_name=tool_name,
+                args=args,
+                timeout_seconds=self._approval_timeout_seconds,
+                action_summary=preview.action_summary if preview is not None else None,
+                detail=preview.detail if preview is not None else None,
+                grant_scope_label=preview.grant_scope_label if preview is not None else None,
+                standing_grant_label=standing_label,
+                task_grant_label=task_label,
+                risk_badge=preview.risk_badge if preview is not None else None,
+            )
+        finally:
+            active.routine_approval_pending = False
 
     async def _persist_tool_run(
         self,
@@ -1848,7 +2069,7 @@ class TurnOrchestrator:
                             error=str(exc) or type(exc).__name__,
                         )
 
-            active_tool_schemas = self._active_tool_schemas()
+            active_tool_schemas = self._active_tool_schemas(interactive=active.interactive)
             assembled = await self._context_assembler.assemble(
                 active_turn_id=turn_id,
                 system_prompt=(
@@ -2046,7 +2267,9 @@ class TurnOrchestrator:
                             return
                         continue
 
-                    pre_block = self._tool_runner.check_pre_approval_block(tc.name, parsed_args)
+                    pre_block, routine_change = await self._prepare_turn_tool_call(
+                        active, tc.name, parsed_args
+                    )
                     if pre_block is not None:
                         if (
                             active.backgrounded
@@ -2118,8 +2341,12 @@ class TurnOrchestrator:
 
                     if needs_gate:
                         step_used_approval = True
-                        preview = self._tool_runner.build_approval_request(
-                            tc.name, parsed_args, browser_context=active.browser_context
+                        preview = (
+                            routine_change.preview
+                            if routine_change is not None
+                            else self._tool_runner.build_approval_request(
+                                tc.name, parsed_args, browser_context=active.browser_context
+                            )
                         )
                         approval_id, decision = await self._await_approval(
                             active=active,
@@ -2285,6 +2512,10 @@ class TurnOrchestrator:
                         result = await self._execute_background_read_tool(tc.name, parsed_args)
                     elif tc.name == "background_task_cancel":
                         result = await self._execute_background_task_cancel(parsed_args)
+                    elif tc.name in ROUTINE_TOOL_NAMES:
+                        result = await self._execute_routine_tool(
+                            active, tc.name, routine_change, approved=approval_status == "approved"
+                        )
                     elif tc.name == "attach_image":
                         result = await self._execute_attach_image(
                             active=active,

@@ -704,11 +704,18 @@ watch(open, async (isOpen) => {
               Pair this device with a Host Node to manage Autonomy.
             </div>
 
-            <AutonomySettings
-              v-else
-              :active-host-url="activeHostUrl"
-              :authorized-fetch="authorizedFetch"
-            />
+            <template v-else>
+              <AutonomySettings
+                :active-host-url="activeHostUrl"
+                :authorized-fetch="authorizedFetch"
+              />
+              <RoutinesSettings
+                v-if="open && tab === 'autonomy'"
+                :key="activeHostUrl"
+                :active-host-url="activeHostUrl"
+                :authorized-fetch="authorizedFetch"
+              />
+            </template>
           </section>
         </template>
 
