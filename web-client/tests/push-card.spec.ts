@@ -27,12 +27,49 @@ const UCardStub = defineComponent({
   name: 'UCard',
   template: '<div><slot name="header" /><slot /></div>',
 })
+const UInputStub = defineComponent({
+  name: 'UInput',
+  props: { modelValue: { type: [String, Number], default: '' } },
+  emits: ['update:modelValue'],
+  template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)">',
+})
+const USwitchStub = defineComponent({
+  name: 'USwitch',
+  props: { modelValue: { type: Boolean, default: false } },
+  emits: ['update:modelValue'],
+  template:
+    '<button type="button" role="switch" :aria-checked="modelValue" @click="$emit(\'update:modelValue\', !modelValue)"><slot /></button>',
+})
+const USelectStub = defineComponent({
+  name: 'USelect',
+  props: {
+    modelValue: { type: String, default: '' },
+    items: { type: Array, default: () => [] },
+  },
+  emits: ['update:modelValue'],
+  template:
+    '<select :value="modelValue" @change="$emit(\'update:modelValue\', $event.target.value)"><option v-for="item in items" :key="item.value" :value="item.value">{{ item.label }}</option></select>',
+})
 
 const STUBS = {
   UButton: UButtonStub,
   UBadge: UBadgeStub,
   UAlert: UAlertStub,
   UCard: UCardStub,
+  UInput: UInputStub,
+  USwitch: USwitchStub,
+  USelect: USelectStub,
+}
+
+const DEFAULT_PUSH_SETTINGS = {
+  quiet_hours_start: '22:00',
+  quiet_hours_end: '08:00',
+  rate_limit_per_hour: 6,
+  detail: 'full',
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status })
 }
 
 function fakeRegistration(withSubscription: boolean) {
@@ -164,5 +201,88 @@ describe('PushNotificationsCard', () => {
     const wrapper = mountCard(vi.fn<AuthorizedFetch>())
     await flushPromises()
     expect(wrapper.get('[data-testid="push-state"]').text()).toBe('On')
+  })
+
+  it('loads push delivery settings and saves edits', async () => {
+    stubPushApis({ permission: 'granted', registration: fakeRegistration(true) })
+    let saved: Record<string, unknown> | null = null
+    const authorizedFetch = vi.fn<AuthorizedFetch>(async (_host, path, init) => {
+      if (path === '/api/push/settings' && init?.method === 'PUT') {
+        saved = JSON.parse(String(init.body)) as Record<string, unknown>
+        return jsonResponse({ ...DEFAULT_PUSH_SETTINGS, ...saved })
+      }
+      if (path === '/api/push/settings') {
+        return jsonResponse(DEFAULT_PUSH_SETTINGS)
+      }
+      return jsonResponse({})
+    })
+    const wrapper = mountCard(authorizedFetch)
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="push-quiet-hours"]').attributes('aria-checked')).toBe('true')
+    expect((wrapper.get('[data-testid="push-quiet-start"]').element as HTMLInputElement).value)
+      .toBe('22:00')
+    expect((wrapper.get('[data-testid="push-quiet-end"]').element as HTMLInputElement).value)
+      .toBe('08:00')
+
+    await wrapper.get('[data-testid="push-quiet-start"]').setValue('23:30')
+    await wrapper.get('[data-testid="push-quiet-end"]').setValue('06:15')
+    await wrapper.get('[data-testid="push-rate-limit"]').setValue('10')
+    await wrapper.get('[data-testid="push-detail"]').setValue('private')
+    await wrapper.get('[data-testid="push-settings-save"]').trigger('click')
+    await flushPromises()
+
+    expect(saved).toEqual({
+      quiet_hours_start: '23:30',
+      quiet_hours_end: '06:15',
+      rate_limit_per_hour: 10,
+      detail: 'private',
+    })
+    expect(wrapper.get('[data-testid="push-settings-notice"]').text()).toContain('saved')
+  })
+
+  it('disables quiet hours by saving equal start and end times', async () => {
+    stubPushApis({ permission: 'granted', registration: fakeRegistration(true) })
+    let saved: Record<string, unknown> | null = null
+    const authorizedFetch = vi.fn<AuthorizedFetch>(async (_host, path, init) => {
+      if (path === '/api/push/settings' && init?.method === 'PUT') {
+        saved = JSON.parse(String(init.body)) as Record<string, unknown>
+        return jsonResponse(saved)
+      }
+      if (path === '/api/push/settings') {
+        return jsonResponse(DEFAULT_PUSH_SETTINGS)
+      }
+      return jsonResponse({})
+    })
+    const wrapper = mountCard(authorizedFetch)
+    await flushPromises()
+
+    await wrapper.get('[data-testid="push-quiet-hours"]').trigger('click')
+    expect(wrapper.find('[data-testid="push-quiet-times"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="push-settings-save"]').trigger('click')
+    await flushPromises()
+
+    expect(saved).toMatchObject({ quiet_hours_start: '00:00', quiet_hours_end: '00:00' })
+  })
+
+  it('shows quiet hours off when stored times are equal', async () => {
+    stubPushApis({ permission: 'granted', registration: fakeRegistration(true) })
+    const authorizedFetch = vi.fn<AuthorizedFetch>(async (_host, path) => {
+      if (path === '/api/push/settings') {
+        return jsonResponse({ ...DEFAULT_PUSH_SETTINGS, quiet_hours_start: '00:00', quiet_hours_end: '00:00' })
+      }
+      return jsonResponse({})
+    })
+    const wrapper = mountCard(authorizedFetch)
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="push-quiet-hours"]').attributes('aria-checked')).toBe('false')
+    expect(wrapper.find('[data-testid="push-quiet-times"]').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="push-quiet-hours"]').trigger('click')
+    expect((wrapper.get('[data-testid="push-quiet-start"]').element as HTMLInputElement).value)
+      .toBe('22:00')
+    expect((wrapper.get('[data-testid="push-quiet-end"]').element as HTMLInputElement).value)
+      .toBe('08:00')
   })
 })

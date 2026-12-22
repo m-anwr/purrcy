@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import type { PushSettingsResponse } from '~/types/generated/types.gen'
 import {
   detectPushSupport,
   disablePush,
   enablePush,
+  fetchPushSettings,
   isIosDevice,
   sendTestPush,
+  updatePushSettings,
   type AuthorizedFetch,
   type PushSupportState,
 } from '~/utils/pushNotifications'
@@ -15,12 +18,29 @@ const props = defineProps<{
   authorizedFetch: AuthorizedFetch
 }>()
 
+const DEFAULT_QUIET_START = '22:00'
+const DEFAULT_QUIET_END = '08:00'
+const DETAIL_OPTIONS = [
+  { label: 'Full message', value: 'full' },
+  { label: 'Private summary', value: 'private' },
+]
+
 const support = ref<PushSupportState | 'loading'>('loading')
 const registration = ref<ServiceWorkerRegistration | null>(null)
 const busy = ref(false)
 const error = ref<string | null>(null)
 const notice = ref<string | null>(null)
 const hostDisabled = ref(false)
+
+const settingsLoading = ref(true)
+const settingsBusy = ref(false)
+const settingsError = ref<string | null>(null)
+const settingsNotice = ref<string | null>(null)
+const quietEnabled = ref(true)
+const quietStart = ref(DEFAULT_QUIET_START)
+const quietEnd = ref(DEFAULT_QUIET_END)
+const rateLimit = ref('6')
+const detail = ref<NonNullable<PushSettingsResponse['detail']>>('full')
 
 const stateLabel = computed(() => {
   switch (support.value) {
@@ -141,8 +161,82 @@ async function handleTest(): Promise<void> {
   }
 }
 
+function applySettings(updated: PushSettingsResponse): void {
+  const start = updated.quiet_hours_start ?? DEFAULT_QUIET_START
+  const end = updated.quiet_hours_end ?? DEFAULT_QUIET_END
+  const enabled = start !== end
+  quietEnabled.value = enabled
+  quietStart.value = enabled ? start : DEFAULT_QUIET_START
+  quietEnd.value = enabled ? end : DEFAULT_QUIET_END
+  rateLimit.value = String(updated.rate_limit_per_hour ?? 6)
+  detail.value = updated.detail ?? 'full'
+}
+
+async function loadSettings(): Promise<void> {
+  settingsLoading.value = true
+  settingsError.value = null
+  try {
+    const loaded = await fetchPushSettings({
+      hostUrl: props.activeHostUrl,
+      authorizedFetch: props.authorizedFetch,
+    })
+    applySettings(loaded)
+  } catch (err) {
+    settingsError.value = err instanceof Error ? err.message : 'Unable to load notification settings'
+  } finally {
+    settingsLoading.value = false
+  }
+}
+
+async function handleSaveSettings(): Promise<void> {
+  if (settingsBusy.value || settingsLoading.value) return
+  settingsBusy.value = true
+  settingsError.value = null
+  settingsNotice.value = null
+  const rate = Number(rateLimit.value)
+  if (!Number.isInteger(rate) || rate < 1 || rate > 60) {
+    settingsError.value = 'Hourly limit must be a whole number between 1 and 60.'
+    settingsBusy.value = false
+    return
+  }
+  const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/
+  if (quietEnabled.value) {
+    if (!timePattern.test(quietStart.value) || !timePattern.test(quietEnd.value)) {
+      settingsError.value = 'Enter valid Quiet Hours start and end times.'
+      settingsBusy.value = false
+      return
+    }
+    if (quietStart.value === quietEnd.value) {
+      settingsError.value = 'Quiet Hours start and end must differ, or turn Quiet Hours off.'
+      settingsBusy.value = false
+      return
+    }
+  }
+  try {
+    const updated = await updatePushSettings(
+      {
+        hostUrl: props.activeHostUrl,
+        authorizedFetch: props.authorizedFetch,
+      },
+      {
+        quiet_hours_start: quietEnabled.value ? quietStart.value : '00:00',
+        quiet_hours_end: quietEnabled.value ? quietEnd.value : '00:00',
+        rate_limit_per_hour: rate,
+        detail: detail.value,
+      },
+    )
+    applySettings(updated)
+    settingsNotice.value = 'Notification settings saved.'
+  } catch (err) {
+    settingsError.value = err instanceof Error ? err.message : 'Unable to save notification settings'
+  } finally {
+    settingsBusy.value = false
+  }
+}
+
 onMounted(() => {
   void refreshSupport()
+  void loadSettings()
 })
 </script>
 
@@ -269,6 +363,117 @@ onMounted(() => {
           Disable
         </UButton>
       </div>
+    </div>
+
+    <div
+      class="space-y-3 border-t border-default pt-3"
+      data-testid="push-settings"
+    >
+      <div>
+        <h4 class="text-xs font-semibold text-highlighted">
+          Delivery settings
+        </h4>
+        <p class="text-[11px] text-muted">
+          Shared by all Paired Devices. Quiet Hours use the Host Node's local clock.
+        </p>
+      </div>
+
+      <UAlert
+        v-if="settingsError"
+        color="error"
+        variant="subtle"
+        :description="settingsError"
+        data-testid="push-settings-error"
+      />
+      <UAlert
+        v-if="settingsNotice"
+        color="success"
+        variant="subtle"
+        :description="settingsNotice"
+        data-testid="push-settings-notice"
+      />
+
+      <p
+        v-if="settingsLoading"
+        class="text-xs text-muted"
+        data-testid="push-settings-loading"
+      >
+        Loading notification settings…
+      </p>
+
+      <template v-else>
+        <div class="flex items-center justify-between gap-3">
+          <div>
+            <p class="text-xs font-medium">
+              Quiet Hours
+            </p>
+            <p class="text-xs text-muted">
+              Pause ordinary notifications between these times. Urgent ones still go through.
+            </p>
+          </div>
+          <USwitch
+            v-model="quietEnabled"
+            aria-label="Quiet Hours"
+            data-testid="push-quiet-hours"
+          />
+        </div>
+
+        <div
+          v-if="quietEnabled"
+          class="grid grid-cols-2 gap-2"
+          data-testid="push-quiet-times"
+        >
+          <label class="space-y-1 text-xs text-muted">
+            <span>Start</span>
+            <UInput
+              v-model="quietStart"
+              type="time"
+              data-testid="push-quiet-start"
+            />
+          </label>
+          <label class="space-y-1 text-xs text-muted">
+            <span>End</span>
+            <UInput
+              v-model="quietEnd"
+              type="time"
+              data-testid="push-quiet-end"
+            />
+          </label>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2">
+          <label class="space-y-1 text-xs text-muted">
+            <span>Max per hour</span>
+            <UInput
+              v-model="rateLimit"
+              type="number"
+              min="1"
+              max="60"
+              data-testid="push-rate-limit"
+            />
+          </label>
+          <label class="space-y-1 text-xs text-muted">
+            <span>Notification text</span>
+            <USelect
+              v-model="detail"
+              :items="DETAIL_OPTIONS"
+              data-testid="push-detail"
+            />
+          </label>
+        </div>
+
+        <div class="flex justify-end">
+          <UButton
+            size="xs"
+            :loading="settingsBusy"
+            :disabled="settingsLoading"
+            data-testid="push-settings-save"
+            @click="handleSaveSettings"
+          >
+            Save
+          </UButton>
+        </div>
+      </template>
     </div>
   </UCard>
 </template>

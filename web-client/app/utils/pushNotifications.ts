@@ -6,7 +6,11 @@
  * pushes directly to the browser push service, so only the subscribe/ack REST
  * calls cross the tunnel; a dropped ack is retried from a localStorage flag.
  */
-import type { PushVapidKeyResponse } from '../types/generated/types.gen'
+import type {
+  PushSettingsResponse,
+  PushSettingsUpdateRequest,
+  PushVapidKeyResponse,
+} from '../types/generated/types.gen'
 
 export type AuthorizedFetch = (
   hostUrl: string,
@@ -309,6 +313,49 @@ export async function sendTestPush(options: {
   } catch {
     return { ok: false, error: 'Unable to reach the Host Node.' }
   }
+}
+
+async function readPushError(response: Response, fallback: string): Promise<string> {
+  try {
+    const body = (await response.json()) as { detail?: unknown }
+    if (typeof body.detail === 'string' && body.detail.trim()) {
+      return body.detail
+    }
+  } catch {
+    // Ignore non-JSON error bodies.
+  }
+  return `${fallback} (HTTP ${response.status})`
+}
+
+export async function fetchPushSettings(options: {
+  hostUrl: string
+  authorizedFetch: AuthorizedFetch
+}): Promise<PushSettingsResponse> {
+  const response = await options.authorizedFetch(options.hostUrl, '/api/push/settings', {
+    method: 'GET',
+  })
+  if (!response.ok) {
+    throw new Error(await readPushError(response, 'Unable to load notification settings'))
+  }
+  return (await response.json()) as PushSettingsResponse
+}
+
+export async function updatePushSettings(
+  options: {
+    hostUrl: string
+    authorizedFetch: AuthorizedFetch
+  },
+  settings: PushSettingsUpdateRequest,
+): Promise<PushSettingsResponse> {
+  const response = await options.authorizedFetch(options.hostUrl, '/api/push/settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(settings),
+  })
+  if (!response.ok) {
+    throw new Error(await readPushError(response, 'Unable to save notification settings'))
+  }
+  return (await response.json()) as PushSettingsResponse
 }
 
 /**
