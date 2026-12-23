@@ -21,10 +21,12 @@ const routines = ref<RoutineSnapshot[] | null>(null)
 const loading = ref(false)
 const busy = ref(false)
 const errorMessage = ref<string | null>(null)
+const confirmingDelete = ref<string | null>(null)
 
 async function load() {
   loading.value = true
   errorMessage.value = null
+  confirmingDelete.value = null
   try {
     const response = await props.authorizedFetch(props.activeHostUrl, ROUTINES_PATH)
     if (!response.ok) {
@@ -44,6 +46,7 @@ async function changeRoutine(routine: RoutineSnapshot, action: 'toggle' | 'run')
   if (busy.value || loading.value) {
     return
   }
+  confirmingDelete.value = null
   busy.value = true
   errorMessage.value = null
   try {
@@ -68,6 +71,38 @@ async function changeRoutine(routine: RoutineSnapshot, action: 'toggle' | 'run')
   }
   catch (err) {
     errorMessage.value = err instanceof Error ? err.message : 'Could not update this Routine.'
+  }
+  finally {
+    busy.value = false
+  }
+}
+
+async function deleteRoutine(routine: RoutineSnapshot) {
+  if (busy.value || loading.value) {
+    return
+  }
+  if (confirmingDelete.value !== routine.id) {
+    confirmingDelete.value = routine.id
+    return
+  }
+  confirmingDelete.value = null
+  busy.value = true
+  errorMessage.value = null
+  try {
+    const path = `${ROUTINES_PATH}/${encodeURIComponent(routine.id)}`
+    const response = await props.authorizedFetch(props.activeHostUrl, path, {
+      method: 'DELETE',
+    })
+    if (!response.ok) {
+      const body = await response.json().catch(() => null) as { detail?: unknown } | null
+      throw new Error(typeof body?.detail === 'string'
+        ? body.detail
+        : `Could not delete this Routine (HTTP ${response.status}).`)
+    }
+    routines.value = routines.value?.filter(item => item.id !== routine.id) ?? null
+  }
+  catch (err) {
+    errorMessage.value = err instanceof Error ? err.message : 'Could not delete this Routine.'
   }
   finally {
     busy.value = false
@@ -176,6 +211,16 @@ onMounted(() => {
             @click="changeRoutine(routine, 'toggle')"
           >
             {{ routine.enabled ? 'Pause' : 'Resume' }}
+          </UButton>
+          <UButton
+            size="xs"
+            :color="confirmingDelete === routine.id ? 'error' : 'neutral'"
+            variant="ghost"
+            :disabled="busy || loading"
+            :aria-label="`${confirmingDelete === routine.id ? 'Confirm delete' : 'Delete'} ${routine.name}`"
+            @click="deleteRoutine(routine)"
+          >
+            {{ confirmingDelete === routine.id ? 'Confirm' : 'Delete' }}
           </UButton>
         </div>
       </li>

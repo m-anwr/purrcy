@@ -3337,6 +3337,36 @@ export type ListRoutinesResponses = {
 
 export type ListRoutinesResponse = ListRoutinesResponses[keyof ListRoutinesResponses];
 
+export type DeleteRoutineData = {
+    body?: never;
+    path: {
+        /**
+         * Routine Id
+         */
+        routine_id: string;
+    };
+    query?: never;
+    url: '/api/routines/{routine_id}';
+};
+
+export type DeleteRoutineErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DeleteRoutineError = DeleteRoutineErrors[keyof DeleteRoutineErrors];
+
+export type DeleteRoutineResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type DeleteRoutineResponse = DeleteRoutineResponses[keyof DeleteRoutineResponses];
+
 export type SetRoutineEnabledData = {
     body: RoutineEnabledRequest;
     path: {

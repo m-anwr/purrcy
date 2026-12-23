@@ -19,4 +19,4 @@ Routines are tool-agnostic and read-focused. They never pause for runtime approv
 
 Reports appear in the shared Timeline and can use your existing Web Push subscription. Quiet Hours, Presence, and notification limits still apply. Attention-only checks stay quiet when nothing changes. Settings distinguishes **Nothing to report** from a failure or a missed run.
 
-Ask Purrcy to list, edit, reschedule, pause, or delete a Routine. **Settings → Autonomy → Routines** shows each Routine's pre-approved commands and MCP servers, next run, and last result, and lets you pause, resume, or run it now. A Routine never starts a second run while one is active. If the Host Node was unavailable, it can catch up once for a check less than an hour late.
+Ask Purrcy to list, edit, reschedule, pause, or delete a Routine. **Settings → Autonomy → Routines** shows each Routine's pre-approved commands and MCP servers, next run, and last result, and lets you pause, resume, delete, or run it now. A Routine never starts a second run while one is active. If the Host Node was unavailable, it can catch up once for a check less than an hour late.

@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from asgi_lifespan import LifespanManager
 
@@ -485,3 +486,48 @@ async def test_legacy_workspace_read_and_source_file_rows_load_cleanly(tmp_path:
         assert loaded.enabled is True
         assert loaded.allowed_commands == []
         assert loaded.allowed_mcp_servers == []
+
+
+@pytest.mark.asyncio
+async def test_delete_routine_rest_endpoint(tmp_path: Path) -> None:
+    app = create_app(
+        HostNodeDeps(
+            llm_router=_ScriptedToolRouter([]),
+            embedder=_DummyEmbedder(),
+            secret_store=InMemorySecretStore(),
+            tunnel_provider=NoneTunnelProvider(),
+            env={
+                "PURRCY_HOME": str(tmp_path / "home"),
+                "PURRCY_SCRATCH_DIR": str(tmp_path / "scratch"),
+            },
+            routine_clock=lambda: datetime(2026, 3, 7, 15, 0, tzinfo=UTC),
+        )
+    )
+
+    async with LifespanManager(app):
+        pairing = app.state.auth.create_pairing_code()
+        http = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=http, base_url="http://test") as client:
+            pair = await client.post(
+                "/api/auth/pair", json={"code": pairing.code, "device_name": "Test Device"}
+            )
+            headers = {"Authorization": f"Bearer {pair.json()['access_token']}"}
+
+            routines: RoutineService = app.state.routines
+            routine = await routines.create(
+                RoutineDefinition(
+                    name="Temp check",
+                    interval_minutes=30,
+                    brief="Check something temporary",
+                )
+            )
+
+            deleted = await client.delete(f"/api/routines/{routine.id}", headers=headers)
+            assert deleted.status_code == 204
+
+            listing = await client.get("/api/routines", headers=headers)
+            assert listing.status_code == 200
+            assert listing.json() == []
+
+            missing = await client.delete(f"/api/routines/{routine.id}", headers=headers)
+            assert missing.status_code == 404

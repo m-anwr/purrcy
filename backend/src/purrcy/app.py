@@ -859,6 +859,23 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
         except RoutineBusyError as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
 
+    @app.delete(
+        "/api/routines/{routine_id}",
+        operation_id="deleteRoutine",
+        status_code=status.HTTP_204_NO_CONTENT,
+        tags=["routines"],
+    )
+    async def delete_routine(
+        routine_id: str,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> None:
+        service: RoutineService = request.app.state.routines
+        try:
+            await service.delete(routine_id)
+        except KeyError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Routine not found.") from exc
+
     @app.post(
         "/api/attachments",
         response_model=AttachmentItem,

@@ -5958,6 +5958,44 @@
       }
     },
     "/api/routines/{routine_id}": {
+      "delete": {
+        "operationId": "deleteRoutine",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "routine_id",
+            "required": true,
+            "schema": {
+              "title": "Routine Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Routine",
+        "tags": [
+          "routines"
+        ]
+      },
       "patch": {
         "operationId": "setRoutineEnabled",
         "parameters": [
