@@ -7,9 +7,11 @@ import contextlib
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
 
+from purrcy.attachments import format_byte_size
 from purrcy.config import HostConfig
 from purrcy.contracts import MemoryEntryItem, RollingSummaryResponse
 from purrcy.db import Database
@@ -170,9 +172,16 @@ def _enforce_summary_bound(text: str, *, max_tokens: int = SUMMARY_TARGET_MAX_TO
 class Tier1ContextAssembler:
     """Builds cache-friendly prompts with dynamic Tier 1 Turn-boundary budgeting."""
 
-    def __init__(self, db: Database, config: HostConfig) -> None:
+    def __init__(
+        self,
+        db: Database,
+        config: HostConfig,
+        *,
+        attachments_dir: Path | None = None,
+    ) -> None:
         self._db = db
         self._config = config
+        self._attachments_dir = attachments_dir
 
     async def _resolve_active_chat_model(self) -> str:
         cursor = await self._db.connection.execute(
@@ -206,20 +215,9 @@ class Tier1ContextAssembler:
     async def _load_completed_turns_desc(self, *, exclude_turn_id: str) -> list[CompletedTurnPair]:
         cursor = await self._db.connection.execute(
             """
-            SELECT m.seq, m.turn_id, m.role,
-                   CASE
-                       WHEN m.content = '' THEN COALESCE(a.attachment_note, '')
-                       ELSE m.content || COALESCE(' ' || a.attachment_note, '')
-                   END AS content
+            SELECT m.seq, m.message_id, m.turn_id, m.role, m.content
             FROM timeline_messages m
             INNER JOIN turns t ON t.turn_id = m.turn_id
-            LEFT JOIN (
-                SELECT message_id,
-                       '[' || COUNT(*) || ' image attachment(s) omitted]' AS attachment_note
-                FROM attachments
-                GROUP BY message_id
-                HAVING COUNT(*) > 0
-            ) a ON a.message_id = m.message_id
             WHERE t.status IN ('completed', 'backgrounded')
               AND m.turn_id != ?
             ORDER BY m.seq DESC
@@ -228,7 +226,61 @@ class Tier1ContextAssembler:
         )
         rows = list(await cursor.fetchall())
         await cursor.close()
-        return _pair_completed_turns(rows)
+        if not rows:
+            return []
+
+        msg_ids = [str(r["message_id"]) for r in rows]
+        marks = ",".join("?" for _ in msg_ids)
+        att_cursor = await self._db.connection.execute(
+            "SELECT message_id, kind, filename, mime_type, byte_size, relative_path "
+            f"FROM attachments WHERE message_id IN ({marks}) "
+            "ORDER BY created_at, attachment_id",
+            tuple(msg_ids),
+        )
+        att_rows = list(await att_cursor.fetchall())
+        await att_cursor.close()
+
+        notes_by_msg: dict[str, str] = {}
+        grouped: dict[str, list[Any]] = {}
+        for att in att_rows:
+            grouped.setdefault(str(att["message_id"]), []).append(att)
+        for mid, items in grouped.items():
+            parts: list[str] = []
+            image_count = sum(1 for item in items if str(item["kind"]) != "file")
+            if image_count:
+                parts.append(f"[{image_count} image attachment(s) omitted]")
+            for item in items:
+                if str(item["kind"]) != "file":
+                    continue
+                fname = str(item["filename"] or "attachment")
+                mime = str(item["mime_type"] or "application/octet-stream")
+                size_label = format_byte_size(int(item["byte_size"]))
+                rel = str(item["relative_path"])
+                path_str = (
+                    str((self._attachments_dir / rel).resolve())
+                    if self._attachments_dir is not None
+                    else rel
+                )
+                parts.append(f"[Attached file: {fname} ({mime}, {size_label}) at {path_str}]")
+            if parts:
+                notes_by_msg[mid] = "\n".join(parts)
+
+        enriched: list[dict[str, Any]] = []
+        for row in rows:
+            mid = str(row["message_id"])
+            content = str(row["content"])
+            note = notes_by_msg.get(mid)
+            if note:
+                content = note if not content else f"{content} {note}"
+            enriched.append(
+                {
+                    "seq": row["seq"],
+                    "turn_id": row["turn_id"],
+                    "role": row["role"],
+                    "content": content,
+                }
+            )
+        return _pair_completed_turns(enriched)
 
     async def _load_active_user_content(self, turn_id: str) -> str:
         cursor = await self._db.connection.execute(

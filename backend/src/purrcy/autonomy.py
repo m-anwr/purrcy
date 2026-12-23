@@ -188,6 +188,8 @@ def classify_path(
         if resolved == root or resolved.is_relative_to(root):
             if resolved.is_relative_to(host_paths.logs_dir.expanduser().resolve()):
                 return "purrcy_readable"
+            if resolved.is_relative_to(host_paths.attachments_dir.expanduser().resolve()):
+                return "purrcy_readable"
             return "purrcy_protected"
     config_dir = host_paths.config_dir.expanduser().resolve()
     if resolved == config_dir or resolved.is_relative_to(config_dir):

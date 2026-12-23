@@ -69,6 +69,7 @@ class RouterConfig:
     instance_api_keys: Mapping[str, str] = field(default_factory=_empty_str_dict)
     instance_base_urls: Mapping[str, str] = field(default_factory=_empty_str_dict)
     vision_capabilities: Mapping[str, bool] = field(default_factory=dict)  # pyright: ignore[reportUnknownVariableType]
+    pdf_capabilities: Mapping[str, bool] = field(default_factory=dict)  # pyright: ignore[reportUnknownVariableType]
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,6 +148,33 @@ def model_supports_vision(model_id: str | None) -> bool:
         return bool(litellm.supports_vision(model=model_id.strip()))
     except Exception:
         return False
+
+
+def model_supports_pdf(model_id: str | None) -> bool:
+    """Return True if LiteLLM's registry reports native PDF input support for model_id."""
+    if not model_id or not model_id.strip():
+        return False
+    try:
+        import litellm
+
+        return bool(litellm.supports_pdf_input(model=model_id.strip()))
+    except Exception:
+        return False
+
+
+def resolve_pdf_capability(
+    model_id: str | None,
+    reported: Mapping[str, bool] | None = None,
+) -> bool:
+    """Resolve whether a model accepts native PDF file blocks."""
+    if not model_id or not model_id.strip():
+        return False
+    cleaned = model_id.strip()
+    if reported:
+        value = reported.get(cleaned)
+        if isinstance(value, bool):
+            return value
+    return model_supports_pdf(cleaned)
 
 
 def _registry_knows_model(model_id: str) -> bool:
@@ -430,6 +458,17 @@ class LiteLLMRouter:
         if self._snapshot is not None:
             return self._snapshot.config.vision_capabilities
         return {}
+
+    def _reported_pdf_capabilities(self) -> Mapping[str, bool]:
+        if self._configured is not None:
+            return self._configured.pdf_capabilities
+        if self._snapshot is not None:
+            return self._snapshot.config.pdf_capabilities
+        return {}
+
+    def supports_pdf(self, model_id: str | None) -> bool:
+        """Return True when the model is known to accept native PDF file inputs."""
+        return resolve_pdf_capability(model_id, self._reported_pdf_capabilities())
 
     def vision_capability(self, model_id: str | None) -> bool | None:
         """Tri-state vision capability of a model: True, False, or None when unknown.

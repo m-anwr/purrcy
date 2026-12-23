@@ -142,7 +142,9 @@ const captionText = computed(() => {
   }
   const text = msg.caption || msg.content
   if (!text.trim() && latestAttachments.value.length) {
-    return 'Shared an image'
+    return latestAttachments.value.some(att => att.kind === 'file')
+      ? 'Shared an attachment'
+      : 'Shared an image'
   }
   return text
 })
@@ -491,17 +493,33 @@ onBeforeUnmount(() => {
             class="mb-3 flex flex-wrap gap-2"
             :class="{ 'mb-0': !latestAssistant.content }"
           >
-            <AttachmentThumb
+            <template
               v-for="att in latestAttachments"
               :key="att.attachment_id"
-              :load="() => loadAttachment!(att.attachment_id)"
-              :width="att.width"
-              :height="att.height"
-              :deletable="true"
-              :deleting="deletingAttachmentIds.includes(att.attachment_id)"
-              @open="(url) => emit('openImage', url, att.attachment_id)"
-              @delete="emit('deleteAttachment', att.attachment_id)"
-            />
+            >
+              <AttachmentThumb
+                v-if="(att.kind ?? 'image') === 'image'"
+                :load="() => loadAttachment!(att.attachment_id)"
+                :width="att.width ?? 160"
+                :height="att.height ?? 120"
+                :alt="att.filename || 'Attached image'"
+                :deletable="true"
+                :deleting="deletingAttachmentIds.includes(att.attachment_id)"
+                @open="(url) => emit('openImage', url, att.attachment_id)"
+                @delete="emit('deleteAttachment', att.attachment_id)"
+              />
+              <AttachmentFileCard
+                v-else
+                :filename="att.filename || 'attachment'"
+                :mime-type="att.mime_type"
+                :byte-size="att.byte_size"
+                :load="() => loadAttachment!(att.attachment_id)"
+                :deletable="true"
+                :deleting="deletingAttachmentIds.includes(att.attachment_id)"
+                tone="assistant"
+                @delete="emit('deleteAttachment', att.attachment_id)"
+              />
+            </template>
           </div>
           <p
             v-if="visibleAttachmentDeleteError"

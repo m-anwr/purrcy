@@ -1,11 +1,61 @@
 import type { AttachmentItem } from '../types/generated/types.gen'
 import type { AuthorizedFetchFn } from './providersClient'
 
-export const MAX_ATTACHMENTS = 4
+export const MAX_ATTACHMENTS = 10
+export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 export const ACCEPTED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif']
 
 export function isAcceptedImage(file: File): boolean {
   return ACCEPTED_IMAGE_TYPES.includes(file.type)
+}
+
+export function formatAttachmentSize(bytes: number): string {
+  if (bytes < 1024) {
+    return `${bytes} B`
+  }
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+export function attachmentIconName(filename?: string, mimeType?: string): string {
+  const safeName = filename ?? ''
+  const ext = safeName.includes('.') ? (safeName.split('.').pop()?.toLowerCase() ?? '') : ''
+  const mime = (mimeType ?? '').toLowerCase()
+  if (mime.startsWith('image/') || ['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(ext)) {
+    return 'i-lucide-image'
+  }
+  if (mime === 'application/pdf' || ext === 'pdf') {
+    return 'i-lucide-file-text'
+  }
+  if (
+    ['xlsx', 'xls', 'csv', 'tsv', 'ods'].includes(ext)
+    || mime.includes('spreadsheet')
+    || mime === 'text/csv'
+  ) {
+    return 'i-lucide-file-spreadsheet'
+  }
+  if (
+    ['py', 'ts', 'tsx', 'js', 'jsx', 'vue', 'json', 'yaml', 'yml', 'toml', 'xml', 'html', 'css', 'sh', 'rs', 'go', 'sql', 'md'].includes(ext)
+    || mime.includes('json')
+    || mime.includes('javascript')
+  ) {
+    return 'i-lucide-file-code'
+  }
+  if (['zip', 'tar', 'gz', '7z', 'rar'].includes(ext) || mime.includes('zip') || mime.includes('archive')) {
+    return 'i-lucide-file-archive'
+  }
+  if (mime.startsWith('audio/') || ['mp3', 'wav', 'm4a', 'ogg', 'flac'].includes(ext)) {
+    return 'i-lucide-file-audio'
+  }
+  if (mime.startsWith('video/') || ['mp4', 'mov', 'webm', 'mkv'].includes(ext)) {
+    return 'i-lucide-file-video'
+  }
+  if (['doc', 'docx', 'txt', 'rtf', 'epub', 'pptx', 'ppt'].includes(ext) || mime.startsWith('text/')) {
+    return 'i-lucide-file-text'
+  }
+  return 'i-lucide-file'
 }
 
 async function errorDetail(response: Response, fallback: string): Promise<string> {
@@ -21,10 +71,18 @@ export async function uploadAttachment(
   authorizedFetch: AuthorizedFetchFn,
   hostUrl: string,
   file: Blob,
+  filename?: string,
 ): Promise<AttachmentItem> {
+  const headers: Record<string, string> = {
+    'Content-Type': file.type || 'application/octet-stream',
+  }
+  const resolvedName = filename ?? (file instanceof File ? file.name : '')
+  if (resolvedName) {
+    headers['X-Attachment-Filename'] = encodeURIComponent(resolvedName)
+  }
   const response = await authorizedFetch(hostUrl, '/api/attachments', {
     method: 'POST',
-    headers: { 'Content-Type': file.type || 'application/octet-stream' },
+    headers,
     body: file,
   })
   if (!response.ok) {
@@ -56,7 +114,7 @@ export async function fetchAttachmentBlob(
   const response = await authorizedFetch(
     hostUrl,
     `/api/attachments/${encodeURIComponent(attachmentId)}`,
-    { method: 'GET', headers: { Accept: 'image/*' } },
+    { method: 'GET', headers: { Accept: '*/*' } },
   )
   return response.ok ? await response.blob() : null
 }

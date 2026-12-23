@@ -2,6 +2,7 @@ import { computed, onBeforeUnmount, reactive, ref } from 'vue'
 import type { ImageLightboxState } from '../types/image'
 import {
   MAX_ATTACHMENTS,
+  MAX_UPLOAD_BYTES,
   deleteAttachment,
   fetchAttachmentBlob,
   isAcceptedImage,
@@ -9,13 +10,20 @@ import {
 } from '../utils/attachmentsClient'
 import type { AuthorizedFetchFn } from '../utils/providersClient'
 
-export interface ComposerImage {
+export interface ComposerAttachment {
   key: string
-  previewUrl: string
+  kind: 'image' | 'file'
+  filename: string
+  byteSize: number
+  mimeType: string
+  previewUrl: string | null
   status: 'uploading' | 'ready' | 'error'
   attachmentId: string | null
   error: string | null
 }
+
+/** Backwards-compatible alias for staged composer attachments. */
+export type ComposerImage = ComposerAttachment
 
 export interface UseAttachmentsOptions {
   authorizedFetch: AuthorizedFetchFn
@@ -25,7 +33,7 @@ export interface UseAttachmentsOptions {
 }
 
 export function useAttachments(options: UseAttachmentsOptions) {
-  const composerImages = ref<ComposerImage[]>([])
+  const composerImages = ref<ComposerAttachment[]>([])
   const fileInput = ref<HTMLInputElement | null>(null)
   const dragActive = ref(false)
   const lightboxImage = ref<ImageLightboxState | null>(null)
@@ -40,18 +48,23 @@ export function useAttachments(options: UseAttachmentsOptions) {
 
   async function addImageFiles(files: File[]): Promise<void> {
     composerNotice.value = null
-    const images = files.filter(isAcceptedImage)
-    if (images.length < files.length) {
-      composerNotice.value = 'Only JPEG, PNG, WebP and GIF images can be attached.'
+    const withinLimit = files.filter(file => file.size <= MAX_UPLOAD_BYTES)
+    if (withinLimit.length < files.length) {
+      composerNotice.value = 'Files must be 25 MB or smaller.'
     }
     const room = MAX_ATTACHMENTS - composerImages.value.length
-    if (images.length > room) {
-      composerNotice.value = `You can attach up to ${MAX_ATTACHMENTS} images.`
+    if (withinLimit.length > room) {
+      composerNotice.value = `You can attach up to ${MAX_ATTACHMENTS} files.`
     }
-    for (const file of images.slice(0, Math.max(room, 0))) {
-      const entry = reactive<ComposerImage>({
+    for (const file of withinLimit.slice(0, Math.max(room, 0))) {
+      const isImg = isAcceptedImage(file)
+      const entry = reactive<ComposerAttachment>({
         key: crypto.randomUUID(),
-        previewUrl: URL.createObjectURL(file),
+        kind: isImg ? 'image' : 'file',
+        filename: file.name || (isImg ? 'image.jpg' : 'attachment'),
+        byteSize: file.size,
+        mimeType: file.type || 'application/octet-stream',
+        previewUrl: isImg ? URL.createObjectURL(file) : null,
         status: 'uploading',
         attachmentId: null,
         error: null,
@@ -62,8 +75,18 @@ export function useAttachments(options: UseAttachmentsOptions) {
           options.authorizedFetch,
           options.hostUrl(),
           file,
+          file.name,
         )
         entry.attachmentId = item.attachment_id
+        if (item.kind === 'image' || item.kind === 'file') {
+          entry.kind = item.kind
+        }
+        if (item.filename) {
+          entry.filename = item.filename
+        }
+        if (item.mime_type) {
+          entry.mimeType = item.mime_type
+        }
         entry.status = 'ready'
       }
       catch (error) {
@@ -78,7 +101,9 @@ export function useAttachments(options: UseAttachmentsOptions) {
     const entry = composerImages.value[idx]
     if (!entry) return
     composerImages.value.splice(idx, 1)
-    URL.revokeObjectURL(entry.previewUrl)
+    if (entry.previewUrl) {
+      URL.revokeObjectURL(entry.previewUrl)
+    }
     if (entry.attachmentId) {
       void deleteAttachment(
         options.authorizedFetch,
@@ -89,7 +114,11 @@ export function useAttachments(options: UseAttachmentsOptions) {
   }
 
   function clearComposerImages(): void {
-    for (const entry of composerImages.value) URL.revokeObjectURL(entry.previewUrl)
+    for (const entry of composerImages.value) {
+      if (entry.previewUrl) {
+        URL.revokeObjectURL(entry.previewUrl)
+      }
+    }
     composerImages.value = []
   }
 
@@ -100,7 +129,7 @@ export function useAttachments(options: UseAttachmentsOptions) {
   }
 
   function onPaste(event: ClipboardEvent): void {
-    const files = Array.from(event.clipboardData?.files ?? []).filter(isAcceptedImage)
+    const files = Array.from(event.clipboardData?.files ?? [])
     if (files.length) {
       event.preventDefault()
       void addImageFiles(files)
@@ -164,6 +193,7 @@ export function useAttachments(options: UseAttachmentsOptions) {
     imagesUploading,
     readyAttachmentIds,
     addImageFiles,
+    addFiles: addImageFiles,
     removeComposerImage,
     clearComposerImages,
     onFilePicked,

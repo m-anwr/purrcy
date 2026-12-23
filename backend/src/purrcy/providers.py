@@ -122,20 +122,25 @@ def _utc_now_iso() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def _reported_vision_support(item: Mapping[str, Any]) -> bool | None:
-    """Read provider-reported image support from a model listing entry.
-
-    OpenRouter exposes the accepted input modalities per model
-    (``architecture.input_modalities``); entries without that metadata stay
-    unknown so LiteLLM's registry can decide instead.
-    """
+def _reported_modality_support(item: Mapping[str, Any], target: str) -> bool | None:
+    """Read provider-reported input modality support from a model listing entry."""
     architecture = cast(dict[str, Any] | None, item.get("architecture"))
     if not isinstance(architecture, dict):
         return None
     raw_modalities = cast(list[Any], architecture.get("input_modalities"))
     if not raw_modalities:
         return None
-    return any(str(modality).strip().lower() == "image" for modality in raw_modalities)
+    return any(str(modality).strip().lower() == target for modality in raw_modalities)
+
+
+def _reported_vision_support(item: Mapping[str, Any]) -> bool | None:
+    """Read provider-reported image support from a model listing entry."""
+    return _reported_modality_support(item, "image")
+
+
+def _reported_pdf_support(item: Mapping[str, Any]) -> bool | None:
+    """Read provider-reported native file/PDF support from a model listing entry."""
+    return _reported_modality_support(item, "file")
 
 
 def list_registry_models(
@@ -297,6 +302,7 @@ class HttpProviderDiscoveryClient:
                     id=full_id,
                     label=label,
                     supports_vision=_reported_vision_support(typed_item),
+                    supports_pdf=_reported_pdf_support(typed_item),
                 )
             )
         return sorted(options, key=lambda opt: opt.id)
@@ -361,6 +367,7 @@ class ProviderSettingsService:
         self._cache_ttl = cache_ttl_seconds
         self._model_cache: dict[tuple[str, str], _CacheEntry] = {}
         self._vision_capabilities: dict[str, bool] = {}
+        self._pdf_capabilities: dict[str, bool] = {}
         self._openrouter_models_cache: tuple[float, list[ModelOption]] | None = None
 
     async def initialize(self) -> None:
@@ -382,7 +389,7 @@ class ProviderSettingsService:
             }
             await self._write_setting(_MODEL_ROUTING_SETTINGS_KEY, seeded)
 
-        self._vision_capabilities = await self._read_vision_capabilities()
+        self._vision_capabilities, self._pdf_capabilities = await self._read_model_capabilities()
         self._register_capability_prober()
 
         try:
@@ -396,12 +403,18 @@ class ProviderSettingsService:
         if callable(setter):
             setter(self._probe_vision_capabilities)
 
-    async def _read_vision_capabilities(self) -> dict[str, bool]:
+    async def _read_model_capabilities(self) -> tuple[dict[str, bool], dict[str, bool]]:
         stored = await self._read_setting(_VISION_CAPABILITIES_SETTINGS_KEY)
         if stored is None:
-            return {}
+            return {}, {}
         data, _ = stored
-        raw = data.get("models", {})
+        return (
+            self._parse_bool_map(data.get("models")),
+            self._parse_bool_map(data.get("pdf_models")),
+        )
+
+    @staticmethod
+    def _parse_bool_map(raw: Any) -> dict[str, bool]:
         if not isinstance(raw, dict):
             return {}
         capabilities: dict[str, bool] = {}
@@ -411,14 +424,28 @@ class ProviderSettingsService:
                 capabilities[cleaned] = value
         return capabilities
 
-    async def _write_vision_capabilities(self, capabilities: Mapping[str, bool]) -> bool:
-        """Persist provider-reported vision capabilities; returns True when anything changed."""
-        merged = {**self._vision_capabilities, **capabilities}
-        if merged == self._vision_capabilities:
+    async def _write_vision_capabilities(
+        self,
+        capabilities: Mapping[str, bool],
+        pdf_capabilities: Mapping[str, bool] | None = None,
+    ) -> bool:
+        """Persist provider-reported vision/PDF capabilities; returns True when anything changed."""
+        merged_vision = {**self._vision_capabilities, **capabilities}
+        merged_pdf = (
+            {**self._pdf_capabilities, **pdf_capabilities}
+            if pdf_capabilities
+            else dict(self._pdf_capabilities)
+        )
+        if merged_vision == self._vision_capabilities and merged_pdf == self._pdf_capabilities:
             return False
-        self._vision_capabilities = merged
+        self._vision_capabilities = merged_vision
+        self._pdf_capabilities = merged_pdf
         await self._write_setting(
-            _VISION_CAPABILITIES_SETTINGS_KEY, {"models": dict(sorted(merged.items()))}
+            _VISION_CAPABILITIES_SETTINGS_KEY,
+            {
+                "models": dict(sorted(merged_vision.items())),
+                "pdf_models": dict(sorted(merged_pdf.items())),
+            },
         )
         return True
 
@@ -874,6 +901,7 @@ class ProviderSettingsService:
                             provider_id=instance_id,
                             provider_name=provider_name,
                             supports_vision=m.supports_vision,
+                            supports_pdf=m.supports_pdf,
                         )
                         for m in live_models
                     ]
@@ -884,7 +912,10 @@ class ProviderSettingsService:
                     reported = {
                         m.id: m.supports_vision for m in tagged if m.supports_vision is not None
                     }
-                    if await self._write_vision_capabilities(reported):
+                    reported_pdf = {
+                        m.id: m.supports_pdf for m in tagged if m.supports_pdf is not None
+                    }
+                    if await self._write_vision_capabilities(reported, reported_pdf):
                         await self.sync_router()
                     return ProviderModelsResponse(
                         provider_id=instance_id,
@@ -1103,6 +1134,7 @@ class ProviderSettingsService:
                 instance_api_keys=instance_api_keys,
                 instance_base_urls=instance_base_urls,
                 vision_capabilities=dict(self._vision_capabilities),
+                pdf_capabilities=dict(self._pdf_capabilities),
             )
         )
 

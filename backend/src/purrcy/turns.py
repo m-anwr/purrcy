@@ -60,6 +60,7 @@ from purrcy.llm import (
     LLMStepMetadata,
     LLMTextDelta,
     LLMToolCall,
+    model_supports_pdf,
     registry_vision_capability,
 )
 from purrcy.mcp_client import BrowserLeaseManager
@@ -474,7 +475,11 @@ class TurnOrchestrator:
         self._tier2_store = tier2_store
         self._tier2_extractor = tier2_extractor
         self._tool_runner = tool_runner or LocalToolRunner(db=db, config=self._config.tools)
-        self._context_assembler = Tier1ContextAssembler(db=db, config=self._config)
+        self._context_assembler = Tier1ContextAssembler(
+            db=db,
+            config=self._config,
+            attachments_dir=attachments.attachments_dir if attachments is not None else None,
+        )
         self._admission_lock = asyncio.Lock()
         self._active: _ActiveTurn | None = None
         self._followup_task: asyncio.Task[None] | None = None
@@ -791,6 +796,9 @@ class TurnOrchestrator:
         except AttachmentError as exc:
             return _reject("invalid_attachment", str(exc))
 
+        if not await self._attachments.has_images(attachment_ids):
+            return "chat"
+
         def _model(role: str) -> str | None:
             getter = getattr(self._llm_router, "effective_model_for_role", None)
             val = getter(role) if callable(getter) else None
@@ -825,6 +833,18 @@ class TurnOrchestrator:
             f"No configured model supports images (chat model: {chat_model or 'unset'}). "
             "Configure a vision-capable model in Settings.",
         )
+
+    def _supports_pdf(self, model_id: str | None) -> bool:
+        """Return True when the model is known to accept native PDF file inputs."""
+        checker = getattr(self._llm_router, "supports_pdf", None)
+        if callable(checker):
+            try:
+                value = checker(model_id)
+            except Exception:
+                value = False
+            if isinstance(value, bool):
+                return value
+        return model_supports_pdf(model_id)
 
     def _vision_capability(self, model_id: str | None) -> bool | None:
         """Tri-state vision capability of a model (True/False/None when unknown)."""
@@ -1603,7 +1623,7 @@ class TurnOrchestrator:
                 )
 
         try:
-            item = await self._attachments.create(raw_bytes)
+            item = await self._attachments.create(raw_bytes, image_only=True)
         except AttachmentError as exc:
             return package_tool_output(
                 f"Error: {exc}",
@@ -2084,31 +2104,53 @@ class TurnOrchestrator:
             )
             messages = assembled.messages
             if active.attachment_ids and self._attachments is not None:
-                data_urls = await self._attachments.data_urls(active.attachment_ids)
-                fallback_text = "See attached image(s)."
-                image_parts = [{"type": "image_url", "image_url": {"url": u}} for u in data_urls]
+                active_model_getter = getattr(self._llm_router, "effective_model_for_role", None)
+                active_model = (
+                    active_model_getter(active.llm_role) if callable(active_model_getter) else None
+                )
+                supports_pdf = self._supports_pdf(
+                    active_model if isinstance(active_model, str) else None
+                )
+                payload = await self._attachments.build_turn_payload(
+                    active.attachment_ids, supports_pdf=supports_pdf
+                )
+                fallback_text = (
+                    "See attached image(s)."
+                    if payload.image_parts and not payload.file_parts and not payload.text_blocks
+                    else "See attached file(s)."
+                )
+                extra_text = "\n\n".join(payload.text_blocks)
+                media_parts = [*payload.image_parts, *payload.file_parts]
+
+                def _combine_text(base: str) -> str:
+                    cleaned = base.strip()
+                    if cleaned and extra_text:
+                        return f"{cleaned}\n\n{extra_text}"
+                    return cleaned or extra_text or fallback_text
+
                 if user_text or synthetic_user_prompt:
                     for idx in range(len(messages) - 1, -1, -1):
                         if messages[idx].get("role") == "user":
-                            text_part = (
-                                str(messages[idx].get("content") or "").strip() or fallback_text
-                            )
+                            combined = _combine_text(str(messages[idx].get("content") or ""))
                             messages[idx] = {
                                 "role": "user",
-                                "content": [
-                                    {"type": "text", "text": text_part},
-                                    *image_parts,
-                                ],
+                                "content": (
+                                    [{"type": "text", "text": combined}, *media_parts]
+                                    if media_parts
+                                    else combined
+                                ),
                             }
                             break
                 else:
+                    combined = _combine_text("")
                     messages.append(
                         {
                             "role": "user",
-                            "content": [
-                                {"type": "text", "text": fallback_text},
-                                *image_parts,
-                            ],
+                            "content": (
+                                [{"type": "text", "text": combined}, *media_parts]
+                                if media_parts
+                                else combined
+                            ),
                         }
                     )
             trace_payload = dict(assembled.memory_trace)

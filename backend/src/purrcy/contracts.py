@@ -233,8 +233,12 @@ class DevicePruneResponse(BaseModel):
 
 class AttachmentItem(BaseModel):
     attachment_id: str
-    width: int
-    height: int
+    kind: Literal["image", "file"] = "image"
+    filename: str = "image.jpg"
+    mime_type: str = "image/jpeg"
+    byte_size: int = 0
+    width: int | None = None
+    height: int | None = None
 
 
 class TimelineMessageItem(BaseModel):
@@ -412,6 +416,7 @@ class ModelOption(BaseModel):
     provider_id: str | None = None
     provider_name: str | None = None
     supports_vision: bool | None = None
+    supports_pdf: bool | None = None
 
 
 class ProviderModelsResponse(BaseModel):
@@ -548,7 +553,7 @@ class PromptSendEvent(BaseModel):
     type: Literal["prompt.send"]
     client_msg_id: str
     text: str
-    attachment_ids: list[str] = Field(default_factory=list, max_length=4)
+    attachment_ids: list[str] = Field(default_factory=list, max_length=10)
 
 
 class TurnCancelEvent(BaseModel):

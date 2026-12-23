@@ -1,0 +1,17 @@
+# Generalized File Attachments and Hybrid Delivery
+
+**Attachments** expand beyond images to accept any user-uploaded file (up to 25 MB per file and 10 per **Timeline** message) over the existing authenticated raw-body HTTP upload flow, while keeping images normalized to JPEG and assistant `attach_image` image-only for now. Rather than failing when a model lacks native document support, the **Host Node** uses hybrid delivery for each **Turn**: images continue using multimodal `image_url` blocks and **Vision Capability** routing; PDFs use native provider `file` blocks when supported (OpenRouter `"file"` modality or `litellm.supports_pdf_input`) and ≤ 10 MB, falling back otherwise; Office/rich documents (`.docx`, `.xlsx`, `.xls`, `.pptx`, `.epub`, `.html`, `.msg`) and non-native PDFs are converted lazily during **Turn** assembly via `markitdown[pdf,docx,xlsx,xls,pptx]` in a worker thread; plain-text/code files are inlined directly as UTF-8 (32 KB/file, 64 KB total cap with clean truncation); and every non-image **Attachment** exposes its metadata and local **Host Node** path so Purrcy's tools can inspect large or binary files directly. To make that local-path handoff frictionless without weakening protection on the rest of `data_dir`, `attachments_dir` is carved out as `purrcy_readable` in the **Approval Gate** path policy (matching `logs_dir`).
+
+## Considered Options
+
+- **Curated file-type allowlist (images + PDFs + text/code only)**: Rejected because Purrcy runs on the user's workstation **Host Node** with Python and shell tools; rejecting `.docx`, `.xlsx`, `.zip`, or `.sqlite` adds artificial friction.
+- **Provider-native multimodal blocks only (failing when unsupported, like `vision_unavailable`)**: Rejected because document support varies widely across models and providers, and Purrcy can already read local files or convert them with `markitdown`.
+- **Local-path handoff only (never inlining text or native PDFs)**: Rejected because it forces an extra tool-call round-trip on every small file and loses visual fidelity on charts, diagrams, and scanned pages in PDFs when the active model supports them natively.
+- **Eager `markitdown` conversion on upload with cached Markdown files**: Rejected because it slows down composer uploads, wastes work when a PDF is sent natively, and adds extra cache files and cleanup state.
+
+## Consequences
+
+- **Approval Gate boundary**: `file_read` on `<data_dir>/attachments` is auto-approved under `Balanced` and `Auto` **Autonomy Levels** (matching `logs_dir`), while writes, deletes, shell commands, and `web_tainted` turns remain gated as usual.
+- **Prior-Turn context**: Tier-1 history omits image pixels and full inline text, but preserves filename, MIME type, size, and local path for non-image **Attachments** so follow-up **Turns** can still reference earlier files.
+- **Composer & Timeline UX**: `MessageComposer` replaces the image button with a `+` picker (mobile bottom sheet with Photos, Files, and Take photo; desktop popover with Photos and Files) that appends across repeated picks; non-image **Attachments** render as file chips in the composer and clickable download cards on the **Timeline** (no in-app PDF/code viewer in v1).
+- **Amends**: The image-only attachment scope of [ADR-0007](./0007-markdown-via-nuxt-ui-comark-and-image-attachments.md) (Comark markdown rendering and `attach_image` remain unchanged).

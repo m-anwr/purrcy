@@ -149,13 +149,29 @@ export type AttachmentItem = {
      */
     attachment_id: string;
     /**
+     * Byte Size
+     */
+    byte_size?: number;
+    /**
+     * Filename
+     */
+    filename?: string;
+    /**
      * Height
      */
-    height: number;
+    height?: number | null;
+    /**
+     * Kind
+     */
+    kind?: 'image' | 'file';
+    /**
+     * Mime Type
+     */
+    mime_type?: string;
     /**
      * Width
      */
-    width: number;
+    width?: number | null;
 };
 
 /**
@@ -947,6 +963,10 @@ export type ModelOption = {
      * Provider Name
      */
     provider_name?: string | null;
+    /**
+     * Supports Pdf
+     */
+    supports_pdf?: boolean | null;
     /**
      * Supports Vision
      */

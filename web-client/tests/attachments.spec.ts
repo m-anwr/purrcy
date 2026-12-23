@@ -1,7 +1,9 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
+import AttachmentFileCard from '../app/components/AttachmentFileCard.vue'
 import AttachmentThumb from '../app/components/AttachmentThumb.vue'
 import ImageLightbox from '../app/components/ImageLightbox.vue'
+import MessageComposer from '../app/components/MessageComposer.vue'
 import TimelineBubble from '../app/components/TimelineBubble.vue'
 import { deleteAttachment } from '../app/utils/attachmentsClient'
 import { RealtimeSession } from '../app/utils/realtimeSession'
@@ -284,5 +286,71 @@ describe('TimelineBubble attachment deletion & placeholder', () => {
       createObjectURL.mockRestore()
       revokeObjectURL.mockRestore()
     }
+  })
+
+  it('renders AttachmentFileCard for non-image file attachments', () => {
+    const wrapper = mount(TimelineBubble, {
+      props: {
+        role: 'user',
+        content: 'Here is the PDF',
+        createdAt: '2026-12-16T00:00:00Z',
+        attachments: [
+          {
+            attachment_id: 'att_pdf',
+            kind: 'file',
+            filename: 'report.pdf',
+            mime_type: 'application/pdf',
+            byte_size: 2048,
+            width: null,
+            height: null,
+          },
+        ],
+        loadAttachment: async () => new Blob(['%PDF'], { type: 'application/pdf' }),
+        canDeleteAttachment: true,
+      },
+      global: {
+        ...global,
+        stubs: { ...global.stubs, UIcon: true },
+        components: { AttachmentFileCard },
+      },
+    })
+
+    expect(wrapper.find('[data-testid="attachment-file-card"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('report.pdf')
+    expect(wrapper.find('[data-testid="attachment-thumb"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+})
+
+describe('MessageComposer attachment picker', () => {
+  it('opens desktop popover with Photos and Files (hiding Take photo) and renders file chips', async () => {
+    const wrapper = mount(MessageComposer, {
+      props: {
+        modelValue: '',
+        canAttach: true,
+        composerImages: [
+          {
+            key: 'k1',
+            kind: 'file',
+            filename: 'budget.xlsx',
+            byteSize: 4096,
+            mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            previewUrl: null,
+            status: 'ready',
+            attachmentId: 'att_1',
+            error: null,
+          },
+        ],
+      },
+      global: { stubs: { UIcon: true } },
+    })
+
+    expect(wrapper.find('[data-testid="composer-file-chip"]').text()).toContain('budget.xlsx')
+    await wrapper.find('[data-testid="composer-attach-btn"]').trigger('click')
+    expect(wrapper.find('[data-testid="attach-popover"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="attach-option-photos"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="attach-option-files"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="attach-option-camera"]').exists()).toBe(false)
+    wrapper.unmount()
   })
 })

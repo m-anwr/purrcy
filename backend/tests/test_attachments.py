@@ -75,7 +75,33 @@ def test_upload_serve_delete_and_validation(tmp_path: Path) -> None:
         headers = {"Authorization": f"Bearer {_pair(client, app)}"}
 
         assert client.post("/api/attachments", content=_png()).status_code in (401, 403)
-        assert client.post("/api/attachments", headers=headers, content=b"nope").status_code == 400
+        assert client.post("/api/attachments", headers=headers, content=b"").status_code == 400
+
+        # Non-image file upload is accepted as kind="file" and served with download headers.
+        file_resp = client.post(
+            "/api/attachments",
+            headers={
+                **headers,
+                "Content-Type": "text/plain",
+                "X-Attachment-Filename": "notes.txt",
+            },
+            content=b"hello world",
+        )
+        assert file_resp.status_code == 201
+        file_item = file_resp.json()
+        assert file_item["kind"] == "file"
+        assert file_item["filename"] == "notes.txt"
+        assert file_item["mime_type"] == "text/plain"
+        assert file_item["byte_size"] == 11
+        assert file_item["width"] is None and file_item["height"] is None
+        got_file = client.get(f"/api/attachments/{file_item['attachment_id']}", headers=headers)
+        assert got_file.status_code == 200
+        assert got_file.content == b"hello world"
+        assert got_file.headers["x-content-type-options"] == "nosniff"
+        assert "attachment;" in got_file.headers["content-disposition"]
+        assert client.delete(
+            f"/api/attachments/{file_item['attachment_id']}", headers=headers
+        ).status_code == 204
 
         resp = client.post("/api/attachments", headers=headers, content=_png((3000, 1000)))
         assert resp.status_code == 201
@@ -532,10 +558,10 @@ def test_attach_image_latest_screenshot_and_by_tool_run_id(tmp_path: Path) -> No
         assert json.loads(tool_outputs["c_att_by_id"])["status"] == "ok"
 
 
-def test_attach_image_validation_and_max_four_limit(tmp_path: Path) -> None:
+def test_attach_image_validation_and_max_limit(tmp_path: Path) -> None:
     work_dir = tmp_path / "work"
     work_dir.mkdir()
-    for i in range(5):
+    for i in range(11):
         (work_dir / f"img_{i}.png").write_bytes(_png((40, 30)))
     (work_dir / "not_an_image.txt").write_text("hello world", encoding="utf-8")
 
@@ -558,33 +584,21 @@ def test_attach_image_validation_and_max_four_limit(tmp_path: Path) -> None:
                     name="attach_image",
                     arguments=json.dumps({"path": "not_an_image.txt"}),
                 ),
+                *[
+                    LLMToolCall(
+                        call_id=f"ok_{i}",
+                        name="attach_image",
+                        arguments=json.dumps({"path": f"img_{i}.png"}),
+                    )
+                    for i in range(10)
+                ],
                 LLMToolCall(
-                    call_id="ok_0",
+                    call_id="e_eleventh",
                     name="attach_image",
-                    arguments=json.dumps({"path": "img_0.png"}),
-                ),
-                LLMToolCall(
-                    call_id="ok_1",
-                    name="attach_image",
-                    arguments=json.dumps({"path": "img_1.png"}),
-                ),
-                LLMToolCall(
-                    call_id="ok_2",
-                    name="attach_image",
-                    arguments=json.dumps({"path": "img_2.png"}),
-                ),
-                LLMToolCall(
-                    call_id="ok_3",
-                    name="attach_image",
-                    arguments=json.dumps({"path": "img_3.png"}),
-                ),
-                LLMToolCall(
-                    call_id="e_fifth",
-                    name="attach_image",
-                    arguments=json.dumps({"path": "img_4.png"}),
+                    arguments=json.dumps({"path": "img_10.png"}),
                 ),
             ],
-            [LLMTextDelta(delta="Attached 4 images.")],
+            [LLMTextDelta(delta="Attached 10 images.")],
         ]
     )
     app = create_app(
@@ -606,18 +620,18 @@ def test_attach_image_validation_and_max_four_limit(tmp_path: Path) -> None:
                 for e in events
                 if e["type"] == "timeline.message" and e["role"] == "assistant" and e["is_final"]
             )
-            assert len(assistant_ev["attachments"]) == 4
+            assert len(assistant_ev["attachments"]) == 10
 
         tool_outputs = {
             m["tool_call_id"]: m["content"]
             for m in router.stream_messages[-1]
             if m.get("role") == "tool"
         }
-        for bad_id in ("e_none", "e_both", "e_missing", "e_invalid", "e_fifth"):
+        for bad_id in ("e_none", "e_both", "e_missing", "e_invalid", "e_eleventh"):
             assert "Error:" in tool_outputs[bad_id], (bad_id, tool_outputs[bad_id])
-        assert "At most 4" in tool_outputs["e_fifth"]
-        for ok_id in ("ok_0", "ok_1", "ok_2", "ok_3"):
-            assert json.loads(tool_outputs[ok_id])["status"] == "ok"
+        assert "At most 10" in tool_outputs["e_eleventh"]
+        for i in range(10):
+            assert json.loads(tool_outputs[f"ok_{i}"])["status"] == "ok"
 
 
 def test_empty_prompt_without_attachments_is_rejected(tmp_path: Path) -> None:
@@ -710,3 +724,103 @@ def test_image_only_turn_first_and_followup_and_history_placeholder(tmp_path: Pa
         assert user_msgs[0]["attachments"][0]["attachment_id"] == att1["attachment_id"]
         assert user_msgs[2]["content"] == ""
         assert user_msgs[2]["attachments"][0]["attachment_id"] == att2["attachment_id"]
+
+
+def test_file_attachment_hybrid_delivery_and_prior_turn_placeholder(tmp_path: Path) -> None:
+    # Text-only model should still accept non-image file attachments without vision_unavailable.
+    router = _RoleRecordingLLMRouter(effective_roles={"chat": "ollama/llama3.2"})
+    app = create_app(_make_deps(tmp_path / "home", router, FakeMcpClientManager()))
+    with TestClient(app) as client:
+        token = _pair(client, app)
+        headers = {"Authorization": f"Bearer {token}"}
+        _set_roles(client, headers, {"chat": "ollama/llama3.2"})
+
+        att = client.post(
+            "/api/attachments",
+            headers={
+                **headers,
+                "Content-Type": "text/x-python",
+                "X-Attachment-Filename": "script.py",
+            },
+            content=b"def add(a, b):\n    return a + b\n",
+        ).json()
+        assert att["kind"] == "file"
+
+        with client.websocket_connect("/ws/agent", headers=ORIGIN) as ws:
+            ws.send_json({"type": "auth.hello", "token": token})
+            ws.receive_json()
+            _send(ws, "file-m1", "Review this script", [att["attachment_id"]])
+            _send(ws, "file-m2", "What did it return?", [])
+
+        turn1_user = [m for m in router.stream_messages[0] if m["role"] == "user"][-1]
+        assert isinstance(turn1_user["content"], str)
+        assert "Review this script" in turn1_user["content"]
+        assert "def add(a, b):" in turn1_user["content"]
+        assert "script.py" in turn1_user["content"]
+        assert att["attachment_id"] in turn1_user["content"]
+
+        # Prior Turn placeholder preserves filename + path without re-sending full file contents.
+        turn2_users = [m for m in router.stream_messages[1] if m["role"] == "user"]
+        assert "[Attached file: script.py" in turn2_users[0]["content"]
+        assert "def add(a, b):" not in turn2_users[0]["content"]
+
+
+def test_pdf_attachment_native_and_fallback_plus_markitdown_html(tmp_path: Path) -> None:
+    router = _RoleRecordingLLMRouter(effective_roles={"chat": "openai/gpt-4o"})
+    app = create_app(_make_deps(tmp_path / "home", router, FakeMcpClientManager()))
+    with TestClient(app) as client:
+        token = _pair(client, app)
+        headers = {"Authorization": f"Bearer {token}"}
+        _set_roles(client, headers, {"chat": "openai/gpt-4o"})
+
+        pdf_att = client.post(
+            "/api/attachments",
+            headers={
+                **headers,
+                "Content-Type": "application/pdf",
+                "X-Attachment-Filename": "report.pdf",
+            },
+            content=b"%PDF-1.4\n%fake\n",
+        ).json()
+        html_att = client.post(
+            "/api/attachments",
+            headers={
+                **headers,
+                "Content-Type": "text/html",
+                "X-Attachment-Filename": "summary.html",
+            },
+            content=b"<html><body><h1>Quarterly Report</h1><p>Revenue grew 20%.</p></body></html>",
+        ).json()
+
+        with client.websocket_connect("/ws/agent", headers=ORIGIN) as ws:
+            ws.send_json({"type": "auth.hello", "token": token})
+            ws.receive_json()
+            _send(ws, "pdf-m1", "Summarize", [pdf_att["attachment_id"], html_att["attachment_id"]])
+
+        turn1_user = [m for m in router.stream_messages[0] if m["role"] == "user"][-1]
+        assert isinstance(turn1_user["content"], list)
+        parts = cast(list[dict[str, Any]], turn1_user["content"])
+        text_part = str(parts[0]["text"])
+        assert "Quarterly Report" in text_part
+        assert "Revenue grew 20%." in text_part
+        file_parts = [p for p in parts if p.get("type") == "file"]
+        assert len(file_parts) == 1
+        assert file_parts[0]["file"]["filename"] == "report.pdf"
+        assert str(file_parts[0]["file"]["file_data"]).startswith("data:application/pdf;base64,")
+
+
+def test_attachments_dir_classified_as_purrcy_readable(tmp_path: Path) -> None:
+    from purrcy.autonomy import classify_path
+    from purrcy.paths import HostPaths
+
+    home = (tmp_path / "home").resolve()
+    paths = HostPaths(
+        config_dir=home / "config",
+        data_dir=home / "data",
+        state_dir=home / "state",
+        cache_dir=home / "cache",
+        runtime_dir=None,
+    )
+    scratch = (tmp_path / "scratch").resolve()
+    sample = (paths.attachments_dir / "att_deadbeef.pdf").resolve()
+    assert classify_path(sample, scratch_dir=scratch, host_paths=paths) == "purrcy_readable"

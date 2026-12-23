@@ -465,7 +465,7 @@ function handleSubmit(): void {
     return
   }
   if (composerImages.value.some(i => i.status === 'error')) {
-    composerNotice.value = 'Remove the failed image before sending.'
+    composerNotice.value = 'Remove the failed attachment before sending.'
     return
   }
   if (sendPrompt(text, readyAttachmentIds.value)) {

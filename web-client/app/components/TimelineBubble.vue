@@ -157,17 +157,33 @@ function handleToggleSpeech(): void {
           class="flex flex-wrap gap-2"
           :class="{ 'mb-2': Boolean(content) || Boolean(visibleAttachmentDeleteError) }"
         >
-          <AttachmentThumb
+          <template
             v-for="att in attachments"
             :key="att.attachment_id"
-            :load="() => loadAttachment!(att.attachment_id)"
-            :width="att.width"
-            :height="att.height"
-            :deletable="canDeleteAttachment"
-            :deleting="deletingAttachmentIds.includes(att.attachment_id)"
-            @open="(url) => emit('openImage', url, att.attachment_id)"
-            @delete="emit('deleteAttachment', att.attachment_id)"
-          />
+          >
+            <AttachmentThumb
+              v-if="(att.kind ?? 'image') === 'image'"
+              :load="() => loadAttachment!(att.attachment_id)"
+              :width="att.width ?? 160"
+              :height="att.height ?? 120"
+              :alt="att.filename || 'Attached image'"
+              :deletable="canDeleteAttachment"
+              :deleting="deletingAttachmentIds.includes(att.attachment_id)"
+              @open="(url) => emit('openImage', url, att.attachment_id)"
+              @delete="emit('deleteAttachment', att.attachment_id)"
+            />
+            <AttachmentFileCard
+              v-else
+              :filename="att.filename || 'attachment'"
+              :mime-type="att.mime_type"
+              :byte-size="att.byte_size"
+              :load="() => loadAttachment!(att.attachment_id)"
+              :deletable="canDeleteAttachment"
+              :deleting="deletingAttachmentIds.includes(att.attachment_id)"
+              :tone="role"
+              @delete="emit('deleteAttachment', att.attachment_id)"
+            />
+          </template>
         </div>
         <p
           v-if="visibleAttachmentDeleteError"

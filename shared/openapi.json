@@ -307,19 +307,57 @@
             "title": "Attachment Id",
             "type": "string"
           },
-          "height": {
-            "title": "Height",
+          "byte_size": {
+            "default": 0,
+            "title": "Byte Size",
             "type": "integer"
           },
+          "filename": {
+            "default": "image.jpg",
+            "title": "Filename",
+            "type": "string"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Height"
+          },
+          "kind": {
+            "default": "image",
+            "enum": [
+              "image",
+              "file"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "mime_type": {
+            "default": "image/jpeg",
+            "title": "Mime Type",
+            "type": "string"
+          },
           "width": {
-            "title": "Width",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Width"
           }
         },
         "required": [
-          "attachment_id",
-          "width",
-          "height"
+          "attachment_id"
         ],
         "title": "AttachmentItem",
         "type": "object"
@@ -1704,6 +1742,17 @@
             ],
             "title": "Provider Name"
           },
+          "supports_pdf": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supports Pdf"
+          },
           "supports_vision": {
             "anyOf": [
               {
@@ -2256,7 +2305,7 @@
             "items": {
               "type": "string"
             },
-            "maxItems": 4,
+            "maxItems": 10,
             "title": "Attachment Ids",
             "type": "array"
           },
@@ -4175,7 +4224,7 @@
   "paths": {
     "/api/attachments": {
       "post": {
-        "description": "Upload one image as the raw request body; returns an id for prompt.send.",
+        "description": "Upload one attachment as the raw request body; returns an id for prompt.send.",
         "operationId": "uploadAttachment",
         "responses": {
           "201": {

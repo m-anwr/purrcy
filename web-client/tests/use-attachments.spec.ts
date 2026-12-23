@@ -53,16 +53,42 @@ describe('useAttachments', () => {
     wrapper.unmount()
   })
 
-  it('reports unsupported file types without uploading them', async () => {
-    const authorizedFetch = vi.fn()
+  it('uploads non-image files with X-Attachment-Filename and appends across repeated picks', async () => {
+    let counter = 0
+    const authorizedFetch = vi.fn().mockImplementation(async () => {
+      counter += 1
+      return new Response(
+        JSON.stringify({
+          attachment_id: `att_${counter}`,
+          kind: 'file',
+          filename: `doc_${counter}.pdf`,
+          mime_type: 'application/pdf',
+          byte_size: 4,
+          width: null,
+          height: null,
+        }),
+        { status: 201, headers: { 'Content-Type': 'application/json' } },
+      )
+    })
     const { wrapper, state } = mountAttachments({ authorizedFetch })
 
-    await state.addImageFiles([new File(['x'], 'notes.txt', { type: 'text/plain' })])
+    await state.addImageFiles([new File(['%PDF'], 'report.pdf', { type: 'application/pdf' })])
+    await state.addImageFiles([new File(['a,b'], 'data.csv', { type: 'text/csv' })])
     await flushPromises()
 
-    expect(state.composerImages.value).toHaveLength(0)
-    expect(state.composerNotice.value).toContain('JPEG, PNG, WebP and GIF')
-    expect(authorizedFetch).not.toHaveBeenCalled()
+    expect(state.composerImages.value).toHaveLength(2)
+    expect(state.composerImages.value[0]?.kind).toBe('file')
+    expect(state.readyAttachmentIds.value).toEqual(['att_1', 'att_2'])
+    expect(authorizedFetch).toHaveBeenCalledWith(
+      'http://host.local',
+      '/api/attachments',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          'X-Attachment-Filename': 'report.pdf',
+        }),
+      }),
+    )
 
     wrapper.unmount()
   })

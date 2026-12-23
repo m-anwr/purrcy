@@ -129,7 +129,7 @@ Any text originating from a **Web Search** result or a **Web Fetch** page, delim
 _Avoid_: Web context, scraped text, external content
 
 **Attachment**:
-An image carried by a **Timeline** message (up to 4 per message; JPEG/PNG/WebP/GIF)—added by the user through an authenticated HTTP upload, or attached by Purrcy itself with the `attach_image` tool—normalized, stored on the **Host Node** until the user deletes it, and shown as thumbnails on every **Paired Device**. Only the **Turn** it belongs to receives the pixels in model context; later **Turns** see a text placeholder.
+A file carried by a **Timeline** message (up to 10 per message)—uploaded by the user over HTTP (any file type, with images normalized to JPEG and other files stored as-is) or attached as an image by Purrcy via `attach_image`—stored on the **Host Node** until deleted and rendered as thumbnails or file cards on every **Paired Device**. Only the **Turn** it belongs to receives its image pixels or inline content; later **Turns** see a compact placeholder (with metadata and local path for files).
 _Avoid_: Upload, file, media, picture
 
 **Vision Capability**:

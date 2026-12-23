@@ -887,13 +887,24 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
         request: Request,
         _device_id: Annotated[str, Depends(require_paired_device)],
     ) -> AttachmentItem:
-        """Upload one image as the raw request body; returns an id for prompt.send."""
+        """Upload one attachment as the raw request body; returns an id for prompt.send."""
+        from urllib.parse import unquote
+
         store: AttachmentStore = request.app.state.attachments
         declared = request.headers.get("content-length")
         if declared is not None and declared.isdigit() and int(declared) > MAX_UPLOAD_BYTES:
-            raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "Image is too large.")
+            raise HTTPException(
+                status.HTTP_413_CONTENT_TOO_LARGE, "Attachment is too large (max 25 MB)."
+            )
+        raw_filename = request.headers.get("x-attachment-filename")
+        filename = unquote(raw_filename) if raw_filename else None
+        content_type = request.headers.get("content-type")
         try:
-            return await store.create(await request.body())
+            return await store.create(
+                await request.body(),
+                filename=filename,
+                content_type=content_type,
+            )
         except AttachmentError as exc:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
 
@@ -908,14 +919,27 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
         request: Request,
         _device_id: Annotated[str, Depends(require_paired_device)],
     ) -> Response:
+        from urllib.parse import quote
+
         store: AttachmentStore = request.app.state.attachments
-        data = await store.read_bytes(attachment_id)
-        if data is None:
+        loaded = await store.read_attachment(attachment_id)
+        if loaded is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Attachment not found.")
+        data, mime_type, filename, kind = loaded
+        headers = {
+            "Cache-Control": "private, max-age=31536000, immutable",
+            "X-Content-Type-Options": "nosniff",
+        }
+        if kind != "image":
+            ascii_name = filename.encode("ascii", errors="ignore").decode("ascii").replace('"', "_")
+            ascii_name = ascii_name or "attachment"
+            headers["Content-Disposition"] = (
+                f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(filename)}'
+            )
         return Response(
             content=data,
-            media_type="image/jpeg",
-            headers={"Cache-Control": "private, max-age=31536000, immutable"},
+            media_type=mime_type,
+            headers=headers,
         )
 
     @app.delete(
