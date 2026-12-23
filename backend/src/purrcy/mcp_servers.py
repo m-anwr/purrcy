@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -781,6 +782,46 @@ class McpServerService:
                     }
                 )
         return schemas
+
+    def readonly_tool_schemas(self, server_names: Iterable[str]) -> list[dict[str, Any]]:
+        if not self._enabled:
+            return []
+        allowed = set(server_names)
+        if not allowed:
+            return []
+        schemas: list[dict[str, Any]] = []
+        for name, record in sorted(self._rows.items()):
+            if name not in allowed or not record["enabled"]:
+                continue
+            for tool in cast(list[dict[str, Any]], json.loads(str(record["tools_json"]))):
+                if not bool(tool.get("read_only_hint")):
+                    continue
+                parameters = cast(
+                    dict[str, Any],
+                    tool.get("input_schema") or {"type": "object", "properties": {}},
+                )
+                schemas.append(
+                    {
+                        "type": "function",
+                        "function": {
+                            "name": namespaced_tool_name(name, str(tool["name"])),
+                            "description": f"[{name}] {tool.get('description') or ''}".strip(),
+                            "parameters": parameters,
+                        },
+                    }
+                )
+        return schemas
+
+    def is_readonly_tool(self, server_name: str, tool_name: str) -> bool:
+        if not self._enabled:
+            return False
+        record = self._rows.get(server_name)
+        if record is None or not record["enabled"]:
+            return False
+        for tool in cast(list[dict[str, Any]], json.loads(str(record["tools_json"]))):
+            if str(tool["name"]) == tool_name:
+                return bool(tool.get("read_only_hint"))
+        return False
 
     def server_record(self, server_name: str) -> dict[str, Any] | None:
         return self._rows.get(server_name)

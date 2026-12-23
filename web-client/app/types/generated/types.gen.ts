@@ -1594,6 +1594,16 @@ export type RoutineEnabledRequest = {
  */
 export type RoutineSnapshot = {
     /**
+     * Allowed Commands
+     * Optional shell command prefixes pre-approved for this Routine alone (for example ['gh pr list']). Evaluated per pipeline or chain segment alongside built-in safe commands and ADR-0011's hard floor.
+     */
+    allowed_commands?: Array<string>;
+    /**
+     * Allowed Mcp Servers
+     * Optional enabled MCP Server names whose read-only tools (readOnlyHint: true) this Routine may call.
+     */
+    allowed_mcp_servers?: Array<string>;
+    /**
      * Brief
      */
     brief: string;
@@ -1638,19 +1648,9 @@ export type RoutineSnapshot = {
      */
     report_mode?: 'attention' | 'always';
     /**
-     * Source File
-     * Explicitly requested filename in the Scratch Directory, with no path. Used as read-only data instead of web tools, e.g. events.ics or tasks.md.
-     */
-    source_file?: string | null;
-    /**
      * Timezone
      */
     timezone?: string;
-    /**
-     * Workspace Read
-     * Set true when the user asks to check Google Workspace data such as Gmail, Calendar, Tasks, or Drive. Uses read-only gwscli commands discovered at runtime and disables web tools. Do not combine with source_file.
-     */
-    workspace_read?: boolean;
 };
 
 /**

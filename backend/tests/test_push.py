@@ -531,8 +531,9 @@ class TestPushRest:
                 brief = str(messages[-1]["content"])
                 if "Quiet check" in brief:
                     yield '{"outcome":"nothing"}'
+                elif not (tmp_path / "scratch" / "events.txt").exists():
+                    yield '{"outcome":"failed","error":"events.txt missing"}'
                 else:
-                    assert "12:00 Lunch" in brief and "12:00 Planning" in brief
                     yield (
                         '{"outcome":"report","report":"Two meetings overlap at noon.",'
                         '"dedupe_key":"overlap-noon"}'
@@ -595,7 +596,6 @@ class TestPushRest:
                             cron="0 10 * * *",
                             timezone="America/New_York",
                             brief=f"{name}: inspect today",
-                            source_file="events.txt" if name == "Calendar conflict" else None,
                         )
                     )
 
@@ -642,8 +642,11 @@ class TestPushRest:
                     row for row in await routines.list() if row.name == "Calendar conflict"
                 )
                 for count in (1, 1, 2, 2):
-                    failed = await client.post(f"/api/routines/{calendar.id}/run", headers=headers)
-                    assert failed.json()["last_outcome"] == "failed"
+                    await client.post(f"/api/routines/{calendar.id}/run", headers=headers)
+                    async with asyncio.timeout(5):
+                        while (await routines.get(calendar.id)).last_outcome == "running":
+                            await asyncio.sleep(0.01)
+                    assert (await routines.get(calendar.id)).last_outcome == "failed"
                     assert len(transport.sent) == count
                 alert = transport.sent[-1]["payload"]
                 assert alert.source == "routine"

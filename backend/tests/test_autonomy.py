@@ -209,7 +209,7 @@ def test_parser_safe_commands_and_chains(tmp_path: Path) -> None:
     assert _gate("echo hello", tmp_path) is False
     assert (
         _gate(
-            "gwscli tasks list 2>&1 | jq -r '.tasks[]?' | head -20", tmp_path, allowlist=["gwscli"]
+            "mytool tasks list 2>&1 | jq -r '.tasks[]?' | head -20", tmp_path, allowlist=["mytool"]
         )
         is False
     )

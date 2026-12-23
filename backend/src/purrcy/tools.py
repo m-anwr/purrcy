@@ -1222,16 +1222,15 @@ def routine_tool_schemas(definition_schema: dict[str, Any]) -> list[dict[str, An
     descriptions = {
         "routine_list": "List Routines with their settings, status, and next run times.",
         "routine_create": (
-            "Propose a read-only Routine for a recurring check, not a one-off reminder. Use a "
+            "Propose a read-focused Routine for a recurring check, not a one-off reminder. Use a "
             "five-field cron expression or an interval of at least 15 minutes. Ask for the user's "
             "IANA time zone if a local-time schedule is requested and the zone is unknown. Use "
-            "attention mode unless the user requests a report every time. Routines have three "
-            "source modes: default public web sources; source_file for one explicitly selected "
-            "Scratch file; or workspace_read=true for whatever read-only Google Workspace "
-            "commands the installed gwscli advertises (for example Gmail, Calendar, Tasks, or "
-            "Drive). Set workspace_read=true when the user asks to check Google Workspace data. "
-            "Never set both source_file and workspace_read. If gwscli is not installed or "
-            "authorized, say so and ask the user to sign in."
+            "attention mode unless the user requests a report every time. Routines can read files, "
+            "load installed Skills, search or fetch public web pages, run built-in safe shell "
+            "commands, and run any shell command prefixes listed in allowed_commands or read-only "
+            "tools from enabled MCP Servers listed in allowed_mcp_servers. Include only the "
+            "specific command prefixes or MCP servers needed for the brief so the user can review "
+            "and approve them on the creation card."
         ),
         "routine_edit": (
             "Propose replacement settings for an existing Routine. Look up its ID and current "
@@ -1382,7 +1381,6 @@ _TOOL_STAGE_LABELS: dict[str, str] = {
     "attach_image": "Attaching image...",
     "web_search": "Searching the web…",
     "web_fetch": "Reading…",
-    "gwscli_read": "Reading Google Workspace…",
     "skill_load": "Loading skill…",
     "skill_search": "Searching skills…",
     "skill_install": "Installing skill…",
@@ -1927,6 +1925,90 @@ class LocalToolRunner:
                 BROWSER_HANDOFF_TOOL_SCHEMA,
             ]
         return [*AGENT_TASK_TOOL_SCHEMAS, *extra_web, *extra_skills, *self._mcp_tool_schemas()]
+
+    def get_routine_tool_schemas(
+        self, *, allowed_mcp_servers: Sequence[str] = ()
+    ) -> list[dict[str, Any]]:
+        base = [
+            schema
+            for schema in TOOL_SCHEMAS
+            if schema.get("function", {}).get("name") in ("file_read", "shell_run")
+        ]
+        extra_web = WEB_TOOL_SCHEMAS if self.web_enabled else []
+        extra_skills = SKILL_AGENT_TASK_TOOL_SCHEMAS if self.skills_enabled else []
+        extra_mcp = (
+            self._mcp_servers.readonly_tool_schemas(allowed_mcp_servers)
+            if self._mcp_servers is not None and allowed_mcp_servers
+            else []
+        )
+        return [*base, *extra_web, *extra_skills, *extra_mcp]
+
+    def routine_tool_allowed(
+        self,
+        tool_name: str,
+        args: dict[str, Any],
+        *,
+        allowed_commands: Sequence[str],
+        allowed_mcp_servers: Sequence[str],
+        web_tainted: bool,
+    ) -> tuple[bool, str | None]:
+        """Return (allowed, error_message) for a Routine tool call under ADR-0015."""
+        if tool_name in ("web_search", "web_fetch"):
+            if not self.web_enabled:
+                return False, "Error: Web tools are disabled on the Host Node."
+            return True, None
+        if tool_name == SKILL_LOAD_TOOL_NAME:
+            if not self.skills_enabled:
+                return False, "Error: Skills are disabled on the Host Node."
+            return True, None
+        if tool_name == "file_read":
+            if web_tainted:
+                return (
+                    False,
+                    "Error: Local file reads are blocked after reading untrusted web content.",
+                )
+            raw = str(args.get("path", "")).strip()
+            if raw and self._path_zone(raw) in ("credential", "purrcy_protected"):
+                return False, "Error: Routines cannot read protected or credential paths."
+            return True, None
+        if tool_name == "shell_run":
+            if web_tainted:
+                return (
+                    False,
+                    "Error: Shell commands are blocked after reading untrusted web content.",
+                )
+            command = str(args.get("command", ""))
+            if shell_needs_gate(
+                command,
+                allowlist_prefixes=(),
+                scratch_dir=self._scratch_dir,
+                working_dir=self._shell_working_dir(args),
+                extra_prefixes=allowed_commands,
+            ):
+                return (
+                    False,
+                    "Error: This shell command is not pre-approved for this Routine.",
+                )
+            return True, None
+        parsed_mcp = parse_namespaced_tool_name(tool_name)
+        if parsed_mcp is not None:
+            if web_tainted:
+                return (
+                    False,
+                    "Error: MCP tools are blocked after reading untrusted web content.",
+                )
+            server_name, inner_tool_name = parsed_mcp
+            if (
+                server_name in allowed_mcp_servers
+                and self._mcp_servers is not None
+                and self._mcp_servers.is_readonly_tool(server_name, inner_tool_name)
+            ):
+                return True, None
+            return (
+                False,
+                "Error: This MCP tool is not a pre-approved read-only tool for this Routine.",
+            )
+        return False, "Error: This tool is not available to Routines."
 
     @property
     def default_working_dir(self) -> Path:

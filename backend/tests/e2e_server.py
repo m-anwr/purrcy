@@ -462,9 +462,9 @@ class FakeLLMRouter:
                 yield LLMTextDelta(
                     delta=(
                         "1. Open the OAuth console.\n"
-                        "2. `gwscli auth setup --oauth_client_file=$HOME/Downloads/"
+                        "2. `mycli auth setup --oauth_client_file=$HOME/Downloads/"
                         "client_secret_9999.apps.googleusercontent.com.json`\n"
-                        '3. `gwscli auth login "calendar.list_events" '
+                        '3. `mycli auth login "calendar.list_events" '
                         '"calendar.create_event"`\n'
                     )
                 )

@@ -91,8 +91,8 @@ onMounted(() => {
           Routines
         </h3>
         <p class="text-xs text-muted">
-          Ask Purrcy in chat to set up recurring checks of Google Workspace, public sources, or
-          a file you choose from the Scratch Directory.
+          Ask Purrcy in chat to set up recurring checks using your files, installed Skills,
+          public web sources, or any pre-approved commands and read-only MCP tools.
         </p>
       </div>
       <UButton
@@ -136,11 +136,11 @@ onMounted(() => {
           </UBadge>
         </div>
         <div class="space-y-0.5 text-xs text-muted">
-          <p v-if="routine.workspace_read">
-            Google Workspace (read-only)
+          <p v-if="routine.allowed_commands?.length">
+            Allowed commands: {{ routine.allowed_commands.join(', ') }}
           </p>
-          <p v-else-if="routine.source_file">
-            Source: {{ routine.source_file }}
+          <p v-if="routine.allowed_mcp_servers?.length">
+            Allowed MCP servers: {{ routine.allowed_mcp_servers.join(', ') }}
           </p>
           <p v-if="routine.enabled && routine.next_run_at">
             Next run: {{ formatRunTime(routine.next_run_at, routine.timezone ?? 'UTC') }}

@@ -2881,6 +2881,24 @@
       "RoutineSnapshot": {
         "additionalProperties": false,
         "properties": {
+          "allowed_commands": {
+            "description": "Optional shell command prefixes pre-approved for this Routine alone (for example ['gh pr list']). Evaluated per pipeline or chain segment alongside built-in safe commands and ADR-0011's hard floor.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 24,
+            "title": "Allowed Commands",
+            "type": "array"
+          },
+          "allowed_mcp_servers": {
+            "description": "Optional enabled MCP Server names whose read-only tools (readOnlyHint: true) this Routine may call.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Allowed Mcp Servers",
+            "type": "array"
+          },
           "brief": {
             "maxLength": 4000,
             "minLength": 1,
@@ -2988,32 +3006,12 @@
             "title": "Report Mode",
             "type": "string"
           },
-          "source_file": {
-            "anyOf": [
-              {
-                "maxLength": 120,
-                "pattern": "^[A-Za-z0-9][A-Za-z0-9_. -]*\\.(txt|md|ics|csv|json)$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Explicitly requested filename in the Scratch Directory, with no path. Used as read-only data instead of web tools, e.g. events.ics or tasks.md.",
-            "title": "Source File"
-          },
           "timezone": {
             "default": "UTC",
             "maxLength": 100,
             "minLength": 1,
             "title": "Timezone",
             "type": "string"
-          },
-          "workspace_read": {
-            "default": false,
-            "description": "Set true when the user asks to check Google Workspace data such as Gmail, Calendar, Tasks, or Drive. Uses read-only gwscli commands discovered at runtime and disables web tools. Do not combine with source_file.",
-            "title": "Workspace Read",
-            "type": "boolean"
           }
         },
         "required": [
