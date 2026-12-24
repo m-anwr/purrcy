@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { AttachmentItem, ReminderCardItem } from '../types/generated/types.gen'
+import type {
+  AttachmentItem,
+  MiniAppCardItem,
+  ReminderCardItem,
+} from '../types/generated/types.gen'
 import { useSpeech } from '../composables/useSpeech'
 import { CHAT_MARKDOWN_OPTIONS, CHAT_MARKDOWN_PLUGINS } from '../utils/chatMarkdown'
 import AttachmentThumb from './AttachmentThumb.vue'
@@ -19,6 +23,7 @@ const props = withDefaults(
     deletingAttachmentIds?: string[]
     attachmentDeleteErrors?: Record<string, string>
     reminderCards?: ReminderCardItem[]
+    miniAppCards?: MiniAppCardItem[]
   }>(),
   {
     seq: null,
@@ -30,6 +35,7 @@ const props = withDefaults(
     deletingAttachmentIds: () => [],
     attachmentDeleteErrors: () => ({}),
     reminderCards: () => [],
+    miniAppCards: () => [],
   },
 )
 
@@ -40,6 +46,7 @@ const emit = defineEmits<{
   acceptReminderOffer: [card: ReminderCardItem]
   undoReminder: [reminderId: string]
   editReminder: [reminderId: string]
+  openMiniApp: [appId: string]
 }>()
 
 const offerCardStates = ref<Record<number, 'accepted' | 'dismissed'>>({})
@@ -333,6 +340,51 @@ function handleToggleSpeech(): void {
               </div>
             </div>
           </template>
+        </div>
+
+        <!-- Compact inline Mini-App cards -->
+        <div
+          v-if="miniAppCards.length > 0"
+          data-testid="timeline-mini-app-cards"
+          class="mt-2.5 flex flex-col gap-2"
+          @click.stop
+        >
+          <div
+            v-for="card in miniAppCards"
+            :key="`${card.app_id}-${card.version}-${card.action}`"
+            data-testid="mini-app-timeline-card"
+            class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/30 bg-primary/5 px-3 py-2 text-xs"
+          >
+            <div class="flex min-w-0 items-center gap-2">
+              <UIcon
+                name="i-lucide-layout-grid"
+                class="size-4 shrink-0 text-primary"
+              />
+              <div class="min-w-0">
+                <p class="truncate font-semibold text-highlighted">
+                  {{ card.title }}
+                </p>
+                <p class="truncate text-[11px] text-muted">
+                  {{
+                    card.action === 'state_updated'
+                      ? 'State updated'
+                      : card.action === 'updated'
+                        ? `Updated · v${card.version}`
+                        : 'Interactive Mini-App'
+                  }}
+                </p>
+              </div>
+            </div>
+            <UButton
+              size="xs"
+              color="primary"
+              variant="soft"
+              data-testid="mini-app-card-open"
+              @click="emit('openMiniApp', card.app_id)"
+            >
+              Open
+            </UButton>
+          </div>
         </div>
       </div>
 

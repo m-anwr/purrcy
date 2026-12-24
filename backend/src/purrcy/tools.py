@@ -150,6 +150,16 @@ REMINDER_INTERACTIVE_TOOL_NAMES: frozenset[str] = frozenset(
     }
 )
 REMINDER_ROUTINE_TOOL_NAMES: frozenset[str] = frozenset({"reminder_list", "reminder_upsert"})
+MINI_APP_TOOL_NAMES: frozenset[str] = frozenset(
+    {
+        "mini_app_create",
+        "mini_app_list",
+        "mini_app_get",
+        "mini_app_update",
+        "mini_app_patch_state",
+        "mini_app_delete",
+    }
+)
 READ_ONLY_TOOLS: frozenset[str] = frozenset(
     {
         "file_read",
@@ -178,6 +188,7 @@ AUTO_APPROVED_TOOLS: frozenset[str] = (
     READ_ONLY_TOOLS
     | BACKGROUND_MANAGEMENT_TOOLS
     | REMINDER_INTERACTIVE_TOOL_NAMES
+    | MINI_APP_TOOL_NAMES
     | frozenset({"background_agent_spawn", "reminder_upsert"})
 )
 SIDE_EFFECT_TOOLS: frozenset[str] = frozenset(
@@ -1230,6 +1241,153 @@ MCP_MANAGEMENT_TOOL_SCHEMAS: list[dict[str, Any]] = [
     MCP_SEARCH_TOOL_SCHEMA,
     MCP_INSTALL_TOOL_SCHEMA,
 ]
+
+
+def mini_app_tool_schemas() -> list[dict[str, Any]]:
+    """Interactive Mini-App tools (no Approval Gate; sandboxed HTML/CSS/JS + Host JSON state)."""
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": "mini_app_create",
+                "description": (
+                    "Create a bespoke, self-contained interactive HTML/CSS/JS Mini-App "
+                    "(calculators, packing/travel checklists, habit/budget trackers, interactive "
+                    "charts, study flashcards) rendered in a strict sandboxed iframe. "
+                    "Use ONLY inline HTML, CSS, and JS (no external CDN scripts, stylesheets, or "
+                    "network fetches—CSP blocks external requests). Persist interactive data via "
+                    "the injected window.purrcy bridge: `await window.purrcy.loadState()`, "
+                    "`await window.purrcy.saveState(nextState)`, and "
+                    "`window.purrcy.onStateChange((state) => ...)`. Make the layout responsive "
+                    "for both laptop split-pane and mobile screens."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string", "minLength": 1, "maxLength": 120},
+                        "description": {"type": "string", "maxLength": 500},
+                        "icon": {
+                            "type": "string",
+                            "maxLength": 64,
+                            "description": (
+                                "Lucide icon name without prefix (e.g. 'sparkles', "
+                                "'check-square', 'calculator', 'plane', 'bar-chart-2')."
+                            ),
+                        },
+                        "html": {
+                            "type": "string",
+                            "minLength": 1,
+                            "description": (
+                                "Complete self-contained HTML document with inline "
+                                "<style> and <script>."
+                            ),
+                        },
+                        "initial_state": {
+                            "description": (
+                                "Optional initial JSON state object synced on the Host Node."
+                            ),
+                        },
+                        "pinned": {"type": "boolean"},
+                    },
+                    "required": ["title", "html"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "mini_app_list",
+                "description": (
+                    "List existing Mini-Apps with their ids, titles, pinned status, and versions."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {},
+                    "required": [],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "mini_app_get",
+                "description": (
+                    "Read a Mini-App's full HTML source and saved JSON state before editing "
+                    "or answering questions about its data."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "app_id": {"type": "string"},
+                    },
+                    "required": ["app_id"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "mini_app_update",
+                "description": (
+                    "Update an existing Mini-App's HTML, title, description, icon, or pinned "
+                    "status in place while preserving its saved JSON state and storing a "
+                    "previous-version snapshot for 1-click undo."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "app_id": {"type": "string"},
+                        "title": {"type": "string", "minLength": 1, "maxLength": 120},
+                        "description": {"type": "string", "maxLength": 500},
+                        "icon": {"type": "string", "maxLength": 64},
+                        "html": {"type": "string", "minLength": 1},
+                        "pinned": {"type": "boolean"},
+                    },
+                    "required": ["app_id"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "mini_app_patch_state",
+                "description": (
+                    "Update a Mini-App's Host-synced JSON state without rewriting its HTML "
+                    "(e.g. adding an item to a packing list or logging an entry). Supply either "
+                    "`patch` (deep-merged into current object state) or `replace_state`."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "app_id": {"type": "string"},
+                        "patch": {"description": "JSON object to deep-merge into current state."},
+                        "replace_state": {"description": "Full replacement JSON state."},
+                    },
+                    "required": ["app_id"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "mini_app_delete",
+                "description": "Permanently delete a Mini-App and its saved state.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "app_id": {"type": "string"},
+                    },
+                    "required": ["app_id"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+    ]
 
 
 def reminder_tool_schemas() -> list[dict[str, Any]]:

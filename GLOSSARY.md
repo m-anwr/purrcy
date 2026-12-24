@@ -112,6 +112,10 @@ _Avoid_: Cron job, scheduled task, timer task
 A Host-owned attention item—a timed one-off, a simple recurring prompt, or an undated open loop—that fires deterministically at its scheduled time rather than running an LLM **Turn**, and that an opted-in **Routine** may also schedule on the user's behalf.
 _Avoid_: Task, to-do, alarm, timer, event
 
+**Mini-App**:
+A user-pulled, self-contained HTML/CSS/JS interactive tool built and iterated on by Purrcy on the **Timeline**, executed inside an opaque-origin sandboxed iframe with Host-persisted scoped JSON state synced across **Paired Devices**.
+_Avoid_: Canvas, artifact, widget, plugin app, webview
+
 **Browser Profile**:
 Purrcy's dedicated, persistent browser data directory isolated from the user's daily personal browser, holding only cookies and authenticated sessions the user explicitly authorizes for Purrcy.
 _Avoid_: User browser profile, shared browser session, browser cache
@@ -171,6 +175,10 @@ _Avoid_: Settings page, preferences modal, config screen
 **Reminders Drawer**:
 The slide-over panel (a full-screen sheet on mobile) opened from the top bar in **Chat Mode** or **Companion Mode** to browse, create, complete, snooze, or edit **Reminders** without leaving the live **Timeline**.
 _Avoid_: Task list, to-do panel, reminder modal
+
+**Mini-Apps Drawer**:
+The slide-over panel (a full-screen sheet on mobile) opened from the top bar in **Chat Mode** or **Companion Mode** to launch, pin, rename, delete, or iterate on **Mini-Apps** with Purrcy.
+_Avoid_: Apps menu, canvas drawer, widgets panel
 
 **Device Setting**:
 A preference stored only on the current **Paired Device**—theme, **Chat Mode**/**Companion Mode** choice, and **Floating Status Stage** layout—applied immediately and never synced to the **Host Node**.

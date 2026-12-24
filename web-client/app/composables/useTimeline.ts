@@ -1,4 +1,6 @@
 import type {
+  MiniAppDeletedEvent,
+  MiniAppUpdatedEvent,
   ReminderDeletedEvent,
   ReminderFiredEvent,
   ReminderRecord,
@@ -16,6 +18,7 @@ export interface UseTimelineOptions {
   onSettingsUpdated?: (scope: 'providers' | 'model' | 'autonomy' | 'push' | 'timezone') => void
   onReminderEvent?: (event: ReminderUpdatedEvent | ReminderDeletedEvent | ReminderFiredEvent) => void
   onDueRemindersSnapshot?: (reminders: ReminderRecord[]) => void
+  onMiniAppEvent?: (event: MiniAppUpdatedEvent | MiniAppDeletedEvent) => void
 }
 
 interface PurrcyWindowOverrides extends Window {
@@ -51,6 +54,7 @@ export function useTimeline(options: UseTimelineOptions = {}) {
     onSettingsUpdated: options.onSettingsUpdated,
     onReminderEvent: options.onReminderEvent,
     onDueRemindersSnapshot: options.onDueRemindersSnapshot,
+    onMiniAppEvent: options.onMiniAppEvent,
     timers: testTimers,
   })
 

@@ -43,6 +43,7 @@ const props = withDefaults(
     deletingAttachmentIds?: string[]
     attachmentDeleteErrors?: Record<string, string>
     dueReminderCount?: number
+    pinnedMiniAppCount?: number
   }>(),
   {
     elapsedLabel: '',
@@ -57,6 +58,7 @@ const props = withDefaults(
     deletingAttachmentIds: () => [],
     attachmentDeleteErrors: () => ({}),
     dueReminderCount: 0,
+    pinnedMiniAppCount: 0,
   },
 )
 
@@ -64,6 +66,7 @@ const emit = defineEmits<{
   switchMode: []
   openSettings: []
   openReminders: []
+  openMiniApps: []
   stop: []
   moveToBackground: []
   cancelBackgroundTask: [taskId: string]
@@ -440,6 +443,25 @@ onBeforeUnmount(() => {
         >
           Pair device
         </UButton>
+        <button
+          type="button"
+          class="relative flex size-9 items-center justify-center rounded-full text-muted transition hover:bg-elevated hover:text-highlighted"
+          aria-label="Mini-Apps"
+          data-testid="companion-mini-apps-button"
+          @click="emit('openMiniApps')"
+        >
+          <UIcon
+            name="i-lucide-layout-grid"
+            class="size-5"
+          />
+          <span
+            v-if="pinnedMiniAppCount > 0"
+            data-testid="companion-mini-apps-badge"
+            class="absolute -top-0.5 -right-0.5 flex min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold leading-4 text-inverted"
+          >
+            {{ pinnedMiniAppCount }}
+          </span>
+        </button>
         <button
           type="button"
           class="relative flex size-9 items-center justify-center rounded-full text-muted transition hover:bg-elevated hover:text-highlighted"

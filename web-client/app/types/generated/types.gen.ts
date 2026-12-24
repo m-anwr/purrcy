@@ -926,6 +926,255 @@ export type MemoryUpdateRequest = {
 };
 
 /**
+ * MiniAppCardItem
+ */
+export type MiniAppCardItem = {
+    /**
+     * Action
+     */
+    action?: 'created' | 'updated' | 'state_updated';
+    /**
+     * App Id
+     */
+    app_id: string;
+    /**
+     * Description
+     */
+    description?: string;
+    /**
+     * Icon
+     */
+    icon?: string;
+    /**
+     * Pinned
+     */
+    pinned?: boolean;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Version
+     */
+    version?: number;
+};
+
+/**
+ * MiniAppCreateRequest
+ */
+export type MiniAppCreateRequest = {
+    /**
+     * Description
+     */
+    description?: string;
+    /**
+     * Html
+     */
+    html: string;
+    /**
+     * Icon
+     */
+    icon?: string;
+    /**
+     * Pinned
+     */
+    pinned?: boolean;
+    /**
+     * State
+     */
+    state?: unknown;
+    /**
+     * Title
+     */
+    title: string;
+};
+
+/**
+ * MiniAppDeleteResponse
+ */
+export type MiniAppDeleteResponse = {
+    /**
+     * Deleted
+     */
+    deleted?: boolean;
+    /**
+     * Id
+     */
+    id: string;
+};
+
+/**
+ * MiniAppDeletedEvent
+ */
+export type MiniAppDeletedEvent = {
+    /**
+     * Mini App Id
+     */
+    mini_app_id: string;
+    /**
+     * Type
+     */
+    type: 'mini_app.deleted';
+};
+
+/**
+ * MiniAppListResponse
+ */
+export type MiniAppListResponse = {
+    /**
+     * Apps
+     */
+    apps?: Array<MiniAppSummary>;
+};
+
+/**
+ * MiniAppRecord
+ */
+export type MiniAppRecord = {
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Description
+     */
+    description?: string;
+    /**
+     * Has Previous Version
+     */
+    has_previous_version?: boolean;
+    /**
+     * Html
+     */
+    html: string;
+    /**
+     * Icon
+     */
+    icon?: string;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Pinned
+     */
+    pinned?: boolean;
+    /**
+     * State
+     */
+    state?: unknown;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Updated At
+     */
+    updated_at: string;
+    /**
+     * Version
+     */
+    version?: number;
+};
+
+/**
+ * MiniAppStateUpdateRequest
+ */
+export type MiniAppStateUpdateRequest = {
+    /**
+     * State
+     */
+    state?: unknown;
+};
+
+/**
+ * MiniAppSummary
+ */
+export type MiniAppSummary = {
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Description
+     */
+    description?: string;
+    /**
+     * Has Previous Version
+     */
+    has_previous_version?: boolean;
+    /**
+     * Icon
+     */
+    icon?: string;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Pinned
+     */
+    pinned?: boolean;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Updated At
+     */
+    updated_at: string;
+    /**
+     * Version
+     */
+    version?: number;
+};
+
+/**
+ * MiniAppUpdateRequest
+ */
+export type MiniAppUpdateRequest = {
+    /**
+     * Description
+     */
+    description?: string | null;
+    /**
+     * Html
+     */
+    html?: string | null;
+    /**
+     * Icon
+     */
+    icon?: string | null;
+    /**
+     * Pinned
+     */
+    pinned?: boolean | null;
+    /**
+     * Title
+     */
+    title?: string | null;
+};
+
+/**
+ * MiniAppUpdatedEvent
+ */
+export type MiniAppUpdatedEvent = {
+    /**
+     * Code Changed
+     */
+    code_changed?: boolean;
+    mini_app: MiniAppSummary;
+    /**
+     * State Changed
+     */
+    state_changed?: boolean;
+    /**
+     * Type
+     */
+    type: 'mini_app.updated';
+};
+
+/**
  * ModelDiagnostics
  */
 export type ModelDiagnostics = {
@@ -2008,7 +2257,11 @@ export type ServerEvent = ({
     type: 'reminder.deleted';
 } & ReminderDeletedEvent) | ({
     type: 'reminder.fired';
-} & ReminderFiredEvent);
+} & ReminderFiredEvent) | ({
+    type: 'mini_app.updated';
+} & MiniAppUpdatedEvent) | ({
+    type: 'mini_app.deleted';
+} & MiniAppDeletedEvent);
 
 /**
  * SessionSnapshotEvent
@@ -2187,6 +2440,10 @@ export type TimelineMessageEvent = {
      */
     message_id: string;
     /**
+     * Mini App Cards
+     */
+    mini_app_cards?: Array<MiniAppCardItem>;
+    /**
      * Reminder Cards
      */
     reminder_cards?: Array<ReminderCardItem>;
@@ -2236,6 +2493,10 @@ export type TimelineMessageItem = {
      * Message Id
      */
     message_id: string;
+    /**
+     * Mini App Cards
+     */
+    mini_app_cards?: Array<MiniAppCardItem>;
     /**
      * Reminder Cards
      */
@@ -3346,6 +3607,197 @@ export type UpdateMemoryResponses = {
 };
 
 export type UpdateMemoryResponse = UpdateMemoryResponses[keyof UpdateMemoryResponses];
+
+export type ListMiniAppsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/mini-apps';
+};
+
+export type ListMiniAppsResponses = {
+    /**
+     * Successful Response
+     */
+    200: MiniAppListResponse;
+};
+
+export type ListMiniAppsResponse = ListMiniAppsResponses[keyof ListMiniAppsResponses];
+
+export type CreateMiniAppData = {
+    body: MiniAppCreateRequest;
+    path?: never;
+    query?: never;
+    url: '/api/mini-apps';
+};
+
+export type CreateMiniAppErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CreateMiniAppError = CreateMiniAppErrors[keyof CreateMiniAppErrors];
+
+export type CreateMiniAppResponses = {
+    /**
+     * Successful Response
+     */
+    201: MiniAppRecord;
+};
+
+export type CreateMiniAppResponse = CreateMiniAppResponses[keyof CreateMiniAppResponses];
+
+export type DeleteMiniAppData = {
+    body?: never;
+    path: {
+        /**
+         * App Id
+         */
+        app_id: string;
+    };
+    query?: never;
+    url: '/api/mini-apps/{app_id}';
+};
+
+export type DeleteMiniAppErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DeleteMiniAppError = DeleteMiniAppErrors[keyof DeleteMiniAppErrors];
+
+export type DeleteMiniAppResponses = {
+    /**
+     * Successful Response
+     */
+    200: MiniAppDeleteResponse;
+};
+
+export type DeleteMiniAppResponse = DeleteMiniAppResponses[keyof DeleteMiniAppResponses];
+
+export type GetMiniAppData = {
+    body?: never;
+    path: {
+        /**
+         * App Id
+         */
+        app_id: string;
+    };
+    query?: never;
+    url: '/api/mini-apps/{app_id}';
+};
+
+export type GetMiniAppErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetMiniAppError = GetMiniAppErrors[keyof GetMiniAppErrors];
+
+export type GetMiniAppResponses = {
+    /**
+     * Successful Response
+     */
+    200: MiniAppRecord;
+};
+
+export type GetMiniAppResponse = GetMiniAppResponses[keyof GetMiniAppResponses];
+
+export type UpdateMiniAppData = {
+    body: MiniAppUpdateRequest;
+    path: {
+        /**
+         * App Id
+         */
+        app_id: string;
+    };
+    query?: never;
+    url: '/api/mini-apps/{app_id}';
+};
+
+export type UpdateMiniAppErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type UpdateMiniAppError = UpdateMiniAppErrors[keyof UpdateMiniAppErrors];
+
+export type UpdateMiniAppResponses = {
+    /**
+     * Successful Response
+     */
+    200: MiniAppRecord;
+};
+
+export type UpdateMiniAppResponse = UpdateMiniAppResponses[keyof UpdateMiniAppResponses];
+
+export type SetMiniAppStateData = {
+    body: MiniAppStateUpdateRequest;
+    path: {
+        /**
+         * App Id
+         */
+        app_id: string;
+    };
+    query?: never;
+    url: '/api/mini-apps/{app_id}/state';
+};
+
+export type SetMiniAppStateErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type SetMiniAppStateError = SetMiniAppStateErrors[keyof SetMiniAppStateErrors];
+
+export type SetMiniAppStateResponses = {
+    /**
+     * Successful Response
+     */
+    200: MiniAppRecord;
+};
+
+export type SetMiniAppStateResponse = SetMiniAppStateResponses[keyof SetMiniAppStateResponses];
+
+export type UndoMiniAppData = {
+    body?: never;
+    path: {
+        /**
+         * App Id
+         */
+        app_id: string;
+    };
+    query?: never;
+    url: '/api/mini-apps/{app_id}/undo';
+};
+
+export type UndoMiniAppErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type UndoMiniAppError = UndoMiniAppErrors[keyof UndoMiniAppErrors];
+
+export type UndoMiniAppResponses = {
+    /**
+     * Successful Response
+     */
+    200: MiniAppRecord;
+};
+
+export type UndoMiniAppResponse = UndoMiniAppResponses[keyof UndoMiniAppResponses];
 
 export type ListProvidersData = {
     body?: never;

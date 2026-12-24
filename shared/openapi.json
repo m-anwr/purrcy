@@ -1683,6 +1683,362 @@
         "title": "MemoryUpdateRequest",
         "type": "object"
       },
+      "MiniAppCardItem": {
+        "properties": {
+          "action": {
+            "default": "created",
+            "enum": [
+              "created",
+              "updated",
+              "state_updated"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "app_id": {
+            "title": "App Id",
+            "type": "string"
+          },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "icon": {
+            "default": "sparkles",
+            "title": "Icon",
+            "type": "string"
+          },
+          "pinned": {
+            "default": false,
+            "title": "Pinned",
+            "type": "boolean"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "version": {
+            "default": 1,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "app_id",
+          "title"
+        ],
+        "title": "MiniAppCardItem",
+        "type": "object"
+      },
+      "MiniAppCreateRequest": {
+        "properties": {
+          "description": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Description",
+            "type": "string"
+          },
+          "html": {
+            "minLength": 1,
+            "title": "Html",
+            "type": "string"
+          },
+          "icon": {
+            "default": "sparkles",
+            "maxLength": 64,
+            "title": "Icon",
+            "type": "string"
+          },
+          "pinned": {
+            "default": false,
+            "title": "Pinned",
+            "type": "boolean"
+          },
+          "state": {
+            "title": "State"
+          },
+          "title": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "html"
+        ],
+        "title": "MiniAppCreateRequest",
+        "type": "object"
+      },
+      "MiniAppDeleteResponse": {
+        "properties": {
+          "deleted": {
+            "default": true,
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "MiniAppDeleteResponse",
+        "type": "object"
+      },
+      "MiniAppDeletedEvent": {
+        "properties": {
+          "mini_app_id": {
+            "title": "Mini App Id",
+            "type": "string"
+          },
+          "type": {
+            "const": "mini_app.deleted",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "mini_app_id"
+        ],
+        "title": "MiniAppDeletedEvent",
+        "type": "object"
+      },
+      "MiniAppListResponse": {
+        "properties": {
+          "apps": {
+            "items": {
+              "$ref": "#/components/schemas/MiniAppSummary"
+            },
+            "title": "Apps",
+            "type": "array"
+          }
+        },
+        "title": "MiniAppListResponse",
+        "type": "object"
+      },
+      "MiniAppRecord": {
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "has_previous_version": {
+            "default": false,
+            "title": "Has Previous Version",
+            "type": "boolean"
+          },
+          "html": {
+            "title": "Html",
+            "type": "string"
+          },
+          "icon": {
+            "default": "sparkles",
+            "title": "Icon",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "pinned": {
+            "default": false,
+            "title": "Pinned",
+            "type": "boolean"
+          },
+          "state": {
+            "title": "State"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "default": 1,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "created_at",
+          "updated_at",
+          "html"
+        ],
+        "title": "MiniAppRecord",
+        "type": "object"
+      },
+      "MiniAppStateUpdateRequest": {
+        "properties": {
+          "state": {
+            "title": "State"
+          }
+        },
+        "title": "MiniAppStateUpdateRequest",
+        "type": "object"
+      },
+      "MiniAppSummary": {
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "has_previous_version": {
+            "default": false,
+            "title": "Has Previous Version",
+            "type": "boolean"
+          },
+          "icon": {
+            "default": "sparkles",
+            "title": "Icon",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "pinned": {
+            "default": false,
+            "title": "Pinned",
+            "type": "boolean"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "default": 1,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "MiniAppSummary",
+        "type": "object"
+      },
+      "MiniAppUpdateRequest": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "html": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Html"
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
+          "pinned": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinned"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "MiniAppUpdateRequest",
+        "type": "object"
+      },
+      "MiniAppUpdatedEvent": {
+        "properties": {
+          "code_changed": {
+            "default": false,
+            "title": "Code Changed",
+            "type": "boolean"
+          },
+          "mini_app": {
+            "$ref": "#/components/schemas/MiniAppSummary"
+          },
+          "state_changed": {
+            "default": false,
+            "title": "State Changed",
+            "type": "boolean"
+          },
+          "type": {
+            "const": "mini_app.updated",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "mini_app"
+        ],
+        "title": "MiniAppUpdatedEvent",
+        "type": "object"
+      },
       "ModelDiagnostics": {
         "properties": {
           "active_model": {
@@ -3684,6 +4040,8 @@
             "approval.request": "#/components/schemas/ApprovalRequestEvent",
             "approval.resolved": "#/components/schemas/ApprovalResolvedEvent",
             "background.updated": "#/components/schemas/BackgroundUpdatedEvent",
+            "mini_app.deleted": "#/components/schemas/MiniAppDeletedEvent",
+            "mini_app.updated": "#/components/schemas/MiniAppUpdatedEvent",
             "pong": "#/components/schemas/PongEvent",
             "reminder.deleted": "#/components/schemas/ReminderDeletedEvent",
             "reminder.fired": "#/components/schemas/ReminderFiredEvent",
@@ -3736,6 +4094,12 @@
           },
           {
             "$ref": "#/components/schemas/ReminderFiredEvent"
+          },
+          {
+            "$ref": "#/components/schemas/MiniAppUpdatedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/MiniAppDeletedEvent"
           }
         ]
       },
@@ -4032,6 +4396,13 @@
             "title": "Message Id",
             "type": "string"
           },
+          "mini_app_cards": {
+            "items": {
+              "$ref": "#/components/schemas/MiniAppCardItem"
+            },
+            "title": "Mini App Cards",
+            "type": "array"
+          },
           "reminder_cards": {
             "items": {
               "$ref": "#/components/schemas/ReminderCardItem"
@@ -4122,6 +4493,13 @@
           "message_id": {
             "title": "Message Id",
             "type": "string"
+          },
+          "mini_app_cards": {
+            "items": {
+              "$ref": "#/components/schemas/MiniAppCardItem"
+            },
+            "title": "Mini App Cards",
+            "type": "array"
           },
           "reminder_cards": {
             "items": {
@@ -6074,6 +6452,327 @@
         "summary": "Update Memory",
         "tags": [
           "memory"
+        ]
+      }
+    },
+    "/api/mini-apps": {
+      "get": {
+        "operationId": "listMiniApps",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MiniAppListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Mini Apps",
+        "tags": [
+          "mini-apps"
+        ]
+      },
+      "post": {
+        "operationId": "createMiniApp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MiniAppCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MiniAppRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Mini App",
+        "tags": [
+          "mini-apps"
+        ]
+      }
+    },
+    "/api/mini-apps/{app_id}": {
+      "delete": {
+        "operationId": "deleteMiniApp",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "title": "App Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MiniAppDeleteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Mini App",
+        "tags": [
+          "mini-apps"
+        ]
+      },
+      "get": {
+        "operationId": "getMiniApp",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "title": "App Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MiniAppRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Mini App",
+        "tags": [
+          "mini-apps"
+        ]
+      },
+      "patch": {
+        "operationId": "updateMiniApp",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "title": "App Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MiniAppUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MiniAppRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Mini App",
+        "tags": [
+          "mini-apps"
+        ]
+      }
+    },
+    "/api/mini-apps/{app_id}/state": {
+      "put": {
+        "operationId": "setMiniAppState",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "title": "App Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MiniAppStateUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MiniAppRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Mini App State",
+        "tags": [
+          "mini-apps"
+        ]
+      }
+    },
+    "/api/mini-apps/{app_id}/undo": {
+      "post": {
+        "operationId": "undoMiniApp",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "title": "App Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MiniAppRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Undo Mini App",
+        "tags": [
+          "mini-apps"
         ]
       }
     },

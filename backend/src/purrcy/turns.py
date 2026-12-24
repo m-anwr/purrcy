@@ -46,6 +46,7 @@ from purrcy.contracts import (
     HandoffAction,
     MascotState,
     MemoryEntryItem,
+    MiniAppCardItem,
     ReminderCardItem,
     SessionSnapshotEvent,
     StatusUpdateEvent,
@@ -66,6 +67,7 @@ from purrcy.llm import (
 )
 from purrcy.mcp_client import BrowserLeaseManager
 from purrcy.memory import RollingSummaryService, Tier1ContextAssembler
+from purrcy.mini_apps import MiniAppNotFoundError, MiniAppService, MiniAppValidationError
 from purrcy.reminders import ReminderNotFoundError, ReminderService, ReminderValidationError
 from purrcy.routines import RoutineDefinition, RoutineService, RoutineSnapshot
 from purrcy.tier2_memory import (
@@ -89,6 +91,7 @@ from purrcy.tools import (
     BROWSER_HANDOFF_TOOL_NAME,
     MAX_TOOL_ITERATIONS,
     MCP_MANAGEMENT_TOOL_SCHEMAS,
+    MINI_APP_TOOL_NAMES,
     READ_ONLY_BROWSER_TOOL_SCHEMAS,
     REMINDER_INTERACTIVE_TOOL_NAMES,
     ROUTINE_FOREGROUND_ONLY,
@@ -100,6 +103,7 @@ from purrcy.tools import (
     LocalToolRunner,
     ToolExecutionResult,
     build_screenshot_user_message,
+    mini_app_tool_schemas,
     prune_stale_browser_screenshots,
     prune_stale_browser_snapshots,
     reminder_tool_schemas,
@@ -336,6 +340,10 @@ def _empty_reminder_card_list() -> list[ReminderCardItem]:
     return []
 
 
+def _empty_mini_app_card_list() -> list[MiniAppCardItem]:
+    return []
+
+
 @dataclass(slots=True)
 class _ActiveTurn:
     turn_id: str
@@ -361,6 +369,9 @@ class _ActiveTurn:
     assistant_attachment_ids: list[str] = field(default_factory=_empty_str_list)
     assistant_reminder_cards: list[ReminderCardItem] = field(
         default_factory=_empty_reminder_card_list
+    )
+    assistant_mini_app_cards: list[MiniAppCardItem] = field(
+        default_factory=_empty_mini_app_card_list
     )
     llm_role: str = "chat"
 
@@ -471,12 +482,28 @@ def _parse_reminder_cards_json(raw: Any) -> list[ReminderCardItem]:
         return []
 
 
+def _parse_mini_app_cards_json(raw: Any) -> list[MiniAppCardItem]:
+    if not raw or not isinstance(raw, str):
+        return []
+    try:
+        parsed = json.loads(raw)
+        if not isinstance(parsed, list):
+            return []
+        return [MiniAppCardItem.model_validate(item) for item in parsed]
+    except Exception:
+        return []
+
+
 def _row_to_timeline_item(row: Any) -> TimelineMessageItem:
     role = cast(Literal["user", "assistant"], str(row["role"]))
     try:
         raw_cards = row["reminder_cards_json"]
     except (IndexError, KeyError):
         raw_cards = None
+    try:
+        raw_mini_app_cards = row["mini_app_cards_json"]
+    except (IndexError, KeyError):
+        raw_mini_app_cards = None
     return TimelineMessageItem(
         seq=int(row["seq"]),
         message_id=str(row["message_id"]),
@@ -487,6 +514,7 @@ def _row_to_timeline_item(row: Any) -> TimelineMessageItem:
         client_msg_id=None if row["client_msg_id"] is None else str(row["client_msg_id"]),
         created_at=str(row["created_at"]),
         reminder_cards=_parse_reminder_cards_json(raw_cards),
+        mini_app_cards=_parse_mini_app_cards_json(raw_mini_app_cards),
     )
 
 
@@ -504,6 +532,7 @@ def _item_to_ws_event(item: TimelineMessageItem, *, is_final: bool = True) -> Ti
         is_final=is_final,
         attachments=item.attachments,
         reminder_cards=item.reminder_cards,
+        mini_app_cards=item.mini_app_cards,
     )
 
 
@@ -540,6 +569,7 @@ class TurnOrchestrator:
         self._background_tasks = background_tasks
         self._routines: RoutineService | None = None
         self._reminders: ReminderService | None = None
+        self._mini_apps: MiniAppService | None = None
         self._browser_lease = browser_lease
         self._trace_logger = trace_logger
         self._rolling_summary = rolling_summary
@@ -595,6 +625,9 @@ class TurnOrchestrator:
     def set_reminders(self, reminders: ReminderService | None) -> None:
         self._reminders = reminders
 
+    def set_mini_apps(self, mini_apps: MiniAppService | None) -> None:
+        self._mini_apps = mini_apps
+
     def _active_tool_schemas(self, *, interactive: bool = False) -> list[dict[str, Any]]:
         """Return the tool schemas exposed to the active Turn."""
         routines = (
@@ -603,8 +636,14 @@ class TurnOrchestrator:
             else []
         )
         reminders = reminder_tool_schemas() if interactive and self._reminders is not None else []
+        mini_apps = mini_app_tool_schemas() if interactive and self._mini_apps is not None else []
         if self._background_tasks is not None:
-            return [*self._tool_runner.get_foreground_tool_schemas(), *routines, *reminders]
+            return [
+                *self._tool_runner.get_foreground_tool_schemas(),
+                *routines,
+                *reminders,
+                *mini_apps,
+            ]
         web_tools = WEB_TOOL_SCHEMAS if self._tool_runner.web_enabled else []
         skill_tools = SKILL_FOREGROUND_TOOL_SCHEMAS if self._tool_runner.skills_enabled else []
         mcp_tools = MCP_MANAGEMENT_TOOL_SCHEMAS if self._tool_runner.mcp_servers_enabled else []
@@ -618,6 +657,7 @@ class TurnOrchestrator:
             ATTACH_IMAGE_TOOL_SCHEMA,
             *routines,
             *reminders,
+            *mini_apps,
         ]
 
     async def latest_seq(self) -> int:
@@ -668,7 +708,7 @@ class TurnOrchestrator:
 
         columns = (
             "seq, message_id, turn_id, role, content, caption, client_msg_id, "
-            "created_at, reminder_cards_json"
+            "created_at, reminder_cards_json, mini_app_cards_json"
         )
         if after_seq is not None:
             sql = f"SELECT {columns} FROM timeline_messages WHERE seq > ? ORDER BY seq ASC LIMIT ?"
@@ -2642,6 +2682,8 @@ class TurnOrchestrator:
                         )
                     elif tc.name in REMINDER_INTERACTIVE_TOOL_NAMES:
                         result = await self._execute_reminder_tool(active, tc.name, parsed_args)
+                    elif tc.name in MINI_APP_TOOL_NAMES:
+                        result = await self._execute_mini_app_tool(active, tc.name, parsed_args)
                     elif tc.name == "attach_image":
                         result = await self._execute_attach_image(
                             active=active,
@@ -2811,6 +2853,7 @@ class TurnOrchestrator:
                 client_msg_id=None,
                 created_at=completed_at,
                 reminder_cards=list(active.assistant_reminder_cards),
+                mini_app_cards=list(active.assistant_mini_app_cards),
             )
             if active.assistant_attachment_ids and self._attachments is not None:
                 await self._attachments.link(
@@ -3184,6 +3227,122 @@ class TurnOrchestrator:
             duration_ms=duration_ms,
         )
 
+    async def _execute_mini_app_tool(
+        self,
+        active: _ActiveTurn,
+        tool_name: str,
+        args: dict[str, Any],
+    ) -> ToolExecutionResult:
+        started = time.monotonic()
+        if self._mini_apps is None:
+            msg = "Error: Mini-Apps service is unavailable."
+            return ToolExecutionResult(
+                ok=False, exit_code=1, llm_output=msg, db_output=msg, truncated=False, duration_ms=0
+            )
+        try:
+            if tool_name == "mini_app_list":
+                listed = await self._mini_apps.list_all()
+                payload = json.dumps(
+                    [item.model_dump(mode="json") for item in listed.apps], indent=2
+                )
+            elif tool_name == "mini_app_get":
+                record = await self._mini_apps.get(str(args.get("app_id", "")))
+                payload = json.dumps(record.model_dump(mode="json"), indent=2)
+            elif tool_name == "mini_app_create":
+                record = await self._mini_apps.create(
+                    title=str(args.get("title", "")),
+                    html=str(args.get("html", "")),
+                    description=str(args.get("description", "")),
+                    icon=str(args.get("icon", "sparkles")),
+                    state=args.get("initial_state"),
+                    pinned=bool(args.get("pinned", False)),
+                )
+                active.assistant_mini_app_cards.append(
+                    MiniAppCardItem(
+                        app_id=record.id,
+                        title=record.title,
+                        description=record.description,
+                        icon=record.icon,
+                        action="created",
+                        pinned=record.pinned,
+                        version=record.version,
+                    )
+                )
+                payload = json.dumps(
+                    record.model_dump(mode="json", exclude={"html"}), indent=2
+                )
+            elif tool_name == "mini_app_update":
+                record = await self._mini_apps.update(
+                    str(args.get("app_id", "")),
+                    title=str(args["title"]) if args.get("title") is not None else None,
+                    description=(
+                        str(args["description"]) if args.get("description") is not None else None
+                    ),
+                    icon=str(args["icon"]) if args.get("icon") is not None else None,
+                    html=str(args["html"]) if args.get("html") is not None else None,
+                    pinned=bool(args["pinned"]) if args.get("pinned") is not None else None,
+                )
+                active.assistant_mini_app_cards.append(
+                    MiniAppCardItem(
+                        app_id=record.id,
+                        title=record.title,
+                        description=record.description,
+                        icon=record.icon,
+                        action="updated",
+                        pinned=record.pinned,
+                        version=record.version,
+                    )
+                )
+                payload = json.dumps(
+                    record.model_dump(mode="json", exclude={"html"}), indent=2
+                )
+            elif tool_name == "mini_app_patch_state":
+                record = await self._mini_apps.patch_state(
+                    str(args.get("app_id", "")),
+                    patch=args.get("patch"),
+                    replace_state=args.get("replace_state"),
+                )
+                active.assistant_mini_app_cards.append(
+                    MiniAppCardItem(
+                        app_id=record.id,
+                        title=record.title,
+                        description=record.description,
+                        icon=record.icon,
+                        action="state_updated",
+                        pinned=record.pinned,
+                        version=record.version,
+                    )
+                )
+                payload = json.dumps(
+                    record.model_dump(mode="json", exclude={"html"}), indent=2
+                )
+            elif tool_name == "mini_app_delete":
+                app_id = str(args.get("app_id", ""))
+                await self._mini_apps.delete(app_id)
+                payload = json.dumps({"deleted": True, "id": app_id})
+            else:
+                raise MiniAppValidationError(f"Unknown mini-app tool: {tool_name}")
+        except (MiniAppNotFoundError, MiniAppValidationError, ValueError) as exc:
+            duration_ms = int((time.monotonic() - started) * 1000)
+            msg = f"Error: {exc}"
+            return ToolExecutionResult(
+                ok=False,
+                exit_code=1,
+                llm_output=msg,
+                db_output=msg,
+                truncated=False,
+                duration_ms=duration_ms,
+            )
+        duration_ms = int((time.monotonic() - started) * 1000)
+        return ToolExecutionResult(
+            ok=True,
+            exit_code=0,
+            llm_output=payload,
+            db_output=payload,
+            truncated=False,
+            duration_ms=duration_ms,
+        )
+
     async def _insert_message(
         self,
         *,
@@ -3194,21 +3353,36 @@ class TurnOrchestrator:
         created_at: str,
         caption: str | None = None,
         reminder_cards: list[ReminderCardItem] | None = None,
+        mini_app_cards: list[MiniAppCardItem] | None = None,
     ) -> TimelineMessageItem:
         message_id = f"msg_{uuid4().hex[:16]}"
         cards = list(reminder_cards or [])
         cards_json = (
             json.dumps([card.model_dump(mode="json") for card in cards]) if cards else None
         )
+        app_cards = list(mini_app_cards or [])
+        app_cards_json = (
+            json.dumps([card.model_dump(mode="json") for card in app_cards]) if app_cards else None
+        )
         cursor = await self._db.connection.execute(
             """
             INSERT INTO timeline_messages (
                 message_id, turn_id, role, content, caption, client_msg_id,
-                created_at, reminder_cards_json
+                created_at, reminder_cards_json, mini_app_cards_json
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (message_id, turn_id, role, content, caption, client_msg_id, created_at, cards_json),
+            (
+                message_id,
+                turn_id,
+                role,
+                content,
+                caption,
+                client_msg_id,
+                created_at,
+                cards_json,
+                app_cards_json,
+            ),
         )
         seq = int(cursor.lastrowid or 0)
         await cursor.close()
@@ -3222,13 +3396,14 @@ class TurnOrchestrator:
             client_msg_id=client_msg_id,
             created_at=created_at,
             reminder_cards=cards,
+            mini_app_cards=app_cards,
         )
 
     async def _find_by_client_msg_id(self, client_msg_id: str) -> TimelineMessageItem | None:
         cursor = await self._db.connection.execute(
             """
             SELECT seq, message_id, turn_id, role, content, caption, client_msg_id,
-                   created_at, reminder_cards_json
+                   created_at, reminder_cards_json, mini_app_cards_json
             FROM timeline_messages
             WHERE client_msg_id = ?
             """,
@@ -3242,7 +3417,7 @@ class TurnOrchestrator:
         cursor = await self._db.connection.execute(
             """
             SELECT seq, message_id, turn_id, role, content, caption, client_msg_id,
-                   created_at, reminder_cards_json
+                   created_at, reminder_cards_json, mini_app_cards_json
             FROM timeline_messages
             WHERE turn_id = ? AND role = 'assistant'
             ORDER BY seq ASC

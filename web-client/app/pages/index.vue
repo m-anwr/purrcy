@@ -21,9 +21,15 @@ import {
   retryPendingPushRegistration,
 } from '~/utils/pushNotifications'
 import { canMoveTurnToBackground, getInspectableAssistantSeqs } from '~/utils/timeline'
-import type { ReminderCardItem, ReminderRecord } from '~/types/generated/types.gen'
+import type {
+  MiniAppSummary,
+  ReminderCardItem,
+  ReminderRecord,
+} from '~/types/generated/types.gen'
 import MessageComposer from '~/components/MessageComposer.vue'
 import CompanionView from '~/components/CompanionView.vue'
+import MiniAppsDrawer from '~/components/MiniAppsDrawer.vue'
+import MiniAppViewer from '~/components/MiniAppViewer.vue'
 import ReminderAlertBanner from '~/components/ReminderAlertBanner.vue'
 import RemindersDrawer from '~/components/RemindersDrawer.vue'
 import type { SettingsTab } from '~/components/SettingsDrawer.vue'
@@ -45,9 +51,64 @@ const settingsOpen = ref(false)
 const settingsTab = ref<SettingsTab>('appearance')
 const remindersDrawerOpen = ref(false)
 const focusedReminderId = ref<string | null>(null)
+const miniAppsDrawerOpen = ref(false)
+const isWideViewport = ref(false)
 const companionComposerRef = ref<InstanceType<typeof MessageComposer> | null>(null)
 const chatComposerRef = ref<InstanceType<typeof MessageComposer> | null>(null)
 const route = useRoute()
+
+const {
+  pinnedApps: pinnedMiniApps,
+  unpinnedApps: unpinnedMiniApps,
+  activeApp: activeMiniApp,
+  loading: miniAppsLoading,
+  savingState: miniAppSavingState,
+  error: miniAppsError,
+  refresh: refreshMiniApps,
+  openApp: openMiniApp,
+  closeApp: closeMiniApp,
+  togglePin: toggleMiniAppPin,
+  renameApp: renameMiniApp,
+  saveState: saveMiniAppState,
+  undoApp: undoMiniApp,
+  deleteApp: deleteMiniApp,
+  applyServerEvent: applyMiniAppServerEvent,
+  reset: resetMiniApps,
+} = useMiniApps({
+  authorizedFetch: (path, init) => client.authorizedFetch(activeHostUrl.value, path, init),
+  enabled: () => Boolean(pairedDevice.value),
+})
+
+const showMiniAppSplitPane = computed(
+  () => Boolean(activeMiniApp.value) && appMode.value === 'chat' && isWideViewport.value,
+)
+const showMiniAppSheet = computed(
+  () => Boolean(activeMiniApp.value) && !showMiniAppSplitPane.value,
+)
+
+function handleEditMiniAppWithPurrcy(app: MiniAppSummary): void {
+  miniAppsDrawerOpen.value = false
+  if (!showMiniAppSplitPane.value) {
+    closeMiniApp()
+  }
+  draft.value = `Update my Mini-App "${app.title}" (${app.id}): `
+  void nextTick(() => {
+    if (appMode.value === 'companion') {
+      companionComposerRef.value?.focus()
+    } else {
+      chatComposerRef.value?.focus()
+    }
+  })
+}
+
+async function handleSaveMiniAppState(
+  appId: string,
+  state: unknown,
+  resolve: (ok: boolean, saved?: unknown) => void,
+): Promise<void> {
+  const saved = await saveMiniAppState(appId, state)
+  resolve(Boolean(saved), saved?.state)
+}
 
 const {
   openReminders,
@@ -245,16 +306,25 @@ const {
   onDueRemindersSnapshot: (due) => {
     applyDueRemindersSnapshot(due)
   },
+  onMiniAppEvent: (event) => {
+    applyMiniAppServerEvent(event)
+  },
 })
 
 let reminderClockTimer: ReturnType<typeof setInterval> | null = null
+let wideViewportQuery: MediaQueryList | null = null
+function syncWideViewport(): void {
+  isWideViewport.value = Boolean(wideViewportQuery?.matches)
+}
 watch(
   () => [activeHostUrl.value, pairedDevice.value?.deviceId ?? null] as const,
   ([, deviceId]) => {
     if (deviceId) {
       void refreshReminders()
+      void refreshMiniApps()
     } else {
       resetReminders()
+      resetMiniApps()
     }
   },
   { immediate: true },
@@ -263,12 +333,18 @@ onMounted(() => {
   reminderClockTimer = setInterval(() => {
     bumpRemindersClock()
   }, 60_000)
+  if (typeof window !== 'undefined' && window.matchMedia) {
+    wideViewportQuery = window.matchMedia('(min-width: 1024px)')
+    syncWideViewport()
+    wideViewportQuery.addEventListener?.('change', syncWideViewport)
+  }
 })
 onBeforeUnmount(() => {
   if (reminderClockTimer !== null) {
     clearInterval(reminderClockTimer)
     reminderClockTimer = null
   }
+  wideViewportQuery?.removeEventListener?.('change', syncWideViewport)
 })
 
 const pendingDeepLinkRef = ref<string | null>(null)
@@ -683,9 +759,11 @@ const effectiveActiveBackgroundTasks = computed(() =>
       :deleting-attachment-ids="deletingAttachmentIds"
       :attachment-delete-errors="attachmentDeleteErrors"
       :due-reminder-count="dueReminderCount"
+      :pinned-mini-app-count="pinnedMiniApps.length"
       @switch-mode="setAppMode('chat')"
       @open-settings="openSettings()"
       @open-reminders="openRemindersDrawer()"
+      @open-mini-apps="miniAppsDrawerOpen = true"
       @stop="cancelTurn"
       @move-to-background="backgroundTurn"
       @cancel-background-task="cancelBackgroundTask"
@@ -777,6 +855,25 @@ const effectiveActiveBackgroundTasks = computed(() =>
         <button
           type="button"
           class="relative flex size-8 items-center justify-center rounded-lg text-muted transition hover:bg-elevated hover:text-highlighted"
+          aria-label="Mini-Apps"
+          data-testid="chat-mini-apps-button"
+          @click="miniAppsDrawerOpen = true"
+        >
+          <UIcon
+            name="i-lucide-layout-grid"
+            class="size-4"
+          />
+          <span
+            v-if="pinnedMiniApps.length > 0"
+            data-testid="chat-mini-apps-badge"
+            class="absolute -top-0.5 -right-0.5 flex min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold leading-4 text-inverted"
+          >
+            {{ pinnedMiniApps.length }}
+          </span>
+        </button>
+        <button
+          type="button"
+          class="relative flex size-8 items-center justify-center rounded-lg text-muted transition hover:bg-elevated hover:text-highlighted"
           aria-label="Reminders"
           data-testid="chat-reminders-button"
           @click="openRemindersDrawer()"
@@ -817,6 +914,9 @@ const effectiveActiveBackgroundTasks = computed(() =>
       </div>
     </header>
 
+    <!-- Chat body: side-by-side split pane on wide desktop when a Mini-App is open -->
+    <div class="flex min-h-0 flex-1 overflow-hidden">
+      <div class="flex min-h-0 min-w-0 flex-1 flex-col">
     <!-- Single-thread Timeline; overflow-anchor:none keeps scroll anchoring from fighting the bottom pin -->
     <section
       ref="timelineScrollEl"
@@ -885,6 +985,7 @@ const effectiveActiveBackgroundTasks = computed(() =>
           :turn-id="msg.turn_id"
           :attachments="msg.attachments ?? []"
           :reminder-cards="msg.reminder_cards ?? []"
+          :mini-app-cards="msg.mini_app_cards ?? []"
           :load-attachment="loadAttachmentBlob"
           :can-delete-attachment="true"
           :deleting-attachment-ids="deletingAttachmentIds"
@@ -896,6 +997,7 @@ const effectiveActiveBackgroundTasks = computed(() =>
           @accept-reminder-offer="handleAcceptReminderOffer"
           @undo-reminder="(id) => void deleteReminder(id)"
           @edit-reminder="(id) => openRemindersDrawer(id)"
+          @open-mini-app="(appId) => void openMiniApp(appId)"
         />
 
         <!-- Live streaming assistant bubble -->
@@ -965,7 +1067,34 @@ const effectiveActiveBackgroundTasks = computed(() =>
         />
       </div>
     </footer>
+      </div>
+
+      <MiniAppViewer
+        v-if="showMiniAppSplitPane && activeMiniApp"
+        :app="activeMiniApp"
+        :saving-state="miniAppSavingState"
+        mode="split"
+        class="w-1/2 max-w-2xl shrink-0"
+        @close="closeMiniApp"
+        @toggle-pin="(id, pinned) => void toggleMiniAppPin(id, pinned)"
+        @undo="(id) => void undoMiniApp(id)"
+        @edit-with-purrcy="handleEditMiniAppWithPurrcy"
+        @save-state="handleSaveMiniAppState"
+      />
+    </div>
     </template>
+
+    <MiniAppViewer
+      v-if="showMiniAppSheet && activeMiniApp"
+      :app="activeMiniApp"
+      :saving-state="miniAppSavingState"
+      mode="sheet"
+      @close="closeMiniApp"
+      @toggle-pin="(id, pinned) => void toggleMiniAppPin(id, pinned)"
+      @undo="(id) => void undoMiniApp(id)"
+      @edit-with-purrcy="handleEditMiniAppWithPurrcy"
+      @save-state="handleSaveMiniAppState"
+    />
 
     <ImageLightbox
       :lightbox="lightboxImage"
@@ -993,6 +1122,19 @@ const effectiveActiveBackgroundTasks = computed(() =>
       @delete="(id) => void deleteReminder(id)"
       @discuss="handleDiscussReminder"
       @refresh="() => void refreshReminders()"
+    />
+    <MiniAppsDrawer
+      v-model:open="miniAppsDrawerOpen"
+      :pinned-apps="pinnedMiniApps"
+      :unpinned-apps="unpinnedMiniApps"
+      :loading="miniAppsLoading"
+      :error="miniAppsError"
+      @open-app="(id) => void openMiniApp(id)"
+      @toggle-pin="(id, pinned) => void toggleMiniAppPin(id, pinned)"
+      @rename="(id, title) => void renameMiniApp(id, title)"
+      @edit-with-purrcy="handleEditMiniAppWithPurrcy"
+      @delete="(id) => void deleteMiniApp(id)"
+      @refresh="() => void refreshMiniApps()"
     />
     <TurnTraceDrawer
       v-model:open="traceDrawerOpen"

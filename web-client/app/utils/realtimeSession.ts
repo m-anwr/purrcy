@@ -1,6 +1,8 @@
 import type {
   BackgroundTaskListResponse,
   ClientEvent,
+  MiniAppDeletedEvent,
+  MiniAppUpdatedEvent,
   ReminderDeletedEvent,
   ReminderFiredEvent,
   ReminderRecord,
@@ -48,6 +50,7 @@ export interface RealtimeSessionOptions {
   onSettingsUpdated?: (scope: 'providers' | 'model' | 'autonomy' | 'push' | 'timezone') => void
   onReminderEvent?: (event: ReminderUpdatedEvent | ReminderDeletedEvent | ReminderFiredEvent) => void
   onDueRemindersSnapshot?: (reminders: ReminderRecord[]) => void
+  onMiniAppEvent?: (event: MiniAppUpdatedEvent | MiniAppDeletedEvent) => void
   random?: () => number
   generateId?: () => string
   timers?: {
@@ -602,6 +605,12 @@ export class RealtimeSession {
       case 'reminder.deleted':
       case 'reminder.fired': {
         this.options.onReminderEvent?.(event)
+        return
+      }
+
+      case 'mini_app.updated':
+      case 'mini_app.deleted': {
+        this.options.onMiniAppEvent?.(event)
         return
       }
     }

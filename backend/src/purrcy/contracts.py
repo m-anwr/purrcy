@@ -253,6 +253,16 @@ class ReminderCardItem(BaseModel):
     priority: Literal["urgent", "normal"] = "urgent"
 
 
+class MiniAppCardItem(BaseModel):
+    app_id: str
+    title: str
+    description: str = ""
+    icon: str = "sparkles"
+    action: Literal["created", "updated", "state_updated"] = "created"
+    pinned: bool = False
+    version: int = 1
+
+
 class TimelineMessageItem(BaseModel):
     seq: int
     message_id: str
@@ -264,6 +274,7 @@ class TimelineMessageItem(BaseModel):
     created_at: str
     attachments: list[AttachmentItem] = Field(default_factory=list[AttachmentItem])
     reminder_cards: list[ReminderCardItem] = Field(default_factory=list[ReminderCardItem])
+    mini_app_cards: list[MiniAppCardItem] = Field(default_factory=list[MiniAppCardItem])
 
 
 class TimelineResponse(BaseModel):
@@ -494,6 +505,60 @@ class AutonomySettingsUpdateRequest(BaseModel):
 class StandingApprovalRequest(BaseModel):
     kind: Literal["shell_prefix", "write_path"]
     value: str = Field(min_length=1, max_length=512)
+
+
+# --- Mini-Apps (ADR-0018) ---
+
+
+class MiniAppSummary(BaseModel):
+    id: str
+    title: str
+    description: str = ""
+    icon: str = "sparkles"
+    pinned: bool = False
+    version: int = 1
+    has_previous_version: bool = False
+    created_at: str
+    updated_at: str
+
+
+class MiniAppRecord(MiniAppSummary):
+    html: str
+    state: Any = Field(default_factory=dict)
+
+
+def _empty_mini_app_list() -> list[MiniAppSummary]:
+    return []
+
+
+class MiniAppListResponse(BaseModel):
+    apps: list[MiniAppSummary] = Field(default_factory=_empty_mini_app_list)
+
+
+class MiniAppCreateRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=500)
+    icon: str = Field(default="sparkles", max_length=64)
+    html: str = Field(min_length=1)
+    state: Any = Field(default_factory=dict)
+    pinned: bool = False
+
+
+class MiniAppUpdateRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=500)
+    icon: str | None = Field(default=None, max_length=64)
+    html: str | None = Field(default=None, min_length=1)
+    pinned: bool | None = None
+
+
+class MiniAppStateUpdateRequest(BaseModel):
+    state: Any = Field(default_factory=dict)
+
+
+class MiniAppDeleteResponse(BaseModel):
+    id: str
+    deleted: bool = True
 
 
 # --- Reminders (ADR-0017) ---
@@ -854,6 +919,7 @@ class TimelineMessageEvent(BaseModel):
     is_final: bool = True
     attachments: list[AttachmentItem] = Field(default_factory=list[AttachmentItem])
     reminder_cards: list[ReminderCardItem] = Field(default_factory=list[ReminderCardItem])
+    mini_app_cards: list[MiniAppCardItem] = Field(default_factory=list[MiniAppCardItem])
 
 
 class ApprovalRequestEvent(PendingApprovalSnapshot):
@@ -910,6 +976,18 @@ class ReminderFiredEvent(BaseModel):
     reminder: ReminderRecord
 
 
+class MiniAppUpdatedEvent(BaseModel):
+    type: Literal["mini_app.updated"]
+    mini_app: MiniAppSummary
+    state_changed: bool = False
+    code_changed: bool = False
+
+
+class MiniAppDeletedEvent(BaseModel):
+    type: Literal["mini_app.deleted"]
+    mini_app_id: str
+
+
 ServerEvent = Annotated[
     SessionSnapshotEvent
     | StatusUpdateEvent
@@ -923,7 +1001,9 @@ ServerEvent = Annotated[
     | SettingsUpdatedEvent
     | ReminderUpdatedEvent
     | ReminderDeletedEvent
-    | ReminderFiredEvent,
+    | ReminderFiredEvent
+    | MiniAppUpdatedEvent
+    | MiniAppDeletedEvent,
     Field(discriminator="type"),
 ]
 

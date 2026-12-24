@@ -589,6 +589,154 @@
       "title": "MascotState",
       "type": "string"
     },
+    "MiniAppCardItem": {
+      "properties": {
+        "action": {
+          "default": "created",
+          "enum": [
+            "created",
+            "updated",
+            "state_updated"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "app_id": {
+          "title": "App Id",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "icon": {
+          "default": "sparkles",
+          "title": "Icon",
+          "type": "string"
+        },
+        "pinned": {
+          "default": false,
+          "title": "Pinned",
+          "type": "boolean"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "version": {
+          "default": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "app_id",
+        "title"
+      ],
+      "title": "MiniAppCardItem",
+      "type": "object"
+    },
+    "MiniAppDeletedEvent": {
+      "properties": {
+        "mini_app_id": {
+          "title": "Mini App Id",
+          "type": "string"
+        },
+        "type": {
+          "const": "mini_app.deleted",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "mini_app_id"
+      ],
+      "title": "MiniAppDeletedEvent",
+      "type": "object"
+    },
+    "MiniAppSummary": {
+      "properties": {
+        "created_at": {
+          "title": "Created At",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "has_previous_version": {
+          "default": false,
+          "title": "Has Previous Version",
+          "type": "boolean"
+        },
+        "icon": {
+          "default": "sparkles",
+          "title": "Icon",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "pinned": {
+          "default": false,
+          "title": "Pinned",
+          "type": "boolean"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "updated_at": {
+          "title": "Updated At",
+          "type": "string"
+        },
+        "version": {
+          "default": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "created_at",
+        "updated_at"
+      ],
+      "title": "MiniAppSummary",
+      "type": "object"
+    },
+    "MiniAppUpdatedEvent": {
+      "properties": {
+        "code_changed": {
+          "default": false,
+          "title": "Code Changed",
+          "type": "boolean"
+        },
+        "mini_app": {
+          "$ref": "#/$defs/MiniAppSummary"
+        },
+        "state_changed": {
+          "default": false,
+          "title": "State Changed",
+          "type": "boolean"
+        },
+        "type": {
+          "const": "mini_app.updated",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "mini_app"
+      ],
+      "title": "MiniAppUpdatedEvent",
+      "type": "object"
+    },
     "PendingApprovalSnapshot": {
       "properties": {
         "action_summary": {
@@ -1321,6 +1469,13 @@
           "title": "Message Id",
           "type": "string"
         },
+        "mini_app_cards": {
+          "items": {
+            "$ref": "#/$defs/MiniAppCardItem"
+          },
+          "title": "Mini App Cards",
+          "type": "array"
+        },
         "reminder_cards": {
           "items": {
             "$ref": "#/$defs/ReminderCardItem"
@@ -1528,6 +1683,8 @@
           "approval.request": "#/$defs/ApprovalRequestEvent",
           "approval.resolved": "#/$defs/ApprovalResolvedEvent",
           "background.updated": "#/$defs/BackgroundUpdatedEvent",
+          "mini_app.deleted": "#/$defs/MiniAppDeletedEvent",
+          "mini_app.updated": "#/$defs/MiniAppUpdatedEvent",
           "pong": "#/$defs/PongEvent",
           "reminder.deleted": "#/$defs/ReminderDeletedEvent",
           "reminder.fired": "#/$defs/ReminderFiredEvent",
@@ -1580,6 +1737,12 @@
         },
         {
           "$ref": "#/$defs/ReminderFiredEvent"
+        },
+        {
+          "$ref": "#/$defs/MiniAppUpdatedEvent"
+        },
+        {
+          "$ref": "#/$defs/MiniAppDeletedEvent"
         }
       ],
       "title": "Server Event"

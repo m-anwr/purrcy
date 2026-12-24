@@ -66,6 +66,12 @@ from purrcy.contracts import (
     MemoryEntryItem,
     MemoryListResponse,
     MemoryUpdateRequest,
+    MiniAppCreateRequest,
+    MiniAppDeleteResponse,
+    MiniAppListResponse,
+    MiniAppRecord,
+    MiniAppStateUpdateRequest,
+    MiniAppUpdateRequest,
     ModelSettingsResponse,
     ModelSettingsUpdateRequest,
     Notification,
@@ -118,6 +124,7 @@ from purrcy.mcp_client import (
 )
 from purrcy.mcp_servers import McpServerService
 from purrcy.memory import RollingSummaryService
+from purrcy.mini_apps import MiniAppNotFoundError, MiniAppService, MiniAppValidationError
 from purrcy.paths import HostPaths, resolve_paths
 from purrcy.providers import ProviderSettingsService
 from purrcy.push import PushEndpointError, PushService, PushSubscriptionMissingError
@@ -413,8 +420,11 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             )
             turns.set_reminders(reminders)
             background_tasks.set_reminders(reminders)
+            mini_apps = MiniAppService(db, broadcast=ws_manager.broadcast_json)
+            turns.set_mini_apps(mini_apps)
             app.state.routines = routines
             app.state.reminders = reminders
+            app.state.mini_apps = mini_apps
             app.state.push = push
 
             async def _broadcast_settings_update(event: SettingsUpdatedEvent) -> None:
@@ -1046,6 +1056,145 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             await service.delete(reminder_id)
             return ReminderDeleteResponse(id=reminder_id, deleted=True)
         except ReminderNotFoundError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+
+    @app.get(
+        "/api/mini-apps",
+        response_model=MiniAppListResponse,
+        operation_id="listMiniApps",
+        tags=["mini-apps"],
+    )
+    async def list_mini_apps(
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> MiniAppListResponse:
+        service: MiniAppService = request.app.state.mini_apps
+        return await service.list_all()
+
+    @app.get(
+        "/api/mini-apps/{app_id}",
+        response_model=MiniAppRecord,
+        operation_id="getMiniApp",
+        tags=["mini-apps"],
+    )
+    async def get_mini_app(
+        app_id: str,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> MiniAppRecord:
+        service: MiniAppService = request.app.state.mini_apps
+        try:
+            return await service.get(app_id)
+        except MiniAppNotFoundError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+
+    @app.post(
+        "/api/mini-apps",
+        response_model=MiniAppRecord,
+        status_code=status.HTTP_201_CREATED,
+        operation_id="createMiniApp",
+        tags=["mini-apps"],
+    )
+    async def create_mini_app(
+        body: MiniAppCreateRequest,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> MiniAppRecord:
+        service: MiniAppService = request.app.state.mini_apps
+        try:
+            return await service.create(
+                title=body.title,
+                html=body.html,
+                description=body.description,
+                icon=body.icon,
+                state=body.state,
+                pinned=body.pinned,
+            )
+        except MiniAppValidationError as exc:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+
+    @app.patch(
+        "/api/mini-apps/{app_id}",
+        response_model=MiniAppRecord,
+        operation_id="updateMiniApp",
+        tags=["mini-apps"],
+    )
+    async def update_mini_app(
+        app_id: str,
+        body: MiniAppUpdateRequest,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> MiniAppRecord:
+        service: MiniAppService = request.app.state.mini_apps
+        try:
+            return await service.update(
+                app_id,
+                title=body.title,
+                description=body.description,
+                icon=body.icon,
+                html=body.html,
+                pinned=body.pinned,
+            )
+        except MiniAppNotFoundError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+        except MiniAppValidationError as exc:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+
+    @app.put(
+        "/api/mini-apps/{app_id}/state",
+        response_model=MiniAppRecord,
+        operation_id="setMiniAppState",
+        tags=["mini-apps"],
+    )
+    async def set_mini_app_state(
+        app_id: str,
+        body: MiniAppStateUpdateRequest,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> MiniAppRecord:
+        service: MiniAppService = request.app.state.mini_apps
+        try:
+            return await service.set_state(app_id, body.state)
+        except MiniAppNotFoundError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+        except MiniAppValidationError as exc:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+
+    @app.post(
+        "/api/mini-apps/{app_id}/undo",
+        response_model=MiniAppRecord,
+        operation_id="undoMiniApp",
+        tags=["mini-apps"],
+    )
+    async def undo_mini_app(
+        app_id: str,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> MiniAppRecord:
+        service: MiniAppService = request.app.state.mini_apps
+        try:
+            return await service.undo(app_id)
+        except MiniAppNotFoundError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+        except MiniAppValidationError as exc:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+
+    @app.delete(
+        "/api/mini-apps/{app_id}",
+        response_model=MiniAppDeleteResponse,
+        operation_id="deleteMiniApp",
+        tags=["mini-apps"],
+    )
+    async def delete_mini_app(
+        app_id: str,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> MiniAppDeleteResponse:
+        service: MiniAppService = request.app.state.mini_apps
+        try:
+            await service.delete(app_id)
+            return MiniAppDeleteResponse(id=app_id, deleted=True)
+        except MiniAppNotFoundError as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
 
     @app.post(

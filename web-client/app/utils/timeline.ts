@@ -330,6 +330,7 @@ export class TimelineController {
           created_at: event.created_at,
           attachments: event.attachments ?? [],
           reminder_cards: event.reminder_cards ?? [],
+          mini_app_cards: event.mini_app_cards ?? [],
         })
         if (event.seq > this.latestSeq) {
           this.latestSeq = event.seq
