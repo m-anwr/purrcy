@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { AttachmentLibraryItem, MiniAppSummary } from '../types/generated/types.gen'
 import AttachmentFileCard from './AttachmentFileCard.vue'
-import AttachmentThumb from './AttachmentThumb.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -47,22 +46,57 @@ const attachmentFilter = ref<'assistant' | 'all'>('assistant')
 const attachmentItems = ref<AttachmentLibraryItem[]>([])
 const loadingAttachments = ref(false)
 const attachmentsError = ref<string | null>(null)
+const imageThumbUrls = ref<Record<string, string>>({})
+
+const imageAttachments = computed(() =>
+  attachmentItems.value.filter((item) => (item.kind ?? 'image') === 'image'),
+)
+const fileAttachments = computed(() =>
+  attachmentItems.value.filter((item) => (item.kind ?? 'image') !== 'image'),
+)
 
 const renamingId = ref<string | null>(null)
 const renameTitle = ref('')
+
+function revokeThumbUrls(): void {
+  for (const url of Object.values(imageThumbUrls.value)) {
+    URL.revokeObjectURL(url)
+  }
+  imageThumbUrls.value = {}
+}
+
+async function hydrateImageThumbs(items: AttachmentLibraryItem[]): Promise<void> {
+  if (!props.loadAttachmentBlob) return
+  for (const att of items) {
+    if ((att.kind ?? 'image') !== 'image') continue
+    if (imageThumbUrls.value[att.attachment_id]) continue
+    const blob = await props.loadAttachmentBlob(att.attachment_id)
+    if (!blob) continue
+    imageThumbUrls.value = {
+      ...imageThumbUrls.value,
+      [att.attachment_id]: URL.createObjectURL(blob),
+    }
+  }
+}
 
 async function refreshAttachments(): Promise<void> {
   if (!props.loadAttachments) return
   loadingAttachments.value = true
   attachmentsError.value = null
   try {
-    attachmentItems.value = await props.loadAttachments(attachmentFilter.value)
+    const items = await props.loadAttachments(attachmentFilter.value)
+    attachmentItems.value = items
+    void hydrateImageThumbs(items)
   } catch {
     attachmentsError.value = 'Could not load attachments.'
   } finally {
     loadingAttachments.value = false
   }
 }
+
+onBeforeUnmount(() => {
+  revokeThumbUrls()
+})
 
 watch(
   () => props.open,
@@ -514,71 +548,149 @@ function iconClass(raw: string | undefined): string {
           <div
             v-else
             data-testid="attachments-library-list"
-            class="flex flex-col gap-3"
+            class="flex flex-col gap-4"
           >
+            <!-- 2-column photo gallery grid for images -->
             <div
-              v-for="att in attachmentItems"
-              :key="att.attachment_id"
-              class="rounded-xl border border-default bg-default p-3"
+              v-if="imageAttachments.length > 0"
+              data-testid="attachments-image-grid"
+              class="grid grid-cols-2 gap-2.5"
             >
-              <div class="mb-2 flex items-center justify-between gap-2 text-[11px] text-muted">
-                <span class="truncate font-medium text-highlighted">
-                  {{ att.role === 'assistant' ? 'Purrcy' : 'You' }} · {{ formatAttachmentDate(att.created_at) }}
-                </span>
+              <div
+                v-for="att in imageAttachments"
+                :key="att.attachment_id"
+                class="group overflow-hidden rounded-xl border border-default bg-default shadow-xs"
+              >
                 <button
                   type="button"
-                  class="shrink-0 font-medium text-primary hover:underline"
-                  @click="emit('jumpToSeq', att.message_seq); drawerOpen = false"
-                >
-                  Jump to message
-                </button>
-              </div>
-              <AttachmentThumb
-                v-if="(att.kind ?? 'image') === 'image' && loadAttachmentBlob"
-                :load="() => loadAttachmentBlob!(att.attachment_id)"
-                :width="att.width ?? 220"
-                :height="att.height ?? 140"
-                :alt="att.filename || 'Attachment'"
-                :deletable="true"
-                :deleting="deletingAttachmentIds.includes(att.attachment_id)"
-                @open="(url) => emit('openImage', url, att.attachment_id)"
-                @delete="handleDeleteAttachment(att.attachment_id)"
-              />
-              <AttachmentFileCard
-                v-else-if="loadAttachmentBlob"
-                :filename="att.filename || 'attachment'"
-                :mime-type="att.mime_type"
-                :byte-size="att.byte_size"
-                :load="() => loadAttachmentBlob!(att.attachment_id)"
-                :deletable="true"
-                :deleting="deletingAttachmentIds.includes(att.attachment_id)"
-                tone="assistant"
-                @delete="handleDeleteAttachment(att.attachment_id)"
-              />
-              <div
-                v-if="loadAttachmentBlob"
-                class="mt-2.5 flex flex-wrap items-center gap-1.5"
-              >
-                <UButton
-                  size="xs"
-                  color="primary"
-                  variant="soft"
-                  icon="i-lucide-external-link"
+                  class="relative block aspect-[4/3] w-full overflow-hidden bg-elevated/60"
+                  :aria-label="`Open ${att.filename || 'image'}`"
                   :data-testid="`attachment-open-${att.attachment_id}`"
                   @click="void openLibraryAttachment(att)"
                 >
-                  Open
-                </UButton>
-                <UButton
-                  size="xs"
-                  color="neutral"
-                  variant="soft"
-                  icon="i-lucide-download"
-                  :data-testid="`attachment-download-${att.attachment_id}`"
-                  @click="void downloadLibraryAttachment(att)"
+                  <img
+                    v-if="imageThumbUrls[att.attachment_id]"
+                    :src="imageThumbUrls[att.attachment_id]"
+                    :alt="att.filename || 'Attachment'"
+                    class="h-full w-full object-cover transition duration-200 group-hover:scale-[1.03]"
+                  >
+                  <div
+                    v-else
+                    class="flex h-full w-full items-center justify-center text-muted"
+                  >
+                    <UIcon
+                      name="i-lucide-image"
+                      class="size-6 opacity-50"
+                    />
+                  </div>
+                </button>
+                <div class="flex items-center justify-between gap-1 px-2 py-1.5">
+                  <span class="truncate text-[11px] text-muted">
+                    {{ formatAttachmentDate(att.created_at) }}
+                  </span>
+                  <div class="flex shrink-0 items-center gap-0.5">
+                    <button
+                      type="button"
+                      class="flex size-6 items-center justify-center rounded-md text-muted transition hover:bg-elevated hover:text-highlighted"
+                      aria-label="Download image"
+                      title="Download"
+                      :data-testid="`attachment-download-${att.attachment_id}`"
+                      @click="void downloadLibraryAttachment(att)"
+                    >
+                      <UIcon
+                        name="i-lucide-download"
+                        class="size-3.5"
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      class="flex size-6 items-center justify-center rounded-md text-muted transition hover:bg-elevated hover:text-primary"
+                      aria-label="Jump to message"
+                      title="Jump to message"
+                      @click="emit('jumpToSeq', att.message_seq); drawerOpen = false"
+                    >
+                      <UIcon
+                        name="i-lucide-corner-up-right"
+                        class="size-3.5"
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      class="flex size-6 items-center justify-center rounded-md text-muted transition hover:bg-error/10 hover:text-error"
+                      aria-label="Delete attachment"
+                      title="Delete"
+                      :disabled="deletingAttachmentIds.includes(att.attachment_id)"
+                      @click="handleDeleteAttachment(att.attachment_id)"
+                    >
+                      <UIcon
+                        name="i-lucide-trash-2"
+                        class="size-3.5"
+                      />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Compact full-width rows for non-image files -->
+            <div
+              v-if="fileAttachments.length > 0"
+              data-testid="attachments-file-list"
+              class="flex flex-col gap-2"
+            >
+              <div
+                v-for="att in fileAttachments"
+                :key="att.attachment_id"
+                class="rounded-xl border border-default bg-default p-3"
+              >
+                <div class="mb-2 flex items-center justify-between gap-2 text-[11px] text-muted">
+                  <span class="truncate font-medium text-highlighted">
+                    {{ att.role === 'assistant' ? 'Purrcy' : 'You' }} · {{ formatAttachmentDate(att.created_at) }}
+                  </span>
+                  <button
+                    type="button"
+                    class="shrink-0 font-medium text-primary hover:underline"
+                    @click="emit('jumpToSeq', att.message_seq); drawerOpen = false"
+                  >
+                    Jump to message
+                  </button>
+                </div>
+                <AttachmentFileCard
+                  v-if="loadAttachmentBlob"
+                  :filename="att.filename || 'attachment'"
+                  :mime-type="att.mime_type"
+                  :byte-size="att.byte_size"
+                  :load="() => loadAttachmentBlob!(att.attachment_id)"
+                  :deletable="true"
+                  :deleting="deletingAttachmentIds.includes(att.attachment_id)"
+                  tone="assistant"
+                  @delete="handleDeleteAttachment(att.attachment_id)"
+                />
+                <div
+                  v-if="loadAttachmentBlob"
+                  class="mt-2 flex flex-wrap items-center gap-1.5"
                 >
-                  Download
-                </UButton>
+                  <UButton
+                    size="xs"
+                    color="primary"
+                    variant="soft"
+                    icon="i-lucide-external-link"
+                    :data-testid="`attachment-open-${att.attachment_id}`"
+                    @click="void openLibraryAttachment(att)"
+                  >
+                    Open
+                  </UButton>
+                  <UButton
+                    size="xs"
+                    color="neutral"
+                    variant="soft"
+                    icon="i-lucide-download"
+                    :data-testid="`attachment-download-${att.attachment_id}`"
+                    @click="void downloadLibraryAttachment(att)"
+                  >
+                    Download
+                  </UButton>
+                </div>
               </div>
             </div>
           </div>
