@@ -101,6 +101,33 @@ function formatAttachmentDate(iso: string): string {
   return dt.toLocaleDateString([], { month: 'short', day: 'numeric' })
 }
 
+async function openLibraryAttachment(att: AttachmentLibraryItem): Promise<void> {
+  if (!props.loadAttachmentBlob) return
+  const blob = await props.loadAttachmentBlob(att.attachment_id)
+  if (!blob) return
+  const url = URL.createObjectURL(blob)
+  if ((att.kind ?? 'image') === 'image') {
+    emit('openImage', url, att.attachment_id)
+    return
+  }
+  window.open(url, '_blank', 'noopener,noreferrer')
+  setTimeout(() => URL.revokeObjectURL(url), 60_000)
+}
+
+async function downloadLibraryAttachment(att: AttachmentLibraryItem): Promise<void> {
+  if (!props.loadAttachmentBlob) return
+  const blob = await props.loadAttachmentBlob(att.attachment_id)
+  if (!blob) return
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = att.filename || 'attachment'
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 10_000)
+}
+
 function startRename(app: MiniAppSummary): void {
   renamingId.value = app.id
   renameTitle.value = app.title
@@ -528,6 +555,31 @@ function iconClass(raw: string | undefined): string {
                 tone="assistant"
                 @delete="handleDeleteAttachment(att.attachment_id)"
               />
+              <div
+                v-if="loadAttachmentBlob"
+                class="mt-2.5 flex flex-wrap items-center gap-1.5"
+              >
+                <UButton
+                  size="xs"
+                  color="primary"
+                  variant="soft"
+                  icon="i-lucide-external-link"
+                  :data-testid="`attachment-open-${att.attachment_id}`"
+                  @click="void openLibraryAttachment(att)"
+                >
+                  Open
+                </UButton>
+                <UButton
+                  size="xs"
+                  color="neutral"
+                  variant="soft"
+                  icon="i-lucide-download"
+                  :data-testid="`attachment-download-${att.attachment_id}`"
+                  @click="void downloadLibraryAttachment(att)"
+                >
+                  Download
+                </UButton>
+              </div>
             </div>
           </div>
         </template>
