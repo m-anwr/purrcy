@@ -242,6 +242,16 @@ class AttachmentItem(BaseModel):
     height: int | None = None
 
 
+class AttachmentLibraryItem(AttachmentItem):
+    role: Literal["user", "assistant"]
+    message_seq: int
+    created_at: str
+
+
+class AttachmentLibraryResponse(BaseModel):
+    attachments: list[AttachmentLibraryItem] = Field(default_factory=list[AttachmentLibraryItem])
+
+
 class ReminderCardItem(BaseModel):
     kind: Literal["confirmation", "offer"]
     action: Literal["created", "updated", "completed", "snoozed", "deleted", "offer"] = "created"

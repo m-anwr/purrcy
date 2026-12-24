@@ -175,6 +175,62 @@ export type AttachmentItem = {
 };
 
 /**
+ * AttachmentLibraryItem
+ */
+export type AttachmentLibraryItem = {
+    /**
+     * Attachment Id
+     */
+    attachment_id: string;
+    /**
+     * Byte Size
+     */
+    byte_size?: number;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Filename
+     */
+    filename?: string;
+    /**
+     * Height
+     */
+    height?: number | null;
+    /**
+     * Kind
+     */
+    kind?: 'image' | 'file';
+    /**
+     * Message Seq
+     */
+    message_seq: number;
+    /**
+     * Mime Type
+     */
+    mime_type?: string;
+    /**
+     * Role
+     */
+    role: 'user' | 'assistant';
+    /**
+     * Width
+     */
+    width?: number | null;
+};
+
+/**
+ * AttachmentLibraryResponse
+ */
+export type AttachmentLibraryResponse = {
+    /**
+     * Attachments
+     */
+    attachments?: Array<AttachmentLibraryItem>;
+};
+
+/**
  * AuthHelloEvent
  */
 export type AuthHelloEvent = {
@@ -2886,6 +2942,40 @@ export type WebDiagnostics = {
      */
     tier3_enabled?: boolean;
 };
+
+export type ListAttachmentsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Role
+         */
+        role?: string;
+        /**
+         * Limit
+         */
+        limit?: number;
+    };
+    url: '/api/attachments';
+};
+
+export type ListAttachmentsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ListAttachmentsError = ListAttachmentsErrors[keyof ListAttachmentsErrors];
+
+export type ListAttachmentsResponses = {
+    /**
+     * Successful Response
+     */
+    200: AttachmentLibraryResponse;
+};
+
+export type ListAttachmentsResponse = ListAttachmentsResponses[keyof ListAttachmentsResponses];
 
 export type UploadAttachmentData = {
     body?: never;

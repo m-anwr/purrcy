@@ -17,7 +17,7 @@ from uuid import uuid4
 from PIL import Image, UnidentifiedImageError
 
 from purrcy.browser_screenshots import normalize_screenshot_jpeg
-from purrcy.contracts import AttachmentItem
+from purrcy.contracts import AttachmentItem, AttachmentLibraryItem
 from purrcy.db import Database
 
 MAX_ATTACHMENTS_PER_MESSAGE = 10
@@ -286,6 +286,54 @@ class AttachmentStore:
                 "UPDATE attachments SET message_id = ? WHERE attachment_id = ?",
                 (message_id, attachment_id),
             )
+
+    async def list_library(
+        self,
+        *,
+        role: Literal["assistant", "user", "all"] = "assistant",
+        limit: int = 100,
+    ) -> list[AttachmentLibraryItem]:
+        """List linked Timeline attachments newest-first, optionally filtered by sender role."""
+        capped = max(1, min(limit, 200))
+        if role == "all":
+            sql = """
+                SELECT a.attachment_id, a.width, a.height, a.byte_size, a.kind,
+                       a.filename, a.mime_type, a.created_at, m.role, m.seq
+                FROM attachments a
+                JOIN timeline_messages m ON m.message_id = a.message_id
+                ORDER BY a.created_at DESC, a.attachment_id DESC
+                LIMIT ?
+            """
+            params: tuple[Any, ...] = (capped,)
+        else:
+            sql = """
+                SELECT a.attachment_id, a.width, a.height, a.byte_size, a.kind,
+                       a.filename, a.mime_type, a.created_at, m.role, m.seq
+                FROM attachments a
+                JOIN timeline_messages m ON m.message_id = a.message_id
+                WHERE m.role = ?
+                ORDER BY a.created_at DESC, a.attachment_id DESC
+                LIMIT ?
+            """
+            params = (role, capped)
+        cursor = await self._db.connection.execute(sql, params)
+        rows = await cursor.fetchall()
+        await cursor.close()
+        items: list[AttachmentLibraryItem] = []
+        for row in rows:
+            base = _row_to_item(row)
+            msg_role: Literal["user", "assistant"] = (
+                "assistant" if str(row["role"]) == "assistant" else "user"
+            )
+            items.append(
+                AttachmentLibraryItem(
+                    **base.model_dump(),
+                    role=msg_role,
+                    message_seq=int(row["seq"]),
+                    created_at=str(row["created_at"]),
+                )
+            )
+        return items
 
     async def for_messages(self, message_ids: list[str]) -> dict[str, list[AttachmentItem]]:
         result: dict[str, list[AttachmentItem]] = {}

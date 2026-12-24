@@ -362,6 +362,97 @@
         "title": "AttachmentItem",
         "type": "object"
       },
+      "AttachmentLibraryItem": {
+        "properties": {
+          "attachment_id": {
+            "title": "Attachment Id",
+            "type": "string"
+          },
+          "byte_size": {
+            "default": 0,
+            "title": "Byte Size",
+            "type": "integer"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "filename": {
+            "default": "image.jpg",
+            "title": "Filename",
+            "type": "string"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
+          "kind": {
+            "default": "image",
+            "enum": [
+              "image",
+              "file"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "message_seq": {
+            "title": "Message Seq",
+            "type": "integer"
+          },
+          "mime_type": {
+            "default": "image/jpeg",
+            "title": "Mime Type",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
+          }
+        },
+        "required": [
+          "attachment_id",
+          "role",
+          "message_seq",
+          "created_at"
+        ],
+        "title": "AttachmentLibraryItem",
+        "type": "object"
+      },
+      "AttachmentLibraryResponse": {
+        "properties": {
+          "attachments": {
+            "items": {
+              "$ref": "#/components/schemas/AttachmentLibraryItem"
+            },
+            "title": "Attachments",
+            "type": "array"
+          }
+        },
+        "title": "AttachmentLibraryResponse",
+        "type": "object"
+      },
       "AuthHelloEvent": {
         "properties": {
           "token": {
@@ -5233,6 +5324,65 @@
   "openapi": "3.1.0",
   "paths": {
     "/api/attachments": {
+      "get": {
+        "operationId": "listAttachments",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "role",
+            "required": false,
+            "schema": {
+              "default": "assistant",
+              "pattern": "^(assistant|user|all)$",
+              "title": "Role",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachmentLibraryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Attachments",
+        "tags": [
+          "attachments"
+        ]
+      },
       "post": {
         "description": "Upload one attachment as the raw request body; returns an id for prompt.send.",
         "operationId": "uploadAttachment",

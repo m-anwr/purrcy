@@ -44,6 +44,7 @@ from purrcy.browser_screenshots import (
 from purrcy.config import HostConfig, load_config_readonly, load_or_create_config
 from purrcy.contracts import (
     AttachmentItem,
+    AttachmentLibraryResponse,
     AutonomySettingsResponse,
     AutonomySettingsUpdateRequest,
     BackgroundTaskCancelResponse,
@@ -1196,6 +1197,23 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             return MiniAppDeleteResponse(id=app_id, deleted=True)
         except MiniAppNotFoundError as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+
+    @app.get(
+        "/api/attachments",
+        response_model=AttachmentLibraryResponse,
+        operation_id="listAttachments",
+        tags=["attachments"],
+    )
+    async def list_attachments(
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+        role: Annotated[str, Query(pattern="^(assistant|user|all)$")] = "assistant",
+        limit: Annotated[int, Query(ge=1, le=200)] = 100,
+    ) -> AttachmentLibraryResponse:
+        store: AttachmentStore = request.app.state.attachments
+        role_filter = "all" if role == "all" else ("user" if role == "user" else "assistant")
+        items = await store.list_library(role=role_filter, limit=limit)
+        return AttachmentLibraryResponse(attachments=items)
 
     @app.post(
         "/api/attachments",

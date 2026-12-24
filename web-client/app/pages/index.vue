@@ -22,6 +22,8 @@ import {
 } from '~/utils/pushNotifications'
 import { canMoveTurnToBackground, getInspectableAssistantSeqs } from '~/utils/timeline'
 import type {
+  AttachmentLibraryItem,
+  AttachmentLibraryResponse,
   MiniAppSummary,
   ReminderCardItem,
   ReminderRecord,
@@ -161,6 +163,25 @@ async function handleAcceptReminderOffer(card: ReminderCardItem): Promise<void> 
     priority: card.priority ?? 'urgent',
     source: 'assistant',
   })
+}
+
+async function loadAttachmentsLibrary(
+  role: 'assistant' | 'all',
+): Promise<AttachmentLibraryItem[]> {
+  if (!pairedDevice.value) return []
+  const resp = await client.authorizedFetch(
+    activeHostUrl.value,
+    `/api/attachments?role=${encodeURIComponent(role)}&limit=100`,
+  )
+  if (!resp.ok) {
+    throw new Error(`HTTP ${resp.status}`)
+  }
+  const data = (await resp.json()) as AttachmentLibraryResponse
+  return data.attachments ?? []
+}
+
+function handleJumpToSeq(seq: number): void {
+  handleNotificationRef(String(seq))
 }
 
 function openSettings(tab: SettingsTab = 'appearance'): void {
@@ -1136,12 +1157,18 @@ const effectiveActiveBackgroundTasks = computed(() =>
       :unpinned-apps="unpinnedMiniApps"
       :loading="miniAppsLoading"
       :error="miniAppsError"
+      :load-attachments="loadAttachmentsLibrary"
+      :load-attachment-blob="loadAttachmentBlob"
+      :deleting-attachment-ids="deletingAttachmentIds"
       @open-app="(id) => void openMiniApp(id)"
       @toggle-pin="(id, pinned) => void toggleMiniAppPin(id, pinned)"
       @rename="(id, title) => void renameMiniApp(id, title)"
       @edit-with-purrcy="handleEditMiniAppWithPurrcy"
       @delete="(id) => void deleteMiniApp(id)"
       @refresh="() => void refreshMiniApps()"
+      @open-image="openImage"
+      @delete-attachment="handleDeleteAttachment"
+      @jump-to-seq="handleJumpToSeq"
     />
     <TurnTraceDrawer
       v-model:open="traceDrawerOpen"
