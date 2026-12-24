@@ -1265,6 +1265,8 @@ def mini_app_tool_schemas() -> list[dict[str, Any]]:
                     "`window.purrcy.onStateChange((state) => ...)` for small user-mutable state "
                     "(e.g., checklist items, position inputs, filters), and always merge existing "
                     "keys (`{ ...state, ...changes }`) before calling saveState. "
+                    "Once this returns `saved: true` and `html_bytes`, do NOT run follow-up "
+                    "checks with `mini_app_get` or `shell_run`—reply directly to the user. "
                     "Make the layout responsive for both laptop split-pane and mobile screens."
                 ),
                 "parameters": {

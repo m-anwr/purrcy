@@ -764,6 +764,7 @@ const effectiveActiveBackgroundTasks = computed(() =>
       @open-settings="openSettings()"
       @open-reminders="openRemindersDrawer()"
       @open-mini-apps="miniAppsDrawerOpen = true"
+      @open-mini-app="(appId) => void openMiniApp(appId)"
       @stop="cancelTurn"
       @move-to-background="backgroundTurn"
       @cancel-background-task="cancelBackgroundTask"

@@ -67,6 +67,7 @@ const emit = defineEmits<{
   openSettings: []
   openReminders: []
   openMiniApps: []
+  openMiniApp: [appId: string]
   stop: []
   moveToBackground: []
   cancelBackgroundTask: [taskId: string]
@@ -103,6 +104,8 @@ const latestAssistant = computed<TimelineMessageItem | null>(() => {
   }
   return null
 })
+
+const latestMiniAppCards = computed(() => latestAssistant.value?.mini_app_cards ?? [])
 
 const approvalQueue = computed(() => props.pendingApprovals)
 const activeApproval = computed(() => approvalQueue.value[0] ?? null)
@@ -589,6 +592,36 @@ onBeforeUnmount(() => {
             Attachment removed
           </p>
           <div
+            v-if="latestMiniAppCards.length > 0"
+            data-testid="companion-sheet-mini-app-cards"
+            class="mt-3 flex flex-col gap-2"
+          >
+            <div
+              v-for="card in latestMiniAppCards"
+              :key="`${card.app_id}-${card.version}-${card.action}`"
+              class="flex items-center justify-between gap-2 rounded-xl border border-primary/30 bg-primary/5 px-3 py-2 text-xs"
+            >
+              <div class="flex min-w-0 items-center gap-2">
+                <UIcon
+                  name="i-lucide-layout-grid"
+                  class="size-4 shrink-0 text-primary"
+                />
+                <span class="truncate font-semibold text-highlighted">
+                  {{ card.title }}
+                </span>
+              </div>
+              <UButton
+                size="xs"
+                color="primary"
+                variant="soft"
+                data-testid="companion-sheet-mini-app-open"
+                @click="emit('openMiniApp', card.app_id)"
+              >
+                Open
+              </UButton>
+            </div>
+          </div>
+          <div
             v-if="canInspectLatest || canSpeak"
             class="mt-3 flex flex-wrap items-center gap-2"
           >
@@ -781,9 +814,23 @@ onBeforeUnmount(() => {
             {{ captionText }}
           </p>
           <div
-            v-if="hasMore || canSpeak"
+            v-if="hasMore || canSpeak || latestMiniAppCards.length > 0"
             class="mt-3 flex flex-wrap items-center justify-center gap-2"
           >
+            <button
+              v-for="card in latestMiniAppCards"
+              :key="`${card.app_id}-${card.version}-${card.action}`"
+              type="button"
+              data-testid="companion-response-mini-app-open"
+              class="inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-1.5 text-xs font-bold text-inverted transition hover:opacity-90 active:scale-95"
+              @click="emit('openMiniApp', card.app_id)"
+            >
+              <UIcon
+                name="i-lucide-layout-grid"
+                class="size-3.5"
+              />
+              <span>Open {{ card.title }}</span>
+            </button>
             <button
               v-if="hasMore"
               type="button"

@@ -3293,7 +3293,12 @@ class TurnOrchestrator:
                     ),
                 )
                 payload = json.dumps(
-                    record.model_dump(mode="json", exclude={"html"}), indent=2
+                    {
+                        "saved": True,
+                        "html_bytes": len(record.html.encode("utf-8")),
+                        **record.model_dump(mode="json", exclude={"html"}),
+                    },
+                    indent=2,
                 )
             elif tool_name == "mini_app_update":
                 record = await self._mini_apps.update(
@@ -3319,7 +3324,12 @@ class TurnOrchestrator:
                     ),
                 )
                 payload = json.dumps(
-                    record.model_dump(mode="json", exclude={"html"}), indent=2
+                    {
+                        "saved": True,
+                        "html_bytes": len(record.html.encode("utf-8")),
+                        **record.model_dump(mode="json", exclude={"html"}),
+                    },
+                    indent=2,
                 )
             elif tool_name == "mini_app_patch_state":
                 record = await self._mini_apps.patch_state(
@@ -3340,7 +3350,12 @@ class TurnOrchestrator:
                     ),
                 )
                 payload = json.dumps(
-                    record.model_dump(mode="json", exclude={"html"}), indent=2
+                    {
+                        "saved": True,
+                        "html_bytes": len(record.html.encode("utf-8")),
+                        **record.model_dump(mode="json", exclude={"html"}),
+                    },
+                    indent=2,
                 )
             elif tool_name == "mini_app_delete":
                 app_id = str(args.get("app_id", ""))
