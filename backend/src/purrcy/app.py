@@ -596,7 +596,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
         allow_origins=boot_config.security.allowed_origins,
         allow_credentials=False,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type"],
+        allow_headers=["Authorization", "Content-Type", "X-Attachment-Filename"],
     )
 
     @app.get(

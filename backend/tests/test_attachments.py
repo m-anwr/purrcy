@@ -77,6 +77,22 @@ def test_upload_serve_delete_and_validation(tmp_path: Path) -> None:
         assert client.post("/api/attachments", content=_png()).status_code in (401, 403)
         assert client.post("/api/attachments", headers=headers, content=b"").status_code == 400
 
+        # Cross-origin CORS preflight must allow X-Attachment-Filename.
+        preflight = client.options(
+            "/api/attachments",
+            headers={
+                **ORIGIN,
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": (
+                    "authorization, content-type, x-attachment-filename"
+                ),
+            },
+        )
+        assert preflight.status_code == 200
+        assert "x-attachment-filename" in preflight.headers.get(
+            "access-control-allow-headers", ""
+        ).lower()
+
         # Non-image file upload is accepted as kind="file" and served with download headers.
         file_resp = client.post(
             "/api/attachments",
