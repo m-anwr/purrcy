@@ -3227,6 +3227,15 @@ class TurnOrchestrator:
             duration_ms=duration_ms,
         )
 
+    def _upsert_mini_app_card(self, active: _ActiveTurn, card: MiniAppCardItem) -> None:
+        """Keep at most one Timeline card per Mini-App per assistant message."""
+        active.assistant_mini_app_cards = [
+            existing
+            for existing in active.assistant_mini_app_cards
+            if existing.app_id != card.app_id
+        ]
+        active.assistant_mini_app_cards.append(card)
+
     async def _execute_mini_app_tool(
         self,
         active: _ActiveTurn,
@@ -3257,7 +3266,8 @@ class TurnOrchestrator:
                     state=args.get("initial_state"),
                     pinned=bool(args.get("pinned", False)),
                 )
-                active.assistant_mini_app_cards.append(
+                self._upsert_mini_app_card(
+                    active,
                     MiniAppCardItem(
                         app_id=record.id,
                         title=record.title,
@@ -3266,7 +3276,7 @@ class TurnOrchestrator:
                         action="created",
                         pinned=record.pinned,
                         version=record.version,
-                    )
+                    ),
                 )
                 payload = json.dumps(
                     record.model_dump(mode="json", exclude={"html"}), indent=2
@@ -3282,7 +3292,8 @@ class TurnOrchestrator:
                     html=str(args["html"]) if args.get("html") is not None else None,
                     pinned=bool(args["pinned"]) if args.get("pinned") is not None else None,
                 )
-                active.assistant_mini_app_cards.append(
+                self._upsert_mini_app_card(
+                    active,
                     MiniAppCardItem(
                         app_id=record.id,
                         title=record.title,
@@ -3291,7 +3302,7 @@ class TurnOrchestrator:
                         action="updated",
                         pinned=record.pinned,
                         version=record.version,
-                    )
+                    ),
                 )
                 payload = json.dumps(
                     record.model_dump(mode="json", exclude={"html"}), indent=2
@@ -3302,7 +3313,8 @@ class TurnOrchestrator:
                     patch=args.get("patch"),
                     replace_state=args.get("replace_state"),
                 )
-                active.assistant_mini_app_cards.append(
+                self._upsert_mini_app_card(
+                    active,
                     MiniAppCardItem(
                         app_id=record.id,
                         title=record.title,
@@ -3311,7 +3323,7 @@ class TurnOrchestrator:
                         action="state_updated",
                         pinned=record.pinned,
                         version=record.version,
-                    )
+                    ),
                 )
                 payload = json.dumps(
                     record.model_dump(mode="json", exclude={"html"}), indent=2

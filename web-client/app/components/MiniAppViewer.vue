@@ -32,9 +32,11 @@ function makeToken(): string {
 
 const bridgeToken = ref(makeToken())
 const renderedHtml = ref('')
+const lastLocalStateJson = ref<string | null>(null)
 
 function rebuildFrame(): void {
   bridgeToken.value = makeToken()
+  lastLocalStateJson.value = null
   renderedHtml.value = buildSandboxedMiniAppHtml(
     props.app.html,
     bridgeToken.value,
@@ -55,6 +57,10 @@ watch(
 watch(
   () => props.app.state,
   (nextState) => {
+    const serialized = JSON.stringify(nextState ?? {})
+    if (lastLocalStateJson.value !== null && serialized === lastLocalStateJson.value) {
+      return
+    }
     const win = iframeEl.value?.contentWindow
     if (!win) return
     win.postMessage(
@@ -87,7 +93,11 @@ function onWindowMessage(event: MessageEvent): void {
   }
   if (data.type === 'saveState' && typeof data.reqId === 'number') {
     const reqId = data.reqId
+    lastLocalStateJson.value = JSON.stringify(data.state ?? {})
     emit('saveState', props.app.id, data.state ?? {}, (ok, saved) => {
+      if (ok) {
+        lastLocalStateJson.value = JSON.stringify(saved ?? data.state ?? {})
+      }
       win.postMessage(
         {
           __purrcyMiniApp: true,

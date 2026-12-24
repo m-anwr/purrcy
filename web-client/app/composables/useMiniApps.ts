@@ -21,6 +21,7 @@ export function useMiniApps(options: UseMiniAppsOptions) {
   const loadingActive = ref(false)
   const savingState = ref(false)
   const error = ref<string | null>(null)
+  const lastLocalSaveAtById = new Map<string, number>()
 
   const pinnedApps = computed(() => apps.value.filter((item) => item.pinned))
   const unpinnedApps = computed(() => apps.value.filter((item) => !item.pinned))
@@ -132,6 +133,7 @@ export function useMiniApps(options: UseMiniAppsOptions) {
   async function saveState(appId: string, state: unknown): Promise<MiniAppRecord | null> {
     savingState.value = true
     error.value = null
+    lastLocalSaveAtById.set(appId, Date.now())
     try {
       const resp = await options.authorizedFetch(
         `/api/mini-apps/${encodeURIComponent(appId)}/state`,
@@ -194,7 +196,9 @@ export function useMiniApps(options: UseMiniAppsOptions) {
     }
     upsertSummary(event.mini_app)
     if (activeApp.value?.id === event.mini_app.id) {
-      if (event.code_changed || event.state_changed) {
+      const recentLocalSave =
+        Date.now() - (lastLocalSaveAtById.get(event.mini_app.id) ?? 0) < 2000
+      if (event.code_changed || (event.state_changed && !recentLocalSave)) {
         void openApp(event.mini_app.id)
       } else {
         activeApp.value = {

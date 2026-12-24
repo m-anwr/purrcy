@@ -1254,12 +1254,18 @@ def mini_app_tool_schemas() -> list[dict[str, Any]]:
                     "Create a bespoke, self-contained interactive HTML/CSS/JS Mini-App "
                     "(calculators, packing/travel checklists, habit/budget trackers, interactive "
                     "charts, study flashcards) rendered in a strict sandboxed iframe. "
+                    "Call this tool directly—do NOT write .html files to Desktop/home or launch "
+                    "a browser/Chromium to verify it (avoid unnecessary Approval Gates). "
                     "Use ONLY inline HTML, CSS, and JS (no external CDN scripts, stylesheets, or "
-                    "network fetches—CSP blocks external requests). Persist interactive data via "
-                    "the injected window.purrcy bridge: `await window.purrcy.loadState()`, "
-                    "`await window.purrcy.saveState(nextState)`, and "
-                    "`window.purrcy.onStateChange((state) => ...)`. Make the layout responsive "
-                    "for both laptop split-pane and mobile screens."
+                    "network fetches—CSP blocks external requests). "
+                    "Embed any fetched or static datasets (such as chart OHLC price history) "
+                    "directly inline in the HTML <script> so the app renders immediately without "
+                    "waiting on external state. Reserve `window.purrcy.loadState()`, "
+                    "`window.purrcy.saveState(nextState)`, and "
+                    "`window.purrcy.onStateChange((state) => ...)` for small user-mutable state "
+                    "(e.g., checklist items, position inputs, filters), and always merge existing "
+                    "keys (`{ ...state, ...changes }`) before calling saveState. "
+                    "Make the layout responsive for both laptop split-pane and mobile screens."
                 ),
                 "parameters": {
                     "type": "object",
