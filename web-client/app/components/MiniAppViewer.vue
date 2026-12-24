@@ -44,9 +44,10 @@ function rebuildFrame(): void {
   )
 }
 
-// Rebuild iframe only when app ID, HTML source, or manual reload changes (NOT on state-only updates)
+// Rebuild iframe ONLY when app ID, HTML source, or manual reload actually changes
+// (use an array of getter sources so Vue compares each value individually, never on state/pin updates)
 watch(
-  () => [props.app.id, props.app.html, reloadNonce.value] as const,
+  [() => props.app.id, () => props.app.html, reloadNonce],
   () => {
     rebuildFrame()
   },

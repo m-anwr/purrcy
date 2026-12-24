@@ -109,6 +109,29 @@ describe('MiniAppViewer', () => {
     expect(wrapper.emitted('editWithPurrcy')?.[0]).toEqual([app])
     expect(wrapper.emitted('close')).toHaveLength(1)
   })
+
+  it('does NOT rebuild iframe srcdoc when only state or metadata changes', async () => {
+    const app = makeRecord({ state: { value: '12' } })
+    const wrapper = mount(MiniAppViewer, {
+      props: { app, mode: 'split' },
+      global: { stubs: uiStubs },
+    })
+
+    const iframe = wrapper.get('[data-testid="mini-app-iframe"]')
+    const initialSrcdoc = iframe.attributes('srcdoc')
+
+    // Simulate saveState / togglePin replacing the app object with identical id & html
+    await wrapper.setProps({
+      app: { ...app, state: { value: '123' }, pinned: !app.pinned },
+    })
+    expect(iframe.attributes('srcdoc')).toBe(initialSrcdoc)
+
+    // Changing html DOES rebuild srcdoc
+    await wrapper.setProps({
+      app: { ...app, html: '<html><body><h1>v3</h1></body></html>' },
+    })
+    expect(iframe.attributes('srcdoc')).not.toBe(initialSrcdoc)
+  })
 })
 
 describe('TimelineBubble inline Mini-App cards', () => {
