@@ -95,10 +95,14 @@ function browserStatusColor(
     <!-- Live Host Node Diagnostics -->
     <UCard
       variant="subtle"
-      :ui="{ header: 'flex items-center justify-between gap-2 p-3.5', body: 'space-y-3 p-3.5 pt-0' }"
+      :ui="{ header: 'flex items-center justify-between gap-2 p-4', body: 'space-y-3 p-4 pt-0' }"
     >
       <template #header>
         <div class="flex items-center gap-2">
+          <UIcon
+            name="i-lucide-activity"
+            class="size-4 text-muted"
+          />
           <h3 class="text-sm font-semibold text-highlighted">
             Host Diagnostics
           </h3>
@@ -354,14 +358,20 @@ function browserStatusColor(
     <!-- Host URL management (Quick Tunnel rotation & Disconnect / Switch) -->
     <UCard
       variant="subtle"
-      :ui="{ header: 'flex flex-wrap items-center justify-between gap-2 p-3.5', body: 'space-y-3 p-3.5 pt-0', footer: 'p-3.5 pt-0' }"
+      :ui="{ header: 'flex flex-wrap items-center justify-between gap-2 p-4', body: 'space-y-3 p-4 pt-0', footer: 'p-4 pt-0' }"
     >
       <template #header>
         <div class="min-w-0">
-          <h3 class="text-sm font-semibold text-highlighted">
-            Host Node Connection
-          </h3>
-          <p class="truncate font-mono text-xs text-muted">
+          <div class="flex items-center gap-2">
+            <UIcon
+              name="i-lucide-link"
+              class="size-4 shrink-0 text-muted"
+            />
+            <h3 class="text-sm font-semibold text-highlighted">
+              Host Node Connection
+            </h3>
+          </div>
+          <p class="mt-0.5 truncate font-mono text-xs text-muted">
             {{ activeHostUrl }}
           </p>
         </div>
@@ -442,12 +452,18 @@ function browserStatusColor(
     <!-- Paired Devices -->
     <UCard
       variant="subtle"
-      :ui="{ header: 'p-3.5', body: 'space-y-2.5 p-3.5 pt-0' }"
+      :ui="{ header: 'p-4', body: 'space-y-2.5 p-4 pt-0' }"
     >
       <template #header>
-        <h3 class="text-sm font-semibold text-highlighted">
-          Paired Devices
-        </h3>
+        <div class="flex items-center gap-2">
+          <UIcon
+            name="i-lucide-monitor-smartphone"
+            class="size-4 text-muted"
+          />
+          <h3 class="text-sm font-semibold text-highlighted">
+            Paired Devices
+          </h3>
+        </div>
       </template>
 
       <UAlert

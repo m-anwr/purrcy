@@ -916,7 +916,8 @@
             "providers",
             "model",
             "autonomy",
-            "push"
+            "push",
+            "timezone"
           ],
           "title": "Scope",
           "type": "string"

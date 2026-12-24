@@ -21,6 +21,7 @@ from qdrant_client import AsyncQdrantClient, models
 from purrcy.contracts import MemoryCategory, MemoryEntryItem
 from purrcy.db import Database
 from purrcy.deps import Embedder, LLMRouter
+from purrcy.timestamps import format_local_date, format_local_timestamp
 from purrcy.traces import StructuredTraceLogger, sanitize_text
 
 DEFAULT_FASTEMBED_MODEL = "BAAI/bge-small-en-v1.5"
@@ -121,6 +122,11 @@ User: "I asked my boss Anna for a raise; she said she'll think about it."
 Operations: ADD person "User's manager is Anna." + ADD fact "User asked Anna for a raise; she \
 said she will think about it."
 
+Dates and time:
+- When a Turn mentions relative dates or times (e.g. "tomorrow", "next Friday", "this weekend", \
+"last month"), resolve them into explicit calendar dates using the provided Turn timestamp \
+(e.g. "Fri, 2026-12-25") so the stored Memory Entry stays accurate later.
+
 Strict rules:
 1. NEVER extract API keys, passwords, passphrases, cookies, session tokens, auth tokens, \
 Bearer tokens, private keys, or raw secrets.
@@ -170,7 +176,7 @@ def is_trivial_turn(user_text: str) -> bool:
 
 def format_memory_for_prompt(entry: MemoryEntryItem) -> str:
     """Format a retrieved Memory Entry compactly: '- [<category>, <YYYY-MM-DD>] <text>'."""
-    date_part = entry.updated_at[:10] if len(entry.updated_at) >= 10 else entry.created_at[:10]
+    date_part = format_local_date(entry.updated_at or entry.created_at)
     return f"- [{entry.category}, {date_part}] {entry.text}"
 
 
@@ -884,6 +890,7 @@ class ExtractionJob:
     turn_id: str
     user_text: str
     assistant_text: str
+    turn_timestamp: str = ""
 
 
 def build_skipped_extraction_trace(reason: str = "trivial_turn") -> dict[str, Any]:
@@ -968,7 +975,14 @@ class Tier2MemoryExtractor:
                 await task
         self._worker_task = None
 
-    def enqueue(self, *, turn_id: str, user_text: str, assistant_text: str) -> bool:
+    def enqueue(
+        self,
+        *,
+        turn_id: str,
+        user_text: str,
+        assistant_text: str,
+        turn_timestamp: str | None = None,
+    ) -> bool:
         """Enqueue a completed Turn for background extraction.
 
         Returns ``False`` if the Turn was skipped as trivial (and marks trace accordingly).
@@ -990,6 +1004,7 @@ class Tier2MemoryExtractor:
                 turn_id=turn_id,
                 user_text=user_text,
                 assistant_text=assistant_text,
+                turn_timestamp=turn_timestamp or _utc_now_iso(),
             )
         )
         return True
@@ -1073,8 +1088,11 @@ class Tier2MemoryExtractor:
             if candidates
             else "(none)"
         )
+        local_ts = format_local_timestamp(job.turn_timestamp) if job.turn_timestamp else ""
+        ts_block = f"Turn timestamp (local): {local_ts}\n\n" if local_ts else ""
         user_prompt = (
             f"Nearest existing active Memory Entries:\n{candidates_block}\n\n"
+            f"{ts_block}"
             f"Completed Turn:\nUser: {job.user_text}\nAssistant: {job.assistant_text}\n\n"
             "Return the JSON operations object."
         )

@@ -90,6 +90,8 @@ from purrcy.contracts import (
     StandingApprovalItem,
     StandingApprovalRequest,
     TimelineResponse,
+    TimezoneSettingsResponse,
+    TimezoneSettingsUpdateRequest,
     TokenResponse,
     TurnTraceResponse,
     attach_ws_schemas_to_openapi,
@@ -117,6 +119,12 @@ from purrcy.secrets import SecretStoreError
 from purrcy.shell_policy import SAFE_COMMANDS
 from purrcy.skills import SkillInstallError, SkillManager
 from purrcy.tier2_memory import QdrantTier2MemoryStore, Tier2MemoryExtractor, Tier2MemoryStore
+from purrcy.timestamps import (
+    effective_timezone_label,
+    format_local_timestamp,
+    load_timezone_setting,
+    save_timezone_setting,
+)
 from purrcy.tools import LocalToolRunner
 from purrcy.traces import StructuredTraceLogger, TurnTraceService
 from purrcy.tunnels import TunnelSupervisor
@@ -253,6 +261,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 trace_logger=trace_logger,
             )
             tier2_extractor.start()
+            await load_timezone_setting(db)
 
             async def _warmup_embedder() -> None:
                 warmup_fn: Any = getattr(resolved_deps.embedder, "warmup", None)
@@ -1501,6 +1510,46 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
     ) -> ModelSettingsResponse:
         providers: ProviderSettingsService = request.app.state.providers
         return await providers.update_model_settings(body)
+
+    @app.get(
+        "/api/settings/timezone",
+        response_model=TimezoneSettingsResponse,
+        operation_id="getTimezoneSettings",
+        tags=["settings"],
+    )
+    async def get_timezone_settings(
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> TimezoneSettingsResponse:
+        tz_name, updated_at = await load_timezone_setting(request.app.state.db)
+        return TimezoneSettingsResponse(
+            timezone=tz_name,
+            effective_timezone=effective_timezone_label(),
+            current_local_time=format_local_timestamp().strip("[]"),
+            updated_at=updated_at,
+        )
+
+    @app.put(
+        "/api/settings/timezone",
+        response_model=TimezoneSettingsResponse,
+        operation_id="updateTimezoneSettings",
+        tags=["settings"],
+    )
+    async def update_timezone_settings(
+        body: TimezoneSettingsUpdateRequest,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> TimezoneSettingsResponse:
+        updated_at = await save_timezone_setting(request.app.state.db, body.timezone)
+        await request.app.state.ws_manager.broadcast_json(
+            SettingsUpdatedEvent(type="settings.updated", scope="timezone").model_dump(mode="json")
+        )
+        return TimezoneSettingsResponse(
+            timezone=body.timezone,
+            effective_timezone=effective_timezone_label(),
+            current_local_time=format_local_timestamp().strip("[]"),
+            updated_at=updated_at,
+        )
 
     @app.get(
         "/api/settings/autonomy",

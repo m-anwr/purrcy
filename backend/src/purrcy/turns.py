@@ -74,6 +74,12 @@ from purrcy.tier2_memory import (
     build_skipped_extraction_trace,
     is_trivial_turn,
 )
+from purrcy.timestamps import (
+    TIMESTAMP_PREFIX_RE,
+    is_potential_timestamp_prefix,
+    stamp_message,
+    strip_leading_timestamp,
+)
 from purrcy.tools import (
     APPROVAL_TIMEOUT_SECONDS,
     ATTACH_IMAGE_TOOL_SCHEMA,
@@ -119,6 +125,10 @@ _SYSTEM_PROMPT = (
     "and recalled into your context when relevant) and an ongoing Rolling Summary of earlier "
     "conversation. Use recalled memories naturally without making it awkward or self-conscious, "
     "and never claim you have no memory across sessions.\n\n"
+    "Timestamps: Messages in the conversation carry a leading local timestamp such as "
+    "[Thu, 2026-12-24 11:06 +02:00]. Use these timestamps to know the exact current date, "
+    "day of week, and elapsed time between messages—never guess the day or time, and never "
+    "include a timestamp prefix in your own replies or captions.\n\n"
     "Workstation tools: Your local tools operate across the user's computer (defaulting to their "
     "home directory, not scoped to any single project folder). Read-only inspection runs "
     "autonomously; file writes and non-allowlisted shell commands pause for user approval. "
@@ -175,7 +185,7 @@ def _partial_marker_suffix_len(text: str, marker: str) -> int:
 
 
 class _CaptionStreamFilter:
-    """Suppresses <caption>...</caption> blocks from streamed token deltas."""
+    """Suppresses <caption>...</caption> blocks and echoed leading timestamps from token deltas."""
 
     def __init__(self) -> None:
         self._pending = ""
@@ -185,10 +195,36 @@ class _CaptionStreamFilter:
         self._parts: list[str] = []
         self.caption = ""
 
+    def _consume_leading_timestamp(self) -> bool:
+        """Strip or hold a potential leading echoed timestamp before any visible text is emitted.
+
+        Returns True if the caller should wait for more deltas before emitting.
+        """
+        if self._emitted_any or self._in_caption or not self._pending:
+            return False
+        if self._done:
+            self._pending = self._pending.lstrip()
+            if not self._pending:
+                return False
+        match = TIMESTAMP_PREFIX_RE.match(self._pending)
+        if match is not None:
+            # Wait if the buffer ends right at ']' so a trailing space/newline can be consumed.
+            end = int(match.end())
+            if end == len(self._pending) and self._pending.endswith("]"):
+                return True
+            self._pending = self._pending[end:]
+            return False
+        return is_potential_timestamp_prefix(self._pending)
+
     def feed(self, delta: str) -> str:
         self._pending += delta
         out: list[str] = []
         while self._pending:
+            if not self._emitted_any and not self._in_caption:
+                if self._consume_leading_timestamp():
+                    break
+                if not self._pending:
+                    break
             if self._done:
                 out.append(self._pending)
                 self._pending = ""
@@ -212,7 +248,7 @@ class _CaptionStreamFilter:
                 self._pending = self._pending[close_idx + len(_CAPTION_CLOSE) :]
                 self._in_caption = False
                 self._done = True
-                self.caption = " ".join("".join(self._parts).split())
+                self.caption = strip_leading_timestamp(" ".join("".join(self._parts).split()))
                 continue
             hold = _partial_marker_suffix_len(self._pending, _CAPTION_CLOSE)
             cut = len(self._pending) - hold
@@ -231,6 +267,8 @@ class _CaptionStreamFilter:
         rest = self._pending
         if self._in_caption:
             rest = "<caption>" + "".join(self._parts) + rest
+        elif not self._emitted_any:
+            rest = strip_leading_timestamp(rest)
         self._pending = ""
         self._in_caption = False
         self._parts = []
@@ -239,13 +277,16 @@ class _CaptionStreamFilter:
 
 def _extract_caption(raw: str) -> tuple[str, str | None]:
     """Split a leading <caption>...</caption> block into (content, caption)."""
-    match = _CAPTION_BLOCK_RE.search(raw)
+    cleaned_raw = strip_leading_timestamp(raw)
+    match = _CAPTION_BLOCK_RE.search(cleaned_raw)
     if match is None:
-        return raw, None
-    caption = " ".join(match.group(1).split()).strip()
-    content = (raw[: match.start()] + raw[match.end() :]).strip()
+        return cleaned_raw, None
+    caption = strip_leading_timestamp(" ".join(match.group(1).split()).strip()).strip()
+    content = strip_leading_timestamp(
+        (cleaned_raw[: match.start()] + cleaned_raw[match.end() :]).strip()
+    ).strip()
     if not caption:
-        return content or raw, None
+        return content or cleaned_raw, None
     if len(caption) > _MAX_CAPTION_CHARS:
         caption = caption[: _MAX_CAPTION_CHARS - 1].rstrip() + "…"
     if not content:
@@ -2142,7 +2183,7 @@ class TurnOrchestrator:
                             }
                             break
                 else:
-                    combined = _combine_text("")
+                    combined = stamp_message(_combine_text(""), active.started_at)
                     messages.append(
                         {
                             "role": "user",
@@ -2770,6 +2811,7 @@ class TurnOrchestrator:
                     turn_id=turn_id,
                     user_text=effective_context_text,
                     assistant_text=full_assistant_text,
+                    turn_timestamp=active.started_at,
                 )
             if self._rolling_summary is not None:
                 self._rolling_summary.schedule_check()

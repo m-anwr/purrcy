@@ -169,7 +169,7 @@ A preference stored only on the current **Paired Device**—theme, **Chat Mode**
 _Avoid_: Local setting, per-browser preference, client config
 
 **Host Setting**:
-A configuration owned by the **Host Node**—provider keys, model routing, **Autonomy Level**, **Standing Approvals**, **Memory Entries**, **Rolling Summary**, and **Paired Devices**—that syncs across every connected **Paired Device**.
+A configuration owned by the **Host Node**—time zone, provider keys, model routing, **Autonomy Level**, **Standing Approvals**, **Memory Entries**, **Rolling Summary**, and **Paired Devices**—that syncs across every connected **Paired Device**.
 _Avoid_: Server setting, global setting, shared config
 
 **Skill**:

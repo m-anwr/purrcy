@@ -1781,7 +1781,7 @@ export type SettingsUpdatedEvent = {
     /**
      * Scope
      */
-    scope: 'providers' | 'model' | 'autonomy' | 'push';
+    scope: 'providers' | 'model' | 'autonomy' | 'push' | 'timezone';
     /**
      * Type
      */
@@ -1987,6 +1987,38 @@ export type TimelineResponse = {
      * Messages
      */
     messages: Array<TimelineMessageItem>;
+};
+
+/**
+ * TimezoneSettingsResponse
+ */
+export type TimezoneSettingsResponse = {
+    /**
+     * Current Local Time
+     */
+    current_local_time: string;
+    /**
+     * Effective Timezone
+     */
+    effective_timezone: string;
+    /**
+     * Timezone
+     */
+    timezone?: string | null;
+    /**
+     * Updated At
+     */
+    updated_at?: string | null;
+};
+
+/**
+ * TimezoneSettingsUpdateRequest
+ */
+export type TimezoneSettingsUpdateRequest = {
+    /**
+     * Timezone
+     */
+    timezone?: string | null;
 };
 
 /**
@@ -3587,6 +3619,47 @@ export type UpdateModelSettingsResponses = {
 };
 
 export type UpdateModelSettingsResponse = UpdateModelSettingsResponses[keyof UpdateModelSettingsResponses];
+
+export type GetTimezoneSettingsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/settings/timezone';
+};
+
+export type GetTimezoneSettingsResponses = {
+    /**
+     * Successful Response
+     */
+    200: TimezoneSettingsResponse;
+};
+
+export type GetTimezoneSettingsResponse = GetTimezoneSettingsResponses[keyof GetTimezoneSettingsResponses];
+
+export type UpdateTimezoneSettingsData = {
+    body: TimezoneSettingsUpdateRequest;
+    path?: never;
+    query?: never;
+    url: '/api/settings/timezone';
+};
+
+export type UpdateTimezoneSettingsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type UpdateTimezoneSettingsError = UpdateTimezoneSettingsErrors[keyof UpdateTimezoneSettingsErrors];
+
+export type UpdateTimezoneSettingsResponses = {
+    /**
+     * Successful Response
+     */
+    200: TimezoneSettingsResponse;
+};
+
+export type UpdateTimezoneSettingsResponse = UpdateTimezoneSettingsResponses[keyof UpdateTimezoneSettingsResponses];
 
 export type GetTimelineData = {
     body?: never;

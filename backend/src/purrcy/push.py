@@ -42,6 +42,7 @@ from purrcy.contracts import (
     TimelineMessageItem,
 )
 from purrcy.db import Database
+from purrcy.timestamps import local_now
 
 if TYPE_CHECKING:
     from purrcy.deps import SecretStore
@@ -196,7 +197,7 @@ class PushService:
         transport: NotificationTransport | None = None,
         trace_logger: StructuredTraceLogger | None = None,
         validate_endpoint: Callable[[str], Awaitable[None]] = validate_push_endpoint,
-        now_local: Callable[[], datetime] = datetime.now,
+        now_local: Callable[[], datetime] = local_now,
     ) -> None:
         self._db = db
         self._secret_store = secret_store

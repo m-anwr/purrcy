@@ -6,8 +6,9 @@ import json
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
 
 class MascotState(StrEnum):
@@ -541,6 +542,31 @@ class PushSettingsUpdateRequest(BaseModel):
     detail: Literal["full", "private"]
 
 
+class TimezoneSettingsResponse(BaseModel):
+    timezone: str | None = None
+    effective_timezone: str
+    current_local_time: str
+    updated_at: str | None = None
+
+
+class TimezoneSettingsUpdateRequest(BaseModel):
+    timezone: str | None = Field(default=None, max_length=100)
+
+    @field_validator("timezone")
+    @classmethod
+    def validate_timezone(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        try:
+            ZoneInfo(cleaned)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError(f"Unknown IANA time zone: {cleaned}") from exc
+        return cleaned
+
+
 # --- Client -> Host WebSocket events ---
 
 
@@ -783,7 +809,7 @@ class BackgroundUpdatedEvent(BaseModel):
 
 class SettingsUpdatedEvent(BaseModel):
     type: Literal["settings.updated"]
-    scope: Literal["providers", "model", "autonomy", "push"]
+    scope: Literal["providers", "model", "autonomy", "push", "timezone"]
 
 
 ServerEvent = Annotated[

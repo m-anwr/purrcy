@@ -20,6 +20,7 @@ from purrcy.llm import (
 )
 from purrcy.memory import resolve_max_input_tokens
 from purrcy.secrets import InMemorySecretStore
+from purrcy.timestamps import TIMESTAMP_PREFIX_RE, strip_leading_timestamp
 
 
 class _CapturingLLMRouter:
@@ -200,7 +201,9 @@ def test_tier1_truncates_at_clean_turn_boundaries_and_retains_minimum_recent_tur
 
         # Historical user/assistant messages (excluding system messages and active user prompt)
         non_system = [m for m in sent_messages if m["role"] != "system"]
-        assert non_system[-1] == {"role": "user", "content": "What were we just discussing?"}
+        assert non_system[-1]["role"] == "user"
+        assert TIMESTAMP_PREFIX_RE.match(non_system[-1]["content"])
+        assert strip_leading_timestamp(non_system[-1]["content"]) == "What were we just discussing?"
         historical = non_system[:-1]
 
         # Must be even number of messages (strictly user+assistant Turn pairs, never mid-Turn)
@@ -215,9 +218,11 @@ def test_tier1_truncates_at_clean_turn_boundaries_and_retains_minimum_recent_tur
             user_msg = historical[pair_idx * 2]
             asst_msg = historical[pair_idx * 2 + 1]
             assert user_msg["role"] == "user"
-            assert user_msg["content"].startswith(f"TURN_{turn_num}_USER ")
+            assert TIMESTAMP_PREFIX_RE.match(user_msg["content"])
+            assert strip_leading_timestamp(user_msg["content"]).startswith(f"TURN_{turn_num}_USER ")
             assert asst_msg["role"] == "assistant"
-            assert asst_msg["content"] == f"TURN_{turn_num}_ASSISTANT ok"
+            assert TIMESTAMP_PREFIX_RE.match(asst_msg["content"])
+            assert strip_leading_timestamp(asst_msg["content"]) == f"TURN_{turn_num}_ASSISTANT ok"
 
         # Verify Turn Trace records Tier 1 context counts
         trace_resp = client.get(
@@ -311,9 +316,15 @@ def test_tier1_excludes_historical_tool_runs_and_preserves_cache_friendly_prompt
         assert "Purrcy" in turn2_messages[0]["content"]
         assert turn2_messages[1]["role"] == "system"
         assert "Earlier we set up the workspace and checked notes." in turn2_messages[1]["content"]
-        assert turn2_messages[2] == {"role": "user", "content": "Read notes.txt"}
-        assert turn2_messages[3] == {"role": "assistant", "content": "The file says hello."}
-        assert turn2_messages[4] == {"role": "user", "content": "Thanks!"}
+        assert turn2_messages[2]["role"] == "user"
+        assert TIMESTAMP_PREFIX_RE.match(turn2_messages[2]["content"])
+        assert strip_leading_timestamp(turn2_messages[2]["content"]) == "Read notes.txt"
+        assert turn2_messages[3]["role"] == "assistant"
+        assert TIMESTAMP_PREFIX_RE.match(turn2_messages[3]["content"])
+        assert strip_leading_timestamp(turn2_messages[3]["content"]) == "The file says hello."
+        assert turn2_messages[4]["role"] == "user"
+        assert TIMESTAMP_PREFIX_RE.match(turn2_messages[4]["content"])
+        assert strip_leading_timestamp(turn2_messages[4]["content"]) == "Thanks!"
 
         # Verify Turn Trace records rolling_summary_included=True
         trace_resp = client.get(
@@ -512,9 +523,12 @@ def test_prompt_assembly_preserves_cache_friendly_order_with_tier2_slot(tmp_path
         assert msgs[0]["content"] == "System Persona & Rules"
         assert "Summary block text." in msgs[1]["content"]
         assert "Uses Neovim" in msgs[2]["content"]
-        assert msgs[3]["content"] == "Previous question"
-        assert msgs[4]["content"] == "Previous answer"
-        assert msgs[5]["content"] == "Current question"
+        assert TIMESTAMP_PREFIX_RE.match(msgs[3]["content"])
+        assert strip_leading_timestamp(msgs[3]["content"]) == "Previous question"
+        assert TIMESTAMP_PREFIX_RE.match(msgs[4]["content"])
+        assert strip_leading_timestamp(msgs[4]["content"]) == "Previous answer"
+        assert TIMESTAMP_PREFIX_RE.match(msgs[5]["content"])
+        assert strip_leading_timestamp(msgs[5]["content"]) == "Current question"
 
 
 def test_rolling_summary_enforces_token_bound_on_oversized_llm_output(tmp_path: Path) -> None:
@@ -603,4 +617,10 @@ def test_tier1_context_preserves_all_assistant_messages_of_split_turn(tmp_path: 
         )
         asst_msgs = [m["content"] for m in result.messages if m["role"] == "assistant"]
         assert len(asst_msgs) == 1
-        assert asst_msgs[0] == "Launching now.\n\nApproval expired."
+        segments = asst_msgs[0].split("\n\n")
+        assert len(segments) == 2
+        assert all(TIMESTAMP_PREFIX_RE.match(seg) for seg in segments)
+        assert [strip_leading_timestamp(seg) for seg in segments] == [
+            "Launching now.",
+            "Approval expired.",
+        ]

@@ -1223,8 +1223,8 @@ def routine_tool_schemas(definition_schema: dict[str, Any]) -> list[dict[str, An
         "routine_list": "List Routines with their settings, status, and next run times.",
         "routine_create": (
             "Propose a read-focused Routine for a recurring check, not a one-off reminder. Use a "
-            "five-field cron expression or an interval of at least 15 minutes. Ask for the user's "
-            "IANA time zone if a local-time schedule is requested and the zone is unknown. Use "
+            "five-field cron expression or an interval of at least 15 minutes. Defaults to the "
+            "Host Node's configured time zone if omitted. Use "
             "attention mode unless the user requests a report every time. Routines can read files, "
             "load installed Skills, search or fetch public web pages, run built-in safe shell "
             "commands, and run any shell command prefixes listed in allowed_commands or read-only "

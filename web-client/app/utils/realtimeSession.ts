@@ -41,7 +41,7 @@ export interface RealtimeSessionOptions {
   onStateChange?: (snapshot: RealtimeSessionSnapshot) => void
   onRestoreComposerDraft?: (text: string) => void
   onClearRestoredDraft?: (expectedText: string) => void
-  onSettingsUpdated?: (scope: 'providers' | 'model' | 'autonomy' | 'push') => void
+  onSettingsUpdated?: (scope: 'providers' | 'model' | 'autonomy' | 'push' | 'timezone') => void
   random?: () => number
   generateId?: () => string
   timers?: {

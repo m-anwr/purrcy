@@ -244,21 +244,27 @@ onMounted(() => {
   <UCard
     variant="subtle"
     data-testid="push-card"
-    :ui="{ header: 'flex items-center justify-between gap-2 p-3.5', body: 'space-y-3 p-3.5 pt-0' }"
+    :ui="{ header: 'flex items-center justify-between gap-2 p-4', body: 'space-y-3 p-4 pt-0' }"
   >
     <template #header>
-      <div class="flex items-center gap-2">
-        <h3 class="text-sm font-semibold text-highlighted">
-          Notifications
-        </h3>
-        <UBadge
-          :color="support === 'enabled' ? 'success' : 'neutral'"
-          variant="subtle"
-          size="xs"
-          data-testid="push-state"
-        >
-          {{ stateLabel }}
-        </UBadge>
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <UIcon
+            name="i-lucide-bell"
+            class="size-4 text-muted"
+          />
+          <h3 class="text-sm font-semibold text-highlighted">
+            Notifications
+          </h3>
+          <UBadge
+            :color="support === 'enabled' ? 'success' : 'neutral'"
+            variant="subtle"
+            size="xs"
+            data-testid="push-state"
+          >
+            {{ stateLabel }}
+          </UBadge>
+        </div>
       </div>
     </template>
 
@@ -366,15 +372,15 @@ onMounted(() => {
     </div>
 
     <div
-      class="space-y-3 border-t border-default pt-3"
+      class="space-y-3 border-t border-default pt-3.5"
       data-testid="push-settings"
     >
       <div>
         <h4 class="text-xs font-semibold text-highlighted">
           Delivery settings
         </h4>
-        <p class="text-[11px] text-muted">
-          Shared by all Paired Devices. Quiet Hours use the Host Node's local clock.
+        <p class="mt-0.5 text-xs text-muted">
+          Shared by all Paired Devices. Quiet Hours follow the Host Node's Time Zone.
         </p>
       </div>
 
@@ -402,75 +408,86 @@ onMounted(() => {
       </p>
 
       <template v-else>
-        <div class="flex items-center justify-between gap-3">
-          <div>
-            <p class="text-xs font-medium">
-              Quiet Hours
-            </p>
-            <p class="text-xs text-muted">
-              Pause ordinary notifications between these times. Urgent ones still go through.
-            </p>
+        <div class="space-y-3 rounded-lg border border-default bg-default/60 p-3">
+          <div class="flex items-center justify-between gap-3">
+            <div class="min-w-0">
+              <p class="text-xs font-medium text-default">
+                Quiet Hours
+              </p>
+              <p class="mt-0.5 text-xs text-muted">
+                Pause ordinary notifications during this window. Urgent ones still go through.
+              </p>
+            </div>
+            <USwitch
+              v-model="quietEnabled"
+              aria-label="Quiet Hours"
+              data-testid="push-quiet-hours"
+            />
           </div>
-          <USwitch
-            v-model="quietEnabled"
-            aria-label="Quiet Hours"
-            data-testid="push-quiet-hours"
-          />
+
+          <div
+            v-if="quietEnabled"
+            class="grid grid-cols-2 gap-3 border-t border-default/70 pt-3"
+            data-testid="push-quiet-times"
+          >
+            <label class="flex flex-col gap-1.5 text-xs text-muted">
+              <span class="font-medium text-default">Start</span>
+              <UInput
+                v-model="quietStart"
+                type="time"
+                size="sm"
+                class="w-full"
+                data-testid="push-quiet-start"
+              />
+            </label>
+            <label class="flex flex-col gap-1.5 text-xs text-muted">
+              <span class="font-medium text-default">End</span>
+              <UInput
+                v-model="quietEnd"
+                type="time"
+                size="sm"
+                class="w-full"
+                data-testid="push-quiet-end"
+              />
+            </label>
+          </div>
         </div>
 
-        <div
-          v-if="quietEnabled"
-          class="grid grid-cols-2 gap-2"
-          data-testid="push-quiet-times"
-        >
-          <label class="space-y-1 text-xs text-muted">
-            <span>Start</span>
-            <UInput
-              v-model="quietStart"
-              type="time"
-              data-testid="push-quiet-start"
-            />
-          </label>
-          <label class="space-y-1 text-xs text-muted">
-            <span>End</span>
-            <UInput
-              v-model="quietEnd"
-              type="time"
-              data-testid="push-quiet-end"
-            />
-          </label>
-        </div>
-
-        <div class="grid grid-cols-2 gap-2">
-          <label class="space-y-1 text-xs text-muted">
-            <span>Max per hour</span>
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label class="flex flex-col gap-1.5 text-xs text-muted">
+            <span class="font-medium text-default">Max per hour</span>
             <UInput
               v-model="rateLimit"
               type="number"
               min="1"
               max="60"
+              size="sm"
+              class="w-full"
               data-testid="push-rate-limit"
             />
           </label>
-          <label class="space-y-1 text-xs text-muted">
-            <span>Notification text</span>
+          <label class="flex flex-col gap-1.5 text-xs text-muted">
+            <span class="font-medium text-default">Notification text</span>
             <USelect
               v-model="detail"
               :items="DETAIL_OPTIONS"
+              size="sm"
+              class="w-full"
               data-testid="push-detail"
             />
           </label>
         </div>
 
-        <div class="flex justify-end">
+        <div class="flex justify-end pt-0.5">
           <UButton
-            size="xs"
+            size="sm"
+            color="primary"
             :loading="settingsBusy"
             :disabled="settingsLoading"
             data-testid="push-settings-save"
             @click="handleSaveSettings"
           >
-            Save
+            Save delivery settings
           </UButton>
         </div>
       </template>

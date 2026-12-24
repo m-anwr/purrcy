@@ -47,6 +47,7 @@ from purrcy.tier2_memory import (
     Tier2MemoryStore,
     format_memory_for_prompt,
 )
+from purrcy.timestamps import format_local_timestamp, stamp_message
 from purrcy.tools import (
     BACKGROUND_SPAWN_TOOL_NAMES,
     BROWSER_HANDOFF_TOOL_NAME,
@@ -886,7 +887,7 @@ class BackgroundTaskManager:
         if include_recent_timeline:
             cursor = await self._db.connection.execute(
                 """
-                SELECT role, content
+                SELECT role, content, created_at
                 FROM timeline_messages
                 ORDER BY seq DESC
                 LIMIT ?
@@ -896,11 +897,15 @@ class BackgroundTaskManager:
             recent_rows = list(reversed(list(await cursor.fetchall())))
             await cursor.close()
             if recent_rows:
-                snippet_lines = [
-                    f"{str(r['role']).upper()}: {str(r['content']).strip()}"
-                    for r in recent_rows
-                    if str(r["content"]).strip()
-                ]
+                snippet_lines: list[str] = []
+                for r in recent_rows:
+                    content = str(r["content"]).strip()
+                    if not content:
+                        continue
+                    ts = format_local_timestamp(str(r["created_at"]))
+                    role_label = str(r["role"]).upper()
+                    prefix = f"{role_label} {ts}" if ts else role_label
+                    snippet_lines.append(f"{prefix}: {content}")
                 if snippet_lines:
                     messages.append(
                         {
@@ -909,7 +914,7 @@ class BackgroundTaskManager:
                         }
                     )
 
-        messages.append({"role": "user", "content": brief})
+        messages.append({"role": "user", "content": stamp_message(brief, None) if brief else brief})
         return messages
 
     async def _update_task_snapshot(

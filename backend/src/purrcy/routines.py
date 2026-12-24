@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from purrcy.background_tasks import BackgroundTaskCapacityError, BackgroundTaskManager
 from purrcy.contracts import NotificationUrgency
 from purrcy.db import Database
+from purrcy.timestamps import default_routine_timezone
 from purrcy.traces import sanitize_text
 
 logger = logging.getLogger(__name__)
@@ -35,7 +36,7 @@ class RoutineDefinition(BaseModel):
 
     name: str = Field(min_length=1, max_length=80)
     brief: str = Field(min_length=1, max_length=4000)
-    timezone: str = Field(default="UTC", min_length=1, max_length=100)
+    timezone: str = Field(default_factory=default_routine_timezone, min_length=1, max_length=100)
     cron: str | None = Field(default=None, max_length=120)
     interval_minutes: int | None = Field(
         default=None, ge=_MIN_INTERVAL_MINUTES, le=525600, strict=True

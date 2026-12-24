@@ -17,6 +17,7 @@ from purrcy.contracts import MemoryEntryItem, RollingSummaryResponse
 from purrcy.db import Database
 from purrcy.deps import LLMRouter
 from purrcy.tier2_memory import format_memory_for_prompt
+from purrcy.timestamps import format_local_timestamp, stamp_message
 from purrcy.traces import StructuredTraceLogger, sanitize_text
 
 DEFAULT_MAX_INPUT_TOKENS = 32_000
@@ -31,7 +32,8 @@ _SUMMARIZATION_SYSTEM_PROMPT = (
     "You maintain a concise Rolling Summary of an ongoing personal assistant conversation. "
     "Fold the previous Rolling Summary (if provided) together with the new conversation turns "
     "into a single coherent narrative digest under ~600 tokens. Preserve key facts, ongoing "
-    "projects, decisions, preferences, and open threads. Omit filler, greetings, and any "
+    "projects, decisions, preferences, open threads, and relevant dates or timeframes when "
+    "summarizing events or plans. Omit filler, greetings, and any "
     "secrets, passwords, or API keys. Return only the updated summary text."
 )
 
@@ -45,6 +47,8 @@ class CompletedTurnPair:
     assistant_seq: int
     user_content: str
     assistant_content: str
+    user_created_at: str = ""
+    assistant_segments: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,14 +105,28 @@ def compute_tier1_budget(
     return min(remaining // 2, MAX_TIER1_HISTORY_TOKENS)
 
 
+def _format_stamped_user(turn: CompletedTurnPair) -> str:
+    return stamp_message(turn.user_content, turn.user_created_at)
+
+
+def _format_stamped_assistant(turn: CompletedTurnPair) -> str:
+    if turn.assistant_segments:
+        stamped_parts = [
+            stamp_message(text, created_at) for created_at, text in turn.assistant_segments if text
+        ]
+        if stamped_parts:
+            return "\n\n".join(stamped_parts)
+    return turn.assistant_content
+
+
 def _pair_completed_turns(
     rows: list[Any],
     *,
     min_assistant_seq: int | None = None,
 ) -> list[CompletedTurnPair]:
     """Group timeline_messages rows into atomic (user, assistant) CompletedTurnPairs."""
-    grouped_user: dict[str, tuple[int, str]] = {}
-    grouped_assistant: dict[str, list[tuple[int, str]]] = {}
+    grouped_user: dict[str, tuple[int, str, str]] = {}
+    grouped_assistant: dict[str, list[tuple[int, str, str]]] = {}
     order: list[str] = []
     seen: set[str] = set()
     for row in rows:
@@ -116,14 +134,18 @@ def _pair_completed_turns(
         role = str(row["role"])
         seq = int(row["seq"])
         content = str(row["content"])
+        try:
+            created_at = str(row["created_at"])
+        except (KeyError, IndexError):
+            created_at = ""
         if tid not in seen:
             seen.add(tid)
             order.append(tid)
         if role == "user":
             if tid not in grouped_user:
-                grouped_user[tid] = (seq, content)
+                grouped_user[tid] = (seq, content, created_at)
         elif role == "assistant":
-            grouped_assistant.setdefault(tid, []).append((seq, content))
+            grouped_assistant.setdefault(tid, []).append((seq, content, created_at))
 
     turns: list[CompletedTurnPair] = []
     for tid in order:
@@ -134,9 +156,10 @@ def _pair_completed_turns(
         asst_seq = asst_rows[-1][0]
         if min_assistant_seq is not None and asst_seq <= min_assistant_seq:
             continue
-        non_empty = [text for _, text in asst_rows if text]
+        non_empty = [text for _, text, _ in asst_rows if text]
         asst_content = "\n\n".join(non_empty) if non_empty else asst_rows[-1][1]
-        user_seq, user_content = grouped_user.get(tid, (asst_seq, ""))
+        asst_segments = tuple((ts, text) for _, text, ts in asst_rows if text)
+        user_seq, user_content, user_created_at = grouped_user.get(tid, (asst_seq, "", ""))
         turns.append(
             CompletedTurnPair(
                 turn_id=tid,
@@ -144,6 +167,8 @@ def _pair_completed_turns(
                 assistant_seq=asst_seq,
                 user_content=user_content,
                 assistant_content=asst_content,
+                user_created_at=user_created_at,
+                assistant_segments=asst_segments,
             )
         )
     return turns
@@ -215,7 +240,7 @@ class Tier1ContextAssembler:
     async def _load_completed_turns_desc(self, *, exclude_turn_id: str) -> list[CompletedTurnPair]:
         cursor = await self._db.connection.execute(
             """
-            SELECT m.seq, m.message_id, m.turn_id, m.role, m.content
+            SELECT m.seq, m.message_id, m.turn_id, m.role, m.content, m.created_at
             FROM timeline_messages m
             INNER JOIN turns t ON t.turn_id = m.turn_id
             WHERE t.status IN ('completed', 'backgrounded')
@@ -278,14 +303,15 @@ class Tier1ContextAssembler:
                     "turn_id": row["turn_id"],
                     "role": row["role"],
                     "content": content,
+                    "created_at": str(row["created_at"]),
                 }
             )
         return _pair_completed_turns(enriched)
 
-    async def _load_active_user_content(self, turn_id: str) -> str:
+    async def _load_active_user_message(self, turn_id: str) -> tuple[str, str]:
         cursor = await self._db.connection.execute(
             """
-            SELECT content
+            SELECT content, created_at
             FROM timeline_messages
             WHERE turn_id = ? AND role = 'user'
             ORDER BY seq ASC
@@ -295,7 +321,18 @@ class Tier1ContextAssembler:
         )
         row = await cursor.fetchone()
         await cursor.close()
-        return "" if row is None else str(row["content"])
+        if row is None:
+            return "", ""
+        return str(row["content"]), str(row["created_at"])
+
+    async def _load_turn_started_at(self, turn_id: str) -> str:
+        cursor = await self._db.connection.execute(
+            "SELECT started_at FROM turns WHERE turn_id = ? LIMIT 1",
+            (turn_id,),
+        )
+        row = await cursor.fetchone()
+        await cursor.close()
+        return "" if row is None else str(row["started_at"])
 
     async def assemble(
         self,
@@ -313,8 +350,15 @@ class Tier1ContextAssembler:
         max_input_tokens = resolve_max_input_tokens(model_id)
 
         rolling_summary = await self._load_rolling_summary_text()
-        active_user_content = await self._load_active_user_content(active_turn_id)
-        effective_user_prompt = active_user_content or (synthetic_user_prompt or "").strip()
+        active_user_content, active_user_created_at = await self._load_active_user_message(
+            active_turn_id
+        )
+        raw_user_prompt = active_user_content or (synthetic_user_prompt or "").strip()
+        if raw_user_prompt:
+            prompt_ts = active_user_created_at or await self._load_turn_started_at(active_turn_id)
+            effective_user_prompt = stamp_message(raw_user_prompt, prompt_ts)
+        else:
+            effective_user_prompt = ""
         cleaned_bg_context = (background_context_block or "").strip()
 
         prefix_messages: list[dict[str, Any]] = [
@@ -380,14 +424,16 @@ class Tier1ContextAssembler:
         )
 
         completed_desc = await self._load_completed_turns_desc(exclude_turn_id=active_turn_id)
-        selected_desc: list[CompletedTurnPair] = []
+        selected_desc: list[tuple[str, str]] = []
         used_tier1_tokens = 0
 
         for turn in completed_desc:
-            msg_count = 2 if turn.user_content else 1
+            stamped_user = _format_stamped_user(turn)
+            stamped_assistant = _format_stamped_assistant(turn)
+            msg_count = 2 if stamped_user else 1
             turn_tokens = (
-                (estimate_tokens(turn.user_content, model_id) if turn.user_content else 0)
-                + estimate_tokens(turn.assistant_content, model_id)
+                (estimate_tokens(stamped_user, model_id) if stamped_user else 0)
+                + estimate_tokens(stamped_assistant, model_id)
                 + msg_count * _PER_MESSAGE_TOKEN_OVERHEAD
             )
             if (
@@ -395,14 +441,14 @@ class Tier1ContextAssembler:
                 and used_tier1_tokens + turn_tokens > tier1_budget
             ):
                 break
-            selected_desc.append(turn)
+            selected_desc.append((stamped_user, stamped_assistant))
             used_tier1_tokens += turn_tokens
 
         history_messages: list[dict[str, Any]] = []
-        for turn in reversed(selected_desc):
-            if turn.user_content:
-                history_messages.append({"role": "user", "content": turn.user_content})
-            history_messages.append({"role": "assistant", "content": turn.assistant_content})
+        for stamped_user, stamped_assistant in reversed(selected_desc):
+            if stamped_user:
+                history_messages.append({"role": "user", "content": stamped_user})
+            history_messages.append({"role": "assistant", "content": stamped_assistant})
 
         messages = [*prefix_messages, *history_messages]
         if cleaned_bg_context:
@@ -443,8 +489,18 @@ def _format_chunk_transcript(turns: list[CompletedTurnPair]) -> str:
     lines: list[str] = []
     for idx, turn in enumerate(turns, start=1):
         if turn.user_content:
-            lines.append(f"Turn {idx} User: {turn.user_content}")
-        lines.append(f"Turn {idx} Assistant: {turn.assistant_content}")
+            user_ts = format_local_timestamp(turn.user_created_at)
+            user_label = f"Turn {idx} User {user_ts}" if user_ts else f"Turn {idx} User"
+            lines.append(f"{user_label}: {turn.user_content}")
+        if turn.assistant_segments:
+            for seg_ts, seg_text in turn.assistant_segments:
+                asst_ts = format_local_timestamp(seg_ts)
+                asst_label = (
+                    f"Turn {idx} Assistant {asst_ts}" if asst_ts else f"Turn {idx} Assistant"
+                )
+                lines.append(f"{asst_label}: {seg_text}")
+        else:
+            lines.append(f"Turn {idx} Assistant: {turn.assistant_content}")
     return "\n".join(lines)
 
 
@@ -600,7 +656,7 @@ class RollingSummaryService:
     ) -> list[CompletedTurnPair]:
         cursor = await self._db.connection.execute(
             """
-            SELECT m.seq, m.turn_id, m.role, m.content
+            SELECT m.seq, m.turn_id, m.role, m.content, m.created_at
             FROM timeline_messages m
             INNER JOIN turns t ON t.turn_id = m.turn_id
             WHERE t.status IN ('completed', 'backgrounded')

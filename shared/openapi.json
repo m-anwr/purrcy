@@ -3056,7 +3056,6 @@
             "type": "string"
           },
           "timezone": {
-            "default": "UTC",
             "maxLength": 100,
             "minLength": 1,
             "title": "Timezone",
@@ -3274,7 +3273,8 @@
               "providers",
               "model",
               "autonomy",
-              "push"
+              "push",
+              "timezone"
             ],
             "title": "Scope",
             "type": "string"
@@ -3614,6 +3614,64 @@
           "has_more"
         ],
         "title": "TimelineResponse",
+        "type": "object"
+      },
+      "TimezoneSettingsResponse": {
+        "properties": {
+          "current_local_time": {
+            "title": "Current Local Time",
+            "type": "string"
+          },
+          "effective_timezone": {
+            "title": "Effective Timezone",
+            "type": "string"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "effective_timezone",
+          "current_local_time"
+        ],
+        "title": "TimezoneSettingsResponse",
+        "type": "object"
+      },
+      "TimezoneSettingsUpdateRequest": {
+        "properties": {
+          "timezone": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          }
+        },
+        "title": "TimezoneSettingsUpdateRequest",
         "type": "object"
       },
       "TokenDeltaEvent": {
@@ -6383,6 +6441,76 @@
           }
         ],
         "summary": "Update Model Settings",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/settings/timezone": {
+      "get": {
+        "operationId": "getTimezoneSettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimezoneSettingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Timezone Settings",
+        "tags": [
+          "settings"
+        ]
+      },
+      "put": {
+        "operationId": "updateTimezoneSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TimezoneSettingsUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimezoneSettingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Timezone Settings",
         "tags": [
           "settings"
         ]

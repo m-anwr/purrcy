@@ -642,7 +642,7 @@ watch(open, async (isOpen) => {
                 Devices &amp; Host
               </h2>
               <p class="text-xs text-muted">
-                Live Host Node diagnostics, Quick Tunnel URL updates, and Paired Devices.
+                Time zone, notifications, Paired Devices, and Host Node connection &amp; diagnostics.
               </p>
             </div>
 
@@ -660,9 +660,13 @@ watch(open, async (isOpen) => {
             </div>
 
             <template v-else>
+              <TimezoneSettingsCard
+                :active-host-url="activeHostUrl"
+                :authorized-fetch="authorizedFetch"
+              />
               <PushNotificationsCard
                 :active-host-url="activeHostUrl"
-                :authorized-fetch="(hostUrl: string, path: string, init?: RequestInit) => client.authorizedFetch(hostUrl, path, init)"
+                :authorized-fetch="authorizedFetch"
               />
               <DevicesHostSettings
                 :active-host-url="activeHostUrl"

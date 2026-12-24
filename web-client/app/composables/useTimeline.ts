@@ -7,7 +7,7 @@ import {
 export interface UseTimelineOptions {
   onRestoreComposerDraft?: (text: string) => void
   onClearRestoredDraft?: (expectedText: string) => void
-  onSettingsUpdated?: (scope: 'providers' | 'model' | 'autonomy' | 'push') => void
+  onSettingsUpdated?: (scope: 'providers' | 'model' | 'autonomy' | 'push' | 'timezone') => void
 }
 
 interface PurrcyWindowOverrides extends Window {

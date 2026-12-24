@@ -671,9 +671,20 @@ class TestAgentTaskIterationCapAndMemoryIsolation:
             enqueued_turn_ids: list[str] = []
             orig_enqueue = app.state.tier2_extractor.enqueue
 
-            def _spy_enqueue(*, turn_id: str, user_text: str, assistant_text: str) -> None:
+            def _spy_enqueue(
+                *,
+                turn_id: str,
+                user_text: str,
+                assistant_text: str,
+                turn_timestamp: str | None = None,
+            ) -> None:
                 enqueued_turn_ids.append(turn_id)
-                orig_enqueue(turn_id=turn_id, user_text=user_text, assistant_text=assistant_text)
+                orig_enqueue(
+                    turn_id=turn_id,
+                    user_text=user_text,
+                    assistant_text=assistant_text,
+                    turn_timestamp=turn_timestamp,
+                )
 
             app.state.tier2_extractor.enqueue = _spy_enqueue
 

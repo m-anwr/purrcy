@@ -24,6 +24,7 @@ from purrcy.mcp_client import (
     McpToolCallResult,
 )
 from purrcy.paths import resolve_paths
+from purrcy.timestamps import TIMESTAMP_PREFIX_RE, strip_leading_timestamp
 from purrcy.tools import LocalToolRunner, tool_stage_label
 from purrcy.turns import TurnOrchestrator
 from purrcy.ws import ConnectionManager
@@ -249,7 +250,8 @@ def test_history_placeholder_for_assistant_message_with_text_and_attachment(
             _send(ws, "hist-2", "What did you show?", [])
 
     second_turn_assistants = [m for m in router.stream_messages[-1] if m["role"] == "assistant"]
-    assert second_turn_assistants[0]["content"] == (
+    assert TIMESTAMP_PREFIX_RE.match(second_turn_assistants[0]["content"])
+    assert strip_leading_timestamp(second_turn_assistants[0]["content"]) == (
         "Here is your chart! [1 image attachment(s) omitted]"
     )
 
@@ -714,24 +716,34 @@ def test_image_only_turn_first_and_followup_and_history_placeholder(tmp_path: Pa
         assert str(turn1_parts[0]["text"]).strip() != ""
         assert str(turn1_parts[1]["image_url"]["url"]).startswith("data:image/jpeg;base64,")
 
-        # Turn 2: history for Turn 1 has clean placeholder with NO leading space
+        # Turn 2: history for Turn 1 has clean placeholder with NO extra leading space after stamp
         turn2_users = [m for m in router.stream_messages[1] if m["role"] == "user"]
-        assert turn2_users[0]["content"] == "[1 image attachment(s) omitted]"
+        assert TIMESTAMP_PREFIX_RE.match(turn2_users[0]["content"])
+        assert strip_leading_timestamp(turn2_users[0]["content"]) == (
+            "[1 image attachment(s) omitted]"
+        )
 
         # Turn 3 (follow-up image-only): images MUST be on a fresh user message, NOT on Turn 2's
         turn3_users = [m for m in router.stream_messages[2] if m["role"] == "user"]
         assert len(turn3_users) == 3
-        assert turn3_users[1]["content"] == "Thanks, next question."
+        assert TIMESTAMP_PREFIX_RE.match(turn3_users[1]["content"])
+        assert strip_leading_timestamp(turn3_users[1]["content"]) == "Thanks, next question."
         assert isinstance(turn3_users[2]["content"], list)
         turn3_parts = cast(list[dict[str, Any]], turn3_users[2]["content"])
         assert turn3_parts[0]["type"] == "text"
         assert str(turn3_parts[0]["text"]).strip() != ""
         assert str(turn3_parts[1]["image_url"]["url"]).startswith("data:image/jpeg;base64,")
 
-        # Turn 4: both image-only Turns appear cleanly in history without leading spaces
+        # Turn 4: both image-only Turns appear cleanly in history without extra leading spaces
         turn4_users = [m for m in router.stream_messages[3] if m["role"] == "user"]
-        assert turn4_users[0]["content"] == "[1 image attachment(s) omitted]"
-        assert turn4_users[2]["content"] == "[1 image attachment(s) omitted]"
+        assert TIMESTAMP_PREFIX_RE.match(turn4_users[0]["content"])
+        assert strip_leading_timestamp(turn4_users[0]["content"]) == (
+            "[1 image attachment(s) omitted]"
+        )
+        assert TIMESTAMP_PREFIX_RE.match(turn4_users[2]["content"])
+        assert strip_leading_timestamp(turn4_users[2]["content"]) == (
+            "[1 image attachment(s) omitted]"
+        )
 
         # Timeline persistence stores content == "" for image-only user messages
         timeline = client.get("/api/timeline", headers=headers).json()
