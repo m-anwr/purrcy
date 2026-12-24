@@ -137,10 +137,19 @@ function formatAttachmentDate(iso: string): string {
 
 async function openLibraryAttachment(att: AttachmentLibraryItem): Promise<void> {
   if (!props.loadAttachmentBlob) return
+  if ((att.kind ?? 'image') === 'image') {
+    const cachedUrl = imageThumbUrls.value[att.attachment_id]
+    if (cachedUrl) {
+      drawerOpen.value = false
+      emit('openImage', cachedUrl, att.attachment_id)
+      return
+    }
+  }
   const blob = await props.loadAttachmentBlob(att.attachment_id)
   if (!blob) return
   const url = URL.createObjectURL(blob)
   if ((att.kind ?? 'image') === 'image') {
+    drawerOpen.value = false
     emit('openImage', url, att.attachment_id)
     return
   }
