@@ -39,6 +39,7 @@ from purrcy.contracts import (
     PushSettingsResponse,
     PushSettingsUpdateRequest,
     PushVapidKeyResponse,
+    ReminderRecord,
     TimelineMessageItem,
 )
 from purrcy.db import Database
@@ -444,11 +445,13 @@ class PushService:
             if notification.urgency != "urgent" and self._in_quiet_hours(settings):
                 return 0
             self._prune_rate_window()
-            if len(self._send_times) >= settings.rate_limit_per_hour:
+            bypass_rate_cap = notification.source == "reminder" and notification.urgency == "urgent"
+            if not bypass_rate_cap and len(self._send_times) >= settings.rate_limit_per_hour:
                 self._note_overflow()
                 return 0
             self._dedupe[notification.dedupe_key] = now_mono
-            self._send_times.append(now_mono)
+            if not bypass_rate_cap:
+                self._send_times.append(now_mono)
 
         payload = notification.model_dump_json()
         transport = self._transport
@@ -570,7 +573,10 @@ class PushService:
         except Exception:
             logger.exception("Web Push unavailable; skipping Notification")
             return None
-        effective_body = body if settings.detail == "full" else PRIVATE_BODY
+        private_body = (
+            "You have a reminder from Purrcy." if source == "reminder" else PRIVATE_BODY
+        )
+        effective_body = body if settings.detail == "full" else private_body
         return Notification.model_validate(
             {
                 "source": source,
@@ -682,6 +688,20 @@ class PushService:
             urgency="urgent",
             ttl_seconds=86400,
             dedupe_key=f"task:{task_id}",
+        )
+        if notification is not None:
+            await self.deliver(notification)
+
+    async def notify_reminder_due(self, reminder: ReminderRecord) -> None:
+        notification = await self._build(
+            source="reminder",
+            title="Reminder",
+            body=reminder.title,
+            ref=reminder.id,
+            tag=f"reminder:{reminder.id}",
+            urgency=reminder.priority,
+            ttl_seconds=86400,
+            dedupe_key=f"reminder:{reminder.id}:{reminder.effective_at or ''}",
         )
         if notification is not None:
             await self.deliver(notification)

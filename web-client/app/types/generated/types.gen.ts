@@ -1092,7 +1092,7 @@ export type Notification = {
     /**
      * Source
      */
-    source: 'approval' | 'turn' | 'task_failure' | 'routine' | 'test';
+    source: 'approval' | 'turn' | 'task_failure' | 'routine' | 'reminder' | 'test';
     /**
      * Tag
      */
@@ -1578,6 +1578,266 @@ export type RefreshRequest = {
 };
 
 /**
+ * ReminderCardItem
+ */
+export type ReminderCardItem = {
+    /**
+     * Action
+     */
+    action?: 'created' | 'updated' | 'completed' | 'snoozed' | 'deleted' | 'offer';
+    /**
+     * Kind
+     */
+    kind: 'confirmation' | 'offer';
+    /**
+     * Notes
+     */
+    notes?: string;
+    /**
+     * Priority
+     */
+    priority?: 'urgent' | 'normal';
+    /**
+     * Recurrence
+     */
+    recurrence?: ('daily' | 'weekly' | 'monthly') | null;
+    /**
+     * Remind At
+     */
+    remind_at?: string | null;
+    /**
+     * Reminder Id
+     */
+    reminder_id?: string | null;
+    /**
+     * Title
+     */
+    title: string;
+};
+
+/**
+ * ReminderCompleteRequest
+ */
+export type ReminderCompleteRequest = {
+    /**
+     * Status
+     */
+    status?: 'done' | 'dismissed';
+};
+
+/**
+ * ReminderCreateRequest
+ */
+export type ReminderCreateRequest = {
+    /**
+     * Notes
+     */
+    notes?: string;
+    /**
+     * Priority
+     */
+    priority?: 'urgent' | 'normal';
+    /**
+     * Recurrence
+     */
+    recurrence?: ('daily' | 'weekly' | 'monthly') | null;
+    /**
+     * Remind At
+     */
+    remind_at?: string | null;
+    /**
+     * Source
+     */
+    source?: 'user' | 'assistant' | 'routine';
+    /**
+     * Title
+     */
+    title: string;
+};
+
+/**
+ * ReminderDeleteResponse
+ */
+export type ReminderDeleteResponse = {
+    /**
+     * Deleted
+     */
+    deleted?: boolean;
+    /**
+     * Id
+     */
+    id: string;
+};
+
+/**
+ * ReminderDeletedEvent
+ */
+export type ReminderDeletedEvent = {
+    /**
+     * Reminder Id
+     */
+    reminder_id: string;
+    /**
+     * Type
+     */
+    type: 'reminder.deleted';
+};
+
+/**
+ * ReminderFiredEvent
+ */
+export type ReminderFiredEvent = {
+    reminder: ReminderRecord;
+    /**
+     * Type
+     */
+    type: 'reminder.fired';
+};
+
+/**
+ * ReminderListResponse
+ */
+export type ReminderListResponse = {
+    /**
+     * Due Count
+     */
+    due_count?: number;
+    /**
+     * Open
+     */
+    open?: Array<ReminderRecord>;
+    /**
+     * Recent Completed
+     */
+    recent_completed?: Array<ReminderRecord>;
+};
+
+/**
+ * ReminderRecord
+ */
+export type ReminderRecord = {
+    /**
+     * Completed At
+     */
+    completed_at?: string | null;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Effective At
+     */
+    effective_at?: string | null;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Last Fired At
+     */
+    last_fired_at?: string | null;
+    /**
+     * Notes
+     */
+    notes?: string;
+    /**
+     * Priority
+     */
+    priority?: 'urgent' | 'normal';
+    /**
+     * Recurrence
+     */
+    recurrence?: ('daily' | 'weekly' | 'monthly') | null;
+    /**
+     * Remind At
+     */
+    remind_at?: string | null;
+    /**
+     * Snoozed Until
+     */
+    snoozed_until?: string | null;
+    /**
+     * Source
+     */
+    source?: 'user' | 'assistant' | 'routine';
+    /**
+     * Source Ref
+     */
+    source_ref?: string | null;
+    /**
+     * Status
+     */
+    status?: 'open' | 'done' | 'dismissed';
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Updated At
+     */
+    updated_at: string;
+};
+
+/**
+ * ReminderSnoozeRequest
+ */
+export type ReminderSnoozeRequest = {
+    /**
+     * Minutes
+     */
+    minutes?: number | null;
+    /**
+     * Until
+     */
+    until?: string | null;
+};
+
+/**
+ * ReminderUpdateRequest
+ */
+export type ReminderUpdateRequest = {
+    /**
+     * Clear Recurrence
+     */
+    clear_recurrence?: boolean;
+    /**
+     * Clear Remind At
+     */
+    clear_remind_at?: boolean;
+    /**
+     * Notes
+     */
+    notes?: string | null;
+    /**
+     * Priority
+     */
+    priority?: ('urgent' | 'normal') | null;
+    /**
+     * Recurrence
+     */
+    recurrence?: ('daily' | 'weekly' | 'monthly') | null;
+    /**
+     * Remind At
+     */
+    remind_at?: string | null;
+    /**
+     * Title
+     */
+    title?: string | null;
+};
+
+/**
+ * ReminderUpdatedEvent
+ */
+export type ReminderUpdatedEvent = {
+    reminder: ReminderRecord;
+    /**
+     * Type
+     */
+    type: 'reminder.updated';
+};
+
+/**
  * RollingSummaryResponse
  */
 export type RollingSummaryResponse = {
@@ -1613,6 +1873,11 @@ export type RoutineEnabledRequest = {
  * RoutineSnapshot
  */
 export type RoutineSnapshot = {
+    /**
+     * Allow Reminders
+     * Optional opt-in granting this Routine permission to call reminder_upsert to schedule or update idempotent Purrcy Reminders.
+     */
+    allow_reminders?: boolean;
     /**
      * Allowed Commands
      * Optional shell command prefixes pre-approved for this Routine alone (for example ['gh pr list']). Evaluated per pipeline or chain segment alongside built-in safe commands and ADR-0011's hard floor.
@@ -1737,7 +2002,13 @@ export type ServerEvent = ({
     type: 'pong';
 } & PongEvent) | ({
     type: 'settings.updated';
-} & SettingsUpdatedEvent);
+} & SettingsUpdatedEvent) | ({
+    type: 'reminder.updated';
+} & ReminderUpdatedEvent) | ({
+    type: 'reminder.deleted';
+} & ReminderDeletedEvent) | ({
+    type: 'reminder.fired';
+} & ReminderFiredEvent);
 
 /**
  * SessionSnapshotEvent
@@ -1751,6 +2022,10 @@ export type SessionSnapshotEvent = {
      * Buffered Text
      */
     buffered_text?: string | null;
+    /**
+     * Due Reminders
+     */
+    due_reminders?: Array<ReminderRecord>;
     /**
      * Latest Seq
      */
@@ -1912,6 +2187,10 @@ export type TimelineMessageEvent = {
      */
     message_id: string;
     /**
+     * Reminder Cards
+     */
+    reminder_cards?: Array<ReminderCardItem>;
+    /**
      * Role
      */
     role: 'user' | 'assistant';
@@ -1957,6 +2236,10 @@ export type TimelineMessageItem = {
      * Message Id
      */
     message_id: string;
+    /**
+     * Reminder Cards
+     */
+    reminder_cards?: Array<ReminderCardItem>;
     /**
      * Role
      */
@@ -3371,6 +3654,197 @@ export type GetPushVapidKeyResponses = {
 };
 
 export type GetPushVapidKeyResponse = GetPushVapidKeyResponses[keyof GetPushVapidKeyResponses];
+
+export type ListRemindersData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/reminders';
+};
+
+export type ListRemindersResponses = {
+    /**
+     * Successful Response
+     */
+    200: ReminderListResponse;
+};
+
+export type ListRemindersResponse = ListRemindersResponses[keyof ListRemindersResponses];
+
+export type CreateReminderData = {
+    body: ReminderCreateRequest;
+    path?: never;
+    query?: never;
+    url: '/api/reminders';
+};
+
+export type CreateReminderErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CreateReminderError = CreateReminderErrors[keyof CreateReminderErrors];
+
+export type CreateReminderResponses = {
+    /**
+     * Successful Response
+     */
+    201: ReminderRecord;
+};
+
+export type CreateReminderResponse = CreateReminderResponses[keyof CreateReminderResponses];
+
+export type DeleteReminderData = {
+    body?: never;
+    path: {
+        /**
+         * Reminder Id
+         */
+        reminder_id: string;
+    };
+    query?: never;
+    url: '/api/reminders/{reminder_id}';
+};
+
+export type DeleteReminderErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DeleteReminderError = DeleteReminderErrors[keyof DeleteReminderErrors];
+
+export type DeleteReminderResponses = {
+    /**
+     * Successful Response
+     */
+    200: ReminderDeleteResponse;
+};
+
+export type DeleteReminderResponse = DeleteReminderResponses[keyof DeleteReminderResponses];
+
+export type UpdateReminderData = {
+    body: ReminderUpdateRequest;
+    path: {
+        /**
+         * Reminder Id
+         */
+        reminder_id: string;
+    };
+    query?: never;
+    url: '/api/reminders/{reminder_id}';
+};
+
+export type UpdateReminderErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type UpdateReminderError = UpdateReminderErrors[keyof UpdateReminderErrors];
+
+export type UpdateReminderResponses = {
+    /**
+     * Successful Response
+     */
+    200: ReminderRecord;
+};
+
+export type UpdateReminderResponse = UpdateReminderResponses[keyof UpdateReminderResponses];
+
+export type CompleteReminderData = {
+    body: ReminderCompleteRequest;
+    path: {
+        /**
+         * Reminder Id
+         */
+        reminder_id: string;
+    };
+    query?: never;
+    url: '/api/reminders/{reminder_id}/complete';
+};
+
+export type CompleteReminderErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CompleteReminderError = CompleteReminderErrors[keyof CompleteReminderErrors];
+
+export type CompleteReminderResponses = {
+    /**
+     * Successful Response
+     */
+    200: ReminderRecord;
+};
+
+export type CompleteReminderResponse = CompleteReminderResponses[keyof CompleteReminderResponses];
+
+export type ReopenReminderData = {
+    body?: never;
+    path: {
+        /**
+         * Reminder Id
+         */
+        reminder_id: string;
+    };
+    query?: never;
+    url: '/api/reminders/{reminder_id}/reopen';
+};
+
+export type ReopenReminderErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ReopenReminderError = ReopenReminderErrors[keyof ReopenReminderErrors];
+
+export type ReopenReminderResponses = {
+    /**
+     * Successful Response
+     */
+    200: ReminderRecord;
+};
+
+export type ReopenReminderResponse = ReopenReminderResponses[keyof ReopenReminderResponses];
+
+export type SnoozeReminderData = {
+    body: ReminderSnoozeRequest;
+    path: {
+        /**
+         * Reminder Id
+         */
+        reminder_id: string;
+    };
+    query?: never;
+    url: '/api/reminders/{reminder_id}/snooze';
+};
+
+export type SnoozeReminderErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type SnoozeReminderError = SnoozeReminderErrors[keyof SnoozeReminderErrors];
+
+export type SnoozeReminderResponses = {
+    /**
+     * Successful Response
+     */
+    200: ReminderRecord;
+};
+
+export type SnoozeReminderResponse = SnoozeReminderResponses[keyof SnoozeReminderResponses];
 
 export type ListRoutinesData = {
     body?: never;

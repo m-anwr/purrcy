@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { AttachmentItem } from '../types/generated/types.gen'
+import type { AttachmentItem, ReminderCardItem } from '../types/generated/types.gen'
 import { useSpeech } from '../composables/useSpeech'
 import { CHAT_MARKDOWN_OPTIONS, CHAT_MARKDOWN_PLUGINS } from '../utils/chatMarkdown'
 import AttachmentThumb from './AttachmentThumb.vue'
@@ -18,6 +18,7 @@ const props = withDefaults(
     canDeleteAttachment?: boolean
     deletingAttachmentIds?: string[]
     attachmentDeleteErrors?: Record<string, string>
+    reminderCards?: ReminderCardItem[]
   }>(),
   {
     seq: null,
@@ -28,6 +29,7 @@ const props = withDefaults(
     canDeleteAttachment: false,
     deletingAttachmentIds: () => [],
     attachmentDeleteErrors: () => ({}),
+    reminderCards: () => [],
   },
 )
 
@@ -35,7 +37,33 @@ const emit = defineEmits<{
   inspectTrace: [turnId: string]
   openImage: [url: string, attachmentId: string]
   deleteAttachment: [attachmentId: string]
+  acceptReminderOffer: [card: ReminderCardItem]
+  undoReminder: [reminderId: string]
+  editReminder: [reminderId: string]
 }>()
+
+const offerCardStates = ref<Record<number, 'accepted' | 'dismissed'>>({})
+
+function formatReminderCardTime(iso: string | null | undefined): string {
+  if (!iso) return 'Undated'
+  const dt = new Date(iso)
+  if (Number.isNaN(dt.getTime())) return iso
+  return dt.toLocaleString([], {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+function acceptOffer(idx: number, card: ReminderCardItem): void {
+  offerCardStates.value = { ...offerCardStates.value, [idx]: 'accepted' }
+  emit('acceptReminderOffer', card)
+}
+
+function dismissOffer(idx: number): void {
+  offerCardStates.value = { ...offerCardStates.value, [idx]: 'dismissed' }
+}
 
 const visibleAttachmentDeleteError = computed(() => {
   for (const att of props.attachments) {
@@ -217,6 +245,95 @@ function handleToggleSpeech(): void {
         >
           Attachment removed
         </p>
+
+        <!-- Compact inline Reminder confirmation & proactive offer cards -->
+        <div
+          v-if="reminderCards.length > 0"
+          data-testid="timeline-reminder-cards"
+          class="mt-2.5 flex flex-col gap-2"
+          @click.stop
+        >
+          <template
+            v-for="(card, idx) in reminderCards"
+            :key="`${card.kind}-${card.reminder_id ?? idx}-${card.title}`"
+          >
+            <div
+              v-if="!(card.kind === 'offer' && offerCardStates[idx] === 'dismissed')"
+              :data-testid="card.kind === 'offer' ? 'reminder-offer-card' : 'reminder-confirmation-card'"
+              class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-default bg-elevated/60 px-3 py-2 text-xs"
+            >
+              <div class="flex min-w-0 items-center gap-2">
+                <UIcon
+                  :name="card.kind === 'offer' ? 'i-lucide-bell-plus' : 'i-lucide-bell-check'"
+                  class="size-4 shrink-0 text-primary"
+                />
+                <div class="min-w-0">
+                  <p class="truncate font-semibold text-highlighted">
+                    {{ card.title }}
+                  </p>
+                  <p class="truncate text-[11px] text-muted">
+                    {{ formatReminderCardTime(card.remind_at) }}
+                    <span v-if="card.recurrence"> · Repeats {{ card.recurrence }}</span>
+                  </p>
+                </div>
+              </div>
+
+              <div class="flex shrink-0 items-center gap-1.5">
+                <template v-if="card.kind === 'offer'">
+                  <span
+                    v-if="offerCardStates[idx] === 'accepted'"
+                    data-testid="reminder-offer-added"
+                    class="font-medium text-success"
+                  >
+                    Added
+                  </span>
+                  <template v-else>
+                    <UButton
+                      size="xs"
+                      color="primary"
+                      variant="soft"
+                      data-testid="reminder-offer-add"
+                      @click="acceptOffer(idx, card)"
+                    >
+                      Add
+                    </UButton>
+                    <UButton
+                      size="xs"
+                      color="neutral"
+                      variant="ghost"
+                      data-testid="reminder-offer-dismiss"
+                      @click="dismissOffer(idx)"
+                    >
+                      Dismiss
+                    </UButton>
+                  </template>
+                </template>
+                <template v-else>
+                  <UButton
+                    v-if="card.reminder_id && card.action === 'created'"
+                    size="xs"
+                    color="neutral"
+                    variant="ghost"
+                    data-testid="reminder-confirm-undo"
+                    @click="emit('undoReminder', card.reminder_id)"
+                  >
+                    Undo
+                  </UButton>
+                  <UButton
+                    v-if="card.reminder_id && card.action !== 'deleted'"
+                    size="xs"
+                    color="neutral"
+                    variant="soft"
+                    data-testid="reminder-confirm-edit"
+                    @click="emit('editReminder', card.reminder_id)"
+                  >
+                    Edit
+                  </UButton>
+                </template>
+              </div>
+            </div>
+          </template>
+        </div>
       </div>
 
       <div

@@ -1,3 +1,9 @@
+import type {
+  ReminderDeletedEvent,
+  ReminderFiredEvent,
+  ReminderRecord,
+  ReminderUpdatedEvent,
+} from '~/types/generated/types.gen'
 import { preloadMascotAssets } from '~/utils/mascot'
 import {
   RealtimeSession,
@@ -8,6 +14,8 @@ export interface UseTimelineOptions {
   onRestoreComposerDraft?: (text: string) => void
   onClearRestoredDraft?: (expectedText: string) => void
   onSettingsUpdated?: (scope: 'providers' | 'model' | 'autonomy' | 'push' | 'timezone') => void
+  onReminderEvent?: (event: ReminderUpdatedEvent | ReminderDeletedEvent | ReminderFiredEvent) => void
+  onDueRemindersSnapshot?: (reminders: ReminderRecord[]) => void
 }
 
 interface PurrcyWindowOverrides extends Window {
@@ -41,6 +49,8 @@ export function useTimeline(options: UseTimelineOptions = {}) {
     onRestoreComposerDraft: options.onRestoreComposerDraft,
     onClearRestoredDraft: options.onClearRestoredDraft,
     onSettingsUpdated: options.onSettingsUpdated,
+    onReminderEvent: options.onReminderEvent,
+    onDueRemindersSnapshot: options.onDueRemindersSnapshot,
     timers: testTimers,
   })
 

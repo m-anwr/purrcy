@@ -7,6 +7,7 @@ import type {
 } from '../types/generated/types.gen'
 import type { FetchLike } from './hostHealth'
 import { getPairingErrorHint } from './pairing'
+import { syncPushHostAccessToken } from './pushNotifications'
 
 const STORAGE_HOSTS_KEY = 'purrcy.auth.hosts'
 const STORAGE_ACTIVE_HOST_KEY = 'purrcy.auth.activeHost'
@@ -103,6 +104,7 @@ export class AuthClient {
     map[normalized] = stored
     this.writeHostMap(map)
     this.setActiveHostUrl(normalized)
+    void syncPushHostAccessToken(normalized, response.access_token, this.storage)
     return stored
   }
 
@@ -118,6 +120,7 @@ export class AuthClient {
       }
       this.writeHostMap(rest)
     }
+    void syncPushHostAccessToken(normalized, null, this.storage)
   }
 
   migrateHostUrl(

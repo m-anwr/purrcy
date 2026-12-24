@@ -242,6 +242,17 @@ class AttachmentItem(BaseModel):
     height: int | None = None
 
 
+class ReminderCardItem(BaseModel):
+    kind: Literal["confirmation", "offer"]
+    action: Literal["created", "updated", "completed", "snoozed", "deleted", "offer"] = "created"
+    reminder_id: str | None = None
+    title: str
+    notes: str = ""
+    remind_at: str | None = None
+    recurrence: Literal["daily", "weekly", "monthly"] | None = None
+    priority: Literal["urgent", "normal"] = "urgent"
+
+
 class TimelineMessageItem(BaseModel):
     seq: int
     message_id: str
@@ -252,6 +263,7 @@ class TimelineMessageItem(BaseModel):
     client_msg_id: str | None = None
     created_at: str
     attachments: list[AttachmentItem] = Field(default_factory=list[AttachmentItem])
+    reminder_cards: list[ReminderCardItem] = Field(default_factory=list[ReminderCardItem])
 
 
 class TimelineResponse(BaseModel):
@@ -484,9 +496,78 @@ class StandingApprovalRequest(BaseModel):
     value: str = Field(min_length=1, max_length=512)
 
 
+# --- Reminders (ADR-0017) ---
+
+ReminderStatus = Literal["open", "done", "dismissed"]
+ReminderRecurrence = Literal["daily", "weekly", "monthly"]
+ReminderPriority = Literal["urgent", "normal"]
+ReminderSource = Literal["user", "assistant", "routine"]
+
+
+class ReminderRecord(BaseModel):
+    id: str
+    title: str
+    notes: str = ""
+    status: ReminderStatus = "open"
+    remind_at: str | None = None
+    snoozed_until: str | None = None
+    effective_at: str | None = None
+    recurrence: ReminderRecurrence | None = None
+    priority: ReminderPriority = "urgent"
+    source: ReminderSource = "user"
+    source_ref: str | None = None
+    last_fired_at: str | None = None
+    created_at: str
+    updated_at: str
+    completed_at: str | None = None
+
+
+def _empty_reminder_list() -> list[ReminderRecord]:
+    return []
+
+
+class ReminderListResponse(BaseModel):
+    open: list[ReminderRecord] = Field(default_factory=_empty_reminder_list)
+    recent_completed: list[ReminderRecord] = Field(default_factory=_empty_reminder_list)
+    due_count: int = 0
+
+
+class ReminderCreateRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    notes: str = Field(default="", max_length=2000)
+    remind_at: str | None = None
+    recurrence: ReminderRecurrence | None = None
+    priority: ReminderPriority = "urgent"
+    source: ReminderSource = "user"
+
+
+class ReminderUpdateRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    notes: str | None = Field(default=None, max_length=2000)
+    remind_at: str | None = None
+    clear_remind_at: bool = False
+    recurrence: ReminderRecurrence | None = None
+    clear_recurrence: bool = False
+    priority: ReminderPriority | None = None
+
+
+class ReminderCompleteRequest(BaseModel):
+    status: Literal["done", "dismissed"] = "done"
+
+
+class ReminderSnoozeRequest(BaseModel):
+    minutes: int | None = Field(default=None, ge=1, le=525600)
+    until: str | None = None
+
+
+class ReminderDeleteResponse(BaseModel):
+    id: str
+    deleted: bool = True
+
+
 # --- Web Push (ADR-0014) ---
 
-NotificationSource = Literal["approval", "turn", "task_failure", "routine", "test"]
+NotificationSource = Literal["approval", "turn", "task_failure", "routine", "reminder", "test"]
 NotificationUrgency = Literal["normal", "urgent"]
 
 
@@ -743,6 +824,7 @@ class SessionSnapshotEvent(BaseModel):
     active_background_tasks: list[BackgroundTaskSnapshot] = Field(
         default_factory=_empty_background_task_list
     )
+    due_reminders: list[ReminderRecord] = Field(default_factory=_empty_reminder_list)
 
 
 class StatusUpdateEvent(BaseModel):
@@ -771,6 +853,7 @@ class TimelineMessageEvent(BaseModel):
     client_msg_id: str | None = None
     is_final: bool = True
     attachments: list[AttachmentItem] = Field(default_factory=list[AttachmentItem])
+    reminder_cards: list[ReminderCardItem] = Field(default_factory=list[ReminderCardItem])
 
 
 class ApprovalRequestEvent(PendingApprovalSnapshot):
@@ -812,6 +895,21 @@ class SettingsUpdatedEvent(BaseModel):
     scope: Literal["providers", "model", "autonomy", "push", "timezone"]
 
 
+class ReminderUpdatedEvent(BaseModel):
+    type: Literal["reminder.updated"]
+    reminder: ReminderRecord
+
+
+class ReminderDeletedEvent(BaseModel):
+    type: Literal["reminder.deleted"]
+    reminder_id: str
+
+
+class ReminderFiredEvent(BaseModel):
+    type: Literal["reminder.fired"]
+    reminder: ReminderRecord
+
+
 ServerEvent = Annotated[
     SessionSnapshotEvent
     | StatusUpdateEvent
@@ -822,7 +920,10 @@ ServerEvent = Annotated[
     | BackgroundUpdatedEvent
     | TurnErrorEvent
     | PongEvent
-    | SettingsUpdatedEvent,
+    | SettingsUpdatedEvent
+    | ReminderUpdatedEvent
+    | ReminderDeletedEvent
+    | ReminderFiredEvent,
     Field(discriminator="type"),
 ]
 

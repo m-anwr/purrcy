@@ -41,6 +41,7 @@ from purrcy.db import Database
 from purrcy.deps import LLMRouter, ToolCapableLLMRouter
 from purrcy.llm import LLMStepMetadata, LLMTextDelta, LLMToolCall
 from purrcy.mcp_client import BrowserLeaseManager
+from purrcy.reminders import ReminderService, ReminderValidationError
 from purrcy.tier2_memory import (
     DEFAULT_RETRIEVAL_TOP_K,
     DEFAULT_SCORE_THRESHOLD,
@@ -53,6 +54,7 @@ from purrcy.tools import (
     BROWSER_HANDOFF_TOOL_NAME,
     DB_OUTPUT_MAX_BYTES,
     LLM_OUTPUT_MAX_BYTES,
+    REMINDER_ROUTINE_TOOL_NAMES,
     LocalToolRunner,
     ToolExecutionResult,
     build_screenshot_user_message,
@@ -147,6 +149,7 @@ class _RunningBackgroundTask:
     routine_id: str | None = None
     routine_allowed_commands: tuple[str, ...] = ()
     routine_allowed_mcp_servers: tuple[str, ...] = ()
+    routine_allow_reminders: bool = False
 
 
 def _utc_now_iso() -> str:
@@ -303,8 +306,12 @@ class BackgroundTaskManager:
         self._trace_logger = trace_logger
         self._on_task_finished = on_task_finished
         self._on_task_failed: Callable[[str, str, str, str | None], Awaitable[None]] | None = None
+        self._reminders: ReminderService | None = None
         self._active: dict[str, _RunningBackgroundTask] = {}
         self._shutting_down = False
+
+    def set_reminders(self, reminders: ReminderService | None) -> None:
+        self._reminders = reminders
 
     def set_on_task_finished(self, callback: Callable[[], Awaitable[None]] | None) -> None:
         self._on_task_finished = callback
@@ -350,6 +357,58 @@ class BackgroundTaskManager:
     def has_capacity(self) -> bool:
         return len(self._active) < self.max_concurrent
 
+    async def _execute_routine_reminder_tool(
+        self, tool_name: str, args: dict[str, Any]
+    ) -> ToolExecutionResult:
+        started = time.monotonic()
+        if self._reminders is None:
+            msg = "Error: Reminders service is unavailable."
+            return ToolExecutionResult(
+                ok=False, exit_code=1, llm_output=msg, db_output=msg, truncated=False, duration_ms=0
+            )
+        try:
+            if tool_name == "reminder_list":
+                include_undated = bool(args.get("include_undated", True))
+                items = await self._reminders.list_open(include_undated=include_undated)
+                payload = json.dumps([item.model_dump(mode="json") for item in items], indent=2)
+            elif tool_name == "reminder_upsert":
+                record, created = await self._reminders.upsert_from_routine(
+                    source_ref=str(args.get("source_ref", "")),
+                    title=str(args.get("title", "")),
+                    notes=str(args.get("notes", "")),
+                    remind_at=(
+                        str(args["remind_at"]) if args.get("remind_at") is not None else None
+                    ),
+                    recurrence=args.get("recurrence"),
+                    priority=args.get("priority") or "normal",
+                )
+                payload = json.dumps(
+                    {"created": created, "reminder": record.model_dump(mode="json")},
+                    indent=2,
+                )
+            else:
+                raise ReminderValidationError(f"Unsupported routine reminder tool: {tool_name}")
+        except (ReminderValidationError, ValueError) as exc:
+            duration_ms = int((time.monotonic() - started) * 1000)
+            msg = f"Error: {exc}"
+            return ToolExecutionResult(
+                ok=False,
+                exit_code=1,
+                llm_output=msg,
+                db_output=msg,
+                truncated=False,
+                duration_ms=duration_ms,
+            )
+        duration_ms = int((time.monotonic() - started) * 1000)
+        return ToolExecutionResult(
+            ok=True,
+            exit_code=0,
+            llm_output=payload,
+            db_output=payload,
+            truncated=False,
+            duration_ms=duration_ms,
+        )
+
     def _is_routine_task(self, task_id: str) -> bool:
         running = self._active.get(task_id)
         return running is not None and running.routine_id is not None
@@ -359,7 +418,8 @@ class BackgroundTaskManager:
         if running is None or running.routine_id is None:
             return []
         return self._tool_runner.get_routine_tool_schemas(
-            allowed_mcp_servers=running.routine_allowed_mcp_servers
+            allowed_mcp_servers=running.routine_allowed_mcp_servers,
+            allow_reminders=running.routine_allow_reminders,
         )
 
     def _routine_tool_offered(self, task_id: str, tool_name: str) -> bool:
@@ -523,6 +583,7 @@ class BackgroundTaskManager:
         routine_source_text: str = "",
         routine_allowed_commands: Sequence[str] = (),
         routine_allowed_mcp_servers: Sequence[str] = (),
+        routine_allow_reminders: bool = False,
     ) -> BackgroundTaskSnapshot:
         """Launch an Agent Task; routine_source_text is only the owner's saved brief."""
         if self._llm_router is None:
@@ -576,6 +637,7 @@ class BackgroundTaskManager:
             routine_id=routine_id,
             routine_allowed_commands=tuple(routine_allowed_commands),
             routine_allowed_mcp_servers=tuple(routine_allowed_mcp_servers),
+            routine_allow_reminders=routine_allow_reminders,
         )
         self._active[task_id] = running
 
@@ -1438,6 +1500,11 @@ class BackgroundTaskManager:
                         else ()
                     ),
                     web_tainted=browser_context.web_tainted,
+                    allow_reminders=(
+                        running_routine.routine_allow_reminders
+                        if running_routine is not None
+                        else False
+                    ),
                 )
                 if not allowed:
                     await reject_routine_call(
@@ -1649,6 +1716,8 @@ class BackgroundTaskManager:
             tool_run_id = f"tr_{uuid4().hex[:16]}"
             if tc.name in ("background_task_list", "background_task_inspect"):
                 result = await self.execute_read_tool(tc.name, parsed_args)
+            elif tc.name in REMINDER_ROUTINE_TOOL_NAMES:
+                result = await self._execute_routine_reminder_tool(tc.name, parsed_args)
             else:
                 was_tainted = browser_context.web_tainted
                 result = await self._tool_runner.execute(

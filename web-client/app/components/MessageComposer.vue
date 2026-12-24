@@ -150,6 +150,17 @@ function triggerCameraPicker(): void {
   cameraInputEl.value?.click()
 }
 
+function focus(): void {
+  const el = textareaEl.value
+  if (!el) return
+  el.focus()
+  const end = el.value.length
+  el.setSelectionRange(end, end)
+  resizeTextarea()
+}
+
+defineExpose({ focus })
+
 function onFileInputChange(event: Event): void {
   const input = event.target as HTMLInputElement
   const files = Array.from(input.files ?? [])

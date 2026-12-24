@@ -53,7 +53,7 @@ A lightweight real-time message emitted by the **Host Node** carrying the curren
 _Avoid_: Status frame, sprite frame, activity packet
 
 **Notification**:
-A short outbound alert sent to a **Paired Device** when Purrcy needs attention or finished work while the user is away; it points at existing **Timeline** or **Approval Gate** state rather than carrying its own durable record.
+A short outbound alert sent to a **Paired Device** when Purrcy needs attention or finished work while the user is away; it points at existing **Timeline**, **Approval Gate**, or **Reminder** state rather than carrying its own durable record.
 _Avoid_: Alert, event, push message
 
 **Push Subscription**:
@@ -107,6 +107,10 @@ _Avoid_: Background process, detached job, async command
 **Routine**:
 A named, scheduled, read-focused **Agent Task** that Purrcy runs unattended to check things the user cares about using only the tools and command prefixes pre-approved at its **Approval Gate**, never pausing for runtime approval. It stays silent unless it finds something worth reporting or the user asks for a report every run.
 _Avoid_: Cron job, scheduled task, timer task
+
+**Reminder**:
+A Host-owned attention item—a timed one-off, a simple recurring prompt, or an undated open loop—that fires deterministically at its scheduled time rather than running an LLM **Turn**, and that an opted-in **Routine** may also schedule on the user's behalf.
+_Avoid_: Task, to-do, alarm, timer, event
 
 **Browser Profile**:
 Purrcy's dedicated, persistent browser data directory isolated from the user's daily personal browser, holding only cookies and authenticated sessions the user explicitly authorizes for Purrcy.
@@ -163,6 +167,10 @@ _Avoid_: Chat bubble, reply card, caption card
 **Settings Drawer**:
 The slide-over panel (a full-screen sheet on mobile) that holds all configuration, organized into Appearance, Models, Memory, Devices, Autonomy, and Extensions tabs. It opens over the live **Timeline** without disconnecting the **Host Node**.
 _Avoid_: Settings page, preferences modal, config screen
+
+**Reminders Drawer**:
+The slide-over panel (a full-screen sheet on mobile) opened from the top bar in **Chat Mode** or **Companion Mode** to browse, create, complete, snooze, or edit **Reminders** without leaving the live **Timeline**.
+_Avoid_: Task list, to-do panel, reminder modal
 
 **Device Setting**:
 A preference stored only on the current **Paired Device**—theme, **Chat Mode**/**Companion Mode** choice, and **Floating Status Stage** layout—applied immediately and never synced to the **Host Node**.

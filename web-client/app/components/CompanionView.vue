@@ -42,6 +42,7 @@ const props = withDefaults(
     loadAttachment?: (attachmentId: string) => Promise<Blob | null>
     deletingAttachmentIds?: string[]
     attachmentDeleteErrors?: Record<string, string>
+    dueReminderCount?: number
   }>(),
   {
     elapsedLabel: '',
@@ -55,12 +56,14 @@ const props = withDefaults(
     loadAttachment: undefined,
     deletingAttachmentIds: () => [],
     attachmentDeleteErrors: () => ({}),
+    dueReminderCount: 0,
   },
 )
 
 const emit = defineEmits<{
   switchMode: []
   openSettings: []
+  openReminders: []
   stop: []
   moveToBackground: []
   cancelBackgroundTask: [taskId: string]
@@ -437,6 +440,25 @@ onBeforeUnmount(() => {
         >
           Pair device
         </UButton>
+        <button
+          type="button"
+          class="relative flex size-9 items-center justify-center rounded-full text-muted transition hover:bg-elevated hover:text-highlighted"
+          aria-label="Reminders"
+          data-testid="companion-reminders-button"
+          @click="emit('openReminders')"
+        >
+          <UIcon
+            name="i-lucide-bell"
+            class="size-5"
+          />
+          <span
+            v-if="dueReminderCount > 0"
+            data-testid="companion-reminders-badge"
+            class="absolute -top-0.5 -right-0.5 flex min-w-4 items-center justify-center rounded-full bg-error px-1 text-[10px] font-bold leading-4 text-white"
+          >
+            {{ dueReminderCount > 99 ? '99+' : dueReminderCount }}
+          </span>
+        </button>
         <button
           type="button"
           class="flex size-9 items-center justify-center rounded-full text-muted transition hover:bg-elevated hover:text-highlighted"

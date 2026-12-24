@@ -1987,6 +1987,7 @@
               "turn",
               "task_failure",
               "routine",
+              "reminder",
               "test"
             ],
             "title": "Source",
@@ -2880,6 +2881,540 @@
         "title": "RefreshRequest",
         "type": "object"
       },
+      "ReminderCardItem": {
+        "properties": {
+          "action": {
+            "default": "created",
+            "enum": [
+              "created",
+              "updated",
+              "completed",
+              "snoozed",
+              "deleted",
+              "offer"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "confirmation",
+              "offer"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "notes": {
+            "default": "",
+            "title": "Notes",
+            "type": "string"
+          },
+          "priority": {
+            "default": "urgent",
+            "enum": [
+              "urgent",
+              "normal"
+            ],
+            "title": "Priority",
+            "type": "string"
+          },
+          "recurrence": {
+            "anyOf": [
+              {
+                "enum": [
+                  "daily",
+                  "weekly",
+                  "monthly"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recurrence"
+          },
+          "remind_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Remind At"
+          },
+          "reminder_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reminder Id"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "title"
+        ],
+        "title": "ReminderCardItem",
+        "type": "object"
+      },
+      "ReminderCompleteRequest": {
+        "properties": {
+          "status": {
+            "default": "done",
+            "enum": [
+              "done",
+              "dismissed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "ReminderCompleteRequest",
+        "type": "object"
+      },
+      "ReminderCreateRequest": {
+        "properties": {
+          "notes": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Notes",
+            "type": "string"
+          },
+          "priority": {
+            "default": "urgent",
+            "enum": [
+              "urgent",
+              "normal"
+            ],
+            "title": "Priority",
+            "type": "string"
+          },
+          "recurrence": {
+            "anyOf": [
+              {
+                "enum": [
+                  "daily",
+                  "weekly",
+                  "monthly"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recurrence"
+          },
+          "remind_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remind At"
+          },
+          "source": {
+            "default": "user",
+            "enum": [
+              "user",
+              "assistant",
+              "routine"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "ReminderCreateRequest",
+        "type": "object"
+      },
+      "ReminderDeleteResponse": {
+        "properties": {
+          "deleted": {
+            "default": true,
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "ReminderDeleteResponse",
+        "type": "object"
+      },
+      "ReminderDeletedEvent": {
+        "properties": {
+          "reminder_id": {
+            "title": "Reminder Id",
+            "type": "string"
+          },
+          "type": {
+            "const": "reminder.deleted",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "reminder_id"
+        ],
+        "title": "ReminderDeletedEvent",
+        "type": "object"
+      },
+      "ReminderFiredEvent": {
+        "properties": {
+          "reminder": {
+            "$ref": "#/components/schemas/ReminderRecord"
+          },
+          "type": {
+            "const": "reminder.fired",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "reminder"
+        ],
+        "title": "ReminderFiredEvent",
+        "type": "object"
+      },
+      "ReminderListResponse": {
+        "properties": {
+          "due_count": {
+            "default": 0,
+            "title": "Due Count",
+            "type": "integer"
+          },
+          "open": {
+            "items": {
+              "$ref": "#/components/schemas/ReminderRecord"
+            },
+            "title": "Open",
+            "type": "array"
+          },
+          "recent_completed": {
+            "items": {
+              "$ref": "#/components/schemas/ReminderRecord"
+            },
+            "title": "Recent Completed",
+            "type": "array"
+          }
+        },
+        "title": "ReminderListResponse",
+        "type": "object"
+      },
+      "ReminderRecord": {
+        "properties": {
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Completed At"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "effective_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Effective At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_fired_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Last Fired At"
+          },
+          "notes": {
+            "default": "",
+            "title": "Notes",
+            "type": "string"
+          },
+          "priority": {
+            "default": "urgent",
+            "enum": [
+              "urgent",
+              "normal"
+            ],
+            "title": "Priority",
+            "type": "string"
+          },
+          "recurrence": {
+            "anyOf": [
+              {
+                "enum": [
+                  "daily",
+                  "weekly",
+                  "monthly"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recurrence"
+          },
+          "remind_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Remind At"
+          },
+          "snoozed_until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Snoozed Until"
+          },
+          "source": {
+            "default": "user",
+            "enum": [
+              "user",
+              "assistant",
+              "routine"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "source_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Source Ref"
+          },
+          "status": {
+            "default": "open",
+            "enum": [
+              "open",
+              "done",
+              "dismissed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ReminderRecord",
+        "type": "object"
+      },
+      "ReminderSnoozeRequest": {
+        "properties": {
+          "minutes": {
+            "anyOf": [
+              {
+                "maximum": 525600.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minutes"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Until"
+          }
+        },
+        "title": "ReminderSnoozeRequest",
+        "type": "object"
+      },
+      "ReminderUpdateRequest": {
+        "properties": {
+          "clear_recurrence": {
+            "default": false,
+            "title": "Clear Recurrence",
+            "type": "boolean"
+          },
+          "clear_remind_at": {
+            "default": false,
+            "title": "Clear Remind At",
+            "type": "boolean"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "enum": [
+                  "urgent",
+                  "normal"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priority"
+          },
+          "recurrence": {
+            "anyOf": [
+              {
+                "enum": [
+                  "daily",
+                  "weekly",
+                  "monthly"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recurrence"
+          },
+          "remind_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remind At"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "ReminderUpdateRequest",
+        "type": "object"
+      },
+      "ReminderUpdatedEvent": {
+        "properties": {
+          "reminder": {
+            "$ref": "#/components/schemas/ReminderRecord"
+          },
+          "type": {
+            "const": "reminder.updated",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "reminder"
+        ],
+        "title": "ReminderUpdatedEvent",
+        "type": "object"
+      },
       "RollingSummaryResponse": {
         "properties": {
           "chunk_count": {
@@ -2930,6 +3465,12 @@
       "RoutineSnapshot": {
         "additionalProperties": false,
         "properties": {
+          "allow_reminders": {
+            "default": false,
+            "description": "Optional opt-in granting this Routine permission to call reminder_upsert to schedule or update idempotent Purrcy Reminders.",
+            "title": "Allow Reminders",
+            "type": "boolean"
+          },
           "allowed_commands": {
             "description": "Optional shell command prefixes pre-approved for this Routine alone (for example ['gh pr list']). Evaluated per pipeline or chain segment alongside built-in safe commands and ADR-0011's hard floor.",
             "items": {
@@ -3144,6 +3685,9 @@
             "approval.resolved": "#/components/schemas/ApprovalResolvedEvent",
             "background.updated": "#/components/schemas/BackgroundUpdatedEvent",
             "pong": "#/components/schemas/PongEvent",
+            "reminder.deleted": "#/components/schemas/ReminderDeletedEvent",
+            "reminder.fired": "#/components/schemas/ReminderFiredEvent",
+            "reminder.updated": "#/components/schemas/ReminderUpdatedEvent",
             "session.snapshot": "#/components/schemas/SessionSnapshotEvent",
             "settings.updated": "#/components/schemas/SettingsUpdatedEvent",
             "status.update": "#/components/schemas/StatusUpdateEvent",
@@ -3183,6 +3727,15 @@
           },
           {
             "$ref": "#/components/schemas/SettingsUpdatedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/ReminderUpdatedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/ReminderDeletedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/ReminderFiredEvent"
           }
         ]
       },
@@ -3206,6 +3759,13 @@
             ],
             "default": null,
             "title": "Buffered Text"
+          },
+          "due_reminders": {
+            "items": {
+              "$ref": "#/components/schemas/ReminderRecord"
+            },
+            "title": "Due Reminders",
+            "type": "array"
           },
           "latest_seq": {
             "title": "Latest Seq",
@@ -3472,6 +4032,13 @@
             "title": "Message Id",
             "type": "string"
           },
+          "reminder_cards": {
+            "items": {
+              "$ref": "#/components/schemas/ReminderCardItem"
+            },
+            "title": "Reminder Cards",
+            "type": "array"
+          },
           "role": {
             "enum": [
               "user",
@@ -3555,6 +4122,13 @@
           "message_id": {
             "title": "Message Id",
             "type": "string"
+          },
+          "reminder_cards": {
+            "items": {
+              "$ref": "#/components/schemas/ReminderCardItem"
+            },
+            "title": "Reminder Cards",
+            "type": "array"
           },
           "role": {
             "enum": [
@@ -6031,6 +6605,339 @@
         "summary": "Get Push Vapid Key",
         "tags": [
           "push"
+        ]
+      }
+    },
+    "/api/reminders": {
+      "get": {
+        "operationId": "listReminders",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReminderListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Reminders",
+        "tags": [
+          "reminders"
+        ]
+      },
+      "post": {
+        "operationId": "createReminder",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReminderCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReminderRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Reminder",
+        "tags": [
+          "reminders"
+        ]
+      }
+    },
+    "/api/reminders/{reminder_id}": {
+      "delete": {
+        "operationId": "deleteReminder",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "reminder_id",
+            "required": true,
+            "schema": {
+              "title": "Reminder Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReminderDeleteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Reminder",
+        "tags": [
+          "reminders"
+        ]
+      },
+      "patch": {
+        "operationId": "updateReminder",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "reminder_id",
+            "required": true,
+            "schema": {
+              "title": "Reminder Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReminderUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReminderRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Reminder",
+        "tags": [
+          "reminders"
+        ]
+      }
+    },
+    "/api/reminders/{reminder_id}/complete": {
+      "post": {
+        "operationId": "completeReminder",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "reminder_id",
+            "required": true,
+            "schema": {
+              "title": "Reminder Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReminderCompleteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReminderRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Complete Reminder",
+        "tags": [
+          "reminders"
+        ]
+      }
+    },
+    "/api/reminders/{reminder_id}/reopen": {
+      "post": {
+        "operationId": "reopenReminder",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "reminder_id",
+            "required": true,
+            "schema": {
+              "title": "Reminder Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReminderRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reopen Reminder",
+        "tags": [
+          "reminders"
+        ]
+      }
+    },
+    "/api/reminders/{reminder_id}/snooze": {
+      "post": {
+        "operationId": "snoozeReminder",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "reminder_id",
+            "required": true,
+            "schema": {
+              "title": "Reminder Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReminderSnoozeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReminderRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Snooze Reminder",
+        "tags": [
+          "reminders"
         ]
       }
     },

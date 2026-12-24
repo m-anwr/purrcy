@@ -21,8 +21,11 @@ import {
   retryPendingPushRegistration,
 } from '~/utils/pushNotifications'
 import { canMoveTurnToBackground, getInspectableAssistantSeqs } from '~/utils/timeline'
+import type { ReminderCardItem, ReminderRecord } from '~/types/generated/types.gen'
 import MessageComposer from '~/components/MessageComposer.vue'
 import CompanionView from '~/components/CompanionView.vue'
+import ReminderAlertBanner from '~/components/ReminderAlertBanner.vue'
+import RemindersDrawer from '~/components/RemindersDrawer.vue'
 import type { SettingsTab } from '~/components/SettingsDrawer.vue'
 
 const { $pwa } = useNuxtApp()
@@ -40,7 +43,65 @@ const { preference: speechPreference, speak: speakReply } = useSpeech()
 
 const settingsOpen = ref(false)
 const settingsTab = ref<SettingsTab>('appearance')
+const remindersDrawerOpen = ref(false)
+const focusedReminderId = ref<string | null>(null)
+const companionComposerRef = ref<InstanceType<typeof MessageComposer> | null>(null)
+const chatComposerRef = ref<InstanceType<typeof MessageComposer> | null>(null)
 const route = useRoute()
+
+const {
+  openReminders,
+  recentCompleted: recentCompletedReminders,
+  firingAlerts: firingReminderAlerts,
+  loading: remindersLoading,
+  error: remindersError,
+  dueCount: dueReminderCount,
+  bumpClock: bumpRemindersClock,
+  refresh: refreshReminders,
+  applyDueSnapshot: applyDueRemindersSnapshot,
+  applyServerEvent: applyReminderServerEvent,
+  dismissAlert: dismissReminderAlert,
+  createReminder,
+  updateReminder,
+  completeReminder,
+  snoozeReminder,
+  reopenReminder,
+  deleteReminder,
+  reset: resetReminders,
+} = useReminders({
+  authorizedFetch: (path, init) => client.authorizedFetch(activeHostUrl.value, path, init),
+  enabled: () => Boolean(pairedDevice.value),
+})
+
+function openRemindersDrawer(focusId: string | null = null): void {
+  focusedReminderId.value = focusId
+  remindersDrawerOpen.value = true
+}
+
+function handleDiscussReminder(reminder: ReminderRecord): void {
+  remindersDrawerOpen.value = false
+  dismissReminderAlert(reminder.id)
+  draft.value = `About my reminder: ${reminder.title} — `
+  void nextTick(() => {
+    if (appMode.value === 'companion') {
+      companionComposerRef.value?.focus()
+    } else {
+      chatComposerRef.value?.focus()
+    }
+  })
+}
+
+async function handleAcceptReminderOffer(card: ReminderCardItem): Promise<void> {
+  await createReminder({
+    title: card.title,
+    notes: card.notes ?? '',
+    remind_at: card.remind_at ?? null,
+    recurrence: card.recurrence ?? null,
+    priority: card.priority ?? 'urgent',
+    source: 'assistant',
+  })
+}
+
 function openSettings(tab: SettingsTab = 'appearance'): void {
   settingsTab.value = tab
   settingsOpen.value = true
@@ -178,6 +239,36 @@ const {
     }
     // 'autonomy': the Autonomy settings card reloads when opened.
   },
+  onReminderEvent: (event) => {
+    applyReminderServerEvent(event)
+  },
+  onDueRemindersSnapshot: (due) => {
+    applyDueRemindersSnapshot(due)
+  },
+})
+
+let reminderClockTimer: ReturnType<typeof setInterval> | null = null
+watch(
+  () => [activeHostUrl.value, pairedDevice.value?.deviceId ?? null] as const,
+  ([, deviceId]) => {
+    if (deviceId) {
+      void refreshReminders()
+    } else {
+      resetReminders()
+    }
+  },
+  { immediate: true },
+)
+onMounted(() => {
+  reminderClockTimer = setInterval(() => {
+    bumpRemindersClock()
+  }, 60_000)
+})
+onBeforeUnmount(() => {
+  if (reminderClockTimer !== null) {
+    clearInterval(reminderClockTimer)
+    reminderClockTimer = null
+  }
 })
 
 const pendingDeepLinkRef = ref<string | null>(null)
@@ -190,6 +281,8 @@ function handleNotificationRef(ref: string | null): void {
     void nextTick(() => scrollToDeepLink())
   } else if (ref.startsWith('bg_')) {
     openBackgroundTaskTrace(ref)
+  } else if (ref.startsWith('rem_')) {
+    openRemindersDrawer(ref)
   }
   // apr_ refs need no routing: Approval Gates surface via session.snapshot.
 }
@@ -560,6 +653,13 @@ const effectiveActiveBackgroundTasks = computed(() =>
 
 <template>
   <main class="fixed inset-0 flex h-dvh w-full flex-col overflow-hidden bg-muted text-highlighted">
+    <ReminderAlertBanner
+      :alerts="firingReminderAlerts"
+      @done="(id) => void completeReminder(id, 'done')"
+      @snooze="(id, mins) => void snoozeReminder(id, { minutes: mins })"
+      @discuss="handleDiscussReminder"
+      @dismiss="dismissReminderAlert"
+    />
     <CompanionView
       v-if="appMode === 'companion'"
       class="min-h-0 flex-1"
@@ -582,8 +682,10 @@ const effectiveActiveBackgroundTasks = computed(() =>
       :load-attachment="loadAttachmentBlob"
       :deleting-attachment-ids="deletingAttachmentIds"
       :attachment-delete-errors="attachmentDeleteErrors"
+      :due-reminder-count="dueReminderCount"
       @switch-mode="setAppMode('chat')"
       @open-settings="openSettings()"
+      @open-reminders="openRemindersDrawer()"
       @stop="cancelTurn"
       @move-to-background="backgroundTurn"
       @cancel-background-task="cancelBackgroundTask"
@@ -602,6 +704,7 @@ const effectiveActiveBackgroundTasks = computed(() =>
     >
       <template #composer>
         <MessageComposer
+          ref="companionComposerRef"
           v-model="draft"
           :placeholder="composerPlaceholder"
           :disabled="!pairedDevice || composerBlockedByMissingProvider || Boolean(activeTurnId)"
@@ -671,6 +774,25 @@ const effectiveActiveBackgroundTasks = computed(() =>
         >
           Pair device
         </UButton>
+        <button
+          type="button"
+          class="relative flex size-8 items-center justify-center rounded-lg text-muted transition hover:bg-elevated hover:text-highlighted"
+          aria-label="Reminders"
+          data-testid="chat-reminders-button"
+          @click="openRemindersDrawer()"
+        >
+          <UIcon
+            name="i-lucide-bell"
+            class="size-4"
+          />
+          <span
+            v-if="dueReminderCount > 0"
+            data-testid="chat-reminders-badge"
+            class="absolute -top-0.5 -right-0.5 flex min-w-4 items-center justify-center rounded-full bg-error px-1 text-[10px] font-bold leading-4 text-white"
+          >
+            {{ dueReminderCount > 99 ? '99+' : dueReminderCount }}
+          </span>
+        </button>
         <button
           type="button"
           class="flex size-8 items-center justify-center rounded-lg text-muted transition hover:bg-elevated hover:text-highlighted"
@@ -762,6 +884,7 @@ const effectiveActiveBackgroundTasks = computed(() =>
           :created-at="msg.created_at"
           :turn-id="msg.turn_id"
           :attachments="msg.attachments ?? []"
+          :reminder-cards="msg.reminder_cards ?? []"
           :load-attachment="loadAttachmentBlob"
           :can-delete-attachment="true"
           :deleting-attachment-ids="deletingAttachmentIds"
@@ -770,6 +893,9 @@ const effectiveActiveBackgroundTasks = computed(() =>
           @inspect-trace="openTurnTrace"
           @open-image="openImage"
           @delete-attachment="handleDeleteAttachment"
+          @accept-reminder-offer="handleAcceptReminderOffer"
+          @undo-reminder="(id) => void deleteReminder(id)"
+          @edit-reminder="(id) => openRemindersDrawer(id)"
         />
 
         <!-- Live streaming assistant bubble -->
@@ -823,6 +949,7 @@ const effectiveActiveBackgroundTasks = computed(() =>
     >
       <div class="mx-auto w-full max-w-3xl">
         <MessageComposer
+          ref="chatComposerRef"
           v-model="draft"
           :placeholder="composerPlaceholder"
           :disabled="!pairedDevice || composerBlockedByMissingProvider || Boolean(activeTurnId)"
@@ -851,6 +978,22 @@ const effectiveActiveBackgroundTasks = computed(() =>
 
     <!-- Overlay Settings & Turn Trace drawers (keep live Timeline & WebSocket mounted) -->
     <SettingsDrawer v-model:open="settingsOpen" v-model:tab="settingsTab" />
+    <RemindersDrawer
+      v-model:open="remindersDrawerOpen"
+      :open-reminders="openReminders"
+      :recent-completed="recentCompletedReminders"
+      :loading="remindersLoading"
+      :error="remindersError"
+      :focus-reminder-id="focusedReminderId"
+      @create="(payload) => void createReminder(payload)"
+      @update="(id, payload) => void updateReminder(id, payload)"
+      @complete="(id, status) => void completeReminder(id, status)"
+      @snooze="(id, payload) => void snoozeReminder(id, payload)"
+      @reopen="(id) => void reopenReminder(id)"
+      @delete="(id) => void deleteReminder(id)"
+      @discuss="handleDiscussReminder"
+      @refresh="() => void refreshReminders()"
+    />
     <TurnTraceDrawer
       v-model:open="traceDrawerOpen"
       :turn-id="inspectedTurnId"

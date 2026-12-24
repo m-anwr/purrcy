@@ -1,6 +1,10 @@
 import type {
   BackgroundTaskListResponse,
   ClientEvent,
+  ReminderDeletedEvent,
+  ReminderFiredEvent,
+  ReminderRecord,
+  ReminderUpdatedEvent,
   ServerEvent,
   SessionSnapshotEvent,
   TimelineResponse,
@@ -42,6 +46,8 @@ export interface RealtimeSessionOptions {
   onRestoreComposerDraft?: (text: string) => void
   onClearRestoredDraft?: (expectedText: string) => void
   onSettingsUpdated?: (scope: 'providers' | 'model' | 'autonomy' | 'push' | 'timezone') => void
+  onReminderEvent?: (event: ReminderUpdatedEvent | ReminderDeletedEvent | ReminderFiredEvent) => void
+  onDueRemindersSnapshot?: (reminders: ReminderRecord[]) => void
   random?: () => number
   generateId?: () => string
   timers?: {
@@ -491,6 +497,7 @@ export class RealtimeSession {
         this.clearReconnectTimer()
         this.startPingTimer()
         this.controller.applyServerEvent(event)
+        this.options.onDueRemindersSnapshot?.(event.due_reminders ?? [])
 
         const hasForegroundApproval = (event.pending_approvals ?? []).some(
           (item) => (item.source ?? 'turn') === 'turn',
@@ -588,6 +595,13 @@ export class RealtimeSession {
 
       case 'settings.updated': {
         this.options.onSettingsUpdated?.(event.scope)
+        return
+      }
+
+      case 'reminder.updated':
+      case 'reminder.deleted':
+      case 'reminder.fired': {
+        this.options.onReminderEvent?.(event)
         return
       }
     }

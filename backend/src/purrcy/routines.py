@@ -55,6 +55,11 @@ class RoutineDefinition(BaseModel):
         description="Optional enabled MCP Server names whose read-only tools "
         "(readOnlyHint: true) this Routine may call.",
     )
+    allow_reminders: bool = Field(
+        default=False,
+        description="Optional opt-in granting this Routine permission to call reminder_upsert "
+        "to schedule or update idempotent Purrcy Reminders.",
+    )
 
     @field_validator("allowed_commands")
     @classmethod
@@ -447,6 +452,7 @@ class RoutineService:
                 routine_source_text=routine.brief,
                 routine_allowed_commands=routine.allowed_commands,
                 routine_allowed_mcp_servers=routine.allowed_mcp_servers,
+                routine_allow_reminders=routine.allow_reminders,
                 include_rolling_summary=False,
                 role_hint="chat",
             )

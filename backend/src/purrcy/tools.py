@@ -138,6 +138,18 @@ ROUTINE_MUTATION_VERBS = {
 }
 ROUTINE_TOOL_NAMES = frozenset({"routine_list", *ROUTINE_MUTATION_VERBS})
 ROUTINE_FOREGROUND_ONLY = "Routine tools are only available in an interactive conversation."
+REMINDER_INTERACTIVE_TOOL_NAMES: frozenset[str] = frozenset(
+    {
+        "reminder_create",
+        "reminder_list",
+        "reminder_update",
+        "reminder_complete",
+        "reminder_snooze",
+        "reminder_delete",
+        "reminder_offer",
+    }
+)
+REMINDER_ROUTINE_TOOL_NAMES: frozenset[str] = frozenset({"reminder_list", "reminder_upsert"})
 READ_ONLY_TOOLS: frozenset[str] = frozenset(
     {
         "file_read",
@@ -163,7 +175,10 @@ WEB_TAINT_ESCALATED_READ_TOOLS: frozenset[str] = frozenset(
 )
 BACKGROUND_MANAGEMENT_TOOLS: frozenset[str] = frozenset({"background_task_cancel"})
 AUTO_APPROVED_TOOLS: frozenset[str] = (
-    READ_ONLY_TOOLS | BACKGROUND_MANAGEMENT_TOOLS | frozenset({"background_agent_spawn"})
+    READ_ONLY_TOOLS
+    | BACKGROUND_MANAGEMENT_TOOLS
+    | REMINDER_INTERACTIVE_TOOL_NAMES
+    | frozenset({"background_agent_spawn", "reminder_upsert"})
 )
 SIDE_EFFECT_TOOLS: frozenset[str] = frozenset(
     {
@@ -1217,6 +1232,210 @@ MCP_MANAGEMENT_TOOL_SCHEMAS: list[dict[str, Any]] = [
 ]
 
 
+def reminder_tool_schemas() -> list[dict[str, Any]]:
+    """Interactive Reminder tools (no Approval Gate; reversible via inline Timeline cards)."""
+    recurrence_schema: dict[str, Any] = {
+        "type": ["string", "null"],
+        "enum": ["daily", "weekly", "monthly", None],
+        "description": "Optional simple recurrence cadence (requires remind_at).",
+    }
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": "reminder_create",
+                "description": (
+                    "Create a native Purrcy Reminder (timed one-off, simple recurring prompt, "
+                    "or undated open loop) when the user explicitly asks to be reminded or to "
+                    "track a follow-up. Use ISO-8601 timestamps (with timezone offset or UTC)."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string", "minLength": 1, "maxLength": 200},
+                        "remind_at": {
+                            "type": ["string", "null"],
+                            "description": (
+                                "ISO-8601 timestamp when the reminder should fire, "
+                                "or null for an undated open loop."
+                            ),
+                        },
+                        "recurrence": recurrence_schema,
+                        "notes": {"type": "string", "maxLength": 2000},
+                        "priority": {"type": "string", "enum": ["urgent", "normal"]},
+                    },
+                    "required": ["title"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "reminder_list",
+                "description": (
+                    "List the user's open Reminders (overdue, scheduled, and optionally "
+                    "undated open loops)."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "include_undated": {"type": "boolean"},
+                    },
+                    "required": [],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "reminder_update",
+                "description": (
+                    "Update an existing Reminder's title, notes, time, recurrence, or priority."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "reminder_id": {"type": "string"},
+                        "title": {"type": "string", "minLength": 1, "maxLength": 200},
+                        "notes": {"type": "string", "maxLength": 2000},
+                        "remind_at": {"type": ["string", "null"]},
+                        "clear_remind_at": {"type": "boolean"},
+                        "recurrence": recurrence_schema,
+                        "clear_recurrence": {"type": "boolean"},
+                        "priority": {"type": "string", "enum": ["urgent", "normal"]},
+                    },
+                    "required": ["reminder_id"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "reminder_complete",
+                "description": (
+                    "Mark a Reminder as done or dismissed (recurring reminders advance "
+                    "to the next future occurrence)."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "reminder_id": {"type": "string"},
+                        "status": {"type": "string", "enum": ["done", "dismissed"]},
+                    },
+                    "required": ["reminder_id"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "reminder_snooze",
+                "description": (
+                    "Snooze a Reminder by minutes (default 15) or until an ISO-8601 "
+                    "timestamp without shifting its recurring cadence."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "reminder_id": {"type": "string"},
+                        "minutes": {"type": "integer", "minimum": 1, "maximum": 525600},
+                        "until": {"type": "string"},
+                    },
+                    "required": ["reminder_id"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "reminder_delete",
+                "description": (
+                    "Permanently delete a Reminder (use this to stop a recurring series)."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "reminder_id": {"type": "string"},
+                    },
+                    "required": ["reminder_id"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "reminder_offer",
+                "description": (
+                    "Proactively offer a one-tap Reminder card on the Timeline when the user "
+                    "mentions an implied commitment or follow-up without explicitly asking to "
+                    "set a reminder. Does NOT create the reminder until the user taps Add."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string", "minLength": 1, "maxLength": 200},
+                        "remind_at": {"type": ["string", "null"]},
+                        "recurrence": recurrence_schema,
+                        "notes": {"type": "string", "maxLength": 2000},
+                    },
+                    "required": ["title"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+    ]
+
+
+REMINDER_ROUTINE_LIST_SCHEMA: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "reminder_list",
+        "description": "Read the user's open Purrcy Reminders.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "include_undated": {"type": "boolean"},
+            },
+            "required": [],
+            "additionalProperties": False,
+        },
+    },
+}
+
+REMINDER_ROUTINE_UPSERT_SCHEMA: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "reminder_upsert",
+        "description": (
+            "Idempotently create or update a Purrcy Reminder keyed by source_ref "
+            "(available only when this Routine opted into allow_reminders)."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "source_ref": {"type": "string", "minLength": 1, "maxLength": 200},
+                "title": {"type": "string", "minLength": 1, "maxLength": 200},
+                "remind_at": {"type": ["string", "null"]},
+                "recurrence": {
+                    "type": ["string", "null"],
+                    "enum": ["daily", "weekly", "monthly", None],
+                },
+                "notes": {"type": "string", "maxLength": 2000},
+                "priority": {"type": "string", "enum": ["normal", "urgent"]},
+            },
+            "required": ["source_ref", "title"],
+            "additionalProperties": False,
+        },
+    },
+}
+
+
 def routine_tool_schemas(definition_schema: dict[str, Any]) -> list[dict[str, Any]]:
     """Conversational Routine tools; use the service's definition schema for schedule inputs."""
     descriptions = {
@@ -1927,7 +2146,10 @@ class LocalToolRunner:
         return [*AGENT_TASK_TOOL_SCHEMAS, *extra_web, *extra_skills, *self._mcp_tool_schemas()]
 
     def get_routine_tool_schemas(
-        self, *, allowed_mcp_servers: Sequence[str] = ()
+        self,
+        *,
+        allowed_mcp_servers: Sequence[str] = (),
+        allow_reminders: bool = False,
     ) -> list[dict[str, Any]]:
         base = [
             schema
@@ -1941,7 +2163,10 @@ class LocalToolRunner:
             if self._mcp_servers is not None and allowed_mcp_servers
             else []
         )
-        return [*base, *extra_web, *extra_skills, *extra_mcp]
+        extra_reminders = [REMINDER_ROUTINE_LIST_SCHEMA]
+        if allow_reminders:
+            extra_reminders.append(REMINDER_ROUTINE_UPSERT_SCHEMA)
+        return [*base, *extra_web, *extra_skills, *extra_mcp, *extra_reminders]
 
     def routine_tool_allowed(
         self,
@@ -1951,8 +2176,28 @@ class LocalToolRunner:
         allowed_commands: Sequence[str],
         allowed_mcp_servers: Sequence[str],
         web_tainted: bool,
+        allow_reminders: bool = False,
     ) -> tuple[bool, str | None]:
         """Return (allowed, error_message) for a Routine tool call under ADR-0015."""
+        if tool_name == "reminder_list":
+            if web_tainted:
+                return (
+                    False,
+                    "Error: Reminder reads are blocked after reading untrusted web content.",
+                )
+            return True, None
+        if tool_name == "reminder_upsert":
+            if not allow_reminders:
+                return (
+                    False,
+                    "Error: This Routine is not authorized to create or update Reminders.",
+                )
+            if web_tainted:
+                return (
+                    False,
+                    "Error: Reminder upserts are blocked after reading untrusted web content.",
+                )
+            return True, None
         if tool_name in ("web_search", "web_fetch"):
             if not self.web_enabled:
                 return False, "Error: Web tools are disabled on the Host Node."

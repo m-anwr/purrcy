@@ -101,8 +101,12 @@ export function getStoredPushHost(storage: Storage | null): StoredPushHost | nul
   return readJson<StoredPushHost>(storage, HOST_KEY)
 }
 
-/** Best-effort IndexedDB mapping so the service worker can resolve host deep links. */
-export async function savePushHostMapping(hostId: string, hostUrl: string): Promise<void> {
+/** Best-effort IndexedDB mapping so the service worker can resolve host deep links and reminder actions. */
+export async function savePushHostMapping(
+  hostId: string,
+  hostUrl: string,
+  accessToken?: string | null,
+): Promise<void> {
   if (typeof indexedDB === 'undefined') return
   try {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -117,7 +121,13 @@ export async function savePushHostMapping(hostId: string, hostUrl: string): Prom
     })
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(IDB_STORE, 'readwrite')
-      tx.objectStore(IDB_STORE).put({ hostUrl }, hostId)
+      const store = tx.objectStore(IDB_STORE)
+      const existingReq = store.get(hostId)
+      existingReq.onsuccess = () => {
+        const prev = (existingReq.result as { hostUrl?: string, accessToken?: string | null } | undefined) ?? {}
+        const nextToken = accessToken === undefined ? (prev.accessToken ?? null) : accessToken
+        store.put({ hostUrl, accessToken: nextToken }, hostId)
+      }
       tx.oncomplete = () => resolve()
       tx.onerror = () => reject(tx.error)
     })
@@ -125,6 +135,21 @@ export async function savePushHostMapping(hostId: string, hostUrl: string): Prom
   } catch {
     // Deep links fall back to the active host; never block opt-in on IndexedDB.
   }
+}
+
+/** Mirror the active Host Node bearer token into IndexedDB for SW reminder actions. */
+export async function syncPushHostAccessToken(
+  hostUrl: string,
+  accessToken: string | null,
+  storage?: Storage | null,
+): Promise<void> {
+  const store = storage ?? (typeof localStorage !== 'undefined' ? localStorage : null)
+  const stored = getStoredPushHost(store)
+  if (!stored) return
+  const normalizedTarget = hostUrl.replace(/\/+$/, '')
+  const normalizedStored = stored.hostUrl.replace(/\/+$/, '')
+  if (normalizedTarget !== normalizedStored) return
+  await savePushHostMapping(stored.hostId, stored.hostUrl, accessToken)
 }
 
 export interface EnablePushOptions {

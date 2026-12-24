@@ -829,6 +829,302 @@
       "title": "PromptSendEvent",
       "type": "object"
     },
+    "ReminderCardItem": {
+      "properties": {
+        "action": {
+          "default": "created",
+          "enum": [
+            "created",
+            "updated",
+            "completed",
+            "snoozed",
+            "deleted",
+            "offer"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "confirmation",
+            "offer"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "notes": {
+          "default": "",
+          "title": "Notes",
+          "type": "string"
+        },
+        "priority": {
+          "default": "urgent",
+          "enum": [
+            "urgent",
+            "normal"
+          ],
+          "title": "Priority",
+          "type": "string"
+        },
+        "recurrence": {
+          "anyOf": [
+            {
+              "enum": [
+                "daily",
+                "weekly",
+                "monthly"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Recurrence"
+        },
+        "remind_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Remind At"
+        },
+        "reminder_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reminder Id"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "title"
+      ],
+      "title": "ReminderCardItem",
+      "type": "object"
+    },
+    "ReminderDeletedEvent": {
+      "properties": {
+        "reminder_id": {
+          "title": "Reminder Id",
+          "type": "string"
+        },
+        "type": {
+          "const": "reminder.deleted",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "reminder_id"
+      ],
+      "title": "ReminderDeletedEvent",
+      "type": "object"
+    },
+    "ReminderFiredEvent": {
+      "properties": {
+        "reminder": {
+          "$ref": "#/$defs/ReminderRecord"
+        },
+        "type": {
+          "const": "reminder.fired",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "reminder"
+      ],
+      "title": "ReminderFiredEvent",
+      "type": "object"
+    },
+    "ReminderRecord": {
+      "properties": {
+        "completed_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Completed At"
+        },
+        "created_at": {
+          "title": "Created At",
+          "type": "string"
+        },
+        "effective_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Effective At"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "last_fired_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Last Fired At"
+        },
+        "notes": {
+          "default": "",
+          "title": "Notes",
+          "type": "string"
+        },
+        "priority": {
+          "default": "urgent",
+          "enum": [
+            "urgent",
+            "normal"
+          ],
+          "title": "Priority",
+          "type": "string"
+        },
+        "recurrence": {
+          "anyOf": [
+            {
+              "enum": [
+                "daily",
+                "weekly",
+                "monthly"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Recurrence"
+        },
+        "remind_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Remind At"
+        },
+        "snoozed_until": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Snoozed Until"
+        },
+        "source": {
+          "default": "user",
+          "enum": [
+            "user",
+            "assistant",
+            "routine"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "source_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Ref"
+        },
+        "status": {
+          "default": "open",
+          "enum": [
+            "open",
+            "done",
+            "dismissed"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "updated_at": {
+          "title": "Updated At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "created_at",
+        "updated_at"
+      ],
+      "title": "ReminderRecord",
+      "type": "object"
+    },
+    "ReminderUpdatedEvent": {
+      "properties": {
+        "reminder": {
+          "$ref": "#/$defs/ReminderRecord"
+        },
+        "type": {
+          "const": "reminder.updated",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "reminder"
+      ],
+      "title": "ReminderUpdatedEvent",
+      "type": "object"
+    },
     "SessionSnapshotEvent": {
       "properties": {
         "active_background_tasks": {
@@ -849,6 +1145,13 @@
           ],
           "default": null,
           "title": "Buffered Text"
+        },
+        "due_reminders": {
+          "items": {
+            "$ref": "#/$defs/ReminderRecord"
+          },
+          "title": "Due Reminders",
+          "type": "array"
         },
         "latest_seq": {
           "title": "Latest Seq",
@@ -1017,6 +1320,13 @@
         "message_id": {
           "title": "Message Id",
           "type": "string"
+        },
+        "reminder_cards": {
+          "items": {
+            "$ref": "#/$defs/ReminderCardItem"
+          },
+          "title": "Reminder Cards",
+          "type": "array"
         },
         "role": {
           "enum": [
@@ -1219,6 +1529,9 @@
           "approval.resolved": "#/$defs/ApprovalResolvedEvent",
           "background.updated": "#/$defs/BackgroundUpdatedEvent",
           "pong": "#/$defs/PongEvent",
+          "reminder.deleted": "#/$defs/ReminderDeletedEvent",
+          "reminder.fired": "#/$defs/ReminderFiredEvent",
+          "reminder.updated": "#/$defs/ReminderUpdatedEvent",
           "session.snapshot": "#/$defs/SessionSnapshotEvent",
           "settings.updated": "#/$defs/SettingsUpdatedEvent",
           "status.update": "#/$defs/StatusUpdateEvent",
@@ -1258,6 +1571,15 @@
         },
         {
           "$ref": "#/$defs/SettingsUpdatedEvent"
+        },
+        {
+          "$ref": "#/$defs/ReminderUpdatedEvent"
+        },
+        {
+          "$ref": "#/$defs/ReminderDeletedEvent"
+        },
+        {
+          "$ref": "#/$defs/ReminderFiredEvent"
         }
       ],
       "title": "Server Event"

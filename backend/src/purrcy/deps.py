@@ -245,6 +245,7 @@ class HostNodeDeps:
     headed_browser_launcher: HeadedBrowserLauncher | None = None
     push_transport: NotificationTransport | None = None
     routine_clock: Callable[[], datetime] | None = None
+    reminder_clock: Callable[[], datetime] | None = None
 
 
 def build_production_deps(env: Mapping[str, str] | None = None) -> HostNodeDeps:

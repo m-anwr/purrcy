@@ -46,6 +46,7 @@ from purrcy.contracts import (
     HandoffAction,
     MascotState,
     MemoryEntryItem,
+    ReminderCardItem,
     SessionSnapshotEvent,
     StatusUpdateEvent,
     TimelineMessageEvent,
@@ -65,6 +66,7 @@ from purrcy.llm import (
 )
 from purrcy.mcp_client import BrowserLeaseManager
 from purrcy.memory import RollingSummaryService, Tier1ContextAssembler
+from purrcy.reminders import ReminderNotFoundError, ReminderService, ReminderValidationError
 from purrcy.routines import RoutineDefinition, RoutineService, RoutineSnapshot
 from purrcy.tier2_memory import (
     DEFAULT_RETRIEVAL_TOP_K,
@@ -88,6 +90,7 @@ from purrcy.tools import (
     MAX_TOOL_ITERATIONS,
     MCP_MANAGEMENT_TOOL_SCHEMAS,
     READ_ONLY_BROWSER_TOOL_SCHEMAS,
+    REMINDER_INTERACTIVE_TOOL_NAMES,
     ROUTINE_FOREGROUND_ONLY,
     ROUTINE_MUTATION_VERBS,
     ROUTINE_TOOL_NAMES,
@@ -99,6 +102,7 @@ from purrcy.tools import (
     build_screenshot_user_message,
     prune_stale_browser_screenshots,
     prune_stale_browser_snapshots,
+    reminder_tool_schemas,
     routine_tool_schemas,
     tool_stage_label,
 )
@@ -328,6 +332,10 @@ def _empty_str_list() -> list[str]:
     return []
 
 
+def _empty_reminder_card_list() -> list[ReminderCardItem]:
+    return []
+
+
 @dataclass(slots=True)
 class _ActiveTurn:
     turn_id: str
@@ -351,6 +359,9 @@ class _ActiveTurn:
     browser_context: BrowserExecutionContext = field(default_factory=BrowserExecutionContext)
     attachment_ids: list[str] = field(default_factory=_empty_str_list)
     assistant_attachment_ids: list[str] = field(default_factory=_empty_str_list)
+    assistant_reminder_cards: list[ReminderCardItem] = field(
+        default_factory=_empty_reminder_card_list
+    )
     llm_role: str = "chat"
 
 
@@ -448,8 +459,24 @@ def _spawn_confirmation_text(titles: list[str]) -> str:
     return f"Started {joined} in the background. I'll message you when they're done."
 
 
+def _parse_reminder_cards_json(raw: Any) -> list[ReminderCardItem]:
+    if not raw or not isinstance(raw, str):
+        return []
+    try:
+        parsed = json.loads(raw)
+        if not isinstance(parsed, list):
+            return []
+        return [ReminderCardItem.model_validate(item) for item in parsed]
+    except Exception:
+        return []
+
+
 def _row_to_timeline_item(row: Any) -> TimelineMessageItem:
     role = cast(Literal["user", "assistant"], str(row["role"]))
+    try:
+        raw_cards = row["reminder_cards_json"]
+    except (IndexError, KeyError):
+        raw_cards = None
     return TimelineMessageItem(
         seq=int(row["seq"]),
         message_id=str(row["message_id"]),
@@ -459,6 +486,7 @@ def _row_to_timeline_item(row: Any) -> TimelineMessageItem:
         caption=None if row["caption"] is None else str(row["caption"]),
         client_msg_id=None if row["client_msg_id"] is None else str(row["client_msg_id"]),
         created_at=str(row["created_at"]),
+        reminder_cards=_parse_reminder_cards_json(raw_cards),
     )
 
 
@@ -475,6 +503,7 @@ def _item_to_ws_event(item: TimelineMessageItem, *, is_final: bool = True) -> Ti
         client_msg_id=item.client_msg_id,
         is_final=is_final,
         attachments=item.attachments,
+        reminder_cards=item.reminder_cards,
     )
 
 
@@ -510,6 +539,7 @@ class TurnOrchestrator:
         )
         self._background_tasks = background_tasks
         self._routines: RoutineService | None = None
+        self._reminders: ReminderService | None = None
         self._browser_lease = browser_lease
         self._trace_logger = trace_logger
         self._rolling_summary = rolling_summary
@@ -562,6 +592,9 @@ class TurnOrchestrator:
                     [note.task_id for note in (delivered_notifications or [])],
                 )
 
+    def set_reminders(self, reminders: ReminderService | None) -> None:
+        self._reminders = reminders
+
     def _active_tool_schemas(self, *, interactive: bool = False) -> list[dict[str, Any]]:
         """Return the tool schemas exposed to the active Turn."""
         routines = (
@@ -569,8 +602,9 @@ class TurnOrchestrator:
             if interactive and self._routines is not None
             else []
         )
+        reminders = reminder_tool_schemas() if interactive and self._reminders is not None else []
         if self._background_tasks is not None:
-            return [*self._tool_runner.get_foreground_tool_schemas(), *routines]
+            return [*self._tool_runner.get_foreground_tool_schemas(), *routines, *reminders]
         web_tools = WEB_TOOL_SCHEMAS if self._tool_runner.web_enabled else []
         skill_tools = SKILL_FOREGROUND_TOOL_SCHEMAS if self._tool_runner.skills_enabled else []
         mcp_tools = MCP_MANAGEMENT_TOOL_SCHEMAS if self._tool_runner.mcp_servers_enabled else []
@@ -583,6 +617,7 @@ class TurnOrchestrator:
             *browser_tools,
             ATTACH_IMAGE_TOOL_SCHEMA,
             *routines,
+            *reminders,
         ]
 
     async def latest_seq(self) -> int:
@@ -600,12 +635,14 @@ class TurnOrchestrator:
         active_background_tasks = (
             self._background_tasks.active_snapshots() if self._background_tasks is not None else []
         )
+        due_reminders = await self._reminders.list_due() if self._reminders is not None else []
         if active is None:
             return SessionSnapshotEvent(
                 type="session.snapshot",
                 latest_seq=latest,
                 pending_approvals=pending_approvals,
                 active_background_tasks=active_background_tasks,
+                due_reminders=due_reminders,
             )
         return SessionSnapshotEvent(
             type="session.snapshot",
@@ -616,6 +653,7 @@ class TurnOrchestrator:
             buffered_text=active.visible_text,
             pending_approvals=pending_approvals,
             active_background_tasks=active_background_tasks,
+            due_reminders=due_reminders,
         )
 
     async def list_timeline(
@@ -628,7 +666,10 @@ class TurnOrchestrator:
         latest = await self.latest_seq()
         fetch_limit = limit + 1
 
-        columns = "seq, message_id, turn_id, role, content, caption, client_msg_id, created_at"
+        columns = (
+            "seq, message_id, turn_id, role, content, caption, client_msg_id, "
+            "created_at, reminder_cards_json"
+        )
         if after_seq is not None:
             sql = f"SELECT {columns} FROM timeline_messages WHERE seq > ? ORDER BY seq ASC LIMIT ?"
             params: tuple[int, ...] = (after_seq, fetch_limit)
@@ -2599,6 +2640,8 @@ class TurnOrchestrator:
                         result = await self._execute_routine_tool(
                             active, tc.name, routine_change, approved=approval_status == "approved"
                         )
+                    elif tc.name in REMINDER_INTERACTIVE_TOOL_NAMES:
+                        result = await self._execute_reminder_tool(active, tc.name, parsed_args)
                     elif tc.name == "attach_image":
                         result = await self._execute_attach_image(
                             active=active,
@@ -2767,6 +2810,7 @@ class TurnOrchestrator:
                 caption=final_caption,
                 client_msg_id=None,
                 created_at=completed_at,
+                reminder_cards=list(active.assistant_reminder_cards),
             )
             if active.assistant_attachment_ids and self._attachments is not None:
                 await self._attachments.link(
@@ -2978,6 +3022,168 @@ class TurnOrchestrator:
         if self._active is not None and self._active.turn_id == turn_id:
             self._active = None
 
+    async def _execute_reminder_tool(
+        self,
+        active: _ActiveTurn,
+        tool_name: str,
+        args: dict[str, Any],
+    ) -> ToolExecutionResult:
+        started = time.monotonic()
+        if self._reminders is None:
+            msg = "Error: Reminders service is unavailable."
+            return ToolExecutionResult(
+                ok=False, exit_code=1, llm_output=msg, db_output=msg, truncated=False, duration_ms=0
+            )
+        try:
+            if tool_name == "reminder_list":
+                include_undated = bool(args.get("include_undated", True))
+                items = await self._reminders.list_open(include_undated=include_undated)
+                payload = json.dumps([item.model_dump(mode="json") for item in items], indent=2)
+            elif tool_name == "reminder_create":
+                record = await self._reminders.create(
+                    title=str(args.get("title", "")),
+                    notes=str(args.get("notes", "")),
+                    remind_at=(
+                        str(args["remind_at"]) if args.get("remind_at") is not None else None
+                    ),
+                    recurrence=args.get("recurrence"),
+                    priority=args.get("priority") or "urgent",
+                    source="assistant",
+                )
+                active.assistant_reminder_cards.append(
+                    ReminderCardItem(
+                        kind="confirmation",
+                        action="created",
+                        reminder_id=record.id,
+                        title=record.title,
+                        notes=record.notes,
+                        remind_at=record.effective_at,
+                        recurrence=record.recurrence,
+                        priority=record.priority,
+                    )
+                )
+                payload = json.dumps(record.model_dump(mode="json"), indent=2)
+            elif tool_name == "reminder_update":
+                record = await self._reminders.update(
+                    str(args.get("reminder_id", "")),
+                    title=str(args["title"]) if args.get("title") is not None else None,
+                    notes=str(args["notes"]) if args.get("notes") is not None else None,
+                    remind_at=(
+                        str(args["remind_at"]) if args.get("remind_at") is not None else None
+                    ),
+                    clear_remind_at=bool(args.get("clear_remind_at", False)),
+                    recurrence=args.get("recurrence"),
+                    clear_recurrence=bool(args.get("clear_recurrence", False)),
+                    priority=args.get("priority"),
+                )
+                active.assistant_reminder_cards.append(
+                    ReminderCardItem(
+                        kind="confirmation",
+                        action="updated",
+                        reminder_id=record.id,
+                        title=record.title,
+                        notes=record.notes,
+                        remind_at=record.effective_at,
+                        recurrence=record.recurrence,
+                        priority=record.priority,
+                    )
+                )
+                payload = json.dumps(record.model_dump(mode="json"), indent=2)
+            elif tool_name == "reminder_complete":
+                record = await self._reminders.complete(
+                    str(args.get("reminder_id", "")),
+                    status=args.get("status") or "done",
+                )
+                active.assistant_reminder_cards.append(
+                    ReminderCardItem(
+                        kind="confirmation",
+                        action="completed",
+                        reminder_id=record.id,
+                        title=record.title,
+                        notes=record.notes,
+                        remind_at=record.effective_at,
+                        recurrence=record.recurrence,
+                        priority=record.priority,
+                    )
+                )
+                payload = json.dumps(record.model_dump(mode="json"), indent=2)
+            elif tool_name == "reminder_snooze":
+                record = await self._reminders.snooze(
+                    str(args.get("reminder_id", "")),
+                    minutes=int(args["minutes"]) if args.get("minutes") is not None else None,
+                    until=str(args["until"]) if args.get("until") is not None else None,
+                )
+                active.assistant_reminder_cards.append(
+                    ReminderCardItem(
+                        kind="confirmation",
+                        action="snoozed",
+                        reminder_id=record.id,
+                        title=record.title,
+                        notes=record.notes,
+                        remind_at=record.effective_at,
+                        recurrence=record.recurrence,
+                        priority=record.priority,
+                    )
+                )
+                payload = json.dumps(record.model_dump(mode="json"), indent=2)
+            elif tool_name == "reminder_delete":
+                rem_id = str(args.get("reminder_id", ""))
+                existing = await self._reminders.get(rem_id)
+                await self._reminders.delete(rem_id)
+                active.assistant_reminder_cards.append(
+                    ReminderCardItem(
+                        kind="confirmation",
+                        action="deleted",
+                        reminder_id=rem_id,
+                        title=existing.title,
+                        notes=existing.notes,
+                        remind_at=existing.effective_at,
+                        recurrence=existing.recurrence,
+                        priority=existing.priority,
+                    )
+                )
+                payload = json.dumps({"deleted": True, "id": rem_id})
+            elif tool_name == "reminder_offer":
+                offer_title = str(args.get("title", "")).strip()
+                if not offer_title:
+                    raise ReminderValidationError("Offer title cannot be empty.")
+                card = ReminderCardItem(
+                    kind="offer",
+                    action="offer",
+                    reminder_id=None,
+                    title=offer_title,
+                    notes=str(args.get("notes", "")).strip(),
+                    remind_at=(
+                        str(args["remind_at"]) if args.get("remind_at") is not None else None
+                    ),
+                    recurrence=args.get("recurrence"),
+                    priority="urgent",
+                )
+                active.assistant_reminder_cards.append(card)
+                payload = json.dumps({"offered": True, "card": card.model_dump(mode="json")})
+            else:
+                raise ReminderValidationError(f"Unknown reminder tool: {tool_name}")
+        except (ReminderNotFoundError, ReminderValidationError, ValueError) as exc:
+            duration_ms = int((time.monotonic() - started) * 1000)
+            msg = f"Error: {exc}"
+            return ToolExecutionResult(
+                ok=False,
+                exit_code=1,
+                llm_output=msg,
+                db_output=msg,
+                truncated=False,
+                duration_ms=duration_ms,
+            )
+        duration_ms = int((time.monotonic() - started) * 1000)
+        return ToolExecutionResult(
+            ok=True,
+            exit_code=0,
+            llm_output=payload,
+            db_output=payload,
+            truncated=False,
+            duration_ms=duration_ms,
+        )
+
     async def _insert_message(
         self,
         *,
@@ -2987,16 +3193,22 @@ class TurnOrchestrator:
         client_msg_id: str | None,
         created_at: str,
         caption: str | None = None,
+        reminder_cards: list[ReminderCardItem] | None = None,
     ) -> TimelineMessageItem:
         message_id = f"msg_{uuid4().hex[:16]}"
+        cards = list(reminder_cards or [])
+        cards_json = (
+            json.dumps([card.model_dump(mode="json") for card in cards]) if cards else None
+        )
         cursor = await self._db.connection.execute(
             """
             INSERT INTO timeline_messages (
-                message_id, turn_id, role, content, caption, client_msg_id, created_at
+                message_id, turn_id, role, content, caption, client_msg_id,
+                created_at, reminder_cards_json
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (message_id, turn_id, role, content, caption, client_msg_id, created_at),
+            (message_id, turn_id, role, content, caption, client_msg_id, created_at, cards_json),
         )
         seq = int(cursor.lastrowid or 0)
         await cursor.close()
@@ -3009,12 +3221,14 @@ class TurnOrchestrator:
             caption=caption,
             client_msg_id=client_msg_id,
             created_at=created_at,
+            reminder_cards=cards,
         )
 
     async def _find_by_client_msg_id(self, client_msg_id: str) -> TimelineMessageItem | None:
         cursor = await self._db.connection.execute(
             """
-            SELECT seq, message_id, turn_id, role, content, caption, client_msg_id, created_at
+            SELECT seq, message_id, turn_id, role, content, caption, client_msg_id,
+                   created_at, reminder_cards_json
             FROM timeline_messages
             WHERE client_msg_id = ?
             """,
@@ -3027,7 +3241,8 @@ class TurnOrchestrator:
     async def _find_assistants_for_turn(self, turn_id: str) -> list[TimelineMessageItem]:
         cursor = await self._db.connection.execute(
             """
-            SELECT seq, message_id, turn_id, role, content, caption, client_msg_id, created_at
+            SELECT seq, message_id, turn_id, role, content, caption, client_msg_id,
+                   created_at, reminder_cards_json
             FROM timeline_messages
             WHERE turn_id = ? AND role = 'assistant'
             ORDER BY seq ASC

@@ -83,6 +83,13 @@ from purrcy.contracts import (
     PushSubscriptionResponse,
     PushVapidKeyResponse,
     RefreshRequest,
+    ReminderCompleteRequest,
+    ReminderCreateRequest,
+    ReminderDeleteResponse,
+    ReminderListResponse,
+    ReminderRecord,
+    ReminderSnoozeRequest,
+    ReminderUpdateRequest,
     RollingSummaryResponse,
     SettingsUpdatedEvent,
     SkillDisabledRequest,
@@ -114,6 +121,7 @@ from purrcy.memory import RollingSummaryService
 from purrcy.paths import HostPaths, resolve_paths
 from purrcy.providers import ProviderSettingsService
 from purrcy.push import PushEndpointError, PushService, PushSubscriptionMissingError
+from purrcy.reminders import ReminderNotFoundError, ReminderService, ReminderValidationError
 from purrcy.routines import RoutineBusyError, RoutineEnabledRequest, RoutineService, RoutineSnapshot
 from purrcy.secrets import SecretStoreError
 from purrcy.shell_policy import SAFE_COMMANDS
@@ -181,6 +189,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
         push_service: PushService | None = None
         background_tasks: BackgroundTaskManager | None = None
         routines: RoutineService | None = None
+        reminders: ReminderService | None = None
         mcp_client: McpClientManagerProtocol | None = None
         browser_lease: BrowserLeaseManager | None = None
         rolling_summary: RollingSummaryService | None = None
@@ -396,7 +405,16 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 notify_failure=push.notify_routine_failure,
             )
             turns.set_routines(routines)
+            reminders = ReminderService(
+                db,
+                broadcast=ws_manager.broadcast_json,
+                notify_due=push.notify_reminder_due,
+                now=resolved_deps.reminder_clock,
+            )
+            turns.set_reminders(reminders)
+            background_tasks.set_reminders(reminders)
             app.state.routines = routines
+            app.state.reminders = reminders
             app.state.push = push
 
             async def _broadcast_settings_update(event: SettingsUpdatedEvent) -> None:
@@ -514,9 +532,12 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 tunnel_provider=config.tunnel.provider,
             )
             await routines.start()
+            await reminders.start()
             await turns.notify_background_completion()
             yield
         finally:
+            if reminders is not None:
+                await reminders.shutdown()
             if routines is not None:
                 await routines.shutdown()
             if warmup_task is not None and not warmup_task.done():
@@ -884,6 +905,148 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             await service.delete(routine_id)
         except KeyError as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Routine not found.") from exc
+
+    @app.get(
+        "/api/reminders",
+        response_model=ReminderListResponse,
+        operation_id="listReminders",
+        tags=["reminders"],
+    )
+    async def list_reminders(
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> ReminderListResponse:
+        service: ReminderService = request.app.state.reminders
+        return await service.list_all()
+
+    @app.post(
+        "/api/reminders",
+        response_model=ReminderRecord,
+        status_code=status.HTTP_201_CREATED,
+        operation_id="createReminder",
+        tags=["reminders"],
+    )
+    async def create_reminder(
+        body: ReminderCreateRequest,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> ReminderRecord:
+        service: ReminderService = request.app.state.reminders
+        try:
+            return await service.create(
+                title=body.title,
+                notes=body.notes,
+                remind_at=body.remind_at,
+                recurrence=body.recurrence,
+                priority=body.priority,
+                source=body.source,
+            )
+        except ReminderValidationError as exc:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+
+    @app.patch(
+        "/api/reminders/{reminder_id}",
+        response_model=ReminderRecord,
+        operation_id="updateReminder",
+        tags=["reminders"],
+    )
+    async def update_reminder(
+        reminder_id: str,
+        body: ReminderUpdateRequest,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> ReminderRecord:
+        service: ReminderService = request.app.state.reminders
+        try:
+            return await service.update(
+                reminder_id,
+                title=body.title,
+                notes=body.notes,
+                remind_at=body.remind_at,
+                clear_remind_at=body.clear_remind_at,
+                recurrence=body.recurrence,
+                clear_recurrence=body.clear_recurrence,
+                priority=body.priority,
+            )
+        except ReminderNotFoundError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+        except ReminderValidationError as exc:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+
+    @app.post(
+        "/api/reminders/{reminder_id}/complete",
+        response_model=ReminderRecord,
+        operation_id="completeReminder",
+        tags=["reminders"],
+    )
+    async def complete_reminder(
+        reminder_id: str,
+        body: ReminderCompleteRequest,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> ReminderRecord:
+        service: ReminderService = request.app.state.reminders
+        try:
+            return await service.complete(reminder_id, status=body.status)
+        except ReminderNotFoundError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+        except ReminderValidationError as exc:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+
+    @app.post(
+        "/api/reminders/{reminder_id}/snooze",
+        response_model=ReminderRecord,
+        operation_id="snoozeReminder",
+        tags=["reminders"],
+    )
+    async def snooze_reminder(
+        reminder_id: str,
+        body: ReminderSnoozeRequest,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> ReminderRecord:
+        service: ReminderService = request.app.state.reminders
+        try:
+            return await service.snooze(reminder_id, minutes=body.minutes, until=body.until)
+        except ReminderNotFoundError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+        except ReminderValidationError as exc:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+
+    @app.post(
+        "/api/reminders/{reminder_id}/reopen",
+        response_model=ReminderRecord,
+        operation_id="reopenReminder",
+        tags=["reminders"],
+    )
+    async def reopen_reminder(
+        reminder_id: str,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> ReminderRecord:
+        service: ReminderService = request.app.state.reminders
+        try:
+            return await service.reopen(reminder_id)
+        except ReminderNotFoundError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+
+    @app.delete(
+        "/api/reminders/{reminder_id}",
+        response_model=ReminderDeleteResponse,
+        operation_id="deleteReminder",
+        tags=["reminders"],
+    )
+    async def delete_reminder(
+        reminder_id: str,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> ReminderDeleteResponse:
+        service: ReminderService = request.app.state.reminders
+        try:
+            await service.delete(reminder_id)
+            return ReminderDeleteResponse(id=reminder_id, deleted=True)
+        except ReminderNotFoundError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
 
     @app.post(
         "/api/attachments",
