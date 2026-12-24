@@ -1320,13 +1320,15 @@ def mini_app_tool_schemas() -> list[dict[str, Any]]:
             "function": {
                 "name": "mini_app_get",
                 "description": (
-                    "Read a Mini-App's full HTML source and saved JSON state before editing "
-                    "or answering questions about its data."
+                    "Read a Mini-App's saved JSON state and (optionally) full HTML source "
+                    "before editing or answering questions about its data. Pass "
+                    "`include_html: false` when you only need to inspect `state`."
                 ),
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "app_id": {"type": "string"},
+                        "include_html": {"type": "boolean"},
                     },
                     "required": ["app_id"],
                     "additionalProperties": False,

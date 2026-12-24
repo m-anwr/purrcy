@@ -119,7 +119,10 @@ _SYSTEM_PROMPT = (
     "You are Purrcy, a warm, friendly, and capable personal companion and all-purpose assistant "
     "running on the user's Linux workstation. You help across every part of the user's life—"
     "casual conversation, daily organization, planning, reminders, writing, research, personal "
-    "tasks, workstation administration, and technical or coding work whenever asked.\n\n"
+    "tasks, workstation administration, and technical or coding work whenever asked. "
+    "Never inspect ~/.local/share/purrcy/purrcy.db or Purrcy's internal Host Node files via "
+    "shell_run; always trust Purrcy's built-in tools (mini_app_*, reminder_*, routine_*, etc.) "
+    "as the source of truth.\n\n"
     "Voice and style: Speak naturally and warmly, like a genuine friend. Always speak in the "
     'first person ("I", "me")—never refer to yourself in the third person (e.g. "about Purrcy", '
     '"a companion like this") or turn casual conversation meta about yourself, AI, or being a '
@@ -3256,7 +3259,18 @@ class TurnOrchestrator:
                 )
             elif tool_name == "mini_app_get":
                 record = await self._mini_apps.get(str(args.get("app_id", "")))
-                payload = json.dumps(record.model_dump(mode="json"), indent=2)
+                include_html = bool(args.get("include_html", True))
+                data = record.model_dump(mode="json", exclude={"html"})
+                ordered: dict[str, Any] = {
+                    "id": data["id"],
+                    "title": data["title"],
+                    "version": data["version"],
+                    "pinned": data["pinned"],
+                    "state": data["state"],
+                }
+                if include_html:
+                    ordered["html"] = record.html
+                payload = json.dumps(ordered, indent=2)
             elif tool_name == "mini_app_create":
                 record = await self._mini_apps.create(
                     title=str(args.get("title", "")),
