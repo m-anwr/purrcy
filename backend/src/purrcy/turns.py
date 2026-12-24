@@ -89,7 +89,6 @@ from purrcy.tools import (
     ATTACH_IMAGE_TOOL_SCHEMA,
     BACKGROUND_SPAWN_TOOL_NAMES,
     BROWSER_HANDOFF_TOOL_NAME,
-    MAX_TOOL_ITERATIONS,
     MCP_MANAGEMENT_TOOL_SCHEMAS,
     MINI_APP_TOOL_NAMES,
     READ_ONLY_BROWSER_TOOL_SCHEMAS,
@@ -2300,7 +2299,8 @@ class TurnOrchestrator:
                 )
                 return
 
-            for iteration in range(MAX_TOOL_ITERATIONS):
+            max_iterations = max(1, int(self._config.tools.max_tool_iterations))
+            for iteration in range(max_iterations):
                 prune_stale_browser_screenshots(messages)
                 step_text, tool_calls = await self._stream_step(
                     active=active,
@@ -2809,7 +2809,7 @@ class TurnOrchestrator:
                     break
 
                 await self._set_stage(active, MascotState.THINKING, "Thinking...")
-                if iteration == MAX_TOOL_ITERATIONS - 1:
+                if iteration == max_iterations - 1:
                     hit_iteration_cap = True
 
             if auto_spawn_confirmation is not None:
@@ -2820,7 +2820,7 @@ class TurnOrchestrator:
                     {
                         "role": "system",
                         "content": (
-                            f"You reached the maximum of {MAX_TOOL_ITERATIONS} tool-call "
+                            f"You reached the maximum of {max_iterations} tool-call "
                             "iterations for this Turn. Provide your final response to the user "
                             "without calling additional tools."
                         ),

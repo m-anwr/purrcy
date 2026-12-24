@@ -1144,7 +1144,7 @@ class TestExecutionGuardrails:
                 events = _recv_until(
                     ws,
                     lambda e: e["type"] == "timeline.message" and e["role"] == "assistant",
-                    limit=60,
+                    limit=MAX_TOOL_ITERATIONS * 3 + 20,
                 )
                 assert events[-1]["content"] == "Stopped at loop cap."
 

@@ -131,11 +131,12 @@ class MemoryConfig(BaseModel):
 class ToolsConfig(BaseModel):
     default_working_dir: str = ""
     shell_allowlist_prefixes: list[str] = Field(default_factory=list)
+    max_tool_iterations: int = Field(default=30, ge=1, le=200)
 
 
 class BackgroundTasksConfig(BaseModel):
     max_concurrent: int = Field(default=4, ge=1, le=32)
-    agent_max_iterations: int = Field(default=25, ge=1, le=100)
+    agent_max_iterations: int = Field(default=40, ge=1, le=200)
     shell_default_timeout_seconds: float = Field(default=1800.0, gt=0.0, le=86400.0)
     shell_max_timeout_seconds: float = Field(default=7200.0, gt=0.0, le=86400.0)
 
