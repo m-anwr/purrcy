@@ -803,40 +803,43 @@ const effectiveActiveBackgroundTasks = computed(() =>
     <template v-else>
     <!-- Top bar -->
     <header
-      class="flex shrink-0 items-center justify-between gap-3 border-b border-default/80 bg-default/90 px-4 py-3 backdrop-blur-md"
+      class="flex shrink-0 items-center justify-between gap-2 border-b border-default/80 bg-default/90 px-3 py-3 backdrop-blur-md"
       style="padding-top: max(0.75rem, env(safe-area-inset-top))"
     >
-      <div class="flex min-w-0 items-center gap-3">
+      <div class="flex min-w-0 items-center gap-2.5">
         <img
           src="/icons/app-icon-64.png"
           alt="Purrcy"
-          width="32"
-          height="32"
-          class="h-8 w-8 shrink-0 rounded-lg"
+          width="36"
+          height="36"
+          class="size-9 shrink-0 rounded-full"
         >
         <div class="min-w-0">
-          <div class="flex items-center gap-2">
-            <h1 class="truncate text-base font-semibold">
-              Purrcy
-            </h1>
-            <UBadge
-              :color="connectionBadgeColor"
-              variant="subtle"
-              size="xs"
-            >
+          <h1 class="truncate text-sm font-semibold leading-tight text-highlighted">
+            Purrcy
+          </h1>
+          <div class="mt-0.5 flex items-center gap-1.5">
+            <span
+              class="size-2 shrink-0 rounded-full"
+              :class="
+                connectionBadgeColor === 'success'
+                  ? 'bg-success'
+                  : connectionBadgeColor === 'warning'
+                    ? 'bg-warning'
+                    : 'bg-muted'
+              "
+            />
+            <span class="truncate text-[11px] font-medium text-muted">
               {{ connectionBadgeLabel }}
-            </UBadge>
+            </span>
           </div>
-          <p class="truncate text-xs text-muted">
-            {{ pairedDevice ? `${pairedDevice.deviceName} · ${activeHostUrl}` : 'Pair with your Host Node to start chatting' }}
-          </p>
         </div>
       </div>
 
-      <div class="flex shrink-0 items-center gap-2">
+      <div class="flex shrink-0 items-center gap-1">
         <UButton
           v-if="$pwa?.showInstallPrompt && !$pwa?.isPWAInstalled"
-          size="sm"
+          size="xs"
           color="primary"
           variant="soft"
           icon="i-lucide-download"
@@ -848,21 +851,21 @@ const effectiveActiveBackgroundTasks = computed(() =>
         <UButton
           v-if="!pairedDevice"
           to="/pair"
-          size="sm"
+          size="xs"
           color="primary"
         >
           Pair device
         </UButton>
         <button
           type="button"
-          class="relative flex size-8 items-center justify-center rounded-lg text-muted transition hover:bg-elevated hover:text-highlighted"
+          class="relative flex size-9 items-center justify-center rounded-full text-muted transition hover:bg-elevated hover:text-highlighted"
           aria-label="Mini-Apps"
           data-testid="chat-mini-apps-button"
           @click="miniAppsDrawerOpen = true"
         >
           <UIcon
             name="i-lucide-layout-grid"
-            class="size-4"
+            class="size-5"
           />
           <span
             v-if="pinnedMiniApps.length > 0"
@@ -874,14 +877,14 @@ const effectiveActiveBackgroundTasks = computed(() =>
         </button>
         <button
           type="button"
-          class="relative flex size-8 items-center justify-center rounded-lg text-muted transition hover:bg-elevated hover:text-highlighted"
+          class="relative flex size-9 items-center justify-center rounded-full text-muted transition hover:bg-elevated hover:text-highlighted"
           aria-label="Reminders"
           data-testid="chat-reminders-button"
           @click="openRemindersDrawer()"
         >
           <UIcon
             name="i-lucide-bell"
-            class="size-4"
+            class="size-5"
           />
           <span
             v-if="dueReminderCount > 0"
@@ -893,25 +896,28 @@ const effectiveActiveBackgroundTasks = computed(() =>
         </button>
         <button
           type="button"
-          class="flex size-8 items-center justify-center rounded-lg text-muted transition hover:bg-elevated hover:text-highlighted"
+          class="flex size-9 items-center justify-center rounded-full text-muted transition hover:bg-elevated hover:text-highlighted"
           aria-label="Switch to companion mode"
           data-testid="switch-to-companion-button"
           @click="setAppMode('companion')"
         >
           <UIcon
             name="i-lucide-sparkles"
-            class="size-4"
+            class="size-5"
           />
         </button>
-        <ThemeToggleButton />
-        <UButton
-          color="neutral"
-          variant="soft"
-          size="sm"
+        <button
+          type="button"
+          class="flex size-9 items-center justify-center rounded-full text-muted transition hover:bg-elevated hover:text-highlighted"
+          aria-label="Settings"
+          data-testid="chat-settings-button"
           @click="openSettings()"
         >
-          Settings
-        </UButton>
+          <UIcon
+            name="i-lucide-settings"
+            class="size-5"
+          />
+        </button>
       </div>
     </header>
 
