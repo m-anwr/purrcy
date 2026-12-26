@@ -67,3 +67,34 @@ data class PongEvent(
     val type: String = "pong",
     val ts: Long,
 )
+
+@Serializable
+data class NotificationPayload(
+    val source: String,
+    val title: String,
+    val body: String,
+    @SerialName("host_id") val hostId: String,
+    val tag: String,
+    @SerialName("dedupe_key") val dedupeKey: String,
+    @SerialName("created_at") val createdAt: String,
+    val ref: String? = null,
+    val urgency: String = "normal",
+    @SerialName("ttl_seconds") val ttlSeconds: Int = 86400,
+)
+
+@Serializable
+data class NotificationDeliverEvent(
+    val type: String = "notification.deliver",
+    val notification: NotificationPayload,
+)
+
+@Serializable
+data class ReminderCompleteRequest(
+    val status: String = "done",
+)
+
+@Serializable
+data class ReminderSnoozeRequest(
+    val minutes: Int? = null,
+    val until: String? = null,
+)

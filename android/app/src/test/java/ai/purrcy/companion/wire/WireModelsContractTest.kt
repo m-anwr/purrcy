@@ -153,4 +153,82 @@ class WireModelsContractTest {
         assertTrue(pongObj.keys.containsAll(pongRequired))
         assertEquals("pong", pongObj["type"]?.jsonPrimitive?.content)
     }
+
+    @Test
+    fun `NotificationDeliverEvent round-trips golden payload matching ws-events schema`() {
+        val wsSchema = loadSharedJson("ws-events.schema.json")
+        val defs = wsSchema["\$defs"]!!.jsonObject
+        val deliverSchema = defs["NotificationDeliverEvent"]!!.jsonObject
+        val deliverRequired = deliverSchema["required"]!!.jsonArray
+            .map { it.jsonPrimitive.content }.toSet()
+        val notifSchema = defs["Notification"]!!.jsonObject
+        val notifRequired = notifSchema["required"]!!.jsonArray
+            .map { it.jsonPrimitive.content }.toSet()
+        val sourceEnum = notifSchema["properties"]!!.jsonObject["source"]!!.jsonObject["enum"]!!
+            .jsonArray.map { it.jsonPrimitive.content }.toSet()
+        val urgencyEnum = notifSchema["properties"]!!.jsonObject["urgency"]!!.jsonObject["enum"]!!
+            .jsonArray.map { it.jsonPrimitive.content }.toSet()
+
+        val golden = """
+            {
+              "type": "notification.deliver",
+              "notification": {
+                "source": "reminder",
+                "title": "Reminder",
+                "body": "Take out the laundry",
+                "host_id": "host_01",
+                "tag": "reminder:rem_42",
+                "dedupe_key": "reminder:rem_42:2026-12-26T10:00:00Z",
+                "created_at": "2026-12-26T10:00:00Z",
+                "ref": "rem_42",
+                "urgency": "urgent",
+                "ttl_seconds": 86400
+              }
+            }
+        """.trimIndent()
+
+        val parsed = codec.decodeFromString(NotificationDeliverEvent.serializer(), golden)
+        assertEquals("notification.deliver", parsed.type)
+        assertEquals("reminder", parsed.notification.source)
+        assertEquals("Reminder", parsed.notification.title)
+        assertEquals("Take out the laundry", parsed.notification.body)
+        assertEquals("host_01", parsed.notification.hostId)
+        assertEquals("reminder:rem_42", parsed.notification.tag)
+        assertEquals("reminder:rem_42:2026-12-26T10:00:00Z", parsed.notification.dedupeKey)
+        assertEquals("2026-12-26T10:00:00Z", parsed.notification.createdAt)
+        assertEquals("rem_42", parsed.notification.ref)
+        assertEquals("urgent", parsed.notification.urgency)
+        assertEquals(86400, parsed.notification.ttlSeconds)
+        assertTrue(parsed.notification.source in sourceEnum)
+        assertTrue(parsed.notification.urgency in urgencyEnum)
+
+        val reencoded = Json.parseToJsonElement(
+            codec.encodeToString(NotificationDeliverEvent.serializer(), parsed),
+        ).jsonObject
+        assertTrue(reencoded.keys.containsAll(deliverRequired))
+        val notifObj = reencoded["notification"]!!.jsonObject
+        assertTrue(notifObj.keys.containsAll(notifRequired))
+    }
+
+    @Test
+    fun `ReminderCompleteRequest and ReminderSnoozeRequest match OpenAPI schema`() {
+        val openapi = loadSharedJson("openapi.json")
+        val schemas = openapi["components"]!!.jsonObject["schemas"]!!.jsonObject
+
+        val completeStatusEnum = schemas["ReminderCompleteRequest"]!!.jsonObject["properties"]!!
+            .jsonObject["status"]!!.jsonObject["enum"]!!
+            .jsonArray.map { it.jsonPrimitive.content }.toSet()
+        val completeObj = Json.parseToJsonElement(
+            codec.encodeToString(ReminderCompleteRequest.serializer(), ReminderCompleteRequest()),
+        ).jsonObject
+        assertEquals("done", completeObj["status"]?.jsonPrimitive?.content)
+        assertTrue(completeObj["status"]!!.jsonPrimitive.content in completeStatusEnum)
+
+        val snoozeProps = schemas["ReminderSnoozeRequest"]!!.jsonObject["properties"]!!.jsonObject.keys
+        val snoozeObj = Json.parseToJsonElement(
+            codec.encodeToString(ReminderSnoozeRequest.serializer(), ReminderSnoozeRequest(minutes = 15)),
+        ).jsonObject
+        assertTrue("minutes" in snoozeProps)
+        assertEquals("15", snoozeObj["minutes"]?.jsonPrimitive?.content)
+    }
 }

@@ -1,7 +1,6 @@
 package ai.purrcy.companion
 
 import ai.purrcy.companion.auth.AuthRepository
-import ai.purrcy.companion.auth.KeystoreSecureStore
 import ai.purrcy.companion.bridge.CompanionStatusPayload
 import ai.purrcy.companion.bridge.InstalledAppPayload
 import ai.purrcy.companion.bridge.NativeBridgeHost
@@ -10,6 +9,7 @@ import ai.purrcy.companion.bridge.PurrcyBridgeDispatcher
 import ai.purrcy.companion.bridge.PurrcyWebMessageBridge
 import ai.purrcy.companion.pairing.PairingDeepLink
 import ai.purrcy.companion.qr.QrScannerActivity
+import ai.purrcy.companion.service.PurrcyDeviceService
 import ai.purrcy.companion.settings.CompanionPreferences
 import ai.purrcy.companion.webview.WebAssetPathHandler
 import android.Manifest
@@ -95,8 +95,10 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
-        authRepository = AuthRepository(store = KeystoreSecureStore(this))
-        companionPrefs = CompanionPreferences(this)
+        val app = application as PurrcyApplication
+        authRepository = app.authRepository
+        companionPrefs = app.companionPreferences
+        PurrcyDeviceService.syncServiceState(this)
 
         val rootContainer = FrameLayout(this).apply {
             layoutParams = ViewGroup.LayoutParams(
@@ -141,6 +143,7 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
 
         val initialUrl = resolveStartUrl(intent)
         webView.loadUrl(initialUrl)
+        dispatchNotificationRefIfPresent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -150,6 +153,7 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
         if (deepLinkUrl != null) {
             webView.loadUrl(deepLinkUrl)
         }
+        dispatchNotificationRefIfPresent(intent)
     }
 
     override fun onDestroy() {
@@ -272,6 +276,13 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
         return PairingDeepLink.buildWebViewPairUrl(PairingDeepLink.parse(dataString))
     }
 
+    private fun dispatchNotificationRefIfPresent(intent: Intent?) {
+        val ref = intent?.getStringExtra(EXTRA_DEEP_LINK_REF)?.trim()
+        if (!ref.isNullOrEmpty()) {
+            webMessageBridge.emitNavigateToRef(ref)
+        }
+    }
+
     private fun openExternalUrl(uri: Uri) {
         try {
             CustomTabsIntent.Builder()
@@ -308,21 +319,30 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
             .contains(packageName)
         val powerManager = getSystemService(PowerManager::class.java)
         val batteryIgnored = powerManager?.isIgnoringBatteryOptimizations(packageName) == true
-        val isMiui = isMiuiDevice()
+        val liveStatus = if (syncEnabled) {
+            PurrcyDeviceService.connectionStatus.value.wireValue
+        } else {
+            "paused"
+        }
 
         return CompanionStatusPayload(
             backgroundSyncEnabled = syncEnabled,
-            connectionStatus = if (syncEnabled) "disconnected" else "paused",
+            connectionStatus = liveStatus,
             notificationPermissionGranted = notifGranted,
             notificationListenerEnabled = listenerEnabled,
             batteryOptimizationIgnored = batteryIgnored,
-            isMiui = isMiui,
+            isMiui = false,
         )
     }
 
     override suspend fun setBackgroundSync(enabled: Boolean): CompanionStatusPayload {
         companionPrefs.backgroundSyncEnabled = enabled
+        PurrcyDeviceService.syncServiceState(this)
         return getCompanionStatus()
+    }
+
+    override fun onAuthStateChanged(paired: Boolean) {
+        PurrcyDeviceService.syncServiceState(this)
     }
 
     override suspend fun openBatterySettings() = withContext(Dispatchers.Main) {
@@ -400,15 +420,10 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
     override suspend fun setDeviceToolSwitch(toolName: String, enabled: Boolean): Map<String, Boolean> =
         companionPrefs.setDeviceToolSwitch(toolName, enabled)
 
-    private fun isMiuiDevice(): Boolean {
-        val manufacturer = Build.MANUFACTURER.orEmpty()
-        return manufacturer.equals("Xiaomi", ignoreCase = true) ||
-            manufacturer.equals("Redmi", ignoreCase = true) ||
-            manufacturer.equals("POCO", ignoreCase = true)
-    }
-
     companion object {
         private const val TAG = "PurrcyWebView"
         private const val APP_ASSETS_DOMAIN = "appassets.androidplatform.net"
+        const val ACTION_OPEN_NOTIFICATION_REF = "ai.purrcy.companion.action.OPEN_NOTIFICATION_REF"
+        const val EXTRA_DEEP_LINK_REF = "extra_deep_link_ref"
     }
 }

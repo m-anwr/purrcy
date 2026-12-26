@@ -5,4 +5,21 @@
     <string name="qr_scanner_hint">Point your camera at the Purrcy pairing QR code</string>
     <string name="qr_scanner_cancel">Cancel</string>
     <string name="qr_camera_permission_denied">Camera permission is required to scan QR codes.</string>
+
+    <string name="notif_channel_approvals_name">Approvals</string>
+    <string name="notif_channel_approvals_desc">Urgent action approval requests from Purrcy</string>
+    <string name="notif_channel_reminders_name">Reminders</string>
+    <string name="notif_channel_reminders_desc">Scheduled reminders from Purrcy</string>
+    <string name="notif_channel_updates_name">Updates</string>
+    <string name="notif_channel_updates_desc">Completed turns, routines, and background updates</string>
+    <string name="notif_channel_service_name">Background Sync</string>
+    <string name="notif_channel_service_desc">Persistent connection status for native notifications</string>
+
+    <string name="service_status_connected">Connected to Host Node</string>
+    <string name="service_status_connecting">Connecting to Host Node…</string>
+    <string name="service_status_reconnecting">Reconnecting to Host Node…</string>
+    <string name="service_status_paused">Background Sync paused</string>
+
+    <string name="notif_action_done">Done</string>
+    <string name="notif_action_snooze">Snooze 15m</string>
 </resources>

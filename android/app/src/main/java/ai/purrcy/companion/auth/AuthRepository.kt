@@ -86,6 +86,18 @@ class AuthRepository(
 
     fun getAccessToken(): String? = loadCredentials()?.accessToken
 
+    /**
+     * Returns a non-expired access token, transparently invoking single-flight [refreshTokens]
+     * when the cached token is expired, within [EXPIRY_LEEWAY_MS] of expiry, or [forceRefresh] is true.
+     */
+    suspend fun getValidAccessToken(forceRefresh: Boolean = false): String? {
+        val creds = loadCredentials() ?: return null
+        if (!forceRefresh && creds.expiresAt - clockMs() > EXPIRY_LEEWAY_MS) {
+            return creds.accessToken
+        }
+        return refreshTokens()?.accessToken
+    }
+
     suspend fun pair(hostUrl: String, code: String, deviceName: String): PairOutcome {
         val normalizedHost = normalizeHostUrl(hostUrl)
         val trimmedCode = code.trim()
@@ -217,6 +229,7 @@ class AuthRepository(
 
     companion object {
         private const val KEY_CREDENTIALS = "paired_credentials_v1"
+        private const val EXPIRY_LEEWAY_MS = 30_000L
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         fun normalizeHostUrl(hostUrl: String): String = hostUrl.trim().trimEnd('/')

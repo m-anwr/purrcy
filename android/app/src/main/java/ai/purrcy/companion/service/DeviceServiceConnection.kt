@@ -1,0 +1,269 @@
+package ai.purrcy.companion.service
+
+import ai.purrcy.companion.auth.AuthRepository
+import ai.purrcy.companion.wire.AuthHelloEvent
+import ai.purrcy.companion.wire.NotificationDeliverEvent
+import ai.purrcy.companion.wire.NotificationPayload
+import ai.purrcy.companion.wire.PingEvent
+import ai.purrcy.companion.wire.PurrcyJson
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+
+enum class DeviceConnectionStatus(val wireValue: String) {
+    CONNECTED("connected"),
+    CONNECTING("connecting"),
+    DISCONNECTED("disconnected"),
+    PAUSED("paused"),
+}
+
+private data class SocketCloseOutcome(
+    val code: Int,
+    val wasOpened: Boolean,
+)
+
+/**
+ * Resilient `/ws/agent` (`client_role = "device_service"`) WebSocket session loop.
+ *
+ * Handles `auth.hello` handshakes, `4401` token refresh + reconnect, `notification.deliver`
+ * frame dispatch, periodic `ping` keepalives, exponential backoff, and immediate reconnect
+ * signals (e.g. from `ConnectivityManager.NetworkCallback`).
+ */
+class DeviceServiceConnection(
+    private val authRepository: AuthRepository,
+    private val httpClient: OkHttpClient,
+    private val onNotification: (NotificationPayload) -> Unit,
+    private val backoff: ReconnectBackoff = ReconnectBackoff(),
+    private val pingIntervalMs: Long = DEFAULT_PING_INTERVAL_MS,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) {
+    private val json = PurrcyJson.codec
+    private val _status = MutableStateFlow(DeviceConnectionStatus.DISCONNECTED)
+    val status: StateFlow<DeviceConnectionStatus> = _status.asStateFlow()
+
+    private val reconnectSignals = Channel<Unit>(Channel.CONFLATED)
+
+    @Volatile
+    private var loopJob: Job? = null
+
+    @Volatile
+    private var activeSocket: WebSocket? = null
+
+    fun start(scope: CoroutineScope) {
+        if (loopJob?.isActive == true) return
+        backoff.reset()
+        loopJob = scope.launch(ioDispatcher) {
+            runLoop()
+        }
+    }
+
+    /**
+     * Interrupts any pending backoff wait (or resets an existing socket) to reconnect immediately.
+     */
+    fun reconnectNow() {
+        backoff.reset()
+        reconnectSignals.trySend(Unit)
+        activeSocket?.close(WS_CLOSE_NETWORK_CHANGE, "Network changed")
+    }
+
+    fun stop(paused: Boolean = true) {
+        val job = loopJob
+        loopJob = null
+        job?.cancel()
+        val socket = activeSocket
+        activeSocket = null
+        socket?.close(WS_CLOSE_NORMAL, "Stopped")
+        _status.value = if (paused) DeviceConnectionStatus.PAUSED else DeviceConnectionStatus.DISCONNECTED
+    }
+
+    private suspend fun runLoop() {
+        var forceRefreshNext = false
+        var consecutiveAuthFailures = 0
+
+        while (coroutineContextIsActive()) {
+            // Drain any stale reconnect signals before attempting to connect.
+            while (reconnectSignals.tryReceive().isSuccess) {
+                // no-op
+            }
+
+            val creds = authRepository.loadCredentials()
+            if (creds == null) {
+                _status.value = DeviceConnectionStatus.DISCONNECTED
+                return
+            }
+
+            _status.value = DeviceConnectionStatus.CONNECTING
+
+            val token = authRepository.getValidAccessToken(forceRefresh = forceRefreshNext)
+            if (token == null) {
+                // Credentials revoked/unpaired or refresh failed transiently.
+                if (authRepository.loadCredentials() == null) {
+                    _status.value = DeviceConnectionStatus.DISCONNECTED
+                    return
+                }
+                _status.value = DeviceConnectionStatus.DISCONNECTED
+                awaitBackoffOrSignal(backoff.nextDelayMs())
+                continue
+            }
+
+            val wsUrl = buildWebSocketUrl(creds.hostUrl)
+            val outcome = openAndAwaitClose(wsUrl, token)
+            activeSocket = null
+
+            if (!coroutineContextIsActive()) break
+
+            if (outcome.code == WS_CLOSE_UNAUTHORIZED) {
+                forceRefreshNext = true
+                consecutiveAuthFailures++
+                if (consecutiveAuthFailures == 1) {
+                    // Immediate single retry with a freshly rotated access token.
+                    continue
+                }
+                _status.value = DeviceConnectionStatus.DISCONNECTED
+                awaitBackoffOrSignal(backoff.nextDelayMs())
+            } else {
+                forceRefreshNext = false
+                consecutiveAuthFailures = 0
+                if (outcome.code == WS_CLOSE_NETWORK_CHANGE) {
+                    backoff.reset()
+                    continue
+                }
+                _status.value = DeviceConnectionStatus.DISCONNECTED
+                awaitBackoffOrSignal(backoff.nextDelayMs())
+            }
+        }
+    }
+
+    private suspend fun openAndAwaitClose(wsUrl: String, accessToken: String): SocketCloseOutcome {
+        val closed = CompletableDeferred<SocketCloseOutcome>()
+        var opened = false
+        var pingJob: Job? = null
+
+        val request = Request.Builder().url(wsUrl).build()
+        val listener = object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                opened = true
+                val hello = AuthHelloEvent(
+                    token = accessToken,
+                    clientRole = CLIENT_ROLE_DEVICE_SERVICE,
+                    capabilities = CAPABILITIES,
+                )
+                val sent = webSocket.send(json.encodeToString(AuthHelloEvent.serializer(), hello))
+                if (sent) {
+                    backoff.reset()
+                    _status.value = DeviceConnectionStatus.CONNECTED
+                }
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                handleIncomingFrame(text)
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                webSocket.close(code, reason)
+                closed.complete(SocketCloseOutcome(code = code, wasOpened = opened))
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                closed.complete(SocketCloseOutcome(code = code, wasOpened = opened))
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                closed.complete(SocketCloseOutcome(code = WS_CLOSE_FAILURE, wasOpened = opened))
+            }
+        }
+
+        val socket = httpClient.newWebSocket(request, listener)
+        activeSocket = socket
+
+        val parentScope = CoroutineScope(ioDispatcher)
+        if (pingIntervalMs > 0L) {
+            pingJob = parentScope.launch {
+                while (isActive && !closed.isCompleted) {
+                    delay(pingIntervalMs)
+                    if (_status.value == DeviceConnectionStatus.CONNECTED) {
+                        val ping = PingEvent(ts = System.currentTimeMillis())
+                        socket.send(json.encodeToString(PingEvent.serializer(), ping))
+                    }
+                }
+            }
+        }
+
+        return try {
+            closed.await()
+        } finally {
+            pingJob?.cancel()
+            socket.cancel()
+        }
+    }
+
+    private fun handleIncomingFrame(raw: String) {
+        val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return
+        val type = root["type"]?.jsonPrimitive?.content ?: return
+        when (type) {
+            "notification.deliver" -> {
+                val event = runCatching {
+                    json.decodeFromString(NotificationDeliverEvent.serializer(), raw)
+                }.getOrNull() ?: return
+                runCatching { onNotification(event.notification) }
+            }
+            "pong" -> Unit
+            else -> Unit
+        }
+    }
+
+    private suspend fun awaitBackoffOrSignal(delayMs: Long) {
+        val timerJob = CoroutineScope(ioDispatcher).launch { delay(delayMs) }
+        try {
+            select<Unit> {
+                timerJob.onJoin {}
+                reconnectSignals.onReceive {}
+            }
+        } finally {
+            timerJob.cancel()
+        }
+    }
+
+    private suspend fun coroutineContextIsActive(): Boolean = kotlin.coroutines.coroutineContext.isActive
+
+    companion object {
+        const val CLIENT_ROLE_DEVICE_SERVICE = "device_service"
+        val CAPABILITIES: List<String> = listOf("native_notifications", "device_tools")
+        const val WS_CLOSE_NORMAL = 1000
+        const val WS_CLOSE_UNAUTHORIZED = 4401
+        private const val WS_CLOSE_NETWORK_CHANGE = 4000
+        private const val WS_CLOSE_FAILURE = -1
+        const val DEFAULT_PING_INTERVAL_MS = 30_000L
+
+        fun buildWebSocketUrl(hostUrl: String): String {
+            val normalized = AuthRepository.normalizeHostUrl(hostUrl)
+            val wsBase = when {
+                normalized.startsWith("https://", ignoreCase = true) ->
+                    "wss://" + normalized.removePrefix("https://")
+                normalized.startsWith("http://", ignoreCase = true) ->
+                    "ws://" + normalized.removePrefix("http://")
+                normalized.startsWith("wss://", ignoreCase = true) ||
+                    normalized.startsWith("ws://", ignoreCase = true) -> normalized
+                else -> "wss://$normalized"
+            }
+            return "$wsBase/ws/agent"
+        }
+    }
+}

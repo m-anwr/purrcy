@@ -66,6 +66,7 @@ interface NativeBridgeHost {
     suspend fun setNotificationAllowlist(packages: List<String>): List<String>
     suspend fun getDeviceToolSwitches(): Map<String, Boolean>
     suspend fun setDeviceToolSwitch(toolName: String, enabled: Boolean): Map<String, Boolean>
+    fun onAuthStateChanged(paired: Boolean) {}
 }
 
 /**
@@ -129,6 +130,7 @@ class PurrcyBridgeDispatcher(
                 "pair" -> handlePair(params)
                 "disconnect" -> {
                     authRepository.disconnect()
+                    host.onAuthStateChanged(false)
                     JsonNull
                 }
                 "scanQrCode" -> json.encodeToJsonElement(
@@ -193,9 +195,12 @@ class PurrcyBridgeDispatcher(
         val code = params?.get("code")?.jsonPrimitive?.content.orEmpty()
         val deviceName = params?.get("deviceName")?.jsonPrimitive?.content.orEmpty()
         return when (val outcome = authRepository.pair(hostUrl, code, deviceName)) {
-            is PairOutcome.Success -> buildJsonObject {
-                put("ok", true)
-                put("tokens", json.encodeToJsonElement(PublicTokenResult.serializer(), outcome.tokens))
+            is PairOutcome.Success -> {
+                host.onAuthStateChanged(true)
+                buildJsonObject {
+                    put("ok", true)
+                    put("tokens", json.encodeToJsonElement(PublicTokenResult.serializer(), outcome.tokens))
+                }
             }
             is PairOutcome.Failure -> buildJsonObject {
                 put("ok", false)
@@ -254,6 +259,9 @@ class PurrcyWebMessageBridge(
     @Volatile
     private var activeReplyProxy: JavaScriptReplyProxy? = null
 
+    @Volatile
+    private var pendingNavigateRef: String? = null
+
     @SuppressLint("RequiresFeature")
     fun attachTo(webView: WebView): Boolean {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
@@ -269,6 +277,11 @@ class PurrcyWebMessageBridge(
                 return@addWebMessageListener
             }
             activeReplyProxy = replyProxy
+            val queuedRef = pendingNavigateRef
+            if (queuedRef != null) {
+                pendingNavigateRef = null
+                replyProxy.postMessage(dispatcher.encodeNavigateToRefEvent(queuedRef))
+            }
             val raw = message.data ?: return@addWebMessageListener
             scope.launch {
                 val response = dispatcher.handleMessage(raw, originString, isMainFrame)
@@ -281,8 +294,14 @@ class PurrcyWebMessageBridge(
     }
 
     fun emitNavigateToRef(ref: String): Boolean {
-        val proxy = activeReplyProxy ?: return false
-        proxy.postMessage(dispatcher.encodeNavigateToRefEvent(ref))
+        val clean = ref.trim()
+        if (clean.isEmpty()) return false
+        val proxy = activeReplyProxy
+        if (proxy == null) {
+            pendingNavigateRef = clean
+            return false
+        }
+        proxy.postMessage(dispatcher.encodeNavigateToRefEvent(clean))
         return true
     }
 }

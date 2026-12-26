@@ -219,4 +219,127 @@ class AuthRepositoryTest {
         assertFalse(repository.getAuthState().paired)
         assertNull(repository.loadCredentials())
     }
+
+    @Test
+    fun `getValidAccessToken returns cached token when not near expiry`() = runTest {
+        var nowMs = 1_700_000_000_000L
+        val repo = AuthRepository(store = store, clockMs = { nowMs })
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "device_id": "dev_1",
+                      "device_name": "Pixel 9",
+                      "access_token": "at_fresh",
+                      "refresh_token": "rt_1",
+                      "token_type": "Bearer",
+                      "expires_in": 900
+                    }
+                    """.trimIndent(),
+                ),
+        )
+        repo.pair(server.url("").toString(), "CODE-1", "Pixel 9")
+        server.takeRequest()
+
+        nowMs += 60_000L // 14 minutes remaining
+        val token = repo.getValidAccessToken()
+        assertEquals("at_fresh", token)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun `getValidAccessToken refreshes automatically when expired or within leeway`() = runTest {
+        var nowMs = 1_700_000_000_000L
+        val repo = AuthRepository(store = store, clockMs = { nowMs })
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "device_id": "dev_1",
+                      "device_name": "Pixel 9",
+                      "access_token": "at_1",
+                      "refresh_token": "rt_1",
+                      "token_type": "Bearer",
+                      "expires_in": 900
+                    }
+                    """.trimIndent(),
+                ),
+        )
+        repo.pair(server.url("").toString(), "CODE-1", "Pixel 9")
+        server.takeRequest()
+
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "device_id": "dev_1",
+                      "device_name": "Pixel 9",
+                      "access_token": "at_2",
+                      "refresh_token": "rt_2",
+                      "token_type": "Bearer",
+                      "expires_in": 900
+                    }
+                    """.trimIndent(),
+                ),
+        )
+
+        nowMs += 880_000L // only 20s left (within 30s leeway)
+        val token = repo.getValidAccessToken()
+        assertEquals("at_2", token)
+        assertEquals("/api/auth/refresh", server.takeRequest().path)
+    }
+
+    @Test
+    fun `getValidAccessToken forces refresh when forceRefresh is true`() = runTest {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "device_id": "dev_1",
+                      "device_name": "Pixel 9",
+                      "access_token": "at_1",
+                      "refresh_token": "rt_1",
+                      "token_type": "Bearer",
+                      "expires_in": 900
+                    }
+                    """.trimIndent(),
+                ),
+        )
+        repository.pair(server.url("").toString(), "CODE-1", "Pixel 9")
+        server.takeRequest()
+
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "device_id": "dev_1",
+                      "device_name": "Pixel 9",
+                      "access_token": "at_forced",
+                      "refresh_token": "rt_2",
+                      "token_type": "Bearer",
+                      "expires_in": 900
+                    }
+                    """.trimIndent(),
+                ),
+        )
+
+        val token = repository.getValidAccessToken(forceRefresh = true)
+        assertEquals("at_forced", token)
+        assertEquals("/api/auth/refresh", server.takeRequest().path)
+    }
+
+    @Test
+    fun `getValidAccessToken returns null when unpaired`() = runTest {
+        assertNull(repository.getValidAccessToken())
+    }
 }
