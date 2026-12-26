@@ -496,3 +496,41 @@ class TestCapturedNotificationToolsAndTaint:
                 )
                 assert revoke_resp.status_code == 200
                 assert await app.state.captured_notifications.list_notifications(limit=10) == []
+
+    async def test_legacy_web_device_self_heals_platform_on_ingest(self, tmp_path: Path) -> None:
+        app = create_app(deps=_deps(tmp_path / "home"))
+        async with LifespanManager(app):
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                code = app.state.auth.create_pairing_code().code
+                pair = await client.post(
+                    "/api/auth/pair",
+                    json={"code": code, "device_name": "Chrome on Android", "platform": "web"},
+                )
+                assert pair.status_code == 200
+                headers = {"Authorization": f"Bearer {pair.json()['access_token']}"}
+                runner = app.state.tool_runner
+                assert runner.captured_notifications_enabled is False
+
+                now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+                resp = await client.post(
+                    "/api/device/notifications/ingest",
+                    headers=headers,
+                    json={
+                        "notifications": [
+                            {
+                                "package_name": "org.telegram.messenger",
+                                "app_label": "Telegram",
+                                "title": "Alice",
+                                "text": "Hi!",
+                                "posted_at": now,
+                                "notification_key": "k-heal-1",
+                            }
+                        ]
+                    },
+                )
+                assert resp.status_code == 200
+                assert runner.captured_notifications_enabled is True
+                fg_names = {s["function"]["name"] for s in runner.get_foreground_tool_schemas()}
+                assert "captured_notifications_list" in fg_names
+                assert "captured_notifications_search" in fg_names

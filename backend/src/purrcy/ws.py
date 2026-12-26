@@ -262,6 +262,12 @@ async def handle_agent_websocket(websocket: WebSocket) -> None:
         client_role=first_event.client_role,
         capabilities=first_event.capabilities,
     )
+    if first_event.client_role == "device_service" and await auth.mark_device_platform(
+        device_id, "android"
+    ):
+        tool_runner = getattr(websocket.app.state, "tool_runner", None)
+        if tool_runner is not None:
+            await tool_runner.refresh_android_paired_status()
     try:
         if first_event.client_role != "device_service":
             snapshot = await turns.build_snapshot()

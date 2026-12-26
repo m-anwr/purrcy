@@ -419,6 +419,26 @@ class AuthService:
             await self._on_device_revoked(device_id)
         return found
 
+    async def mark_device_platform(
+        self,
+        device_id: str,
+        platform: DevicePlatform,
+    ) -> bool:
+        """Update a non-revoked Paired Device's platform if it differs; return True if changed."""
+        cursor = await self._db.connection.execute(
+            """
+            UPDATE paired_devices
+            SET platform = ?
+            WHERE device_id = ? AND revoked_at IS NULL AND platform != ?
+            """,
+            (platform, device_id, platform),
+        )
+        changed = cursor.rowcount > 0
+        await cursor.close()
+        if changed:
+            await self._db.connection.commit()
+        return changed
+
     async def prune_revoked_devices(self) -> int:
         cursor = await self._db.connection.execute(
             "DELETE FROM paired_devices WHERE revoked_at IS NOT NULL"

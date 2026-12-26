@@ -770,13 +770,17 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
         device_id: Annotated[str, Depends(require_paired_device)],
     ) -> CapturedNotificationIngestResponse:
         store: CapturedNotificationStore = request.app.state.captured_notifications
+        auth: AuthService = request.app.state.auth
         try:
-            return await store.ingest_batch(device_id, body.notifications)
+            result = await store.ingest_batch(device_id, body.notifications)
         except ValueError as exc:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=str(exc),
             ) from exc
+        if await auth.mark_device_platform(device_id, "android"):
+            await request.app.state.tool_runner.refresh_android_paired_status()
+        return result
 
     @app.get(
         "/api/timeline",
