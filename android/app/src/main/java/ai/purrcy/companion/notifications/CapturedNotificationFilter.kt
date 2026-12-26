@@ -11,7 +11,7 @@ data class RawCapturedNotification(
     val postedAtMillis: Long,
     val notificationKey: String,
     val isOngoing: Boolean,
-    val isGroupSummary: Boolean = false,
+    val textLines: List<String> = emptyList(),
 )
 
 data class FilteredCapturedNotification(
@@ -38,14 +38,14 @@ object CapturedNotificationFilter {
     ): FilteredCapturedNotification? {
         val pkg = raw.packageName.trim()
         if (pkg.isEmpty() || pkg == ownPackageName) return null
-        if (raw.isOngoing || raw.isGroupSummary) return null
+        if (raw.isOngoing) return null
         if (pkg !in allowlist) return null
 
         val key = raw.notificationKey.trim()
         if (key.isEmpty()) return null
 
         val title = truncateUtf8(raw.title.trim(), MAX_TITLE_BYTES)
-        val mergedText = mergeText(raw.text, raw.bigText)
+        val mergedText = mergeText(raw.text, raw.bigText, raw.textLines)
         val truncatedText = truncateUtf8(mergedText, MAX_TEXT_BYTES)
         if (title.isEmpty() && truncatedText.isEmpty()) return null
 
@@ -63,15 +63,21 @@ object CapturedNotificationFilter {
         )
     }
 
-    internal fun mergeText(text: String, bigText: String): String {
+    internal fun mergeText(
+        text: String,
+        bigText: String,
+        textLines: List<String> = emptyList(),
+    ): String {
         val t = text.trim()
         val bt = bigText.trim()
+        val lines = textLines.map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
+        val expanded = bt.ifEmpty { lines }
         return when {
-            bt.isEmpty() -> t
-            t.isEmpty() -> bt
-            bt.contains(t) -> bt
-            t.contains(bt) -> t
-            else -> "$t\n$bt"
+            expanded.isEmpty() -> t
+            t.isEmpty() -> expanded
+            expanded.contains(t) -> expanded
+            t.contains(expanded) -> t
+            else -> "$t\n$expanded"
         }
     }
 

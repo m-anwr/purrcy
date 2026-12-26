@@ -30,10 +30,13 @@ class PurrcyNotificationListenerService : NotificationListenerService() {
         val isOngoing = sbn.isOngoing ||
             (flags and Notification.FLAG_ONGOING_EVENT) != 0 ||
             (flags and Notification.FLAG_FOREGROUND_SERVICE) != 0
-        val isGroupSummary = (flags and Notification.FLAG_GROUP_SUMMARY) != 0
 
         val pkg = sbn.packageName.orEmpty()
         val appLabel = resolveAppLabel(pkg)
+        val textLines = extras?.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+            ?.mapNotNull { it?.toString()?.trim() }
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
         val raw = RawCapturedNotification(
             packageName = pkg,
             appLabel = appLabel,
@@ -43,7 +46,7 @@ class PurrcyNotificationListenerService : NotificationListenerService() {
             postedAtMillis = sbn.postTime,
             notificationKey = sbn.key.orEmpty(),
             isOngoing = isOngoing,
-            isGroupSummary = isGroupSummary,
+            textLines = textLines,
         )
 
         val filtered = CapturedNotificationFilter.filterAndNormalize(

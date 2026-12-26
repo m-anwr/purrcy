@@ -72,7 +72,7 @@ class CapturedNotificationsTest {
     }
 
     @Test
-    fun filterSkipsNonAllowlistedOngoingGroupSummaryAndOwnPackage() {
+    fun filterSkipsNonAllowlistedOngoingAndOwnPackageAndMergesInboxTextLines() {
         val base = RawCapturedNotification(
             packageName = "com.whatsapp",
             appLabel = "WhatsApp",
@@ -82,7 +82,6 @@ class CapturedNotificationsTest {
             postedAtMillis = 1_735_200_000_000L,
             notificationKey = "0|com.whatsapp|1|null|1001",
             isOngoing = false,
-            isGroupSummary = false,
         )
 
         // Default-deny: empty allowlist skips everything
@@ -121,14 +120,17 @@ class CapturedNotificationsTest {
             ),
         )
 
-        // Group summary notification is skipped
-        assertNull(
-            CapturedNotificationFilter.filterAndNormalize(
-                raw = base.copy(isGroupSummary = true),
-                allowlist = setOf("com.whatsapp"),
-                ownPackageName = "ai.purrcy.companion",
+        // WhatsApp InboxStyle notification with textLines is captured with all lines
+        val inboxAccepted = CapturedNotificationFilter.filterAndNormalize(
+            raw = base.copy(
+                text = "Bob: See you at 5",
+                textLines = listOf("Alice: Hey", "Bob: See you at 5"),
             ),
+            allowlist = setOf("com.whatsapp"),
+            ownPackageName = "ai.purrcy.companion",
         )
+        assertNotNull(inboxAccepted)
+        assertEquals("Alice: Hey\nBob: See you at 5", inboxAccepted!!.text)
 
         // Allowlisted non-ongoing notification passes
         val accepted = CapturedNotificationFilter.filterAndNormalize(
