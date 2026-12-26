@@ -1841,6 +1841,7 @@ class TurnOrchestrator:
         tool_run_id: str | None = None,
         approval_origin: str | None = None,
         approval_reason: str | None = None,
+        device_id: str | None = None,
     ) -> None:
         resolved_run_id = tool_run_id or f"tr_{uuid4().hex[:16]}"
         if approval_origin is None:
@@ -1852,9 +1853,9 @@ class TurnOrchestrator:
                 tool_run_id, turn_id, ordinal, tool_name, args_json,
                 approval_status, approval_id, exit_code, duration_ms,
                 output_text, truncated, created_at, browser_meta_json,
-                screenshot_meta_json, approval_origin, approval_reason
+                screenshot_meta_json, approval_origin, approval_reason, device_id
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 resolved_run_id,
@@ -1873,6 +1874,7 @@ class TurnOrchestrator:
                 screenshot_meta_json,
                 approval_origin,
                 approval_reason,
+                device_id,
             ),
         )
         await self._db.connection.commit()
@@ -1885,7 +1887,9 @@ class TurnOrchestrator:
                 tool_name=tool_name,
                 args_json=args_json,
                 approval_status=approval_status,
+                approval_origin=approval_origin,
                 approval_id=approval_id,
+                device_id=device_id,
                 exit_code=exit_code,
                 duration_ms=duration_ms,
                 truncated=truncated,
@@ -2747,6 +2751,7 @@ class TurnOrchestrator:
                             tool_run_id=tool_run_id,
                             approval_origin=auto_origin if approval_status == "auto" else None,
                             approval_reason=approval_reason,
+                            device_id=result.device_id,
                         )
                     else:
                         await self._persist_tool_run(
@@ -2765,6 +2770,7 @@ class TurnOrchestrator:
                             tool_run_id=tool_run_id,
                             approval_origin=auto_origin if approval_status == "auto" else None,
                             approval_reason=approval_reason,
+                            device_id=result.device_id,
                         )
                     messages.append(
                         {

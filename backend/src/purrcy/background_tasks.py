@@ -790,6 +790,7 @@ class BackgroundTaskManager:
         tool_run_id: str | None = None,
         approval_origin: str | None = None,
         approval_reason: str | None = None,
+        device_id: str | None = None,
     ) -> None:
         """Persist a Tool Run completed by a promoted Turn under its Background Task."""
         if task_id not in self._active or self._is_routine_task(task_id):
@@ -810,6 +811,7 @@ class BackgroundTaskManager:
             tool_run_id=tool_run_id,
             approval_origin=approval_origin,
             approval_reason=approval_reason,
+            device_id=device_id,
         )
 
     async def continue_promoted_agent_task(
@@ -1027,6 +1029,7 @@ class BackgroundTaskManager:
         tool_run_id: str | None = None,
         approval_origin: str | None = None,
         approval_reason: str | None = None,
+        device_id: str | None = None,
     ) -> None:
         resolved_run_id = tool_run_id or f"tr_{uuid4().hex[:16]}"
         if approval_origin is None:
@@ -1040,9 +1043,9 @@ class BackgroundTaskManager:
                 tool_run_id, turn_id, background_task_id, ordinal, tool_name,
                 args_json, approval_status, approval_id, exit_code, duration_ms,
                 output_text, truncated, created_at, browser_meta_json,
-                screenshot_meta_json, approval_origin, approval_reason
+                screenshot_meta_json, approval_origin, approval_reason, device_id
             )
-            VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 resolved_run_id,
@@ -1061,6 +1064,7 @@ class BackgroundTaskManager:
                 screenshot_meta_json,
                 approval_origin,
                 approval_reason,
+                device_id,
             ),
         )
         await self._db.connection.commit()

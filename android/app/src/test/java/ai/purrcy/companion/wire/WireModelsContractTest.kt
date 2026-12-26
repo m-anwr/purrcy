@@ -270,4 +270,42 @@ class WireModelsContractTest {
         ).jsonObject
         assertTrue(reencodedResp.keys.containsAll(respRequired))
     }
+
+    @Test
+    fun `DeviceToolCallEvent and DeviceToolResultEvent match ws-events schema`() {
+        val wsSchema = loadSharedJson("ws-events.schema.json")
+        val defs = wsSchema["\$defs"]!!.jsonObject
+
+        val callRequired = defs["DeviceToolCallEvent"]!!.jsonObject["required"]!!.jsonArray
+            .map { it.jsonPrimitive.content }.toSet()
+        val resultRequired = defs["DeviceToolResultEvent"]!!.jsonObject["required"]!!.jsonArray
+            .map { it.jsonPrimitive.content }.toSet()
+
+        val goldenCall = """
+            {
+              "type": "device_tool.call",
+              "call_id": "dt_abc123",
+              "tool_name": "android_set_alarm",
+              "arguments": {"hour": 7, "minute": 30}
+            }
+        """.trimIndent()
+        val parsedCall = codec.decodeFromString(DeviceToolCallEvent.serializer(), goldenCall)
+        assertEquals("dt_abc123", parsedCall.callId)
+        assertEquals("android_set_alarm", parsedCall.toolName)
+        val reencodedCall = Json.parseToJsonElement(
+            codec.encodeToString(DeviceToolCallEvent.serializer(), parsedCall),
+        ).jsonObject
+        assertTrue(reencodedCall.keys.containsAll(callRequired))
+
+        val res = DeviceToolResultEvent(
+            callId = "dt_abc123",
+            ok = true,
+            result = Json.parseToJsonElement("""{"scheduled": true}""").jsonObject,
+        )
+        val encodedRes = Json.parseToJsonElement(
+            codec.encodeToString(DeviceToolResultEvent.serializer(), res),
+        ).jsonObject
+        assertTrue(encodedRes.keys.containsAll(resultRequired))
+        assertEquals("device_tool.result", encodedRes["type"]?.jsonPrimitive?.content)
+    }
 }

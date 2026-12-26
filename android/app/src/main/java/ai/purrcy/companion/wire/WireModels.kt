@@ -3,6 +3,7 @@ package ai.purrcy.companion.wire
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 
 /**
  * Shared JSON configuration for Host Node wire contracts (`/shared/openapi.json` and
@@ -119,4 +120,21 @@ data class CapturedNotificationIngestResponse(
     val accepted: Int,
     val deduplicated: Int,
     val pruned: Int,
+)
+
+@Serializable
+data class DeviceToolCallEvent(
+    val type: String = "device_tool.call",
+    @SerialName("call_id") val callId: String,
+    @SerialName("tool_name") val toolName: String,
+    val arguments: JsonObject = JsonObject(emptyMap()),
+)
+
+@Serializable
+data class DeviceToolResultEvent(
+    val type: String = "device_tool.result",
+    @SerialName("call_id") val callId: String,
+    val ok: Boolean,
+    val result: JsonObject? = null,
+    val error: String? = null,
 )

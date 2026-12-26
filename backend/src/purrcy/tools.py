@@ -66,6 +66,7 @@ from purrcy.captured_notifications import (
 from purrcy.config import BrowserConfig, McpConfig, SkillsConfig, ToolsConfig, WebConfig
 from purrcy.contracts import BrowserToolRunMeta, StandingApprovalItem
 from purrcy.db import Database
+from purrcy.device_tools import DeviceToolDispatcher
 from purrcy.llm import registry_vision_capability
 from purrcy.mcp_client import (
     PLAYWRIGHT_SERVER_NAME,
@@ -128,6 +129,18 @@ WEB_TOOL_NAMES: frozenset[str] = frozenset({"web_search", "web_fetch"})
 CAPTURED_NOTIFICATION_TOOL_NAMES: frozenset[str] = frozenset(
     {"captured_notifications_list", "captured_notifications_search"}
 )
+DEVICE_TOOL_READ_ONLY_NAMES: frozenset[str] = frozenset({"android_device_status"})
+DEVICE_TOOL_MUTATING_NAMES: frozenset[str] = frozenset(
+    {
+        "android_dismiss_notification",
+        "android_open_url",
+        "android_share_text",
+        "android_set_alarm",
+        "android_set_timer",
+        "android_set_dnd",
+    }
+)
+DEVICE_TOOL_NAMES: frozenset[str] = DEVICE_TOOL_READ_ONLY_NAMES | DEVICE_TOOL_MUTATING_NAMES
 WEB_FETCH_MAX_LLM_BYTES = 24 * 1024
 SKILL_LOAD_TOOL_NAME = "skill_load"
 SKILL_SEARCH_TOOL_NAME = "skill_search"
@@ -185,6 +198,7 @@ READ_ONLY_TOOLS: frozenset[str] = frozenset(
         "routine_list",
         "captured_notifications_list",
         "captured_notifications_search",
+        "android_device_status",
     }
 )
 WEB_TAINT_ESCALATED_READ_TOOLS: frozenset[str] = frozenset(
@@ -210,6 +224,7 @@ SIDE_EFFECT_TOOLS: frozenset[str] = frozenset(
         "skill_install",
         "mcp_install",
         *ROUTINE_MUTATION_VERBS,
+        *DEVICE_TOOL_MUTATING_NAMES,
     }
 )
 BACKGROUND_SPAWN_TOOL_NAMES: frozenset[str] = frozenset(
@@ -1680,6 +1695,193 @@ CAPTURED_NOTIFICATION_TOOL_SCHEMAS: list[dict[str, Any]] = [
     },
 ]
 
+_DEVICE_TARGET_PROPERTIES: dict[str, Any] = {
+    "device_id": {
+        "type": "string",
+        "description": (
+            "Optional target Android Paired Device ID. Omit when only one Android device is online."
+        ),
+    },
+    "device_name": {
+        "type": "string",
+        "description": (
+            "Optional target Android Paired Device name (case-insensitive). "
+            "Omit when only one Android device is online."
+        ),
+    },
+}
+
+ANDROID_DEVICE_STATUS_SCHEMA: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "android_device_status",
+        "description": (
+            "Read current Android device status (battery level, charging state, network/Wi-Fi, "
+            "ringer mode, and Do Not Disturb state). Read-only and runs autonomously."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": dict(_DEVICE_TARGET_PROPERTIES),
+            "additionalProperties": False,
+        },
+    },
+}
+
+DEVICE_TOOL_SCHEMAS: list[dict[str, Any]] = [
+    ANDROID_DEVICE_STATUS_SCHEMA,
+    {
+        "type": "function",
+        "function": {
+            "name": "android_dismiss_notification",
+            "description": (
+                "Dismiss an active Android notification by its notification_key on a paired "
+                "Android device."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "notification_key": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Android StatusBarNotification key to dismiss.",
+                    },
+                    **_DEVICE_TARGET_PROPERTIES,
+                },
+                "required": ["notification_key"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "android_open_url",
+            "description": "Open an http or https URL on a paired Android device.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Public http:// or https:// URL to open on the phone.",
+                    },
+                    **_DEVICE_TARGET_PROPERTIES,
+                },
+                "required": ["url"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "android_share_text",
+            "description": "Open the Android share sheet with text on a paired Android device.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "text": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Plain text to share.",
+                    },
+                    "title": {
+                        "type": "string",
+                        "description": "Optional chooser/subject title.",
+                    },
+                    **_DEVICE_TARGET_PROPERTIES,
+                },
+                "required": ["text"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "android_set_alarm",
+            "description": "Create an alarm on a paired Android device.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "hour": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 23,
+                        "description": "24-hour clock hour (0-23).",
+                    },
+                    "minute": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 59,
+                        "description": "Minute (0-59).",
+                    },
+                    "message": {
+                        "type": "string",
+                        "description": "Optional alarm label.",
+                    },
+                    "skip_ui": {
+                        "type": "boolean",
+                        "description": "If true, ask the clock app to set the alarm without UI.",
+                    },
+                    **_DEVICE_TARGET_PROPERTIES,
+                },
+                "required": ["hour", "minute"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "android_set_timer",
+            "description": "Start a countdown timer on a paired Android device.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "length_seconds": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 86400,
+                        "description": "Timer duration in seconds (1 to 86400).",
+                    },
+                    "message": {
+                        "type": "string",
+                        "description": "Optional timer label.",
+                    },
+                    "skip_ui": {
+                        "type": "boolean",
+                        "description": "If true, ask the clock app to start without UI.",
+                    },
+                    **_DEVICE_TARGET_PROPERTIES,
+                },
+                "required": ["length_seconds"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "android_set_dnd",
+            "description": "Set Do Not Disturb mode on a paired Android device.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "mode": {
+                        "type": "string",
+                        "enum": ["off", "priority", "alarms", "none"],
+                        "description": "Target Do Not Disturb interruption filter mode.",
+                    },
+                    **_DEVICE_TARGET_PROPERTIES,
+                },
+                "required": ["mode"],
+                "additionalProperties": False,
+            },
+        },
+    },
+]
+
 
 def routine_tool_schemas(definition_schema: dict[str, Any]) -> list[dict[str, Any]]:
     """Conversational Routine tools; use the service's definition schema for schedule inputs."""
@@ -1781,6 +1983,7 @@ class ToolExecutionResult:
     attached_image_data_url: str | None = None
     attached_image_url: str | None = None
     attached_image_dimensions: tuple[int, int] | None = None
+    device_id: str | None = None
 
 
 def truncate_head_tail(text: str, max_bytes: int) -> tuple[str, bool]:
@@ -1856,6 +2059,13 @@ _TOOL_STAGE_LABELS: dict[str, str] = {
     "routine_pause": "Pausing Routine…",
     "routine_resume": "Resuming Routine…",
     "routine_delete": "Deleting Routine…",
+    "android_device_status": "Checking Android device status…",
+    "android_dismiss_notification": "Dismissing Android notification…",
+    "android_open_url": "Opening URL on Android…",
+    "android_share_text": "Sharing text on Android…",
+    "android_set_alarm": "Setting alarm on Android…",
+    "android_set_timer": "Setting timer on Android…",
+    "android_set_dnd": "Updating Do Not Disturb on Android…",
 }
 
 _BROWSER_STAGE_TEMPLATES: dict[str, str] = {
@@ -2198,6 +2408,53 @@ def build_approval_preview(tool_name: str, args: dict[str, Any]) -> tuple[str, s
         ]
         return summary, "\n".join(lines)
 
+    if tool_name == "android_open_url":
+        raw_url = str(args.get("url", "")).strip()
+        host = extract_url_hostname(raw_url)
+        summary = f"Open {host} on Android" if host else "Open URL on Android"
+        detail = f"url: {redact_url_query(raw_url) or '(missing)'}"
+        return summary, detail
+
+    if tool_name == "android_set_alarm":
+        hour = args.get("hour")
+        minute = args.get("minute")
+        msg = str(args.get("message", "")).strip()
+        time_str = (
+            f"{int(hour):02d}:{int(minute):02d}"
+            if isinstance(hour, int) and isinstance(minute, int)
+            else "requested time"
+        )
+        summary = f"Set Android alarm for {time_str}" + (f" ({msg})" if msg else "")
+        detail, _ = truncate_head_tail(json.dumps(args, indent=2, sort_keys=True), 4096)
+        return summary, detail
+
+    if tool_name == "android_set_timer":
+        secs = args.get("length_seconds")
+        msg = str(args.get("message", "")).strip()
+        summary = (
+            f"Set Android timer for {secs}s" + (f" ({msg})" if msg else "")
+            if isinstance(secs, int)
+            else "Set Android timer"
+        )
+        detail, _ = truncate_head_tail(json.dumps(args, indent=2, sort_keys=True), 4096)
+        return summary, detail
+
+    if tool_name == "android_set_dnd":
+        mode = str(args.get("mode", "")).strip() or "unknown"
+        summary = f"Set Android Do Not Disturb to {mode}"
+        detail, _ = truncate_head_tail(json.dumps(args, indent=2, sort_keys=True), 4096)
+        return summary, detail
+
+    if tool_name == "android_dismiss_notification":
+        summary = "Dismiss Android notification"
+        detail, _ = truncate_head_tail(json.dumps(args, indent=2, sort_keys=True), 4096)
+        return summary, detail
+
+    if tool_name == "android_share_text":
+        summary = "Share text on Android"
+        detail, _ = truncate_head_tail(json.dumps(args, indent=2, sort_keys=True), 4096)
+        return summary, detail
+
     summary = f"Run tool {tool_name}"
     detail, _ = truncate_head_tail(json.dumps(args, indent=2, sort_keys=True), 4096)
     return summary, detail
@@ -2233,6 +2490,7 @@ class LocalToolRunner:
         mcp_config: McpConfig | None = None,
         mcp_servers: McpServerService | None = None,
         captured_notifications: CapturedNotificationStore | None = None,
+        device_tool_dispatcher: DeviceToolDispatcher | None = None,
         scratch_dir: Path | None = None,
     ) -> None:
         self._db = db
@@ -2284,6 +2542,7 @@ class LocalToolRunner:
         self._captured_notifications: CapturedNotificationStore | None = (
             captured_notifications or CapturedNotificationStore(db)
         )
+        self._device_tool_dispatcher: DeviceToolDispatcher | None = device_tool_dispatcher
         self._has_android_paired_device: bool = False
 
     async def refresh_android_paired_status(self) -> bool:
@@ -2304,6 +2563,10 @@ class LocalToolRunner:
     @property
     def captured_notifications_enabled(self) -> bool:
         return bool(self._captured_notifications is not None and self._has_android_paired_device)
+
+    @property
+    def device_tools_enabled(self) -> bool:
+        return bool(self._device_tool_dispatcher is not None and self._has_android_paired_device)
 
     async def refresh_autonomy_level(self) -> AutonomyLevel:
         """Reload the Autonomy Level and Standing Approvals Host Settings."""
@@ -2385,6 +2648,7 @@ class LocalToolRunner:
         extra_captured = (
             CAPTURED_NOTIFICATION_TOOL_SCHEMAS if self.captured_notifications_enabled else []
         )
+        extra_device = DEVICE_TOOL_SCHEMAS if self.device_tools_enabled else []
         if self.browser_enabled:
             return [
                 *FOREGROUND_TOOL_SCHEMAS,
@@ -2392,6 +2656,7 @@ class LocalToolRunner:
                 *extra_skills,
                 *extra_mcp,
                 *extra_captured,
+                *extra_device,
                 *self._mcp_tool_schemas(),
                 *ALL_BROWSER_TOOL_SCHEMAS,
                 BROWSER_HANDOFF_TOOL_SCHEMA,
@@ -2402,6 +2667,7 @@ class LocalToolRunner:
             *extra_skills,
             *extra_mcp,
             *extra_captured,
+            *extra_device,
             *self._mcp_tool_schemas(),
         ]
 
@@ -2411,12 +2677,14 @@ class LocalToolRunner:
         extra_captured = (
             CAPTURED_NOTIFICATION_TOOL_SCHEMAS if self.captured_notifications_enabled else []
         )
+        extra_device = DEVICE_TOOL_SCHEMAS if self.device_tools_enabled else []
         if self.browser_enabled:
             return [
                 *AGENT_TASK_TOOL_SCHEMAS,
                 *extra_web,
                 *extra_skills,
                 *extra_captured,
+                *extra_device,
                 *self._mcp_tool_schemas(),
                 *ALL_BROWSER_TOOL_SCHEMAS,
                 BROWSER_HANDOFF_TOOL_SCHEMA,
@@ -2426,6 +2694,7 @@ class LocalToolRunner:
             *extra_web,
             *extra_skills,
             *extra_captured,
+            *extra_device,
             *self._mcp_tool_schemas(),
         ]
 
@@ -2445,6 +2714,7 @@ class LocalToolRunner:
         extra_captured = (
             CAPTURED_NOTIFICATION_TOOL_SCHEMAS if self.captured_notifications_enabled else []
         )
+        extra_device = [ANDROID_DEVICE_STATUS_SCHEMA] if self.device_tools_enabled else []
         extra_mcp = (
             self._mcp_servers.readonly_tool_schemas(allowed_mcp_servers)
             if self._mcp_servers is not None and allowed_mcp_servers
@@ -2453,7 +2723,15 @@ class LocalToolRunner:
         extra_reminders = [REMINDER_ROUTINE_LIST_SCHEMA]
         if allow_reminders:
             extra_reminders.append(REMINDER_ROUTINE_UPSERT_SCHEMA)
-        return [*base, *extra_web, *extra_skills, *extra_captured, *extra_mcp, *extra_reminders]
+        return [
+            *base,
+            *extra_web,
+            *extra_skills,
+            *extra_captured,
+            *extra_device,
+            *extra_mcp,
+            *extra_reminders,
+        ]
 
     def routine_tool_allowed(
         self,
@@ -2496,6 +2774,18 @@ class LocalToolRunner:
                     "Error: Captured notification tools require a paired Android device.",
                 )
             return True, None
+        if tool_name in DEVICE_TOOL_READ_ONLY_NAMES:
+            if not self.device_tools_enabled:
+                return (
+                    False,
+                    "Error: Android Device Tools require a paired Android device.",
+                )
+            return True, None
+        if tool_name in DEVICE_TOOL_MUTATING_NAMES:
+            return (
+                False,
+                "Error: Mutating Device Tools are not available in Routines.",
+            )
         if tool_name == SKILL_LOAD_TOOL_NAME:
             if not self.skills_enabled:
                 return False, "Error: Skills are disabled on the Host Node."
@@ -3136,7 +3426,7 @@ class LocalToolRunner:
         """Mask sensitive browser inputs and query params before persisting args_json."""
         if tool_name in ALL_BROWSER_TOOLS:
             return redact_browser_tool_args(tool_name, args, ref_map=self._latest_snapshot_refs)
-        if tool_name == "web_fetch":
+        if tool_name in ("web_fetch", "android_open_url"):
             raw_url = str(args.get("url", ""))
             return {**args, "url": redact_url_query(raw_url)}
         return args
@@ -3198,6 +3488,8 @@ class LocalToolRunner:
                 started=started,
                 browser_context=browser_context,
             )
+        if tool_name in DEVICE_TOOL_NAMES:
+            return await self._execute_device_tool(tool_name, args, started=started)
         if tool_name == "browser_take_screenshot":
             return await self._execute_browser_take_screenshot(
                 args,
@@ -4377,6 +4669,7 @@ class LocalToolRunner:
         ok: bool,
         exit_code: int | None,
         started: float,
+        device_id: str | None = None,
     ) -> ToolExecutionResult:
         duration_ms = int((time.monotonic() - started) * 1000)
         db_output, db_truncated = truncate_head_tail(raw_output, DB_OUTPUT_MAX_BYTES)
@@ -4388,6 +4681,7 @@ class LocalToolRunner:
             truncated=db_truncated or llm_truncated,
             exit_code=exit_code,
             duration_ms=duration_ms,
+            device_id=device_id,
         )
 
     async def _file_read(self, args: dict[str, Any], started: float) -> ToolExecutionResult:
@@ -4717,3 +5011,49 @@ class LocalToolRunner:
             else:
                 lines.append(header)
         return "\n\n".join(lines)
+
+    async def _execute_device_tool(
+        self,
+        tool_name: str,
+        args: dict[str, Any],
+        *,
+        started: float,
+    ) -> ToolExecutionResult:
+        await self.refresh_android_paired_status()
+        if not self.device_tools_enabled or self._device_tool_dispatcher is None:
+            return self._package_output(
+                "Error: Android Device Tools require a paired Android device.",
+                ok=False,
+                exit_code=None,
+                started=started,
+            )
+
+        raw_device_id = args.get("device_id")
+        raw_device_name = args.get("device_name")
+        target_device_id = (
+            raw_device_id.strip()
+            if isinstance(raw_device_id, str) and raw_device_id.strip()
+            else None
+        )
+        target_device_name = (
+            raw_device_name.strip()
+            if isinstance(raw_device_name, str) and raw_device_name.strip()
+            else None
+        )
+        tool_args = {
+            k: v for k, v in args.items() if k not in ("device_id", "device_name")
+        }
+
+        outcome = await self._device_tool_dispatcher.dispatch(
+            tool_name,
+            tool_args,
+            device_id=target_device_id,
+            device_name=target_device_name,
+        )
+        return self._package_output(
+            outcome.to_tool_output(),
+            ok=outcome.ok,
+            exit_code=0 if outcome.ok else 1,
+            started=started,
+            device_id=outcome.device_id,
+        )

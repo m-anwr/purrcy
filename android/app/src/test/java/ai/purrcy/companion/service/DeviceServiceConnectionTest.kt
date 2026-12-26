@@ -2,6 +2,7 @@ package ai.purrcy.companion.service
 
 import ai.purrcy.companion.auth.AuthRepository
 import ai.purrcy.companion.auth.SecureStore
+import ai.purrcy.companion.wire.DeviceToolResultEvent
 import ai.purrcy.companion.wire.NotificationDeliverEvent
 import ai.purrcy.companion.wire.NotificationPayload
 import ai.purrcy.companion.wire.PurrcyJson
@@ -328,5 +329,61 @@ class DeviceServiceConnectionTest {
         assertTrue(withTimeout(5_000L) { unpairedCalled.await() })
         assertEquals(DeviceConnectionStatus.DISCONNECTED, connection.status.value)
         connection.stop(paused = false)
+    }
+
+    @Test
+    fun `dispatches device_tool call and replies with device_tool result`() = runBlocking {
+        pairDevice(accessToken = "at_tools")
+        val toolResultFrame = CompletableDeferred<String>()
+
+        server.enqueue(
+            MockResponse().withWebSocketUpgrade(
+                object : WebSocketListener() {
+                    override fun onOpen(webSocket: WebSocket, response: Response) {
+                        serverSockets.add(webSocket)
+                    }
+
+                    override fun onMessage(webSocket: WebSocket, text: String) {
+                        val type = Json.parseToJsonElement(text).jsonObject["type"]?.jsonPrimitive?.content
+                        if (type == "auth.hello") {
+                            webSocket.send(
+                                """{"type":"device_tool.call","call_id":"dt_42","tool_name":"android_device_status","arguments":{}}""",
+                            )
+                        } else if (type == "device_tool.result") {
+                            toolResultFrame.complete(text)
+                        }
+                    }
+
+                    override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                        webSocket.close(code, reason)
+                    }
+                },
+            ),
+        )
+
+        val connection = DeviceServiceConnection(
+            authRepository = authRepo,
+            httpClient = client,
+            onNotification = {},
+            onDeviceToolCall = { call ->
+                DeviceToolResultEvent(
+                    callId = call.callId,
+                    ok = true,
+                    result = Json.parseToJsonElement("""{"battery_percent":88}""").jsonObject,
+                )
+            },
+            pingIntervalMs = 60_000L,
+        )
+
+        connection.start(scope)
+
+        val rawReply = withTimeout(5_000L) { toolResultFrame.await() }
+        val replyObj = Json.parseToJsonElement(rawReply).jsonObject
+        assertEquals("device_tool.result", replyObj["type"]?.jsonPrimitive?.content)
+        assertEquals("dt_42", replyObj["call_id"]?.jsonPrimitive?.content)
+        assertEquals("true", replyObj["ok"]?.jsonPrimitive?.content)
+        assertEquals("88", replyObj["result"]?.jsonObject?.get("battery_percent")?.jsonPrimitive?.content)
+
+        connection.stop(paused = true)
     }
 }

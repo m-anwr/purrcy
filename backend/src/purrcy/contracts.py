@@ -351,6 +351,7 @@ class ToolRunTraceItem(BaseModel):
     approval_origin: ApprovalOrigin | None = None
     approval_reason: str | None = None
     approval_id: str | None = None
+    device_id: str | None = None
     exit_code: int | None = None
     duration_ms: int | None = None
     output_text: str | None = None
@@ -812,6 +813,14 @@ class ClientPresenceEvent(BaseModel):
     state: Literal["visible", "hidden"]
 
 
+class DeviceToolResultEvent(BaseModel):
+    type: Literal["device_tool.result"]
+    call_id: str = Field(min_length=1)
+    ok: bool
+    result: dict[str, Any] | None = None
+    error: str | None = None
+
+
 ClientEvent = Annotated[
     AuthHelloEvent
     | PromptSendEvent
@@ -821,7 +830,8 @@ ClientEvent = Annotated[
     | HandoffActionEvent
     | BackgroundCancelEvent
     | PingEvent
-    | ClientPresenceEvent,
+    | ClientPresenceEvent
+    | DeviceToolResultEvent,
     Field(discriminator="type"),
 ]
 
@@ -1037,6 +1047,13 @@ class NotificationDeliverEvent(BaseModel):
     notification: Notification
 
 
+class DeviceToolCallEvent(BaseModel):
+    type: Literal["device_tool.call"]
+    call_id: str = Field(min_length=1)
+    tool_name: str = Field(min_length=1)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
 ServerEvent = Annotated[
     SessionSnapshotEvent
     | StatusUpdateEvent
@@ -1053,7 +1070,8 @@ ServerEvent = Annotated[
     | ReminderFiredEvent
     | MiniAppUpdatedEvent
     | MiniAppDeletedEvent
-    | NotificationDeliverEvent,
+    | NotificationDeliverEvent
+    | DeviceToolCallEvent,
     Field(discriminator="type"),
 ]
 

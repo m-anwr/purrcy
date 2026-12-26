@@ -2,6 +2,8 @@ package ai.purrcy.companion.service
 
 import ai.purrcy.companion.auth.AuthRepository
 import ai.purrcy.companion.wire.AuthHelloEvent
+import ai.purrcy.companion.wire.DeviceToolCallEvent
+import ai.purrcy.companion.wire.DeviceToolResultEvent
 import ai.purrcy.companion.wire.NotificationDeliverEvent
 import ai.purrcy.companion.wire.NotificationPayload
 import ai.purrcy.companion.wire.PingEvent
@@ -50,6 +52,7 @@ class DeviceServiceConnection(
     private val authRepository: AuthRepository,
     private val httpClient: OkHttpClient,
     private val onNotification: (NotificationPayload) -> Unit,
+    private val onDeviceToolCall: (suspend (DeviceToolCallEvent) -> DeviceToolResultEvent)? = null,
     private val onUnpaired: () -> Unit = {},
     private val backoff: ReconnectBackoff = ReconnectBackoff(),
     private val pingIntervalMs: Long = DEFAULT_PING_INTERVAL_MS,
@@ -191,7 +194,7 @@ class DeviceServiceConnection(
             override fun onMessage(webSocket: WebSocket, text: String) {
                 if (!stopped) {
                     backoff.reset()
-                    handleIncomingFrame(text)
+                    handleIncomingFrame(webSocket, text, this@coroutineScope)
                 }
             }
 
@@ -234,7 +237,11 @@ class DeviceServiceConnection(
         }
     }
 
-    private fun handleIncomingFrame(raw: String) {
+    private fun handleIncomingFrame(
+        webSocket: WebSocket,
+        raw: String,
+        connectionScope: CoroutineScope,
+    ) {
         val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return
         val type = root["type"]?.jsonPrimitive?.content ?: return
         when (type) {
@@ -243,6 +250,34 @@ class DeviceServiceConnection(
                     json.decodeFromString(NotificationDeliverEvent.serializer(), raw)
                 }.getOrNull() ?: return
                 runCatching { onNotification(event.notification) }
+            }
+            "device_tool.call" -> {
+                val event = runCatching {
+                    json.decodeFromString(DeviceToolCallEvent.serializer(), raw)
+                }.getOrNull() ?: return
+                val handler = onDeviceToolCall
+                connectionScope.launch(ioDispatcher) {
+                    val response = if (handler != null) {
+                        runCatching { handler(event) }.getOrElse { err ->
+                            DeviceToolResultEvent(
+                                callId = event.callId,
+                                ok = false,
+                                error = err.message ?: "Device tool execution failed.",
+                            )
+                        }
+                    } else {
+                        DeviceToolResultEvent(
+                            callId = event.callId,
+                            ok = false,
+                            error = "Device tools are not configured on this Android client.",
+                        )
+                    }
+                    if (!stopped) {
+                        webSocket.send(
+                            json.encodeToString(DeviceToolResultEvent.serializer(), response),
+                        )
+                    }
+                }
             }
             "pong" -> Unit
             else -> Unit

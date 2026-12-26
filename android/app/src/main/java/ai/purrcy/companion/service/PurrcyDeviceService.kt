@@ -89,6 +89,9 @@ class PurrcyDeviceService : Service() {
             onNotification = { payload ->
                 notificationPoster.post(payload)
             },
+            onDeviceToolCall = { call ->
+                app.deviceToolExecutor.execute(call)
+            },
             onUnpaired = {
                 serviceScope.launch {
                     stopForeground(STOP_FOREGROUND_REMOVE)

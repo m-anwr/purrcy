@@ -605,7 +605,9 @@ export type ClientEvent = ({
     type: 'ping';
 } & PingEvent) | ({
     type: 'client.presence';
-} & ClientPresenceEvent);
+} & ClientPresenceEvent) | ({
+    type: 'device_tool.result';
+} & DeviceToolResultEvent);
 
 /**
  * ClientPresenceEvent
@@ -671,6 +673,58 @@ export type DeviceRevokeResponse = {
      * Revoked
      */
     revoked: boolean;
+};
+
+/**
+ * DeviceToolCallEvent
+ */
+export type DeviceToolCallEvent = {
+    /**
+     * Arguments
+     */
+    arguments?: {
+        [key: string]: unknown;
+    };
+    /**
+     * Call Id
+     */
+    call_id: string;
+    /**
+     * Tool Name
+     */
+    tool_name: string;
+    /**
+     * Type
+     */
+    type: 'device_tool.call';
+};
+
+/**
+ * DeviceToolResultEvent
+ */
+export type DeviceToolResultEvent = {
+    /**
+     * Call Id
+     */
+    call_id: string;
+    /**
+     * Error
+     */
+    error?: string | null;
+    /**
+     * Ok
+     */
+    ok: boolean;
+    /**
+     * Result
+     */
+    result?: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * Type
+     */
+    type: 'device_tool.result';
 };
 
 /**
@@ -2404,7 +2458,9 @@ export type ServerEvent = ({
     type: 'mini_app.deleted';
 } & MiniAppDeletedEvent) | ({
     type: 'notification.deliver';
-} & NotificationDeliverEvent);
+} & NotificationDeliverEvent) | ({
+    type: 'device_tool.call';
+} & DeviceToolCallEvent);
 
 /**
  * SessionSnapshotEvent
@@ -2785,6 +2841,10 @@ export type ToolRunTraceItem = {
      * Created At
      */
     created_at: string;
+    /**
+     * Device Id
+     */
+    device_id?: string | null;
     /**
      * Duration Ms
      */

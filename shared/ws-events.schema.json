@@ -563,6 +563,87 @@
       "title": "ClientPresenceEvent",
       "type": "object"
     },
+    "DeviceToolCallEvent": {
+      "properties": {
+        "arguments": {
+          "additionalProperties": true,
+          "title": "Arguments",
+          "type": "object"
+        },
+        "call_id": {
+          "minLength": 1,
+          "title": "Call Id",
+          "type": "string"
+        },
+        "tool_name": {
+          "minLength": 1,
+          "title": "Tool Name",
+          "type": "string"
+        },
+        "type": {
+          "const": "device_tool.call",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "call_id",
+        "tool_name"
+      ],
+      "title": "DeviceToolCallEvent",
+      "type": "object"
+    },
+    "DeviceToolResultEvent": {
+      "properties": {
+        "call_id": {
+          "minLength": 1,
+          "title": "Call Id",
+          "type": "string"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error"
+        },
+        "ok": {
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Result"
+        },
+        "type": {
+          "const": "device_tool.result",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "call_id",
+        "ok"
+      ],
+      "title": "DeviceToolResultEvent",
+      "type": "object"
+    },
     "HandoffActionEvent": {
       "properties": {
         "action": {
@@ -1754,6 +1835,7 @@
           "auth.hello": "#/$defs/AuthHelloEvent",
           "background.cancel": "#/$defs/BackgroundCancelEvent",
           "client.presence": "#/$defs/ClientPresenceEvent",
+          "device_tool.result": "#/$defs/DeviceToolResultEvent",
           "handoff.action": "#/$defs/HandoffActionEvent",
           "ping": "#/$defs/PingEvent",
           "prompt.send": "#/$defs/PromptSendEvent",
@@ -1789,6 +1871,9 @@
         },
         {
           "$ref": "#/$defs/ClientPresenceEvent"
+        },
+        {
+          "$ref": "#/$defs/DeviceToolResultEvent"
         }
       ],
       "title": "Client Event"
@@ -1799,6 +1884,7 @@
           "approval.request": "#/$defs/ApprovalRequestEvent",
           "approval.resolved": "#/$defs/ApprovalResolvedEvent",
           "background.updated": "#/$defs/BackgroundUpdatedEvent",
+          "device_tool.call": "#/$defs/DeviceToolCallEvent",
           "mini_app.deleted": "#/$defs/MiniAppDeletedEvent",
           "mini_app.updated": "#/$defs/MiniAppUpdatedEvent",
           "notification.deliver": "#/$defs/NotificationDeliverEvent",
@@ -1863,6 +1949,9 @@
         },
         {
           "$ref": "#/$defs/NotificationDeliverEvent"
+        },
+        {
+          "$ref": "#/$defs/DeviceToolCallEvent"
         }
       ],
       "title": "Server Event"

@@ -1142,6 +1142,7 @@
             "auth.hello": "#/components/schemas/AuthHelloEvent",
             "background.cancel": "#/components/schemas/BackgroundCancelEvent",
             "client.presence": "#/components/schemas/ClientPresenceEvent",
+            "device_tool.result": "#/components/schemas/DeviceToolResultEvent",
             "handoff.action": "#/components/schemas/HandoffActionEvent",
             "ping": "#/components/schemas/PingEvent",
             "prompt.send": "#/components/schemas/PromptSendEvent",
@@ -1177,6 +1178,9 @@
           },
           {
             "$ref": "#/components/schemas/ClientPresenceEvent"
+          },
+          {
+            "$ref": "#/components/schemas/DeviceToolResultEvent"
           }
         ]
       },
@@ -1277,6 +1281,87 @@
           "revoked"
         ],
         "title": "DeviceRevokeResponse",
+        "type": "object"
+      },
+      "DeviceToolCallEvent": {
+        "properties": {
+          "arguments": {
+            "additionalProperties": true,
+            "title": "Arguments",
+            "type": "object"
+          },
+          "call_id": {
+            "minLength": 1,
+            "title": "Call Id",
+            "type": "string"
+          },
+          "tool_name": {
+            "minLength": 1,
+            "title": "Tool Name",
+            "type": "string"
+          },
+          "type": {
+            "const": "device_tool.call",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "call_id",
+          "tool_name"
+        ],
+        "title": "DeviceToolCallEvent",
+        "type": "object"
+      },
+      "DeviceToolResultEvent": {
+        "properties": {
+          "call_id": {
+            "minLength": 1,
+            "title": "Call Id",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Result"
+          },
+          "type": {
+            "const": "device_tool.result",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "call_id",
+          "ok"
+        ],
+        "title": "DeviceToolResultEvent",
         "type": "object"
       },
       "DiagnosticsResponse": {
@@ -4267,6 +4352,7 @@
             "approval.request": "#/components/schemas/ApprovalRequestEvent",
             "approval.resolved": "#/components/schemas/ApprovalResolvedEvent",
             "background.updated": "#/components/schemas/BackgroundUpdatedEvent",
+            "device_tool.call": "#/components/schemas/DeviceToolCallEvent",
             "mini_app.deleted": "#/components/schemas/MiniAppDeletedEvent",
             "mini_app.updated": "#/components/schemas/MiniAppUpdatedEvent",
             "notification.deliver": "#/components/schemas/NotificationDeliverEvent",
@@ -4331,6 +4417,9 @@
           },
           {
             "$ref": "#/components/schemas/NotificationDeliverEvent"
+          },
+          {
+            "$ref": "#/components/schemas/DeviceToolCallEvent"
           }
         ]
       },
@@ -4989,6 +5078,17 @@
           "created_at": {
             "title": "Created At",
             "type": "string"
+          },
+          "device_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Id"
           },
           "duration_ms": {
             "anyOf": [

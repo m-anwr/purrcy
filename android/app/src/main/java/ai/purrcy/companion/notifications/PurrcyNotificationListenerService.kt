@@ -63,7 +63,22 @@ class PurrcyNotificationListenerService : NotificationListenerService() {
         }
     }
 
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        activeInstance = this
+    }
+
+    override fun onListenerDisconnected() {
+        if (activeInstance === this) {
+            activeInstance = null
+        }
+        super.onListenerDisconnected()
+    }
+
     override fun onDestroy() {
+        if (activeInstance === this) {
+            activeInstance = null
+        }
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -75,5 +90,18 @@ class PurrcyNotificationListenerService : NotificationListenerService() {
             val appInfo = pm.getApplicationInfo(packageName, 0)
             pm.getApplicationLabel(appInfo).toString()
         }.getOrDefault(packageName)
+    }
+
+    companion object {
+        @Volatile
+        private var activeInstance: PurrcyNotificationListenerService? = null
+
+        fun cancelNotificationByKey(key: String): Boolean {
+            val service = activeInstance ?: return false
+            return runCatching {
+                service.cancelNotification(key)
+                true
+            }.getOrDefault(false)
+        }
     }
 }

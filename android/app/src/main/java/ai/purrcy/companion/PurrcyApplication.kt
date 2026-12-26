@@ -8,6 +8,8 @@ import ai.purrcy.companion.notifications.CapturedNotificationUploader
 import ai.purrcy.companion.notifications.PurrcyNotificationChannels
 import ai.purrcy.companion.notifications.ReminderActionClient
 import ai.purrcy.companion.settings.CompanionPreferences
+import ai.purrcy.companion.tools.AndroidDeviceToolPlatform
+import ai.purrcy.companion.tools.DeviceToolExecutor
 import android.app.Application
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -41,6 +43,9 @@ class PurrcyApplication : Application() {
     lateinit var capturedNotificationUploader: CapturedNotificationUploader
         private set
 
+    lateinit var deviceToolExecutor: DeviceToolExecutor
+        private set
+
     override fun onCreate() {
         super.onCreate()
         httpClient = OkHttpClient.Builder()
@@ -63,6 +68,12 @@ class PurrcyApplication : Application() {
             queue = capturedNotificationQueue,
             authRepository = authRepository,
             httpClient = httpClient,
+        )
+        deviceToolExecutor = DeviceToolExecutor(
+            platform = AndroidDeviceToolPlatform(this),
+            isToolEnabled = { toolName ->
+                companionPreferences.getDeviceToolSwitches()[toolName] ?: true
+            },
         )
         PurrcyNotificationChannels.ensureCreated(this)
     }

@@ -21,6 +21,7 @@ from purrcy.contracts import (
     ClientEvent,
     ClientPresenceEvent,
     ClientRole,
+    DeviceToolResultEvent,
     HandoffActionEvent,
     PingEvent,
     PongEvent,
@@ -307,7 +308,20 @@ async def handle_agent_websocket(websocket: WebSocket) -> None:
                 )
             elif isinstance(event, BackgroundCancelEvent):
                 await background_tasks.cancel_task(event.task_id)
+            elif (
+                isinstance(event, DeviceToolResultEvent)
+                and first_event.client_role == "device_service"
+            ):
+                dispatcher = getattr(websocket.app.state, "device_tool_dispatcher", None)
+                if dispatcher is not None:
+                    dispatcher.handle_result(device_id, event)
     except WebSocketDisconnect:
         pass
     finally:
         ws_manager.unregister(device_id, websocket)
+        if first_event.client_role == "device_service" and not (
+            ws_manager.device_service_sockets_for_device(device_id, capability="device_tools")
+        ):
+            dispatcher = getattr(websocket.app.state, "device_tool_dispatcher", None)
+            if dispatcher is not None:
+                dispatcher.cancel_device_calls(device_id)

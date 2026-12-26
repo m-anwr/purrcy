@@ -115,6 +115,7 @@ from purrcy.contracts import (
 )
 from purrcy.db import Database
 from purrcy.deps import HostNodeDeps, build_production_deps
+from purrcy.device_tools import DeviceToolDispatcher
 from purrcy.diagnostics import collect_diagnostics
 from purrcy.lock import InstanceLock
 from purrcy.mcp_client import (
@@ -347,6 +348,8 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             app.state.skill_manager = skill_manager
             captured_notifications = CapturedNotificationStore(db)
             app.state.captured_notifications = captured_notifications
+            device_tool_dispatcher = DeviceToolDispatcher(db, ws_manager)
+            app.state.device_tool_dispatcher = device_tool_dispatcher
             tool_runner = LocalToolRunner(
                 db=db,
                 config=config.tools,
@@ -365,6 +368,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 mcp_config=config.mcp,
                 mcp_servers=mcp_servers,
                 captured_notifications=captured_notifications,
+                device_tool_dispatcher=device_tool_dispatcher,
             )
             ensure_scratch_dir(tool_runner.scratch_dir)
             await tool_runner.refresh_autonomy_level()
