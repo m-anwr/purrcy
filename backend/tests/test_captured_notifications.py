@@ -534,3 +534,69 @@ class TestCapturedNotificationToolsAndTaint:
                 fg_names = {s["function"]["name"] for s in runner.get_foreground_tool_schemas()}
                 assert "captured_notifications_list" in fg_names
                 assert "captured_notifications_search" in fg_names
+
+    async def test_can_reply_persisted_and_formatted_with_id_and_replyable_tag(
+        self, tmp_path: Path
+    ) -> None:
+        from purrcy.browser_policy import BrowserExecutionContext
+
+        app = create_app(deps=_deps(tmp_path / "home"))
+        async with LifespanManager(app):
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                _, headers = await _pair_android(app, client)
+                now = datetime.now(UTC)
+                t1 = (now - timedelta(minutes=2)).isoformat().replace("+00:00", "Z")
+                t2 = (now - timedelta(minutes=1)).isoformat().replace("+00:00", "Z")
+
+                resp = await client.post(
+                    "/api/device/notifications/ingest",
+                    headers=headers,
+                    json={
+                        "notifications": [
+                            {
+                                "package_name": "com.whatsapp",
+                                "app_label": "WhatsApp",
+                                "title": "Alice",
+                                "text": "Alice: Hey!",
+                                "posted_at": t2,
+                                "notification_key": "k-replyable",
+                                "can_reply": True,
+                            },
+                            {
+                                "package_name": "com.example.news",
+                                "app_label": "News",
+                                "title": "Headline",
+                                "text": "Breaking",
+                                "posted_at": t1,
+                                "notification_key": "k-readonly",
+                            },
+                        ]
+                    },
+                )
+                assert resp.status_code == 200
+                rows = await app.state.captured_notifications.list_notifications(limit=10)
+                assert len(rows) == 2
+                by_key = {r.notification_key: r for r in rows}
+                assert by_key["k-replyable"].can_reply is True
+                assert by_key["k-readonly"].can_reply is False
+
+                runner = app.state.tool_runner
+                res = await runner.execute(
+                    "captured_notifications_list",
+                    {"limit": 10},
+                    browser_context=BrowserExecutionContext(),
+                )
+                assert res.ok is True
+                wa_id = by_key["k-replyable"].id
+                news_id = by_key["k-readonly"].id
+                assert (
+                    f"[id={wa_id}] [{by_key['k-replyable'].posted_at}] "
+                    "WhatsApp (com.whatsapp) [replyable] — Alice\nAlice: Hey!"
+                ) in res.llm_output
+                assert (
+                    f"[id={news_id}] [{by_key['k-readonly'].posted_at}] "
+                    "News (com.example.news) — Headline\nBreaking"
+                ) in res.llm_output
+                assert f"[id={news_id}]" in res.llm_output
+                assert "News (com.example.news) [replyable]" not in res.llm_output

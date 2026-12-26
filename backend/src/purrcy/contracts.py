@@ -244,6 +244,7 @@ class CapturedNotificationIngestItem(BaseModel):
     text: str = Field(default="")
     posted_at: str = Field(min_length=1, max_length=64)
     notification_key: str = Field(min_length=1, max_length=512)
+    can_reply: bool = False
 
 
 class CapturedNotificationIngestRequest(BaseModel):

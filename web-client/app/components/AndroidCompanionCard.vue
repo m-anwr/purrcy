@@ -15,6 +15,7 @@ const props = defineProps<{
 const TOOL_LABELS: Record<string, string> = {
   android_device_status: 'Device status (battery, network, DND)',
   android_dismiss_notification: 'Dismiss notifications',
+  android_reply_notification: 'Reply to notifications (opt-in)',
   android_open_url: 'Open URLs',
   android_share_text: 'Share text',
   android_set_alarm: 'Set alarms',

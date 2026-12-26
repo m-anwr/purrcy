@@ -776,7 +776,9 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
         store: CapturedNotificationStore = request.app.state.captured_notifications
         auth: AuthService = request.app.state.auth
         try:
-            result = await store.ingest_batch(device_id, body.notifications)
+            result, accepted_records = await store.ingest_batch_with_accepted(
+                device_id, body.notifications
+            )
         except ValueError as exc:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -784,6 +786,10 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             ) from exc
         if await auth.mark_device_platform(device_id, "android"):
             await request.app.state.tool_runner.refresh_android_paired_status()
+        if accepted_records:
+            routines_svc = getattr(request.app.state, "routines", None)
+            if routines_svc is not None:
+                await routines_svc.on_notifications_ingested(accepted_records)
         return result
 
     @app.get(

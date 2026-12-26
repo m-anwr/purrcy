@@ -306,4 +306,156 @@ class CapturedNotificationsTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun filterPrefersMessagingStyleLinesOverSummaryTextAndPropagatesCanReply() {
+        val raw = RawCapturedNotification(
+            packageName = "com.whatsapp",
+            appLabel = "WhatsApp",
+            title = "Family Group",
+            text = "3 new messages",
+            bigText = "",
+            postedAtMillis = 1_735_200_000_000L,
+            notificationKey = "0|com.whatsapp|42|null|1001",
+            isOngoing = false,
+            messagingLines = listOf("Mom: Dinner at 7?", "Dad: Sounds good"),
+            canReply = true,
+        )
+
+        val accepted = CapturedNotificationFilter.filterAndNormalize(
+            raw = raw,
+            allowlist = setOf("com.whatsapp"),
+            ownPackageName = "ai.purrcy.companion",
+        )
+        assertNotNull(accepted)
+        assertEquals("Mom: Dinner at 7?\nDad: Sounds good", accepted!!.text)
+        assertTrue(accepted.canReply)
+    }
+
+    @Test
+    fun uploaderIncludesCanReplyInIngestPayload() = runTest {
+        val server = MockWebServer()
+        server.start()
+        val httpClient = OkHttpClient()
+        try {
+            val store = InMemoryCaptureStore()
+            val authRepo = AuthRepository(
+                store = store,
+                httpClient = httpClient,
+                clockMs = { 1_700_000_000_000L },
+            )
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """
+                    {
+                      "device_id": "dev-1",
+                      "device_name": "Pixel 9",
+                      "access_token": "tok-valid",
+                      "refresh_token": "ref-1",
+                      "token_type": "Bearer",
+                      "expires_in": 900
+                    }
+                    """.trimIndent(),
+                ),
+            )
+            authRepo.pair(server.url("").toString(), "PAIR-1", "Pixel 9")
+            server.takeRequest()
+            val dao = FakeCapturedNotificationDao()
+            val queue = CapturedNotificationQueue(dao = dao)
+            queue.enqueue(
+                FilteredCapturedNotification(
+                    packageName = "com.whatsapp",
+                    appLabel = "WhatsApp",
+                    title = "Alice",
+                    text = "Alice: Are you free?",
+                    postedAt = "2026-12-26T10:00:00Z",
+                    postedAtMillis = 1_735_200_000_000L,
+                    notificationKey = "k-reply",
+                    canReply = true,
+                ),
+            )
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"accepted":1,"deduplicated":0,"pruned":0}"""),
+            )
+            val uploader = CapturedNotificationUploader(
+                queue = queue,
+                authRepository = authRepo,
+                httpClient = httpClient,
+            )
+            assertEquals(1, uploader.flush())
+            val req = server.takeRequest()
+            val decoded = PurrcyJson.codec.decodeFromString(
+                CapturedNotificationIngestRequest.serializer(),
+                req.body.readUtf8(),
+            )
+            assertEquals(1, decoded.notifications.size)
+            assertTrue(decoded.notifications[0].canReply)
+        } finally {
+            httpClient.dispatcher.executorService.shutdownNow()
+            httpClient.connectionPool.evictAll()
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun selfReplyEchoCacheSuppressesRecentReplyAndExpiresAfterTtl() {
+        var now = 1_735_200_000_000L
+        val cache = SelfReplyEchoCache(clock = { now }, ttlMillis = 30_000L)
+        cache.record("0|com.whatsapp|1|null|1001", "On my way!")
+
+        assertTrue(
+            cache.isEcho(
+                notificationKey = "0|com.whatsapp|1|null|1001",
+                latestMessageText = "On my way!",
+                remoteInputHistory = emptyList(),
+                isLatestFromSelf = false,
+            ),
+        )
+        assertTrue(
+            cache.isEcho(
+                notificationKey = "0|com.whatsapp|1|null|1001",
+                latestMessageText = "Different preview",
+                remoteInputHistory = listOf("On my way!"),
+                isLatestFromSelf = false,
+            ),
+        )
+        assertTrue(
+            cache.isEcho(
+                notificationKey = "0|com.whatsapp|1|null|1001",
+                latestMessageText = "You: On my way!",
+                remoteInputHistory = emptyList(),
+                isLatestFromSelf = true,
+            ),
+        )
+        // Different key or different incoming message is NOT suppressed
+        assertTrue(
+            !cache.isEcho(
+                notificationKey = "0|com.whatsapp|2|null|1001",
+                latestMessageText = "On my way!",
+                remoteInputHistory = emptyList(),
+                isLatestFromSelf = false,
+            ),
+        )
+        assertTrue(
+            !cache.isEcho(
+                notificationKey = "0|com.whatsapp|1|null|1001",
+                latestMessageText = "Great, see you soon!",
+                remoteInputHistory = emptyList(),
+                isLatestFromSelf = false,
+            ),
+        )
+
+        // Past 30s TTL -> no longer suppressed
+        now += 31_000L
+        assertTrue(
+            !cache.isEcho(
+                notificationKey = "0|com.whatsapp|1|null|1001",
+                latestMessageText = "On my way!",
+                remoteInputHistory = listOf("On my way!"),
+                isLatestFromSelf = true,
+            ),
+        )
+    }
 }

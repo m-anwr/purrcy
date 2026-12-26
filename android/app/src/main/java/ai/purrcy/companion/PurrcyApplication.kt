@@ -70,9 +70,12 @@ class PurrcyApplication : Application() {
             httpClient = httpClient,
         )
         deviceToolExecutor = DeviceToolExecutor(
-            platform = AndroidDeviceToolPlatform(this),
+            platform = AndroidDeviceToolPlatform(
+                context = this,
+                getNotificationAllowlist = { companionPreferences.getNotificationAllowlist().toSet() },
+            ),
             isToolEnabled = { toolName ->
-                companionPreferences.getDeviceToolSwitches()[toolName] ?: true
+                companionPreferences.getDeviceToolSwitches()[toolName] ?: false
             },
         )
         PurrcyNotificationChannels.ensureCreated(this)

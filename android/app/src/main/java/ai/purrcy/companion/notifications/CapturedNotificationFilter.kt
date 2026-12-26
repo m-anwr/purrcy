@@ -12,6 +12,8 @@ data class RawCapturedNotification(
     val notificationKey: String,
     val isOngoing: Boolean,
     val textLines: List<String> = emptyList(),
+    val messagingLines: List<String> = emptyList(),
+    val canReply: Boolean = false,
 )
 
 data class FilteredCapturedNotification(
@@ -22,6 +24,7 @@ data class FilteredCapturedNotification(
     val postedAt: String,
     val postedAtMillis: Long,
     val notificationKey: String,
+    val canReply: Boolean = false,
 )
 
 /**
@@ -45,7 +48,7 @@ object CapturedNotificationFilter {
         if (key.isEmpty()) return null
 
         val title = truncateUtf8(raw.title.trim(), MAX_TITLE_BYTES)
-        val mergedText = mergeText(raw.text, raw.bigText, raw.textLines)
+        val mergedText = mergeText(raw.text, raw.bigText, raw.textLines, raw.messagingLines)
         val truncatedText = truncateUtf8(mergedText, MAX_TEXT_BYTES)
         if (title.isEmpty() && truncatedText.isEmpty()) return null
 
@@ -60,6 +63,7 @@ object CapturedNotificationFilter {
             postedAt = postedAt,
             postedAtMillis = raw.postedAtMillis,
             notificationKey = key,
+            canReply = raw.canReply,
         )
     }
 
@@ -67,7 +71,12 @@ object CapturedNotificationFilter {
         text: String,
         bigText: String,
         textLines: List<String> = emptyList(),
+        messagingLines: List<String> = emptyList(),
     ): String {
+        val messages = messagingLines.map { it.trim() }.filter { it.isNotEmpty() }
+        if (messages.isNotEmpty()) {
+            return messages.joinToString("\n")
+        }
         val t = text.trim()
         val bt = bigText.trim()
         val lines = textLines.map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")

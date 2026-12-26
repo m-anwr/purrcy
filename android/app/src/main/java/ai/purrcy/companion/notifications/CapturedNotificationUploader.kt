@@ -49,6 +49,7 @@ class CapturedNotificationUploader(
                         text = row.text,
                         postedAt = row.postedAt,
                         notificationKey = row.notificationKey,
+                        canReply = row.canReply,
                     )
                 },
             )

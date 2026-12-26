@@ -1394,8 +1394,15 @@ class TurnOrchestrator:
                 if current.next_run_at is not None
                 else None
             )
+        elif schedule.notification_trigger is not None:
+            if tool_name == "routine_edit" and current is not None and not current.enabled:
+                details["next_run_preview"] = "None (paused)"
+            else:
+                details["next_run_preview"] = "Triggered by matching Android notification"
         else:
-            next_run = service.preview(schedule).astimezone(ZoneInfo(schedule.timezone))
+            preview_at = service.preview(schedule)
+            assert preview_at is not None
+            next_run = preview_at.astimezone(ZoneInfo(schedule.timezone))
             details["next_run_preview"] = next_run.isoformat()
             if tool_name == "routine_edit" and current is not None and not current.enabled:
                 details["next_run_preview"] = "None (paused)"

@@ -33,7 +33,8 @@ class CompanionPreferences(context: Context) {
 
     fun getDeviceToolSwitches(): Map<String, Boolean> {
         return DEFAULT_DEVICE_TOOLS.associateWith { tool ->
-            prefs.getBoolean("$KEY_TOOL_PREFIX$tool", true)
+            val defaultValue = tool !in OPT_IN_DEVICE_TOOLS
+            prefs.getBoolean("$KEY_TOOL_PREFIX$tool", defaultValue)
         }
     }
 
@@ -50,9 +51,14 @@ class CompanionPreferences(context: Context) {
         private const val KEY_NOTIFICATION_ALLOWLIST = "notification_allowlist"
         private const val KEY_TOOL_PREFIX = "device_tool_"
 
+        val OPT_IN_DEVICE_TOOLS: Set<String> = setOf(
+            "android_reply_notification",
+        )
+
         val DEFAULT_DEVICE_TOOLS: List<String> = listOf(
             "android_device_status",
             "android_dismiss_notification",
+            "android_reply_notification",
             "android_open_url",
             "android_share_text",
             "android_set_alarm",

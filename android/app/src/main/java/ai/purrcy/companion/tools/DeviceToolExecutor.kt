@@ -36,6 +36,7 @@ class DeviceToolExecutor(
             when (toolName) {
                 "android_device_status" -> handleDeviceStatus(call.callId)
                 "android_dismiss_notification" -> handleDismissNotification(call.callId, call.arguments)
+                "android_reply_notification" -> handleReplyNotification(call.callId, call.arguments)
                 "android_open_url" -> handleOpenUrl(call.callId, call.arguments)
                 "android_share_text" -> handleShareText(call.callId, call.arguments)
                 "android_set_alarm" -> handleSetAlarm(call.callId, call.arguments)
@@ -74,6 +75,33 @@ class DeviceToolExecutor(
             put("dismissed", true)
             put("notification_key", key)
         }
+    }
+
+    private fun handleReplyNotification(callId: String, args: JsonObject): DeviceToolResultEvent {
+        val key = args.stringArg("notification_key")?.trim().orEmpty()
+        if (key.isEmpty()) {
+            return errorResult(callId, "Missing required 'notification_key' argument.")
+        }
+        val expectedPkg = args.stringArg("expected_package_name")?.trim().orEmpty()
+        if (expectedPkg.isEmpty()) {
+            return errorResult(callId, "Missing required 'expected_package_name' argument.")
+        }
+        val replyText = args.stringArg("reply_text")?.trim().orEmpty()
+        if (replyText.isEmpty()) {
+            return errorResult(callId, "Missing required 'reply_text' argument.")
+        }
+        if (replyText.length > MAX_REPLY_TEXT_CHARS) {
+            return errorResult(
+                callId,
+                "Invalid 'reply_text': must be at most $MAX_REPLY_TEXT_CHARS characters.",
+            )
+        }
+        return platform.replyNotification(key, expectedPkg, replyText)
+            .toToolResult(callId, "Failed to reply to notification.") {
+                put("sent", true)
+                put("notification_key", key)
+                put("package_name", expectedPkg)
+            }
     }
 
     private fun handleOpenUrl(callId: String, args: JsonObject): DeviceToolResultEvent {
@@ -190,5 +218,9 @@ class DeviceToolExecutor(
         val prim = this[key] as? JsonPrimitive ?: return null
         if (prim.isString) return null
         return prim.booleanOrNull
+    }
+
+    companion object {
+        const val MAX_REPLY_TEXT_CHARS: Int = 2000
     }
 }

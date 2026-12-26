@@ -113,6 +113,27 @@ function formatRunTime(value: string, timeZone: string) {
   return new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone })
 }
 
+function formatNotificationTrigger(routine: RoutineSnapshot): string | null {
+  const trigger = routine.notification_trigger
+  if (!trigger) {
+    return null
+  }
+  const parts = [trigger.package_name]
+  if (trigger.title_regex) {
+    parts.push(`sender /${trigger.title_regex}/`)
+  }
+  if (trigger.text_regex) {
+    parts.push(`text /${trigger.text_regex}/`)
+  }
+  const debounce = trigger.debounce_seconds ?? 15
+  parts.push(`debounce ${debounce}s`)
+  return parts.join(' · ')
+}
+
+function formatReplyRule(rule: { package_name: string, title_regex?: string | null }): string {
+  return rule.title_regex ? `${rule.package_name} (/${rule.title_regex}/)` : rule.package_name
+}
+
 onMounted(() => {
   void load()
 })
@@ -171,12 +192,30 @@ onMounted(() => {
           </UBadge>
         </div>
         <div class="space-y-0.5 text-xs text-muted">
+          <p v-if="routine.notification_trigger">
+            Trigger: {{ formatNotificationTrigger(routine) }}
+          </p>
           <p v-if="routine.allowed_commands?.length">
             Allowed commands: {{ routine.allowed_commands.join(', ') }}
           </p>
           <p v-if="routine.allowed_mcp_servers?.length">
             Allowed MCP servers: {{ routine.allowed_mcp_servers.join(', ') }}
           </p>
+          <div
+            v-if="routine.allowed_reply_rules?.length"
+            class="flex flex-wrap items-center gap-1 pt-0.5"
+          >
+            <span>Auto-reply:</span>
+            <UBadge
+              v-for="(rule, idx) in routine.allowed_reply_rules"
+              :key="`${routine.id}-reply-${idx}`"
+              color="primary"
+              variant="subtle"
+              size="xs"
+            >
+              {{ formatReplyRule(rule) }}
+            </UBadge>
+          </div>
           <p v-if="routine.enabled && routine.next_run_at">
             Next run: {{ formatRunTime(routine.next_run_at, routine.timezone ?? 'UTC') }}
             ({{ routine.timezone ?? 'UTC' }})

@@ -43,6 +43,7 @@ class CapturedNotificationRecord:
     posted_at: str
     notification_key: str
     ingested_at: str
+    can_reply: bool = False
 
 
 def normalize_utc_iso(raw: str) -> str:
@@ -128,6 +129,16 @@ class CapturedNotificationStore:
         *,
         now: datetime | None = None,
     ) -> CapturedNotificationIngestResponse:
+        response, _ = await self.ingest_batch_with_accepted(device_id, items, now=now)
+        return response
+
+    async def ingest_batch_with_accepted(
+        self,
+        device_id: str,
+        items: Sequence[CapturedNotificationIngestItem],
+        *,
+        now: datetime | None = None,
+    ) -> tuple[CapturedNotificationIngestResponse, list[CapturedNotificationRecord]]:
         now_dt = now.astimezone(UTC) if now is not None else datetime.now(UTC)
         ingested_at = now_dt.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
@@ -144,35 +155,54 @@ class CapturedNotificationStore:
                 normalize_utc_iso(item.posted_at),
                 item.notification_key.strip(),
                 ingested_at,
+                1 if item.can_reply else 0,
             )
             for item in items
         ]
 
         accepted = 0
         deduplicated = 0
+        accepted_records: list[CapturedNotificationRecord] = []
 
         for row_params in prepared_rows:
             cursor = await self._db.connection.execute(
                 """
                 INSERT OR IGNORE INTO captured_notifications (
                     id, device_id, package_name, app_label, title, text,
-                    posted_at, notification_key, ingested_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    posted_at, notification_key, ingested_at, can_reply
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 row_params,
             )
             if cursor.rowcount == 1:
                 accepted += 1
+                accepted_records.append(
+                    CapturedNotificationRecord(
+                        id=row_params[0],
+                        device_id=row_params[1],
+                        package_name=row_params[2],
+                        app_label=row_params[3],
+                        title=row_params[4],
+                        text=row_params[5],
+                        posted_at=row_params[6],
+                        notification_key=row_params[7],
+                        ingested_at=row_params[8],
+                        can_reply=bool(row_params[9]),
+                    )
+                )
             else:
                 deduplicated += 1
             await cursor.close()
 
         pruned = await self.prune_device(device_id, now=now_dt)
         await self._db.connection.commit()
-        return CapturedNotificationIngestResponse(
-            accepted=accepted,
-            deduplicated=deduplicated,
-            pruned=pruned,
+        return (
+            CapturedNotificationIngestResponse(
+                accepted=accepted,
+                deduplicated=deduplicated,
+                pruned=pruned,
+            ),
+            accepted_records,
         )
 
     async def prune_device(
@@ -222,6 +252,29 @@ class CapturedNotificationStore:
         await cursor.close()
         await self._db.connection.commit()
         return deleted
+
+    async def get_by_id(
+        self,
+        notification_id: str,
+        *,
+        now: datetime | None = None,
+    ) -> CapturedNotificationRecord | None:
+        cleaned = notification_id.strip()
+        if not cleaned:
+            return None
+        cursor = await self._db.connection.execute(
+            """
+            SELECT id, device_id, package_name, app_label, title, text,
+                   posted_at, notification_key, ingested_at, can_reply
+            FROM captured_notifications
+            WHERE id = ? AND posted_at >= ?
+            LIMIT 1
+            """,
+            (cleaned, _ttl_cutoff_iso(now)),
+        )
+        row = await cursor.fetchone()
+        await cursor.close()
+        return self._row_to_record(row) if row is not None else None
 
     async def list_notifications(
         self,
@@ -321,7 +374,7 @@ class CapturedNotificationStore:
         cursor = await self._db.connection.execute(
             f"""
             SELECT id, device_id, package_name, app_label, title, text,
-                   posted_at, notification_key, ingested_at
+                   posted_at, notification_key, ingested_at, can_reply
             FROM captured_notifications
             WHERE {' AND '.join(clauses)}
             ORDER BY posted_at DESC, id DESC
@@ -345,4 +398,63 @@ class CapturedNotificationStore:
             posted_at=str(row["posted_at"]),
             notification_key=str(row["notification_key"]),
             ingested_at=str(row["ingested_at"]),
+            can_reply=bool(row["can_reply"]),
         )
+
+
+async def get_last_routine_reply_at(
+    db: Database,
+    routine_id: str,
+    notification_key: str,
+) -> datetime | None:
+    """Return the UTC timestamp of the last reply sent by ``routine_id`` to ``notification_key``."""
+    cursor = await db.connection.execute(
+        """
+        SELECT replied_at
+        FROM routine_notification_replies
+        WHERE routine_id = ? AND notification_key = ?
+        LIMIT 1
+        """,
+        (routine_id, notification_key),
+    )
+    row = await cursor.fetchone()
+    await cursor.close()
+    if row is None or not row["replied_at"]:
+        return None
+    raw = str(row["replied_at"]).strip()
+    if raw.endswith(("Z", "z")):
+        raw = raw[:-1] + "+00:00"
+    parsed = datetime.fromisoformat(raw)
+    return parsed.astimezone(UTC) if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+async def record_routine_reply(
+    db: Database,
+    routine_id: str,
+    notification_key: str,
+    *,
+    now: datetime | None = None,
+) -> str:
+    """Upsert the last reply timestamp for ``(routine_id, notification_key)`` in SQLite."""
+    now_dt = now.astimezone(UTC) if now is not None else datetime.now(UTC)
+    replied_at = now_dt.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    await db.connection.execute(
+        """
+        INSERT INTO routine_notification_replies (routine_id, notification_key, replied_at)
+        VALUES (?, ?, ?)
+        ON CONFLICT(routine_id, notification_key)
+        DO UPDATE SET replied_at = excluded.replied_at
+        """,
+        (routine_id, notification_key, replied_at),
+    )
+    await db.connection.commit()
+    return replied_at
+
+
+async def delete_routine_replies(db: Database, routine_id: str) -> None:
+    """Clean up cooldown rows when a Routine is deleted."""
+    await db.connection.execute(
+        "DELETE FROM routine_notification_replies WHERE routine_id = ?",
+        (routine_id,),
+    )
+    await db.connection.commit()

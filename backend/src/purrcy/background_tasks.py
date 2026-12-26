@@ -7,10 +7,11 @@ import contextlib
 import json
 import logging
 import os
+import re
 import signal
 import time
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -25,6 +26,11 @@ from purrcy.browser_policy import (
     BrowserExecutionContext,
 )
 from purrcy.browser_screenshots import parse_screenshot_meta_json
+from purrcy.captured_notifications import (
+    CapturedNotificationRecord,
+    get_last_routine_reply_at,
+    record_routine_reply,
+)
 from purrcy.config import HostConfig
 from purrcy.contracts import (
     ApprovalOrigin,
@@ -50,6 +56,7 @@ from purrcy.tier2_memory import (
 )
 from purrcy.timestamps import format_local_timestamp, stamp_message
 from purrcy.tools import (
+    ANDROID_REPLY_NOTIFICATION_TOOL_NAME,
     BACKGROUND_SPAWN_TOOL_NAMES,
     BROWSER_HANDOFF_TOOL_NAME,
     DB_OUTPUT_MAX_BYTES,
@@ -152,6 +159,12 @@ class _RunningBackgroundTask:
     routine_allowed_commands: tuple[str, ...] = ()
     routine_allowed_mcp_servers: tuple[str, ...] = ()
     routine_allow_reminders: bool = False
+    routine_allowed_reply_rules: tuple[tuple[str, str | None], ...] = ()
+    routine_reply_cooldown_seconds: int = 300
+    routine_max_replies_per_run: int = 1
+    routine_trigger_notification_key: str | None = None
+    routine_initial_web_tainted: bool = False
+    routine_replies_sent: list[dict[str, str]] = field(default_factory=list[dict[str, str]])
 
 
 def _utc_now_iso() -> str:
@@ -310,6 +323,7 @@ class BackgroundTaskManager:
         self._on_task_failed: Callable[[str, str, str, str | None], Awaitable[None]] | None = None
         self._reminders: ReminderService | None = None
         self._active: dict[str, _RunningBackgroundTask] = {}
+        self._routine_sent_replies: dict[str, list[dict[str, str]]] = {}
         self._shutting_down = False
 
     def set_reminders(self, reminders: ReminderService | None) -> None:
@@ -422,6 +436,7 @@ class BackgroundTaskManager:
         return self._tool_runner.get_routine_tool_schemas(
             allowed_mcp_servers=running.routine_allowed_mcp_servers,
             allow_reminders=running.routine_allow_reminders,
+            allow_notification_reply=bool(running.routine_allowed_reply_rules),
         )
 
     def _routine_tool_offered(self, task_id: str, tool_name: str) -> bool:
@@ -586,6 +601,11 @@ class BackgroundTaskManager:
         routine_allowed_commands: Sequence[str] = (),
         routine_allowed_mcp_servers: Sequence[str] = (),
         routine_allow_reminders: bool = False,
+        routine_allowed_reply_rules: Sequence[tuple[str, str | None]] = (),
+        routine_reply_cooldown_seconds: int = 300,
+        routine_max_replies_per_run: int = 1,
+        routine_trigger_notification_key: str | None = None,
+        routine_initial_web_tainted: bool = False,
     ) -> BackgroundTaskSnapshot:
         """Launch an Agent Task; routine_source_text is only the owner's saved brief."""
         if self._llm_router is None:
@@ -640,6 +660,11 @@ class BackgroundTaskManager:
             routine_allowed_commands=tuple(routine_allowed_commands),
             routine_allowed_mcp_servers=tuple(routine_allowed_mcp_servers),
             routine_allow_reminders=routine_allow_reminders,
+            routine_allowed_reply_rules=tuple(routine_allowed_reply_rules),
+            routine_reply_cooldown_seconds=routine_reply_cooldown_seconds,
+            routine_max_replies_per_run=routine_max_replies_per_run,
+            routine_trigger_notification_key=routine_trigger_notification_key,
+            routine_initial_web_tainted=routine_initial_web_tainted,
         )
         self._active[task_id] = running
 
@@ -1161,6 +1186,10 @@ class BackgroundTaskManager:
             return
 
         task_browser_context = BrowserExecutionContext()
+        running_entry = self._active.get(task_id)
+        if running_entry is not None and running_entry.routine_initial_web_tainted:
+            task_browser_context.mark_untrusted_content_tainted()
+            await self._mark_task_web_tainted(task_id)
         task_browser_context.register_web_sources(
             seeded_web_sources_from_text(web_source_text, self._config.browser)
         )
@@ -1492,6 +1521,7 @@ class BackgroundTaskManager:
                 )
                 continue
 
+            routine_reply_target: tuple[CapturedNotificationRecord, str] | None = None
             if is_routine:
                 running_routine = self._active.get(task_id)
                 allowed, deny_message = self._tool_runner.routine_tool_allowed(
@@ -1513,6 +1543,11 @@ class BackgroundTaskManager:
                         if running_routine is not None
                         else False
                     ),
+                    allow_notification_reply=(
+                        bool(running_routine.routine_allowed_reply_rules)
+                        if running_routine is not None
+                        else False
+                    ),
                 )
                 if not allowed:
                     await reject_routine_call(
@@ -1521,8 +1556,21 @@ class BackgroundTaskManager:
                         args_json=canonical_args_json,
                     )
                     continue
+                if tc.name == ANDROID_REPLY_NOTIFICATION_TOOL_NAME and running_routine is not None:
+                    reply_rec, reply_text, reply_err = await self._validate_routine_reply_call(
+                        running_routine, parsed_args
+                    )
+                    if reply_err is not None or reply_rec is None:
+                        await reject_routine_call(
+                            tc,
+                            reply_err or "Error: Reply is not permitted for this Routine.",
+                            args_json=canonical_args_json,
+                        )
+                        continue
+                    routine_reply_target = (reply_rec, reply_text)
                 needs_gate, auto_origin = False, "rule"
             else:
+                await self._tool_runner.prepare_approval_preview(tc.name, parsed_args)
                 needs_gate, auto_origin = self._tool_runner.gate_decision(
                     tc.name,
                     parsed_args,
@@ -1744,6 +1792,29 @@ class BackgroundTaskManager:
                 )
                 if not was_tainted and browser_context.web_tainted:
                     await self._mark_task_web_tainted(task_id)
+                if (
+                    is_routine
+                    and tc.name == ANDROID_REPLY_NOTIFICATION_TOOL_NAME
+                    and result.ok
+                    and routine_reply_target is not None
+                ):
+                    running_after = self._active.get(task_id)
+                    rec, sent_text = routine_reply_target
+                    if running_after is not None and running_after.routine_id is not None:
+                        await record_routine_reply(
+                            self._db,
+                            running_after.routine_id,
+                            rec.notification_key,
+                        )
+                        running_after.routine_replies_sent.append(
+                            {
+                                "notification_key": rec.notification_key,
+                                "package_name": rec.package_name,
+                                "app_label": rec.app_label or rec.package_name,
+                                "title": rec.title,
+                                "reply_text": sent_text,
+                            }
+                        )
             browser_meta_json = (
                 result.browser_meta.model_dump_json() if result.browser_meta is not None else None
             )
@@ -2040,6 +2111,8 @@ class BackgroundTaskManager:
             logger.exception("Failed to persist terminal state for Background Task %s", task_id)
 
         running_entry = self._active.pop(task_id, None)
+        if running_entry is not None and running_entry.routine_replies_sent:
+            self._routine_sent_replies[task_id] = list(running_entry.routine_replies_sent)
         if running_entry is not None:
             snapshot_update: dict[str, Any] = {
                 "status": status,
@@ -2138,6 +2211,70 @@ class BackgroundTaskManager:
                 logger.exception(
                     "Failed to trigger completion callback for Background Task %s", task_id
                 )
+
+    async def _validate_routine_reply_call(
+        self,
+        running: _RunningBackgroundTask,
+        args: dict[str, Any],
+    ) -> tuple[CapturedNotificationRecord | None, str, str | None]:
+        record, reply_text, err_payload = await self._tool_runner.resolve_reply_notification(args)
+        if err_payload is not None or record is None:
+            return None, "", err_payload or "Error: Unable to resolve Captured Notification."
+        if running.routine_trigger_notification_key is not None and (
+            record.notification_key != running.routine_trigger_notification_key
+        ):
+            return (
+                None,
+                "",
+                "Error: Notification-triggered Routine may only reply to the triggering chat.",
+            )
+        matched_rule = False
+        for rule_pkg, rule_title_re in running.routine_allowed_reply_rules:
+            if record.package_name != rule_pkg:
+                continue
+            if rule_title_re is None or re.search(rule_title_re, record.title, re.IGNORECASE):
+                matched_rule = True
+                break
+        if not matched_rule:
+            return (
+                None,
+                "",
+                f"Error: Notification from {record.package_name} ({record.title or 'untitled'}) "
+                "does not match this Routine's allowed_reply_rules.",
+            )
+        if len(running.routine_replies_sent) >= running.routine_max_replies_per_run:
+            return (
+                None,
+                "",
+                "Error: This Routine has reached its max_replies_per_run limit for this run.",
+            )
+        if any(
+            entry["notification_key"] == record.notification_key
+            for entry in running.routine_replies_sent
+        ):
+            return (
+                None,
+                "",
+                "Error: This Routine already replied to this chat during the current run.",
+            )
+        if running.routine_id is not None:
+            last_replied = await get_last_routine_reply_at(
+                self._db, running.routine_id, record.notification_key
+            )
+            if last_replied is not None:
+                elapsed = (datetime.now(UTC) - last_replied).total_seconds()
+                if elapsed < running.routine_reply_cooldown_seconds:
+                    remaining = max(1, int(running.routine_reply_cooldown_seconds - elapsed))
+                    return (
+                        None,
+                        "",
+                        f"Error: Reply cooldown active for this chat ({remaining}s remaining).",
+                    )
+        return record, reply_text, None
+
+    def consume_routine_sent_replies(self, task_id: str) -> list[dict[str, str]]:
+        """Return and clear the list of automated notification replies sent during ``task_id``."""
+        return self._routine_sent_replies.pop(task_id, [])
 
     async def wait_for_routine_task(self, task_id: str) -> tuple[BackgroundTaskStatus, str]:
         """Await a routine without cancelling it if the scheduler stops waiting."""

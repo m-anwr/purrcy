@@ -50,9 +50,17 @@ interface DeviceToolPlatform {
     fun setAlarm(hour: Int, minute: Int, message: String?, skipUi: Boolean): Result<Unit>
     fun setTimer(lengthSeconds: Int, message: String?, skipUi: Boolean): Result<Unit>
     fun setDnd(mode: DndMode): Result<Unit>
+    fun replyNotification(
+        notificationKey: String,
+        expectedPackageName: String,
+        replyText: String,
+    ): Result<Unit>
 }
 
-class AndroidDeviceToolPlatform(context: Context) : DeviceToolPlatform {
+class AndroidDeviceToolPlatform(
+    context: Context,
+    private val getNotificationAllowlist: () -> Set<String> = { emptySet() },
+) : DeviceToolPlatform {
     private val appContext = context.applicationContext
 
     override fun getDeviceStatus(): DeviceStatusSnapshot {
@@ -179,5 +187,26 @@ class AndroidDeviceToolPlatform(context: Context) : DeviceToolPlatform {
             )
         }
         return runCatching { nm.setInterruptionFilter(mode.interruptionFilter) }
+    }
+
+    override fun replyNotification(
+        notificationKey: String,
+        expectedPackageName: String,
+        replyText: String,
+    ): Result<Unit> {
+        val allowlist = getNotificationAllowlist()
+        if (expectedPackageName !in allowlist) {
+            return Result.failure(
+                IllegalStateException(
+                    "package_not_allowlisted: Package '$expectedPackageName' is not in the Android notification allowlist.",
+                ),
+            )
+        }
+        return PurrcyNotificationListenerService.replyToNotification(
+            context = appContext,
+            notificationKey = notificationKey,
+            expectedPackageName = expectedPackageName,
+            replyText = replyText,
+        )
     }
 }

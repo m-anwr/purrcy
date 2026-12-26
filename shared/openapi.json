@@ -1060,6 +1060,11 @@
             "title": "App Label",
             "type": "string"
           },
+          "can_reply": {
+            "default": false,
+            "title": "Can Reply",
+            "type": "boolean"
+          },
           "notification_key": {
             "maxLength": 512,
             "minLength": 1,
@@ -2681,6 +2686,72 @@
         "title": "NotificationDeliverEvent",
         "type": "object"
       },
+      "NotificationTrigger": {
+        "additionalProperties": false,
+        "properties": {
+          "debounce_seconds": {
+            "default": 15,
+            "maximum": 300.0,
+            "minimum": 0.0,
+            "title": "Debounce Seconds",
+            "type": "integer"
+          },
+          "device_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Id"
+          },
+          "package_name": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Package Name",
+            "type": "string"
+          },
+          "stale_after_minutes": {
+            "default": 15,
+            "maximum": 1440.0,
+            "minimum": 1.0,
+            "title": "Stale After Minutes",
+            "type": "integer"
+          },
+          "text_regex": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text Regex"
+          },
+          "title_regex": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title Regex"
+          }
+        },
+        "required": [
+          "package_name"
+        ],
+        "title": "NotificationTrigger",
+        "type": "object"
+      },
       "PairRequest": {
         "properties": {
           "code": {
@@ -4130,6 +4201,34 @@
         "title": "RoutineEnabledRequest",
         "type": "object"
       },
+      "RoutineReplyRule": {
+        "additionalProperties": false,
+        "properties": {
+          "package_name": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Package Name",
+            "type": "string"
+          },
+          "title_regex": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title Regex"
+          }
+        },
+        "required": [
+          "package_name"
+        ],
+        "title": "RoutineReplyRule",
+        "type": "object"
+      },
       "RoutineSnapshot": {
         "additionalProperties": false,
         "properties": {
@@ -4155,6 +4254,15 @@
             },
             "maxItems": 16,
             "title": "Allowed Mcp Servers",
+            "type": "array"
+          },
+          "allowed_reply_rules": {
+            "description": "Optional opt-in rules scoping which Android Captured Notifications this Routine may reply to via android_reply_notification.",
+            "items": {
+              "$ref": "#/components/schemas/RoutineReplyRule"
+            },
+            "maxItems": 16,
+            "title": "Allowed Reply Rules",
             "type": "array"
           },
           "brief": {
@@ -4237,6 +4345,14 @@
             ],
             "title": "Last Run At"
           },
+          "max_replies_per_run": {
+            "default": 1,
+            "description": "Maximum number of notification replies this Routine may send per run.",
+            "maximum": 5.0,
+            "minimum": 1.0,
+            "title": "Max Replies Per Run",
+            "type": "integer"
+          },
           "name": {
             "maxLength": 80,
             "minLength": 1,
@@ -4254,6 +4370,25 @@
               }
             ],
             "title": "Next Run At"
+          },
+          "notification_trigger": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NotificationTrigger"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional event trigger firing this Routine when a matching Android Captured Notification arrives. Mutually exclusive with cron and interval_minutes."
+          },
+          "reply_cooldown_seconds": {
+            "default": 300,
+            "description": "Minimum seconds between automated replies to the same chat.",
+            "maximum": 86400.0,
+            "minimum": 30.0,
+            "title": "Reply Cooldown Seconds",
+            "type": "integer"
           },
           "report_mode": {
             "default": "attention",

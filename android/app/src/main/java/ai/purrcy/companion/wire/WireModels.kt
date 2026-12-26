@@ -108,6 +108,7 @@ data class CapturedNotificationIngestItem(
     val text: String = "",
     @SerialName("posted_at") val postedAt: String,
     @SerialName("notification_key") val notificationKey: String,
+    @SerialName("can_reply") val canReply: Boolean = false,
 )
 
 @Serializable

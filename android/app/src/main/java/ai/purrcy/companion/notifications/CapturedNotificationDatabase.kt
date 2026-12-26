@@ -12,6 +12,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Entity(
     tableName = "captured_notification_queue",
@@ -30,6 +32,7 @@ data class CapturedNotificationEntity(
     @ColumnInfo(name = "posted_at_millis") val postedAtMillis: Long,
     @ColumnInfo(name = "notification_key") val notificationKey: String,
     @ColumnInfo(name = "captured_at_millis") val capturedAtMillis: Long,
+    @ColumnInfo(name = "can_reply", defaultValue = "0") val canReply: Boolean = false,
 )
 
 @Dao
@@ -70,7 +73,7 @@ interface CapturedNotificationDao {
 
 @Database(
     entities = [CapturedNotificationEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class CapturedNotificationDatabase : RoomDatabase() {
@@ -79,12 +82,24 @@ abstract class CapturedNotificationDatabase : RoomDatabase() {
     companion object {
         private const val DB_NAME = "purrcy_captured_notifications.db"
 
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE captured_notification_queue " +
+                        "ADD COLUMN can_reply INTEGER NOT NULL DEFAULT 0",
+                )
+            }
+        }
+
         fun create(context: Context): CapturedNotificationDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 CapturedNotificationDatabase::class.java,
                 DB_NAME,
-            ).fallbackToDestructiveMigration(dropAllTables = true).build()
+            )
+                .addMigrations(MIGRATION_1_2)
+                .fallbackToDestructiveMigration(dropAllTables = true)
+                .build()
         }
     }
 }

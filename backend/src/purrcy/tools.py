@@ -129,10 +129,13 @@ WEB_TOOL_NAMES: frozenset[str] = frozenset({"web_search", "web_fetch"})
 CAPTURED_NOTIFICATION_TOOL_NAMES: frozenset[str] = frozenset(
     {"captured_notifications_list", "captured_notifications_search"}
 )
+ANDROID_REPLY_NOTIFICATION_TOOL_NAME = "android_reply_notification"
+ANDROID_REPLY_NOTIFICATION_MAX_CHARS = 2000
 DEVICE_TOOL_READ_ONLY_NAMES: frozenset[str] = frozenset({"android_device_status"})
 DEVICE_TOOL_MUTATING_NAMES: frozenset[str] = frozenset(
     {
         "android_dismiss_notification",
+        ANDROID_REPLY_NOTIFICATION_TOOL_NAME,
         "android_open_url",
         "android_share_text",
         "android_set_alarm",
@@ -1727,8 +1730,42 @@ ANDROID_DEVICE_STATUS_SCHEMA: dict[str, Any] = {
     },
 }
 
+ANDROID_REPLY_NOTIFICATION_SCHEMA: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": ANDROID_REPLY_NOTIFICATION_TOOL_NAME,
+        "description": (
+            "Send an inline quick reply to an active, replyable Android Captured Notification "
+            "(such as WhatsApp or Telegram) identified by its Host-owned notification_id from "
+            "captured_notifications_list or captured_notifications_search."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "notification_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": (
+                        "Host-owned id of the Captured Notification to reply to "
+                        "(shown as [id=...] in captured notification tool output)."
+                    ),
+                },
+                "reply_text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": ANDROID_REPLY_NOTIFICATION_MAX_CHARS,
+                    "description": "Exact reply text to send via Android RemoteInput.",
+                },
+            },
+            "required": ["notification_id", "reply_text"],
+            "additionalProperties": False,
+        },
+    },
+}
+
 DEVICE_TOOL_SCHEMAS: list[dict[str, Any]] = [
     ANDROID_DEVICE_STATUS_SCHEMA,
+    ANDROID_REPLY_NOTIFICATION_SCHEMA,
     {
         "type": "function",
         "function": {
@@ -1894,20 +1931,23 @@ def routine_tool_schemas(definition_schema: dict[str, Any]) -> list[dict[str, An
     descriptions = {
         "routine_list": "List Routines with their settings, status, and next run times.",
         "routine_create": (
-            "Propose a read-focused Routine for a recurring check, not a one-off reminder. Use a "
-            "five-field cron expression or an interval of at least 15 minutes. Defaults to the "
-            "Host Node's configured time zone if omitted. Use "
-            "attention mode unless the user requests a report every time. Routines can read files, "
-            "load installed Skills, search or fetch public web pages, run built-in safe shell "
-            "commands, and run any shell command prefixes listed in allowed_commands or read-only "
-            "tools from enabled MCP Servers listed in allowed_mcp_servers. Include only the "
-            "specific command prefixes or MCP servers needed for the brief so the user can review "
-            "and approve them on the creation card."
+            "Propose a Routine for a recurring check or Android notification-triggered handler, "
+            "not a one-off reminder. Supply exactly one of a five-field cron expression, an "
+            "interval of at least 15 minutes, or a notification_trigger (package_name plus "
+            "optional title_regex/text_regex). Defaults to the Host Node's configured time zone "
+            "if omitted. Use attention mode unless the user requests a report every time. "
+            "Routines can read files, load installed Skills, search or fetch public web pages, "
+            "run built-in safe shell commands, run any shell command prefixes listed in "
+            "allowed_commands or read-only tools from enabled MCP Servers listed in "
+            "allowed_mcp_servers, and optionally reply to matching Android notifications when "
+            "allowed_reply_rules is configured. Include only the specific command prefixes, MCP "
+            "servers, or reply rules needed for the brief so the user can review and approve "
+            "them on the creation card."
         ),
         "routine_edit": (
             "Propose replacement settings for an existing Routine. Look up its ID and current "
             "settings with routine_list, and preserve fields the user didn't ask to change. "
-            "Supply exactly one of cron or interval_minutes."
+            "Supply exactly one of cron, interval_minutes, or notification_trigger."
         ),
         "routine_pause": "Propose pausing an existing Routine without deleting its settings.",
         "routine_resume": "Propose resuming a paused Routine.",
@@ -2067,6 +2107,7 @@ _TOOL_STAGE_LABELS: dict[str, str] = {
     "routine_delete": "Deleting Routine…",
     "android_device_status": "Checking Android device status…",
     "android_dismiss_notification": "Dismissing Android notification…",
+    ANDROID_REPLY_NOTIFICATION_TOOL_NAME: "Replying to Android notification…",
     "android_open_url": "Opening URL on Android…",
     "android_share_text": "Sharing text on Android…",
     "android_set_alarm": "Setting alarm on Android…",
@@ -2456,6 +2497,11 @@ def build_approval_preview(tool_name: str, args: dict[str, Any]) -> tuple[str, s
         detail, _ = truncate_head_tail(json.dumps(args, indent=2, sort_keys=True), 4096)
         return summary, detail
 
+    if tool_name == ANDROID_REPLY_NOTIFICATION_TOOL_NAME:
+        summary = "Reply to Android notification"
+        detail, _ = truncate_head_tail(json.dumps(args, indent=2, sort_keys=True), 4096)
+        return summary, detail
+
     if tool_name == "android_share_text":
         summary = "Share text on Android"
         detail, _ = truncate_head_tail(json.dumps(args, indent=2, sort_keys=True), 4096)
@@ -2539,6 +2585,10 @@ class LocalToolRunner:
         self._prepared_mcp_install: McpInstallPlan | None = None
         self._prepared_mcp_install_key: str | None = None
         self._mcp_install_prepare_error: str | None = None
+        self._prepared_notification_reply: (
+            tuple[tuple[str, str], CapturedNotificationRecord, str] | None
+        ) = None
+        self._notification_reply_prepare_error: tuple[tuple[str, str], str] | None = None
         self._active_browser_url: str | None = None
         self._active_browser_title: str | None = None
         self._latest_snapshot_refs: dict[str, str] = {}
@@ -2709,6 +2759,7 @@ class LocalToolRunner:
         *,
         allowed_mcp_servers: Sequence[str] = (),
         allow_reminders: bool = False,
+        allow_notification_reply: bool = False,
     ) -> list[dict[str, Any]]:
         base = [
             schema
@@ -2720,7 +2771,11 @@ class LocalToolRunner:
         extra_captured = (
             CAPTURED_NOTIFICATION_TOOL_SCHEMAS if self.captured_notifications_enabled else []
         )
-        extra_device = [ANDROID_DEVICE_STATUS_SCHEMA] if self.device_tools_enabled else []
+        extra_device: list[dict[str, Any]] = []
+        if self.device_tools_enabled:
+            extra_device.append(ANDROID_DEVICE_STATUS_SCHEMA)
+            if allow_notification_reply:
+                extra_device.append(ANDROID_REPLY_NOTIFICATION_SCHEMA)
         extra_mcp = (
             self._mcp_servers.readonly_tool_schemas(allowed_mcp_servers)
             if self._mcp_servers is not None and allowed_mcp_servers
@@ -2748,6 +2803,7 @@ class LocalToolRunner:
         allowed_mcp_servers: Sequence[str],
         web_tainted: bool,
         allow_reminders: bool = False,
+        allow_notification_reply: bool = False,
     ) -> tuple[bool, str | None]:
         """Return (allowed, error_message) for a Routine tool call under ADR-0015."""
         if tool_name == "reminder_list":
@@ -2786,6 +2842,20 @@ class LocalToolRunner:
                     False,
                     "Error: Android Device Tools require a paired Android device.",
                 )
+            return True, None
+        if tool_name == ANDROID_REPLY_NOTIFICATION_TOOL_NAME:
+            if not self.device_tools_enabled:
+                return (
+                    False,
+                    "Error: Android Device Tools require a paired Android device.",
+                )
+            if not allow_notification_reply:
+                return (
+                    False,
+                    "Error: This Routine is not authorized to reply to Android notifications.",
+                )
+            # Explicitly permitted even when web_tainted == True; per-rule scope, cap,
+            # and cooldown checks are enforced by the Host before execution (ADR-0020).
             return True, None
         if tool_name in DEVICE_TOOL_MUTATING_NAMES:
             return (
@@ -3004,6 +3074,9 @@ class LocalToolRunner:
         if tool_name == MCP_INSTALL_TOOL_NAME:
             await self._prepare_mcp_install(args)
             return
+        if tool_name == ANDROID_REPLY_NOTIFICATION_TOOL_NAME:
+            await self._prepare_notification_reply(args)
+            return
         if tool_name != SKILL_INSTALL_TOOL_NAME or self._skill_manager is None:
             return
         key = self._skill_install_key(args)
@@ -3069,6 +3142,13 @@ class LocalToolRunner:
             prepare_failed = (
                 self._mcp_install_prepare_error is not None
                 and self._prepared_mcp_install_key == str(args.get("server", "")).strip()
+            )
+            return not prepare_failed
+        if tool_name == ANDROID_REPLY_NOTIFICATION_TOOL_NAME:
+            prepare_failed = (
+                self._notification_reply_prepare_error is not None
+                and self._notification_reply_prepare_error[0]
+                == self._notification_reply_key(args)
             )
             return not prepare_failed
         parsed_mcp_tool = parse_namespaced_tool_name(tool_name)
@@ -3334,6 +3414,7 @@ class LocalToolRunner:
         if tool_name in ROUTINE_MUTATION_VERBS or tool_name in (
             SKILL_INSTALL_TOOL_NAME,
             MCP_INSTALL_TOOL_NAME,
+            ANDROID_REPLY_NOTIFICATION_TOOL_NAME,
         ):
             return True
         if browser_context is not None and browser_context.web_tainted:
@@ -3399,6 +3480,38 @@ class LocalToolRunner:
                 detail=detail,
                 grant_scope_label=None,
                 risk_badge=None,
+            )
+        if (
+            tool_name == ANDROID_REPLY_NOTIFICATION_TOOL_NAME
+            and self._prepared_notification_reply is not None
+            and self._prepared_notification_reply[0] == self._notification_reply_key(args)
+        ):
+            _, rec, reply_text = self._prepared_notification_reply
+            label = rec.app_label or rec.package_name
+            target_desc = (
+                f"{rec.title} on {label} ({rec.package_name})"
+                if rec.title
+                else f"{label} ({rec.package_name})"
+            )
+            summary = f"Reply to {target_desc}"
+            detail_lines = [
+                f"App: {label} ({rec.package_name})",
+                f"Chat / Sender: {rec.title or '(none)'}",
+                f"Notification ID: {rec.id}",
+                "",
+                "Reply:",
+                reply_text,
+            ]
+            detail, _ = truncate_head_tail("\n".join(detail_lines), 4096)
+            return BrowserApprovalPreview(
+                action_summary=summary,
+                detail=detail,
+                grant_scope_label=None,
+                risk_badge=(
+                    WEB_TAINT_RISK_BADGE
+                    if browser_context is not None and browser_context.web_tainted
+                    else None
+                ),
             )
         parsed_mcp_tool = parse_namespaced_tool_name(tool_name)
         if parsed_mcp_tool is not None:
@@ -5009,7 +5122,8 @@ class LocalToolRunner:
         lines: list[str] = []
         for rec in records:
             label = rec.app_label or rec.package_name
-            header = f"[{rec.posted_at}] {label} ({rec.package_name})"
+            reply_tag = " [replyable]" if rec.can_reply else ""
+            header = f"[id={rec.id}] [{rec.posted_at}] {label} ({rec.package_name}){reply_tag}"
             if rec.title:
                 header = f"{header} — {rec.title}"
             if rec.text:
@@ -5017,6 +5131,174 @@ class LocalToolRunner:
             else:
                 lines.append(header)
         return "\n\n".join(lines)
+
+    @staticmethod
+    def _notification_reply_key(args: dict[str, Any]) -> tuple[str, str]:
+        raw_id = args.get("notification_id")
+        raw_text = args.get("reply_text")
+        notif_id = raw_id.strip() if isinstance(raw_id, str) else ""
+        reply_text = raw_text.strip() if isinstance(raw_text, str) else ""
+        return notif_id, reply_text
+
+    async def resolve_reply_notification(
+        self, args: dict[str, Any]
+    ) -> tuple[CapturedNotificationRecord | None, str, str | None]:
+        """Validate reply args and resolve the Host-owned Captured Notification row."""
+        notif_id, reply_text = self._notification_reply_key(args)
+        if not notif_id:
+            return None, "", json.dumps(
+                {
+                    "ok": False,
+                    "error_code": "invalid_arguments",
+                    "error": "Missing required 'notification_id' argument.",
+                },
+                sort_keys=True,
+            )
+        if not reply_text:
+            return None, "", json.dumps(
+                {
+                    "ok": False,
+                    "error_code": "invalid_arguments",
+                    "error": "Missing required 'reply_text' argument.",
+                },
+                sort_keys=True,
+            )
+        if len(reply_text) > ANDROID_REPLY_NOTIFICATION_MAX_CHARS:
+            return None, "", json.dumps(
+                {
+                    "ok": False,
+                    "error_code": "invalid_arguments",
+                    "error": (
+                        f"reply_text must be at most {ANDROID_REPLY_NOTIFICATION_MAX_CHARS} "
+                        "characters."
+                    ),
+                },
+                sort_keys=True,
+            )
+        if self._captured_notifications is None:
+            return None, "", json.dumps(
+                {
+                    "ok": False,
+                    "error_code": "store_unavailable",
+                    "error": "Captured Notifications store is unavailable.",
+                },
+                sort_keys=True,
+            )
+        record = await self._captured_notifications.get_by_id(notif_id)
+        if record is None:
+            return None, "", json.dumps(
+                {
+                    "ok": False,
+                    "error_code": "notification_not_found",
+                    "error": f"Captured Notification '{notif_id}' was not found or has expired.",
+                },
+                sort_keys=True,
+            )
+        if not record.can_reply:
+            return None, "", json.dumps(
+                {
+                    "ok": False,
+                    "error_code": "not_replyable",
+                    "error": (
+                        f"Captured Notification '{notif_id}' does not support inline quick reply."
+                    ),
+                },
+                sort_keys=True,
+            )
+        return record, reply_text, None
+
+    async def _prepare_notification_reply(self, args: dict[str, Any]) -> None:
+        key = self._notification_reply_key(args)
+        self._prepared_notification_reply = None
+        self._notification_reply_prepare_error = None
+        record, reply_text, err_payload = await self.resolve_reply_notification(args)
+        if err_payload is not None or record is None:
+            self._notification_reply_prepare_error = (
+                key,
+                err_payload
+                or json.dumps(
+                    {
+                        "ok": False,
+                        "error_code": "notification_not_found",
+                        "error": "Unable to resolve Captured Notification.",
+                    },
+                    sort_keys=True,
+                ),
+            )
+            return
+        self._prepared_notification_reply = (key, record, reply_text)
+
+    async def _execute_reply_notification(
+        self,
+        args: dict[str, Any],
+        *,
+        started: float,
+    ) -> ToolExecutionResult:
+        key = self._notification_reply_key(args)
+        if (
+            self._notification_reply_prepare_error is not None
+            and self._notification_reply_prepare_error[0] == key
+        ):
+            err_payload = self._notification_reply_prepare_error[1]
+            self._notification_reply_prepare_error = None
+            return self._package_output(
+                err_payload,
+                ok=False,
+                exit_code=1,
+                started=started,
+            )
+        self._prepared_notification_reply = None
+        self._notification_reply_prepare_error = None
+
+        record, reply_text, err_payload = await self.resolve_reply_notification(args)
+        if err_payload is not None or record is None:
+            return self._package_output(
+                err_payload or '{"error": "Unable to resolve notification.", "ok": false}',
+                ok=False,
+                exit_code=1,
+                started=started,
+            )
+        assert self._device_tool_dispatcher is not None
+        outcome = await self._device_tool_dispatcher.dispatch(
+            ANDROID_REPLY_NOTIFICATION_TOOL_NAME,
+            {
+                "notification_key": record.notification_key,
+                "expected_package_name": record.package_name,
+                "reply_text": reply_text,
+            },
+            device_id=record.device_id,
+        )
+        if outcome.ok:
+            enriched_result = dict(outcome.result or {})
+            enriched_result.setdefault("sent", True)
+            enriched_result["notification_id"] = record.id
+            enriched_result["package_name"] = record.package_name
+            enriched_result["app_label"] = record.app_label or record.package_name
+            enriched_result["title"] = record.title
+            enriched_result["reply_text"] = reply_text
+            output = json.dumps(
+                {
+                    "ok": True,
+                    "device_id": outcome.device_id,
+                    "device_name": outcome.device_name,
+                    "result": enriched_result,
+                },
+                sort_keys=True,
+            )
+            return self._package_output(
+                output,
+                ok=True,
+                exit_code=0,
+                started=started,
+                device_id=outcome.device_id,
+            )
+        return self._package_output(
+            outcome.to_tool_output(),
+            ok=False,
+            exit_code=1,
+            started=started,
+            device_id=outcome.device_id,
+        )
 
     async def _execute_device_tool(
         self,
@@ -5033,6 +5315,9 @@ class LocalToolRunner:
                 exit_code=None,
                 started=started,
             )
+
+        if tool_name == ANDROID_REPLY_NOTIFICATION_TOOL_NAME:
+            return await self._execute_reply_notification(args, started=started)
 
         raw_device_id = args.get("device_id")
         raw_device_name = args.get("device_name")

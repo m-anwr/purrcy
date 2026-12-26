@@ -19,6 +19,7 @@ class CapturedNotificationQueue(
                 postedAtMillis = item.postedAtMillis,
                 notificationKey = item.notificationKey,
                 capturedAtMillis = now,
+                canReply = item.canReply,
             ),
         )
         dao.deleteOlderThan(now - TTL_MILLIS)

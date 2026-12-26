@@ -538,6 +538,10 @@ export type CapturedNotificationIngestItem = {
      */
     app_label?: string;
     /**
+     * Can Reply
+     */
+    can_reply?: boolean;
+    /**
      * Notification Key
      */
     notification_key: string;
@@ -1548,6 +1552,36 @@ export type NotificationDeliverEvent = {
 };
 
 /**
+ * NotificationTrigger
+ */
+export type NotificationTrigger = {
+    /**
+     * Debounce Seconds
+     */
+    debounce_seconds?: number;
+    /**
+     * Device Id
+     */
+    device_id?: string | null;
+    /**
+     * Package Name
+     */
+    package_name: string;
+    /**
+     * Stale After Minutes
+     */
+    stale_after_minutes?: number;
+    /**
+     * Text Regex
+     */
+    text_regex?: string | null;
+    /**
+     * Title Regex
+     */
+    title_regex?: string | null;
+};
+
+/**
  * PairRequest
  */
 export type PairRequest = {
@@ -2314,6 +2348,20 @@ export type RoutineEnabledRequest = {
 };
 
 /**
+ * RoutineReplyRule
+ */
+export type RoutineReplyRule = {
+    /**
+     * Package Name
+     */
+    package_name: string;
+    /**
+     * Title Regex
+     */
+    title_regex?: string | null;
+};
+
+/**
  * RoutineSnapshot
  */
 export type RoutineSnapshot = {
@@ -2332,6 +2380,11 @@ export type RoutineSnapshot = {
      * Optional enabled MCP Server names whose read-only tools (readOnlyHint: true) this Routine may call.
      */
     allowed_mcp_servers?: Array<string>;
+    /**
+     * Allowed Reply Rules
+     * Optional opt-in rules scoping which Android Captured Notifications this Routine may reply to via android_reply_notification.
+     */
+    allowed_reply_rules?: Array<RoutineReplyRule>;
     /**
      * Brief
      */
@@ -2365,6 +2418,11 @@ export type RoutineSnapshot = {
      */
     last_run_at: string | null;
     /**
+     * Max Replies Per Run
+     * Maximum number of notification replies this Routine may send per run.
+     */
+    max_replies_per_run?: number;
+    /**
      * Name
      */
     name: string;
@@ -2372,6 +2430,15 @@ export type RoutineSnapshot = {
      * Next Run At
      */
     next_run_at: string | null;
+    /**
+     * Optional event trigger firing this Routine when a matching Android Captured Notification arrives. Mutually exclusive with cron and interval_minutes.
+     */
+    notification_trigger?: NotificationTrigger | null;
+    /**
+     * Reply Cooldown Seconds
+     * Minimum seconds between automated replies to the same chat.
+     */
+    reply_cooldown_seconds?: number;
     /**
      * Report Mode
      */

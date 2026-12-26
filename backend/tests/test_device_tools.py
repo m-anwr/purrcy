@@ -611,4 +611,119 @@ class TestDeviceToolRegistrationAndPolicy:
                     break
                 await asyncio.sleep(0.02)
 
+    async def test_reply_notification_is_unconditional_hard_floor_and_resolves_verified_preview(
+        self, tmp_path: Path
+    ) -> None:
+        from datetime import UTC, datetime
+
+        from purrcy.autonomy import set_autonomy_level
+        from purrcy.browser_policy import BrowserExecutionContext
+        from purrcy.contracts import CapturedNotificationIngestItem
+
+        app = create_app(deps=_deps(tmp_path / "home"))
+        async with LifespanManager(app):
+            device_id, _ = await _pair_android_direct(app, "Pixel 9")
+            sock = _MockDeviceSocket()
+            app.state.ws_manager.register(
+                device_id,
+                sock,
+                client_role="device_service",
+                capabilities=["device_tools"],
+            )
+            now_iso = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+            await app.state.captured_notifications.ingest_batch(
+                device_id,
+                [
+                    CapturedNotificationIngestItem(
+                        package_name="com.whatsapp",
+                        app_label="WhatsApp",
+                        title="Alice",
+                        text="Alice: Are we still on for 7?",
+                        posted_at=now_iso,
+                        notification_key="0|com.whatsapp|1|null|10001",
+                        can_reply=True,
+                    ),
+                    CapturedNotificationIngestItem(
+                        package_name="com.example.news",
+                        app_label="News",
+                        title="Headline",
+                        text="No reply action",
+                        posted_at=now_iso,
+                        notification_key="0|com.example.news|2|null|10002",
+                        can_reply=False,
+                    ),
+                ],
+            )
+            rows = await app.state.captured_notifications.list_notifications(limit=10)
+            by_key = {r.notification_key: r for r in rows}
+            replyable = by_key["0|com.whatsapp|1|null|10001"]
+            readonly = by_key["0|com.example.news|2|null|10002"]
+
+            runner = app.state.tool_runner
+            await set_autonomy_level(app.state.db, "auto")
+            await runner.refresh_autonomy_level()
+            await runner.refresh_android_paired_status()
+
+            # Unconditional hard floor even when untainted under Auto
+            untainted = BrowserExecutionContext()
+            assert runner.is_hard_floor(
+                "android_reply_notification",
+                {"notification_id": replyable.id, "reply_text": "Yes, see you at 7!"},
+                untainted,
+            ) is True
+            assert runner.standing_grant_for(
+                "android_reply_notification",
+                {"notification_id": replyable.id, "reply_text": "Yes"},
+            ) is None
+
+            # Prepare preview resolves Host-verified app_label, package_name, title, and reply_text
+            reply_args = {"notification_id": replyable.id, "reply_text": "Yes, see you at 7!"}
+            await runner.prepare_approval_preview("android_reply_notification", reply_args)
+            needs_gate, _ = runner.gate_decision(
+                "android_reply_notification", reply_args, browser_context=untainted
+            )
+            assert needs_gate is True
+            preview = runner.build_approval_request(
+                "android_reply_notification", reply_args, browser_context=untainted
+            )
+            assert "WhatsApp" in preview.action_summary
+            assert "Alice" in preview.action_summary
+            assert "com.whatsapp" in preview.detail
+            assert "Yes, see you at 7!" in preview.detail
+
+            # Non-replyable notification fails early without dispatching
+            readonly_res = await runner.execute(
+                "android_reply_notification",
+                {"notification_id": readonly.id, "reply_text": "Hello"},
+            )
+            assert readonly_res.ok is False
+            assert "not_replyable" in readonly_res.llm_output
+            assert len(sock.sent) == 0
+
+            # Executing replyable notification dispatches verified key + package to exact device_id
+            exec_task = asyncio.create_task(
+                runner.execute("android_reply_notification", reply_args)
+            )
+            await asyncio.wait_for(sock.sent_event.wait(), timeout=2.0)
+            frame = sock.sent[0]
+            assert frame["tool_name"] == "android_reply_notification"
+            assert frame["arguments"] == {
+                "notification_key": "0|com.whatsapp|1|null|10001",
+                "expected_package_name": "com.whatsapp",
+                "reply_text": "Yes, see you at 7!",
+            }
+            app.state.device_tool_dispatcher.handle_result(
+                device_id,
+                DeviceToolResultEvent(
+                    type="device_tool.result",
+                    call_id=frame["call_id"],
+                    ok=True,
+                    result={"sent": True},
+                ),
+            )
+            exec_res = await exec_task
+            assert exec_res.ok is True
+            assert exec_res.device_id == device_id
+
+
 

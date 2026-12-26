@@ -35,6 +35,8 @@ private class FakeDeviceToolPlatform : DeviceToolPlatform {
     var lastTimer: Triple<Int, String?, Boolean>? = null
     var lastDndMode: DndMode? = null
     var dndError: String? = null
+    var lastReply: Triple<String, String, String>? = null
+    var replyError: String? = null
 
     override fun getDeviceStatus(): DeviceStatusSnapshot = statusSnapshot
 
@@ -66,6 +68,16 @@ private class FakeDeviceToolPlatform : DeviceToolPlatform {
     override fun setDnd(mode: DndMode): Result<Unit> {
         dndError?.let { return Result.failure(IllegalStateException(it)) }
         lastDndMode = mode
+        return Result.success(Unit)
+    }
+
+    override fun replyNotification(
+        notificationKey: String,
+        expectedPackageName: String,
+        replyText: String,
+    ): Result<Unit> {
+        replyError?.let { return Result.failure(IllegalStateException(it)) }
+        lastReply = Triple(notificationKey, expectedPackageName, replyText)
         return Result.success(Unit)
     }
 }
@@ -289,5 +301,52 @@ class DeviceToolExecutorTest {
         assertEquals("device_tool.result", parsed["type"]?.jsonPrimitive?.content)
         assertEquals("c_dnd_ok", parsed["call_id"]?.jsonPrimitive?.content)
         assertNotNull(parsed["result"])
+    }
+
+    @Test
+    fun `android_reply_notification validates args respects kill-switch and executes`() {
+        val platform = FakeDeviceToolPlatform()
+        val executor = DeviceToolExecutor(platform = platform, isToolEnabled = { true })
+
+        val missingArgs = executor.execute(
+            DeviceToolCallEvent(
+                callId = "c_reply_missing",
+                toolName = "android_reply_notification",
+                arguments = buildJsonObject { put("notification_key", "k-1") },
+            ),
+        )
+        assertFalse(missingArgs.ok)
+        assertNull(platform.lastReply)
+
+        val tooLong = executor.execute(
+            DeviceToolCallEvent(
+                callId = "c_reply_long",
+                toolName = "android_reply_notification",
+                arguments = buildJsonObject {
+                    put("notification_key", "k-1")
+                    put("expected_package_name", "com.whatsapp")
+                    put("reply_text", "a".repeat(2001))
+                },
+            ),
+        )
+        assertFalse(tooLong.ok)
+        assertNull(platform.lastReply)
+
+        val ok = executor.execute(
+            DeviceToolCallEvent(
+                callId = "c_reply_ok",
+                toolName = "android_reply_notification",
+                arguments = buildJsonObject {
+                    put("notification_key", "0|com.whatsapp|1|null|1001")
+                    put("expected_package_name", "com.whatsapp")
+                    put("reply_text", "On my way!")
+                },
+            ),
+        )
+        assertTrue(ok.ok)
+        assertEquals(
+            Triple("0|com.whatsapp|1|null|1001", "com.whatsapp", "On my way!"),
+            platform.lastReply,
+        )
     }
 }
