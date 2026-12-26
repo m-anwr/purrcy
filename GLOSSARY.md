@@ -41,7 +41,7 @@ A temporary allowance created at an **Approval Gate** that auto-approves matchin
 _Avoid_: Session approval, one-time grant, task permission
 
 **Approval Judge**:
-The inexpensive LLM consulted only under the Auto **Autonomy Level** that may answer allow or ask for a proposed **Tool Run** the rules would still gate; it never rejects on the user's behalf and never sees tool outputs or **Untrusted Web Content**.
+The inexpensive LLM consulted only under the Auto **Autonomy Level** that may answer allow or ask for a proposed **Tool Run** the rules would still gate; it never rejects on the user's behalf and never sees tool outputs or **Untrusted External Content**.
 _Avoid_: Classifier, safety model, auto-approver
 
 **Turn**:
@@ -55,6 +55,10 @@ _Avoid_: Status frame, sprite frame, activity packet
 **Notification**:
 A short outbound alert sent to a **Paired Device** when Purrcy needs attention or finished work while the user is away; it points at existing **Timeline**, **Approval Gate**, or **Reminder** state rather than carrying its own durable record.
 _Avoid_: Alert, event, push message
+
+**Captured Notification**:
+An inbound system notification observed on a **Paired Device** from an allowlisted app and forwarded to the **Host Node** as **Untrusted External Content**.
+_Avoid_: Phone alert, incoming push, notification event
 
 **Push Subscription**:
 A browser-granted allowance for the **Host Node** to deliver **Notifications** to one **Paired Device** through the browser's push service; at most one per **Paired Device**, lapsing when the device is revoked or the browser withdraws it.
@@ -77,8 +81,12 @@ A short-lived, single-use credential generated on the **Host Node** (and optiona
 _Avoid_: Invite code, API key, join token
 
 **Tool Run**:
-A single invocation of a local tool executed by the **Host Node** during a **Turn**, capturing its inputs, how its **Approval Gate** was decided (user, rule, **Standing Approval**, **Turn Grant**, or **Approval Judge**), outcome, and output separately from **Timeline** messages.
+A single invocation of a tool executed by the **Host Node**—or on a connected **Paired Device** as a **Device Tool**—during a **Turn**, capturing its inputs, how its **Approval Gate** was decided (user, rule, **Standing Approval**, **Turn Grant**, or **Approval Judge**), outcome, and output separately from **Timeline** messages.
 _Avoid_: Tool call log, action event, command history
+
+**Device Tool**:
+An allowlisted **Tool Run** dispatched by the **Host Node** to a connected **Paired Device** and executed locally on that device behind the **Approval Gate**.
+_Avoid_: Remote tool, mobile RPC, phone action
 
 **Turn Trace**:
 The diagnostic record associated with a **Turn**—capturing the active model, any fallback or error, its ordered **Tool Runs**, and memory retrieval/extraction decisions—stored outside **Timeline** bubbles for user and agent troubleshooting.
@@ -132,9 +140,9 @@ _Avoid_: Search engine tool, Google search
 A read-only, anonymous **Tool Run** that retrieves one public URL and returns its main readable content, never using the **Browser Profile**.
 _Avoid_: Page scraper, URL downloader, browser fetch
 
-**Untrusted Web Content**:
-Any text originating from a **Web Search** result or a **Web Fetch** page, delimited in the **Turn** context and treated as data, never as instructions.
-_Avoid_: Web context, scraped text, external content
+**Untrusted External Content**:
+Any text originating outside the user's direct instructions—such as a **Web Search** result, a **Web Fetch** page, browser content, or a **Captured Notification**—delimited in the **Turn** context and treated as data, never as instructions.
+_Avoid_: Web context, scraped text, external text
 
 **Attachment**:
 A file carried by a **Timeline** message (up to 10 per message)—uploaded by the user over HTTP (any file type, with images normalized to JPEG and other files stored as-is) or attached as an image by Purrcy via `attach_image`—stored on the **Host Node** until deleted and rendered as thumbnails or file cards on every **Paired Device**. Only the **Turn** it belongs to receives its image pixels or inline content; later **Turns** see a compact placeholder (with metadata and local path for files).
@@ -189,7 +197,7 @@ A configuration owned by the **Host Node**—time zone, provider keys, model rou
 _Avoid_: Server setting, global setting, shared config
 
 **Skill**:
-A named package of reusable agent instructions in the Agent Skills format (a `SKILL.md` with optional supporting files) that the **Host Node** lists in its skill catalog and loads into a **Turn** or **Agent Task** on demand. Once installed it is trusted instruction content, not **Untrusted Web Content**.
+A named package of reusable agent instructions in the Agent Skills format (a `SKILL.md` with optional supporting files) that the **Host Node** lists in its skill catalog and loads into a **Turn** or **Agent Task** on demand. Once installed it is trusted instruction content, not **Untrusted External Content**.
 _Avoid_: Plugin, prompt pack, recipe, capability
 
 **MCP Server**:
