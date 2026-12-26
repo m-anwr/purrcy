@@ -41,6 +41,7 @@ export interface RealtimeSessionSnapshot {
 export interface RealtimeSessionOptions {
   getHostUrl: () => string
   getAccessToken: () => string | null
+  resolveAccessToken?: () => Promise<string | null>
   refreshAccessToken: () => Promise<boolean>
   authorizedFetch: (hostUrl: string, path: string, init?: RequestInit) => Promise<Response>
   createWebSocket?: (url: string) => WebSocketLike
@@ -179,13 +180,20 @@ export class RealtimeSession {
 
     ws.onopen = () => {
       if (this.socket !== ws) return
-      const freshToken = this.options.getAccessToken()
-      if (!freshToken) {
-        this.disconnect()
+      const sendHello = (token: string | null) => {
+        if (this.socket !== ws) return
+        if (!token) {
+          this.disconnect()
+          return
+        }
+        const hello: ClientEvent = { type: 'auth.hello', token }
+        ws.send(JSON.stringify(hello))
+      }
+      if (this.options.resolveAccessToken) {
+        void this.options.resolveAccessToken().then(sendHello, () => sendHello(null))
         return
       }
-      const hello: ClientEvent = { type: 'auth.hello', token: freshToken }
-      ws.send(JSON.stringify(hello))
+      sendHello(this.options.getAccessToken())
     }
 
     ws.onmessage = (event: MessageEvent) => {

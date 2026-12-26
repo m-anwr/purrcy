@@ -104,7 +104,11 @@ export async function updateHostUrlWithValidation(
   }
 
   // Step 2: Validate authenticated GET /api/diagnostics using existing Paired Device token
-  let accessToken = existingTokens.accessToken
+  const isNative = typeof options.client.isNativeMode === 'function' && options.client.isNativeMode()
+  let accessToken =
+    (isNative && typeof options.client.getAccessToken === 'function'
+      ? await options.client.getAccessToken(currentNorm)
+      : null) ?? existingTokens.accessToken
   let updatedTokenOverrides:
     | { accessToken: string; refreshToken: string; expiresAt: number }
     | undefined
@@ -119,7 +123,7 @@ export async function updateHostUrlWithValidation(
     })
 
     // If the short-lived access JWT expired, attempt one refresh (delegated on Android)
-    if (diagResp.status === 401 && options.client.isNativeMode()) {
+    if (diagResp.status === 401 && isNative) {
       const refreshed = await options.client.refreshSingleFlight(currentNorm)
       if (refreshed) {
         accessToken = refreshed.accessToken

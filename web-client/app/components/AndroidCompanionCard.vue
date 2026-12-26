@@ -101,99 +101,82 @@ async function loadAll(): Promise<void> {
   }
 }
 
-async function toggleBackgroundSync(enabled: boolean): Promise<void> {
+async function runBridgeAction(
+  fallbackError: string,
+  action: (bridge: NativeBridge) => Promise<void>,
+  options: { trackBusy?: boolean } = {},
+): Promise<void> {
   const bridge = activeBridge()
-  if (!bridge || busy.value) return
-  busy.value = true
+  if (!bridge || (options.trackBusy && busy.value)) return
+  if (options.trackBusy) busy.value = true
   error.value = null
   try {
-    status.value = await bridge.setBackgroundSync(enabled)
+    await action(bridge)
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Unable to update Background Sync.'
+    error.value = err instanceof Error ? err.message : fallbackError
   } finally {
-    busy.value = false
+    if (options.trackBusy) busy.value = false
   }
+}
+
+async function toggleBackgroundSync(enabled: boolean): Promise<void> {
+  await runBridgeAction(
+    'Unable to update Background Sync.',
+    async (bridge) => {
+      status.value = await bridge.setBackgroundSync(enabled)
+    },
+    { trackBusy: true },
+  )
 }
 
 async function handleOpenBatterySettings(): Promise<void> {
-  const bridge = activeBridge()
-  if (!bridge) return
-  error.value = null
-  try {
-    await bridge.openBatterySettings()
-  } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Unable to open battery settings.'
-  }
+  await runBridgeAction('Unable to open battery settings.', (bridge) => bridge.openBatterySettings())
 }
 
 async function handleRequestNotifications(): Promise<void> {
-  const bridge = activeBridge()
-  if (!bridge || busy.value) return
-  busy.value = true
-  error.value = null
-  try {
-    const res = await bridge.requestNotificationPermission()
-    if (status.value) {
-      status.value = { ...status.value, notificationPermissionGranted: res.granted }
-    }
-  } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Unable to request notification permission.'
-  } finally {
-    busy.value = false
-  }
+  await runBridgeAction(
+    'Unable to request notification permission.',
+    async (bridge) => {
+      const res = await bridge.requestNotificationPermission()
+      if (status.value) {
+        status.value = { ...status.value, notificationPermissionGranted: res.granted }
+      }
+    },
+    { trackBusy: true },
+  )
 }
 
 async function handleOpenNotificationChannels(): Promise<void> {
-  const bridge = activeBridge()
-  if (!bridge) return
-  error.value = null
-  try {
-    await bridge.openNotificationChannels()
-  } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Unable to open notification channels.'
-  }
+  await runBridgeAction('Unable to open notification channels.', (bridge) => bridge.openNotificationChannels())
 }
 
 async function handleOpenListenerSettings(): Promise<void> {
-  const bridge = activeBridge()
-  if (!bridge) return
-  error.value = null
-  try {
-    await bridge.openNotificationListenerSettings()
-  } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Unable to open Notification Access settings.'
-  }
+  await runBridgeAction('Unable to open Notification Access settings.', (bridge) =>
+    bridge.openNotificationListenerSettings(),
+  )
 }
 
 async function toggleAppAllowlist(packageName: string, allowed: boolean): Promise<void> {
-  const bridge = activeBridge()
-  if (!bridge || busy.value) return
-  busy.value = true
-  error.value = null
   const next = allowed
     ? Array.from(new Set([...allowlist.value, packageName]))
     : allowlist.value.filter((pkg) => pkg !== packageName)
-  try {
-    allowlist.value = await bridge.setNotificationAllowlist(next)
-  } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Unable to update notification allowlist.'
-  } finally {
-    busy.value = false
-  }
+  await runBridgeAction(
+    'Unable to update notification allowlist.',
+    async (bridge) => {
+      allowlist.value = await bridge.setNotificationAllowlist(next)
+    },
+    { trackBusy: true },
+  )
 }
 
 async function toggleDeviceTool(toolName: string, enabled: boolean): Promise<void> {
-  const bridge = activeBridge()
-  if (!bridge || busy.value) return
-  busy.value = true
-  error.value = null
-  try {
-    toolSwitches.value = await bridge.setDeviceToolSwitch(toolName, enabled)
-  } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Unable to update Device Tool switch.'
-  } finally {
-    busy.value = false
-  }
+  await runBridgeAction(
+    'Unable to update Device Tool switch.',
+    async (bridge) => {
+      toolSwitches.value = await bridge.setDeviceToolSwitch(toolName, enabled)
+    },
+    { trackBusy: true },
+  )
 }
 
 onMounted(() => {

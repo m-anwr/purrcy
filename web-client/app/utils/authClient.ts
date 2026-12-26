@@ -83,13 +83,14 @@ export class AuthClient {
     }
     try {
       const state = await this.nativeBridge.getAuthState()
-      if (state.paired && state.hostUrl && state.deviceId && state.accessToken) {
+      if (state.paired && state.hostUrl && state.deviceId) {
         const normalized = normalizeHostUrl(state.hostUrl)
+        const accessToken = state.accessToken ?? (await this.nativeBridge.getAccessToken()) ?? ''
         this.nativeState = {
           hostUrl: normalized,
           deviceId: state.deviceId,
           deviceName: state.deviceName ?? 'Android Device',
-          accessToken: state.accessToken,
+          accessToken,
           refreshToken: '',
           expiresAt: state.expiresAt ?? 0,
         }
@@ -202,6 +203,9 @@ export class AuthClient {
   clearTokens(hostUrl: string): void {
     const normalized = normalizeHostUrl(hostUrl)
     if (this.nativeBridge) {
+      if (this.nativeState && this.nativeState.hostUrl !== normalized) {
+        return
+      }
       this.nativeState = null
       void this.nativeBridge.disconnect().catch(() => {})
       this.onChange?.()
@@ -218,10 +222,6 @@ export class AuthClient {
       this.writeHostMap(rest)
     }
     void syncPushHostAccessToken(normalized, null, this.storage)
-  }
-
-  clearHostTokens(hostUrl: string): void {
-    this.clearTokens(hostUrl)
   }
 
   migrateHostUrl(
@@ -332,15 +332,6 @@ export class AuthClient {
         hint: `Unable to reach Host Node (${message}). Verify the Host Node URL and try again.`,
       }
     }
-  }
-
-  pairWithHost(
-    hostUrl: string,
-    code: string,
-    deviceName: string,
-    platform: 'web' | 'android' = 'web',
-  ): Promise<PairResult> {
-    return this.pair(hostUrl, code, deviceName, platform)
   }
 
   /**

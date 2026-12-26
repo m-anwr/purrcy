@@ -1,5 +1,6 @@
 import { nextTick, reactive, ref } from 'vue'
-import { shouldRegisterServiceWorker } from '~/utils/pwaGuard'
+import { isAndroidNative } from '~/utils/nativeBridge'
+import { registerServiceWorkerIfAllowed, shouldRegisterServiceWorker } from '~/utils/pwaGuard'
 
 interface UserChoice {
   outcome: 'accepted' | 'dismissed'
@@ -24,11 +25,12 @@ export default defineNuxtPlugin({
     let swRegistration: ServiceWorkerRegistration | undefined
 
     if (!shouldRegisterServiceWorker()) {
+      const nativeShell = isAndroidNative()
       return {
         provide: {
           pwa: reactive({
-            isInstalled: true,
-            isPWAInstalled: ref(true),
+            isInstalled: nativeShell,
+            isPWAInstalled: ref(nativeShell),
             showInstallPrompt: ref(false),
             cancelInstall: () => {},
             install: () => Promise.resolve(undefined),
@@ -58,9 +60,9 @@ export default defineNuxtPlugin({
 
     if (!import.meta.dev) {
       const swUrl = '/sw.js'
-      void navigator.serviceWorker
-        .register(swUrl, { scope: '/' })
+      void registerServiceWorkerIfAllowed({ swUrl, scope: '/' })
         .then((registration) => {
+          if (!registration) return
           swRegistration = registration
           void nuxtApp.hooks.callHook('service-worker:registered', { url: swUrl, registration })
           if (registration.active?.state === 'activated') {

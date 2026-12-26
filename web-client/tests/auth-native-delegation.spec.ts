@@ -166,4 +166,40 @@ describe('AuthClient Android native delegation', () => {
     expect(onUnrecoverableAuth).toHaveBeenCalledWith('https://host.example')
     expect(client.getTokens('https://host.example')).toBeNull()
   })
+
+  it('keeps paired state when native getAuthState returns paired: true with null accessToken', async () => {
+    const storage = createSpyStorage()
+    const bridge = createMockNativeBridge()
+    vi.mocked(bridge.getAuthState).mockResolvedValueOnce({
+      paired: true,
+      hostUrl: 'https://host.example',
+      deviceId: 'dev_android_cold',
+      deviceName: 'Pixel 9',
+      accessToken: null,
+      expiresAt: null,
+    })
+    vi.mocked(bridge.getAccessToken).mockResolvedValueOnce('fresh-cold-jwt')
+
+    const client = new AuthClient({ storage, nativeBridge: bridge })
+    const hydrated = await client.hydrateNativeAuth()
+
+    expect(hydrated).toMatchObject({
+      hostUrl: 'https://host.example',
+      deviceId: 'dev_android_cold',
+      accessToken: 'fresh-cold-jwt',
+    })
+    expect(bridge.getAccessToken).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores clearTokens() for a non-matching host URL in native mode', async () => {
+    const storage = createSpyStorage()
+    const bridge = createMockNativeBridge()
+    const client = new AuthClient({ storage, nativeBridge: bridge })
+    await client.hydrateNativeAuth()
+
+    client.clearTokens('https://other-host.example')
+
+    expect(bridge.disconnect).not.toHaveBeenCalled()
+    expect(client.getTokens('https://host.example')?.deviceId).toBe('dev_android_1')
+  })
 })

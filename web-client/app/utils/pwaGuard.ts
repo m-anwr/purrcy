@@ -21,3 +21,20 @@ export function canUseServiceWorkerPush(
 ): boolean {
   return shouldRegisterServiceWorker(win, nav)
 }
+
+export async function registerServiceWorkerIfAllowed(
+  options: {
+    swUrl?: string
+    scope?: string
+    win?: Window
+    nav?: Navigator
+  } = {},
+): Promise<ServiceWorkerRegistration | null> {
+  if (!shouldRegisterServiceWorker(options.win, options.nav)) {
+    return null
+  }
+  const targetNav = options.nav ?? navigator
+  return await targetNav.serviceWorker.register(options.swUrl ?? '/sw.js', {
+    scope: options.scope ?? '/',
+  })
+}

@@ -44,6 +44,7 @@ export function useTimeline(options: UseTimelineOptions = {}) {
   const session = new RealtimeSession({
     getHostUrl: () => activeHostUrl.value,
     getAccessToken: () => client.getTokens(activeHostUrl.value)?.accessToken ?? null,
+    resolveAccessToken: () => client.getAccessToken(activeHostUrl.value),
     refreshAccessToken: async () => Boolean(await client.refreshSingleFlight(activeHostUrl.value)),
     authorizedFetch: (hostUrl, path, init) => client.authorizedFetch(hostUrl, path, init),
     onStateChange: (next) => {
