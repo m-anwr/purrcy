@@ -442,8 +442,9 @@ class CapturedNotificationsTest {
             !cache.isEcho(
                 notificationKey = "0|com.whatsapp|1|null|1001",
                 latestMessageText = "Great, see you soon!",
-                remoteInputHistory = emptyList(),
+                remoteInputHistory = listOf("On my way!"),
                 isLatestFromSelf = false,
+                hasMessagingStyle = true,
             ),
         )
 

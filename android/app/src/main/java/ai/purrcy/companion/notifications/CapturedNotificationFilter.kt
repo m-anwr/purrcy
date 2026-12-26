@@ -75,7 +75,7 @@ object CapturedNotificationFilter {
     ): String {
         val messages = messagingLines.map { it.trim() }.filter { it.isNotEmpty() }
         if (messages.isNotEmpty()) {
-            return messages.joinToString("\n")
+            return selectRecentLinesWithinBytes(messages, MAX_TEXT_BYTES)
         }
         val t = text.trim()
         val bt = bigText.trim()
@@ -88,6 +88,26 @@ object CapturedNotificationFilter {
             t.contains(expanded) -> t
             else -> "$t\n$expanded"
         }
+    }
+
+    private fun selectRecentLinesWithinBytes(lines: List<String>, maxBytes: Int): String {
+        val kept = ArrayList<String>()
+        var usedBytes = 0
+        for (i in lines.lastIndex downTo 0) {
+            val line = lines[i]
+            val lineBytes = line.toByteArray(Charsets.UTF_8).size
+            val separatorBytes = if (kept.isEmpty()) 0 else 1
+            if (usedBytes + separatorBytes + lineBytes <= maxBytes) {
+                kept.add(line)
+                usedBytes += separatorBytes + lineBytes
+            } else if (kept.isEmpty()) {
+                return truncateUtf8(line, maxBytes)
+            } else {
+                break
+            }
+        }
+        kept.reverse()
+        return kept.joinToString("\n")
     }
 
     /**

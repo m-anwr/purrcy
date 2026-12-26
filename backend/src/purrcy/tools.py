@@ -61,6 +61,7 @@ from purrcy.captured_notifications import (
     CAPTURED_NOTIFICATION_DEFAULT_LIMIT,
     CapturedNotificationRecord,
     CapturedNotificationStore,
+    format_captured_notifications,
     wrap_untrusted_external_content,
 )
 from purrcy.config import BrowserConfig, McpConfig, SkillsConfig, ToolsConfig, WebConfig
@@ -5119,18 +5120,7 @@ class LocalToolRunner:
 
     @staticmethod
     def _format_captured_notifications(records: Sequence[CapturedNotificationRecord]) -> str:
-        lines: list[str] = []
-        for rec in records:
-            label = rec.app_label or rec.package_name
-            reply_tag = " [replyable]" if rec.can_reply else ""
-            header = f"[id={rec.id}] [{rec.posted_at}] {label} ({rec.package_name}){reply_tag}"
-            if rec.title:
-                header = f"{header} — {rec.title}"
-            if rec.text:
-                lines.append(f"{header}\n{rec.text}")
-            else:
-                lines.append(header)
-        return "\n\n".join(lines)
+        return format_captured_notifications(records)
 
     @staticmethod
     def _notification_reply_key(args: dict[str, Any]) -> tuple[str, str]:

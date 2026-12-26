@@ -46,18 +46,42 @@ class CapturedNotificationRecord:
     can_reply: bool = False
 
 
-def normalize_utc_iso(raw: str) -> str:
-    """Parse an ISO-8601 timestamp and normalize it to monotonic UTC microsecond ISO-8601."""
+def parse_utc_iso(raw: str) -> datetime | None:
+    """Parse an ISO-8601 timestamp into a timezone-aware UTC datetime, or None if invalid."""
     cleaned = raw.strip()
     if not cleaned:
-        raise ValueError("Timestamp must not be empty.")
+        return None
     if cleaned.endswith(("Z", "z")):
         cleaned = cleaned[:-1] + "+00:00"
-    parsed = datetime.fromisoformat(cleaned)
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=UTC)
-    utc_dt = parsed.astimezone(UTC)
+    try:
+        parsed = datetime.fromisoformat(cleaned)
+    except ValueError:
+        return None
+    return parsed.astimezone(UTC) if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+def normalize_utc_iso(raw: str) -> str:
+    """Parse an ISO-8601 timestamp and normalize it to monotonic UTC microsecond ISO-8601."""
+    utc_dt = parse_utc_iso(raw)
+    if utc_dt is None:
+        raise ValueError(f"Invalid ISO-8601 timestamp: {raw!r}")
     return utc_dt.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def format_captured_notifications(records: Sequence[CapturedNotificationRecord]) -> str:
+    """Render Captured Notifications with Host-owned id and [replyable] tag for LLM context."""
+    lines: list[str] = []
+    for rec in records:
+        label = rec.app_label or rec.package_name
+        reply_tag = " [replyable]" if rec.can_reply else ""
+        header = f"[id={rec.id}] [{rec.posted_at}] {label} ({rec.package_name}){reply_tag}"
+        if rec.title:
+            header = f"{header} — {rec.title}"
+        if rec.text:
+            lines.append(f"{header}\n{rec.text}")
+        else:
+            lines.append(header)
+    return "\n\n".join(lines)
 
 
 def truncate_utf8(text: str, max_bytes: int = CAPTURED_NOTIFICATION_MAX_TEXT_BYTES) -> str:
@@ -421,11 +445,26 @@ async def get_last_routine_reply_at(
     await cursor.close()
     if row is None or not row["replied_at"]:
         return None
-    raw = str(row["replied_at"]).strip()
-    if raw.endswith(("Z", "z")):
-        raw = raw[:-1] + "+00:00"
-    parsed = datetime.fromisoformat(raw)
-    return parsed.astimezone(UTC) if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+    return parse_utc_iso(str(row["replied_at"]))
+
+
+async def remaining_reply_cooldown_seconds(
+    db: Database,
+    routine_id: str,
+    notification_key: str,
+    cooldown_seconds: int,
+    *,
+    now: datetime | None = None,
+) -> int:
+    """Return remaining cooldown seconds (>0 if active, 0 if elapsed or never replied)."""
+    last_replied = await get_last_routine_reply_at(db, routine_id, notification_key)
+    if last_replied is None:
+        return 0
+    now_dt = now.astimezone(UTC) if now is not None else datetime.now(UTC)
+    elapsed = (now_dt - last_replied).total_seconds()
+    if elapsed < cooldown_seconds:
+        return max(1, int(cooldown_seconds - elapsed))
+    return 0
 
 
 async def record_routine_reply(

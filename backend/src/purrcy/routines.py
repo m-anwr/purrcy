@@ -22,7 +22,9 @@ from purrcy.background_tasks import BackgroundTaskCapacityError, BackgroundTaskM
 from purrcy.captured_notifications import (
     CapturedNotificationRecord,
     delete_routine_replies,
-    get_last_routine_reply_at,
+    format_captured_notifications,
+    parse_utc_iso,
+    remaining_reply_cooldown_seconds,
     wrap_untrusted_external_content,
 )
 from purrcy.contracts import NotificationUrgency
@@ -568,7 +570,7 @@ class RoutineService:
             return
 
         for rec in records:
-            posted_dt = _parse_utc_iso(rec.posted_at)
+            posted_dt = parse_utc_iso(rec.posted_at)
             for routine in routines:
                 trigger = routine.notification_trigger
                 assert trigger is not None
@@ -578,11 +580,15 @@ class RoutineService:
                     continue
                 if not trigger.matches(rec):
                     continue
-                last_replied = await get_last_routine_reply_at(
-                    self._db, routine.id, rec.notification_key
-                )
-                if last_replied is not None and (
-                    (now - last_replied).total_seconds() < routine.reply_cooldown_seconds
+                if (
+                    await remaining_reply_cooldown_seconds(
+                        self._db,
+                        routine.id,
+                        rec.notification_key,
+                        routine.reply_cooldown_seconds,
+                        now=now,
+                    )
+                    > 0
                 ):
                     continue
                 key = (routine.id, rec.device_id, rec.notification_key)
@@ -629,14 +635,18 @@ class RoutineService:
             if routine_id in self._runs or not self._tasks.has_capacity():
                 return
             now = self._now().astimezone(UTC)
-            last_replied = await get_last_routine_reply_at(
-                self._db, routine_id, notification_key
-            )
-            if last_replied is not None and (
-                (now - last_replied).total_seconds() < routine.reply_cooldown_seconds
+            if (
+                await remaining_reply_cooldown_seconds(
+                    self._db,
+                    routine_id,
+                    notification_key,
+                    routine.reply_cooldown_seconds,
+                    now=now,
+                )
+                > 0
             ):
                 return
-            formatted = _format_trigger_notifications(records)
+            formatted = format_captured_notifications(records)
             wrapped = wrap_untrusted_external_content(
                 formatted, source="android_captured_notifications"
             )
@@ -646,6 +656,7 @@ class RoutineService:
                     now,
                     None,
                     trigger_notifications_block=wrapped,
+                    trigger_device_id=_device_id,
                     trigger_notification_key=notification_key,
                     initial_web_tainted=True,
                 )
@@ -703,6 +714,7 @@ class RoutineService:
         next_at: str | None,
         *,
         trigger_notifications_block: str | None = None,
+        trigger_device_id: str | None = None,
         trigger_notification_key: str | None = None,
         initial_web_tainted: bool = False,
     ) -> None:
@@ -733,6 +745,7 @@ class RoutineService:
                 ],
                 routine_reply_cooldown_seconds=routine.reply_cooldown_seconds,
                 routine_max_replies_per_run=routine.max_replies_per_run,
+                routine_trigger_device_id=trigger_device_id,
                 routine_trigger_notification_key=trigger_notification_key,
                 routine_initial_web_tainted=initial_web_tainted,
                 include_rolling_summary=False,
@@ -756,6 +769,7 @@ class RoutineService:
         self._runs[routine.id] = asyncio.create_task(self._finish(routine, task.task_id))
 
     async def _finish(self, routine: RoutineSnapshot, task_id: str) -> None:
+        sent_replies: list[dict[str, str]] = []
         try:
             status, output = await self._tasks.wait_for_routine_task(task_id)
             sent_replies = self._tasks.consume_routine_sent_replies(task_id)
@@ -767,16 +781,21 @@ class RoutineService:
                     sanitize_text(result.error)[:500]
                     or "The check reported that it could not finish."
                 )
-            report_text = sanitize_text(result.report)[:4000]
+            raw_report = sanitize_text(result.report)
             if sent_replies:
-                audit_section = _format_reply_audit_section(sent_replies)
-                report_text = (
-                    f"{report_text}\n\n{audit_section}" if report_text else audit_section
-                )[:4000]
-            elif (result.outcome == "nothing" and routine.report_mode == "always") or (
-                result.outcome == "report" and not report_text
-            ):
-                raise ValueError("The check did not produce a valid report.")
+                audit_section = _format_reply_audit_section(sent_replies)[:4000]
+                if raw_report:
+                    budget = max(0, 4000 - len(audit_section) - 2)
+                    prefix = raw_report[:budget].rstrip()
+                    report_text = f"{prefix}\n\n{audit_section}" if prefix else audit_section
+                else:
+                    report_text = audit_section
+            else:
+                report_text = raw_report[:4000]
+                if (result.outcome == "nothing" and routine.report_mode == "always") or (
+                    result.outcome == "report" and not report_text
+                ):
+                    raise ValueError("The check did not produce a valid report.")
             carry_over = sanitize_text(result.carry_over)[:2000]
             async with self._lock:
                 row = await self._row(routine.id)
@@ -803,10 +822,28 @@ class RoutineService:
             pass  # Deleted during the run; do not publish a result.
         except _RoutineFailure as exc:
             logger.info("Routine %s reported failure: %s", routine.id, exc)
+            if sent_replies:
+                audit_section = _format_reply_audit_section(sent_replies)[:4000]
+                await self._tasks.queue_routine_report(
+                    task_id,
+                    f"Routine failed after sending replies ({exc}).\n\n{audit_section}"[:4000],
+                    "normal",
+                    allow_non_completed=True,
+                )
             async with self._lock:
                 await self._fail(routine.id, routine.name, str(exc)[:500])
         except Exception:
             logger.exception("Routine %s failed to complete", routine.id)
+            if sent_replies:
+                audit_section = _format_reply_audit_section(sent_replies)[:4000]
+                await self._tasks.queue_routine_report(
+                    task_id,
+                    f"Routine encountered an error after sending replies.\n\n{audit_section}"[
+                        :4000
+                    ],
+                    "normal",
+                    allow_non_completed=True,
+                )
             async with self._lock:
                 await self._fail(
                     routine.id, routine.name, "The check could not finish. Try Run now."
@@ -849,34 +886,6 @@ def _format_reply_audit_section(sent_replies: Sequence[dict[str, str]]) -> str:
         pkg_part = f" (`{pkg}`)" if pkg else ""
         lines.append(f'- **{label}**{pkg_part} — {title}: "{reply}"')
     return "\n".join(lines)
-
-
-def _parse_utc_iso(raw: str) -> datetime | None:
-    cleaned = raw.strip()
-    if not cleaned:
-        return None
-    if cleaned.endswith(("Z", "z")):
-        cleaned = cleaned[:-1] + "+00:00"
-    try:
-        parsed = datetime.fromisoformat(cleaned)
-    except ValueError:
-        return None
-    return parsed.astimezone(UTC) if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
-
-
-def _format_trigger_notifications(records: Sequence[CapturedNotificationRecord]) -> str:
-    lines: list[str] = []
-    for rec in records:
-        label = rec.app_label or rec.package_name
-        reply_tag = " [replyable]" if rec.can_reply else ""
-        header = f"[id={rec.id}] [{rec.posted_at}] {label} ({rec.package_name}){reply_tag}"
-        if rec.title:
-            header = f"{header} — {rec.title}"
-        if rec.text:
-            lines.append(f"{header}\n{rec.text}")
-        else:
-            lines.append(header)
-    return "\n\n".join(lines)
 
 
 def _run_brief(

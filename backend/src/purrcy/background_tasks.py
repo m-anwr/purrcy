@@ -28,8 +28,8 @@ from purrcy.browser_policy import (
 from purrcy.browser_screenshots import parse_screenshot_meta_json
 from purrcy.captured_notifications import (
     CapturedNotificationRecord,
-    get_last_routine_reply_at,
     record_routine_reply,
+    remaining_reply_cooldown_seconds,
 )
 from purrcy.config import HostConfig
 from purrcy.contracts import (
@@ -162,6 +162,7 @@ class _RunningBackgroundTask:
     routine_allowed_reply_rules: tuple[tuple[str, str | None], ...] = ()
     routine_reply_cooldown_seconds: int = 300
     routine_max_replies_per_run: int = 1
+    routine_trigger_device_id: str | None = None
     routine_trigger_notification_key: str | None = None
     routine_initial_web_tainted: bool = False
     routine_replies_sent: list[dict[str, str]] = field(default_factory=list[dict[str, str]])
@@ -604,6 +605,7 @@ class BackgroundTaskManager:
         routine_allowed_reply_rules: Sequence[tuple[str, str | None]] = (),
         routine_reply_cooldown_seconds: int = 300,
         routine_max_replies_per_run: int = 1,
+        routine_trigger_device_id: str | None = None,
         routine_trigger_notification_key: str | None = None,
         routine_initial_web_tainted: bool = False,
     ) -> BackgroundTaskSnapshot:
@@ -663,6 +665,7 @@ class BackgroundTaskManager:
             routine_allowed_reply_rules=tuple(routine_allowed_reply_rules),
             routine_reply_cooldown_seconds=routine_reply_cooldown_seconds,
             routine_max_replies_per_run=routine_max_replies_per_run,
+            routine_trigger_device_id=routine_trigger_device_id,
             routine_trigger_notification_key=routine_trigger_notification_key,
             routine_initial_web_tainted=routine_initial_web_tainted,
         )
@@ -2222,6 +2225,10 @@ class BackgroundTaskManager:
             return None, "", err_payload or "Error: Unable to resolve Captured Notification."
         if running.routine_trigger_notification_key is not None and (
             record.notification_key != running.routine_trigger_notification_key
+            or (
+                running.routine_trigger_device_id is not None
+                and record.device_id != running.routine_trigger_device_id
+            )
         ):
             return (
                 None,
@@ -2258,18 +2265,18 @@ class BackgroundTaskManager:
                 "Error: This Routine already replied to this chat during the current run.",
             )
         if running.routine_id is not None:
-            last_replied = await get_last_routine_reply_at(
-                self._db, running.routine_id, record.notification_key
+            remaining = await remaining_reply_cooldown_seconds(
+                self._db,
+                running.routine_id,
+                record.notification_key,
+                running.routine_reply_cooldown_seconds,
             )
-            if last_replied is not None:
-                elapsed = (datetime.now(UTC) - last_replied).total_seconds()
-                if elapsed < running.routine_reply_cooldown_seconds:
-                    remaining = max(1, int(running.routine_reply_cooldown_seconds - elapsed))
-                    return (
-                        None,
-                        "",
-                        f"Error: Reply cooldown active for this chat ({remaining}s remaining).",
-                    )
+            if remaining > 0:
+                return (
+                    None,
+                    "",
+                    f"Error: Reply cooldown active for this chat ({remaining}s remaining).",
+                )
         return record, reply_text, None
 
     def consume_routine_sent_replies(self, task_id: str) -> list[dict[str, str]]:
@@ -2293,17 +2300,23 @@ class BackgroundTaskManager:
         return cast(BackgroundTaskStatus, str(row["status"])), str(row["output_text"] or "")
 
     async def queue_routine_report(
-        self, task_id: str, report: str, urgency: NotificationUrgency
+        self,
+        task_id: str,
+        report: str,
+        urgency: NotificationUrgency,
+        *,
+        allow_non_completed: bool = False,
     ) -> bool:
         """Queue the scheduler-approved report once, then wake the completion delivery loop."""
         summary = sanitize_text(report).strip()
         if not summary or urgency not in ("normal", "urgent"):
             raise ValueError("A routine report requires nonempty text and valid urgency.")
+        status_clause = "" if allow_non_completed else "AND status = 'completed'"
         cursor = await self._db.connection.execute(
-            """
+            f"""
             UPDATE background_tasks
             SET routine_report = 1, routine_urgency = ?, result_summary = ?
-            WHERE id = ? AND routine_id IS NOT NULL AND status = 'completed'
+            WHERE id = ? AND routine_id IS NOT NULL {status_clause}
               AND routine_report = 0 AND notification_delivered_at IS NULL
             """,
             (urgency, summary, task_id),

@@ -40,11 +40,28 @@ internal class SelfReplyEchoCache(
         }
     }
 
+    fun remove(notificationKey: String, replyText: String) {
+        val key = notificationKey.trim()
+        val normalized = replyText.trim()
+        if (key.isEmpty() || normalized.isEmpty()) return
+        synchronized(lock) {
+            val list = recentByKey[key] ?: return
+            val idx = list.indexOfLast { it.text == normalized }
+            if (idx >= 0) {
+                list.removeAt(idx)
+            }
+            if (list.isEmpty()) {
+                recentByKey.remove(key)
+            }
+        }
+    }
+
     fun isEcho(
         notificationKey: String,
         latestMessageText: String?,
         remoteInputHistory: List<String>,
         isLatestFromSelf: Boolean,
+        hasMessagingStyle: Boolean = false,
     ): Boolean {
         val key = notificationKey.trim()
         if (key.isEmpty()) return false
@@ -55,11 +72,16 @@ internal class SelfReplyEchoCache(
             if (sent.isEmpty()) return false
             if (isLatestFromSelf) return true
             val latestTrimmed = latestMessageText?.trim().orEmpty()
-            val historyTrimmed = remoteInputHistory.map { it.trim() }.filter { it.isNotEmpty() }
-            return sent.any { entry ->
-                (latestTrimmed.isNotEmpty() && latestTrimmed == entry.text) ||
-                    historyTrimmed.any { it == entry.text }
+            if (latestTrimmed.isNotEmpty() && sent.any { it.text == latestTrimmed }) {
+                return true
             }
+            if (hasMessagingStyle) {
+                // MessagingStyle has a newer non-self message that does not match our reply;
+                // ignore stale EXTRA_REMOTE_INPUT_HISTORY entries from our earlier reply.
+                return false
+            }
+            val historyTrimmed = remoteInputHistory.map { it.trim() }.filter { it.isNotEmpty() }
+            return sent.any { entry -> historyTrimmed.any { it == entry.text } }
         }
     }
 
@@ -129,6 +151,7 @@ class PurrcyNotificationListenerService : NotificationListenerService() {
                 latestMessageText = latestMessageText,
                 remoteInputHistory = remoteInputHistory,
                 isLatestFromSelf = isLatestFromSelf,
+                hasMessagingStyle = latestMessage != null,
             )
         ) {
             return
@@ -255,6 +278,7 @@ class PurrcyNotificationListenerService : NotificationListenerService() {
                     ),
                 )
             val (action, remoteInput) = replyPair
+            selfReplyEchoCache.record(notificationKey, replyText)
             return runCatching {
                 val fillInIntent = Intent()
                 val resultsBundle = Bundle().apply {
@@ -262,7 +286,8 @@ class PurrcyNotificationListenerService : NotificationListenerService() {
                 }
                 RemoteInput.addResultsToIntent(action.remoteInputs, fillInIntent, resultsBundle)
                 action.actionIntent.send(context, 0, fillInIntent)
-                selfReplyEchoCache.record(notificationKey, replyText)
+            }.onFailure {
+                selfReplyEchoCache.remove(notificationKey, replyText)
             }
         }
 
