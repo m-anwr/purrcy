@@ -12,13 +12,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
@@ -36,7 +37,6 @@ enum class DeviceConnectionStatus(val wireValue: String) {
 
 private data class SocketCloseOutcome(
     val code: Int,
-    val wasOpened: Boolean,
 )
 
 /**
@@ -50,6 +50,7 @@ class DeviceServiceConnection(
     private val authRepository: AuthRepository,
     private val httpClient: OkHttpClient,
     private val onNotification: (NotificationPayload) -> Unit,
+    private val onUnpaired: () -> Unit = {},
     private val backoff: ReconnectBackoff = ReconnectBackoff(),
     private val pingIntervalMs: Long = DEFAULT_PING_INTERVAL_MS,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -61,13 +62,20 @@ class DeviceServiceConnection(
     private val reconnectSignals = Channel<Unit>(Channel.CONFLATED)
 
     @Volatile
+    private var stopped: Boolean = false
+
+    @Volatile
     private var loopJob: Job? = null
 
     @Volatile
     private var activeSocket: WebSocket? = null
 
+    @Volatile
+    private var activeCloseDeferred: CompletableDeferred<SocketCloseOutcome>? = null
+
     fun start(scope: CoroutineScope) {
         if (loopJob?.isActive == true) return
+        stopped = false
         backoff.reset()
         loopJob = scope.launch(ioDispatcher) {
             runLoop()
@@ -75,18 +83,22 @@ class DeviceServiceConnection(
     }
 
     /**
-     * Interrupts any pending backoff wait (or resets an existing socket) to reconnect immediately.
+     * Interrupts any pending backoff wait or immediately tears down a stale socket to reconnect.
      */
     fun reconnectNow() {
         backoff.reset()
         reconnectSignals.trySend(Unit)
-        activeSocket?.close(WS_CLOSE_NETWORK_CHANGE, "Network changed")
+        activeCloseDeferred?.complete(SocketCloseOutcome(code = WS_CLOSE_NETWORK_CHANGE))
+        activeSocket?.cancel()
     }
 
     fun stop(paused: Boolean = true) {
+        stopped = true
         val job = loopJob
         loopJob = null
         job?.cancel()
+        activeCloseDeferred?.complete(SocketCloseOutcome(code = WS_CLOSE_NORMAL))
+        activeCloseDeferred = null
         val socket = activeSocket
         activeSocket = null
         socket?.close(WS_CLOSE_NORMAL, "Stopped")
@@ -97,7 +109,7 @@ class DeviceServiceConnection(
         var forceRefreshNext = false
         var consecutiveAuthFailures = 0
 
-        while (coroutineContextIsActive()) {
+        while (coroutineContextIsActive() && !stopped) {
             // Drain any stale reconnect signals before attempting to connect.
             while (reconnectSignals.tryReceive().isSuccess) {
                 // no-op
@@ -106,6 +118,7 @@ class DeviceServiceConnection(
             val creds = authRepository.loadCredentials()
             if (creds == null) {
                 _status.value = DeviceConnectionStatus.DISCONNECTED
+                onUnpaired()
                 return
             }
 
@@ -113,9 +126,10 @@ class DeviceServiceConnection(
 
             val token = authRepository.getValidAccessToken(forceRefresh = forceRefreshNext)
             if (token == null) {
-                // Credentials revoked/unpaired or refresh failed transiently.
+                // Credentials revoked/unpaired or transient refresh failure.
                 if (authRepository.loadCredentials() == null) {
                     _status.value = DeviceConnectionStatus.DISCONNECTED
+                    onUnpaired()
                     return
                 }
                 _status.value = DeviceConnectionStatus.DISCONNECTED
@@ -126,8 +140,9 @@ class DeviceServiceConnection(
             val wsUrl = buildWebSocketUrl(creds.hostUrl)
             val outcome = openAndAwaitClose(wsUrl, token)
             activeSocket = null
+            activeCloseDeferred = null
 
-            if (!coroutineContextIsActive()) break
+            if (!coroutineContextIsActive() || stopped) break
 
             if (outcome.code == WS_CLOSE_UNAUTHORIZED) {
                 forceRefreshNext = true
@@ -151,62 +166,67 @@ class DeviceServiceConnection(
         }
     }
 
-    private suspend fun openAndAwaitClose(wsUrl: String, accessToken: String): SocketCloseOutcome {
+    private suspend fun openAndAwaitClose(wsUrl: String, accessToken: String): SocketCloseOutcome = coroutineScope {
         val closed = CompletableDeferred<SocketCloseOutcome>()
-        var opened = false
-        var pingJob: Job? = null
+        activeCloseDeferred = closed
 
         val request = Request.Builder().url(wsUrl).build()
         val listener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                opened = true
+                if (stopped) {
+                    webSocket.close(WS_CLOSE_NORMAL, "Stopped")
+                    return
+                }
                 val hello = AuthHelloEvent(
                     token = accessToken,
                     clientRole = CLIENT_ROLE_DEVICE_SERVICE,
                     capabilities = CAPABILITIES,
                 )
                 val sent = webSocket.send(json.encodeToString(AuthHelloEvent.serializer(), hello))
-                if (sent) {
-                    backoff.reset()
+                if (sent && !stopped) {
                     _status.value = DeviceConnectionStatus.CONNECTED
                 }
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                handleIncomingFrame(text)
+                if (!stopped) {
+                    backoff.reset()
+                    handleIncomingFrame(text)
+                }
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                 webSocket.close(code, reason)
-                closed.complete(SocketCloseOutcome(code = code, wasOpened = opened))
+                closed.complete(SocketCloseOutcome(code = code))
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                closed.complete(SocketCloseOutcome(code = code, wasOpened = opened))
+                closed.complete(SocketCloseOutcome(code = code))
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                closed.complete(SocketCloseOutcome(code = WS_CLOSE_FAILURE, wasOpened = opened))
+                closed.complete(SocketCloseOutcome(code = WS_CLOSE_FAILURE))
             }
         }
 
         val socket = httpClient.newWebSocket(request, listener)
         activeSocket = socket
 
-        val parentScope = CoroutineScope(ioDispatcher)
-        if (pingIntervalMs > 0L) {
-            pingJob = parentScope.launch {
+        val pingJob = if (pingIntervalMs > 0L) {
+            launch {
                 while (isActive && !closed.isCompleted) {
                     delay(pingIntervalMs)
-                    if (_status.value == DeviceConnectionStatus.CONNECTED) {
+                    if (!stopped && _status.value == DeviceConnectionStatus.CONNECTED) {
                         val ping = PingEvent(ts = System.currentTimeMillis())
                         socket.send(json.encodeToString(PingEvent.serializer(), ping))
                     }
                 }
             }
+        } else {
+            null
         }
 
-        return try {
+        try {
             closed.await()
         } finally {
             pingJob?.cancel()
@@ -230,14 +250,8 @@ class DeviceServiceConnection(
     }
 
     private suspend fun awaitBackoffOrSignal(delayMs: Long) {
-        val timerJob = CoroutineScope(ioDispatcher).launch { delay(delayMs) }
-        try {
-            select<Unit> {
-                timerJob.onJoin {}
-                reconnectSignals.onReceive {}
-            }
-        } finally {
-            timerJob.cancel()
+        withTimeoutOrNull(delayMs) {
+            reconnectSignals.receive()
         }
     }
 

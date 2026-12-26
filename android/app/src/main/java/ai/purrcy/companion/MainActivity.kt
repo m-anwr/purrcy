@@ -7,6 +7,7 @@ import ai.purrcy.companion.bridge.NativeBridgeHost
 import ai.purrcy.companion.bridge.NativeQrScanResult
 import ai.purrcy.companion.bridge.PurrcyBridgeDispatcher
 import ai.purrcy.companion.bridge.PurrcyWebMessageBridge
+import ai.purrcy.companion.notifications.PurrcyNotificationPoster
 import ai.purrcy.companion.pairing.PairingDeepLink
 import ai.purrcy.companion.qr.QrScannerActivity
 import ai.purrcy.companion.service.PurrcyDeviceService
@@ -143,7 +144,6 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
 
         val initialUrl = resolveStartUrl(intent)
         webView.loadUrl(initialUrl)
-        dispatchNotificationRefIfPresent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -266,7 +266,13 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
     }
 
     private fun resolveStartUrl(intent: Intent?): String {
-        return resolvePairingIntentUrl(intent) ?: PairingDeepLink.ENTRY_URL
+        resolvePairingIntentUrl(intent)?.let { return it }
+        val ref = consumeNotificationRef(intent) ?: return PairingDeepLink.ENTRY_URL
+        return Uri.parse(PairingDeepLink.ENTRY_URL)
+            .buildUpon()
+            .appendQueryParameter("ref", ref)
+            .build()
+            .toString()
     }
 
     private fun resolvePairingIntentUrl(intent: Intent?): String? {
@@ -276,9 +282,17 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
         return PairingDeepLink.buildWebViewPairUrl(PairingDeepLink.parse(dataString))
     }
 
+    private fun consumeNotificationRef(intent: Intent?): String? {
+        val ref = intent?.getStringExtra(EXTRA_DEEP_LINK_REF)?.trim()?.takeIf { it.isNotEmpty() }
+        if (ref != null) {
+            intent.removeExtra(EXTRA_DEEP_LINK_REF)
+        }
+        return ref
+    }
+
     private fun dispatchNotificationRefIfPresent(intent: Intent?) {
-        val ref = intent?.getStringExtra(EXTRA_DEEP_LINK_REF)?.trim()
-        if (!ref.isNullOrEmpty()) {
+        val ref = consumeNotificationRef(intent)
+        if (ref != null) {
             webMessageBridge.emitNavigateToRef(ref)
         }
     }
@@ -306,14 +320,7 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
 
     override suspend fun getCompanionStatus(): CompanionStatusPayload {
         val syncEnabled = companionPrefs.backgroundSyncEnabled
-        val notifGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) == PackageManager.PERMISSION_GRANTED
-        } else {
-            NotificationManagerCompat.from(this).areNotificationsEnabled()
-        }
+        val notifGranted = PurrcyNotificationPoster.hasNotificationPermission(this)
         val listenerEnabled = NotificationManagerCompat
             .getEnabledListenerPackages(this)
             .contains(packageName)
@@ -341,7 +348,7 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
         return getCompanionStatus()
     }
 
-    override fun onAuthStateChanged(paired: Boolean) {
+    override fun onAuthStateChanged() {
         PurrcyDeviceService.syncServiceState(this)
     }
 

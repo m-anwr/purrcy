@@ -54,7 +54,7 @@ class PurrcyNotificationPoster(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     fun post(payload: NotificationPayload) {
-        if (!canPostNotifications()) return
+        if (!hasNotificationPermission(context)) return
         PurrcyNotificationChannels.ensureCreated(context)
 
         val mapped = NotificationMapper.map(payload)
@@ -89,47 +89,28 @@ class PurrcyNotificationPoster(private val context: Context) {
 
         mapped.actions.forEachIndexed { index, actionSpec ->
             val requestCode = mapped.notificationId * 31 + index + 1
-            when (actionSpec) {
-                is NotificationActionSpec.ReminderDone -> {
-                    val actionIntent = ReminderActionReceiver.createDoneIntent(
-                        context = context,
-                        reminderId = actionSpec.reminderId,
-                        notificationTag = mapped.tag,
-                        notificationId = mapped.notificationId,
-                    )
-                    val pending = PendingIntent.getBroadcast(
-                        context,
-                        requestCode,
-                        actionIntent,
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                    )
-                    builder.addAction(
-                        0,
-                        context.getString(R.string.notif_action_done),
-                        pending,
-                    )
-                }
-                is NotificationActionSpec.ReminderSnooze -> {
-                    val actionIntent = ReminderActionReceiver.createSnoozeIntent(
-                        context = context,
-                        reminderId = actionSpec.reminderId,
-                        minutes = actionSpec.minutes,
-                        notificationTag = mapped.tag,
-                        notificationId = mapped.notificationId,
-                    )
-                    val pending = PendingIntent.getBroadcast(
-                        context,
-                        requestCode,
-                        actionIntent,
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                    )
-                    builder.addAction(
-                        0,
-                        context.getString(R.string.notif_action_snooze),
-                        pending,
-                    )
-                }
+            val (actionIntent, label) = when (actionSpec) {
+                is NotificationActionSpec.ReminderDone -> ReminderActionReceiver.createDoneIntent(
+                    context = context,
+                    reminderId = actionSpec.reminderId,
+                    notificationTag = mapped.tag,
+                    notificationId = mapped.notificationId,
+                ) to context.getString(R.string.notif_action_done)
+                is NotificationActionSpec.ReminderSnooze -> ReminderActionReceiver.createSnoozeIntent(
+                    context = context,
+                    reminderId = actionSpec.reminderId,
+                    minutes = actionSpec.minutes,
+                    notificationTag = mapped.tag,
+                    notificationId = mapped.notificationId,
+                ) to context.getString(R.string.notif_action_snooze)
             }
+            val pending = PendingIntent.getBroadcast(
+                context,
+                requestCode,
+                actionIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(0, label, pending)
         }
 
         NotificationManagerCompat.from(context).notify(
@@ -139,13 +120,15 @@ class PurrcyNotificationPoster(private val context: Context) {
         )
     }
 
-    private fun canPostNotifications(): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            return ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) == PackageManager.PERMISSION_GRANTED
+    companion object {
+        fun hasNotificationPermission(context: Context): Boolean {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                return ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ) == PackageManager.PERMISSION_GRANTED
+            }
+            return NotificationManagerCompat.from(context).areNotificationsEnabled()
         }
-        return NotificationManagerCompat.from(context).areNotificationsEnabled()
     }
 }

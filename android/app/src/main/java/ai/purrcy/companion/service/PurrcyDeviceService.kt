@@ -45,36 +45,25 @@ class PurrcyDeviceService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val app = application as PurrcyApplication
-        val action = intent?.action
+        val syncEnabled = app.companionPreferences.backgroundSyncEnabled
 
-        // Always promote to foreground promptly when started via startForegroundService.
-        val initialStatus = if (app.companionPreferences.backgroundSyncEnabled) {
-            DeviceConnectionStatus.CONNECTING
+        // Always promote to foreground promptly when started via startForegroundService,
+        // preserving the current connection status if the service is already running.
+        val currentStatus = if (syncEnabled) {
+            connection?.status?.value ?: DeviceConnectionStatus.CONNECTING
         } else {
             DeviceConnectionStatus.PAUSED
         }
-        promoteToForeground(initialStatus)
+        promoteToForeground(currentStatus)
 
-        if (action == ACTION_STOP ||
-            !app.companionPreferences.backgroundSyncEnabled ||
-            app.authRepository.loadCredentials() == null
-        ) {
-            val paused = !app.companionPreferences.backgroundSyncEnabled
-            _connectionStatus.value = if (paused) {
-                DeviceConnectionStatus.PAUSED
-            } else {
-                DeviceConnectionStatus.DISCONNECTED
-            }
+        if (!syncEnabled || app.authRepository.loadCredentials() == null) {
+            _connectionStatus.value = stoppedStatus(paused = !syncEnabled)
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
 
         ensureConnectionStarted(app)
-        if (action == ACTION_RECONNECT) {
-            connection?.reconnectNow()
-        }
-
         return START_STICKY
     }
 
@@ -86,11 +75,7 @@ class PurrcyDeviceService : Service() {
         val paused = app?.companionPreferences?.backgroundSyncEnabled == false
         connection?.stop(paused = paused)
         connection = null
-        _connectionStatus.value = if (paused) {
-            DeviceConnectionStatus.PAUSED
-        } else {
-            DeviceConnectionStatus.DISCONNECTED
-        }
+        _connectionStatus.value = stoppedStatus(paused = paused)
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -103,6 +88,12 @@ class PurrcyDeviceService : Service() {
             httpClient = app.httpClient,
             onNotification = { payload ->
                 notificationPoster.post(payload)
+            },
+            onUnpaired = {
+                serviceScope.launch {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
             },
         )
         connection = conn
@@ -146,11 +137,13 @@ class PurrcyDeviceService : Service() {
     private fun registerNetworkCallback(conn: DeviceServiceConnection) {
         val cm = getSystemService(ConnectivityManager::class.java) ?: return
         connectivityManager = cm
-        var sawInitialNetwork = false
+        // Only ignore the immediate initial onAvailable callback if a network was already active
+        // when registering; if started offline, the first network recovery should reconnect right away.
+        var skipInitialAvailable = cm.activeNetwork != null
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                if (!sawInitialNetwork) {
-                    sawInitialNetwork = true
+                if (skipInitialAvailable) {
+                    skipInitialAvailable = false
                     return
                 }
                 conn.reconnectNow()
@@ -172,11 +165,12 @@ class PurrcyDeviceService : Service() {
 
     companion object {
         const val ACTION_START = "ai.purrcy.companion.service.START"
-        const val ACTION_STOP = "ai.purrcy.companion.service.STOP"
-        const val ACTION_RECONNECT = "ai.purrcy.companion.service.RECONNECT"
 
         private val _connectionStatus = MutableStateFlow(DeviceConnectionStatus.DISCONNECTED)
         val connectionStatus: StateFlow<DeviceConnectionStatus> = _connectionStatus.asStateFlow()
+
+        private fun stoppedStatus(paused: Boolean): DeviceConnectionStatus =
+            if (paused) DeviceConnectionStatus.PAUSED else DeviceConnectionStatus.DISCONNECTED
 
         /**
          * Starts [PurrcyDeviceService] when paired and Background Sync is enabled; otherwise
@@ -188,16 +182,15 @@ class PurrcyDeviceService : Service() {
             val paired = app.authRepository.loadCredentials() != null
 
             if (syncEnabled && paired) {
+                if (_connectionStatus.value != DeviceConnectionStatus.CONNECTED) {
+                    _connectionStatus.value = DeviceConnectionStatus.CONNECTING
+                }
                 val intent = Intent(app, PurrcyDeviceService::class.java).apply {
                     action = ACTION_START
                 }
                 runCatching { ContextCompat.startForegroundService(app, intent) }
             } else {
-                _connectionStatus.value = if (!syncEnabled) {
-                    DeviceConnectionStatus.PAUSED
-                } else {
-                    DeviceConnectionStatus.DISCONNECTED
-                }
+                _connectionStatus.value = stoppedStatus(paused = !syncEnabled)
                 runCatching { app.stopService(Intent(app, PurrcyDeviceService::class.java)) }
             }
         }

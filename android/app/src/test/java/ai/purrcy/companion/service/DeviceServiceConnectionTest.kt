@@ -294,4 +294,39 @@ class DeviceServiceConnectionTest {
         assertTrue(withTimeout(5_000L) { reconnected.await() })
         connection.stop(paused = true)
     }
+
+    @Test
+    fun `invokes onUnpaired and stops loop when refresh returns 401 and clears credentials`() = runBlocking {
+        pairDevice(accessToken = "at_revoked", refreshToken = "rt_revoked")
+
+        val unpairedCalled = CompletableDeferred<Boolean>()
+
+        // WS rejects with 4401
+        server.enqueue(
+            MockResponse().withWebSocketUpgrade(
+                object : WebSocketListener() {
+                    override fun onMessage(webSocket: WebSocket, text: String) {
+                        webSocket.close(4401, "Revoked")
+                    }
+                },
+            ),
+        )
+        // Refresh returns 401 -> AuthRepository clears stored credentials
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"detail":"Revoked"}"""))
+
+        val connection = DeviceServiceConnection(
+            authRepository = authRepo,
+            httpClient = client,
+            onNotification = {},
+            onUnpaired = { unpairedCalled.complete(true) },
+            backoff = ReconnectBackoff(initialDelayMs = 50L, maxDelayMs = 200L, jitterRatio = 0.0),
+            pingIntervalMs = 60_000L,
+        )
+
+        connection.start(scope)
+
+        assertTrue(withTimeout(5_000L) { unpairedCalled.await() })
+        assertEquals(DeviceConnectionStatus.DISCONNECTED, connection.status.value)
+        connection.stop(paused = false)
+    }
 }

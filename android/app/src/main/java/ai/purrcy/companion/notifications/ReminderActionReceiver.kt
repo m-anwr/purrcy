@@ -8,7 +8,9 @@ import androidx.core.app.NotificationManagerCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Handles inline Reminder Done and Snooze notification action buttons directly against the
@@ -31,11 +33,13 @@ class ReminderActionReceiver : BroadcastReceiver() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         scope.launch {
             try {
-                val succeeded = when (action) {
-                    ACTION_REMINDER_DONE -> app.reminderActionClient.completeReminder(reminderId)
-                    ACTION_REMINDER_SNOOZE -> app.reminderActionClient.snoozeReminder(reminderId, snoozeMinutes)
-                    else -> false
-                }
+                val succeeded = withTimeoutOrNull(ACTION_TIMEOUT_MS) {
+                    when (action) {
+                        ACTION_REMINDER_DONE -> app.reminderActionClient.completeReminder(reminderId)
+                        ACTION_REMINDER_SNOOZE -> app.reminderActionClient.snoozeReminder(reminderId, snoozeMinutes)
+                        else -> false
+                    }
+                } == true
                 if (succeeded && notificationId > 0) {
                     val nm = NotificationManagerCompat.from(context.applicationContext)
                     if (notificationTag != null) {
@@ -46,6 +50,7 @@ class ReminderActionReceiver : BroadcastReceiver() {
                 }
             } finally {
                 pendingResult.finish()
+                scope.cancel()
             }
         }
     }
@@ -54,6 +59,7 @@ class ReminderActionReceiver : BroadcastReceiver() {
         const val ACTION_REMINDER_DONE = "ai.purrcy.companion.action.REMINDER_DONE"
         const val ACTION_REMINDER_SNOOZE = "ai.purrcy.companion.action.REMINDER_SNOOZE"
 
+        private const val ACTION_TIMEOUT_MS = 8_000L
         private const val EXTRA_REMINDER_ID = "extra_reminder_id"
         private const val EXTRA_SNOOZE_MINUTES = "extra_snooze_minutes"
         private const val EXTRA_NOTIFICATION_TAG = "extra_notification_tag"

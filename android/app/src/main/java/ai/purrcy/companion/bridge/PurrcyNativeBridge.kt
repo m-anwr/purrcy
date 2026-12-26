@@ -66,7 +66,7 @@ interface NativeBridgeHost {
     suspend fun setNotificationAllowlist(packages: List<String>): List<String>
     suspend fun getDeviceToolSwitches(): Map<String, Boolean>
     suspend fun setDeviceToolSwitch(toolName: String, enabled: Boolean): Map<String, Boolean>
-    fun onAuthStateChanged(paired: Boolean) {}
+    fun onAuthStateChanged() {}
 }
 
 /**
@@ -130,7 +130,7 @@ class PurrcyBridgeDispatcher(
                 "pair" -> handlePair(params)
                 "disconnect" -> {
                     authRepository.disconnect()
-                    host.onAuthStateChanged(false)
+                    host.onAuthStateChanged()
                     JsonNull
                 }
                 "scanQrCode" -> json.encodeToJsonElement(
@@ -196,7 +196,7 @@ class PurrcyBridgeDispatcher(
         val deviceName = params?.get("deviceName")?.jsonPrimitive?.content.orEmpty()
         return when (val outcome = authRepository.pair(hostUrl, code, deviceName)) {
             is PairOutcome.Success -> {
-                host.onAuthStateChanged(true)
+                host.onAuthStateChanged()
                 buildJsonObject {
                     put("ok", true)
                     put("tokens", json.encodeToJsonElement(PublicTokenResult.serializer(), outcome.tokens))

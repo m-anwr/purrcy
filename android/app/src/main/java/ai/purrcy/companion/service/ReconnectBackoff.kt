@@ -21,6 +21,7 @@ class ReconnectBackoff(
         require(jitterRatio in 0.0..1.0) { "jitterRatio must be in [0.0, 1.0]" }
     }
 
+    @Synchronized
     fun nextDelayMs(): Long {
         val shift = min(attempt, MAX_SHIFT)
         val rawBase = if (shift >= 62) maxDelayMs else {
@@ -38,6 +39,7 @@ class ReconnectBackoff(
         return (base * multiplier).roundToLong().coerceIn(1L, maxDelayMs)
     }
 
+    @Synchronized
     fun reset() {
         attempt = 0
     }
