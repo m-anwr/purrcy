@@ -13,6 +13,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -172,6 +174,8 @@ class DeviceServiceConnection(
     private suspend fun openAndAwaitClose(wsUrl: String, accessToken: String): SocketCloseOutcome = coroutineScope {
         val closed = CompletableDeferred<SocketCloseOutcome>()
         activeCloseDeferred = closed
+        val toolCallsJob = SupervisorJob(coroutineContext[Job])
+        val toolCallsScope = CoroutineScope(toolCallsJob + ioDispatcher)
 
         val request = Request.Builder().url(wsUrl).build()
         val listener = object : WebSocketListener() {
@@ -194,7 +198,7 @@ class DeviceServiceConnection(
             override fun onMessage(webSocket: WebSocket, text: String) {
                 if (!stopped) {
                     backoff.reset()
-                    handleIncomingFrame(webSocket, text, this@coroutineScope)
+                    handleIncomingFrame(webSocket, text, toolCallsScope)
                 }
             }
 
@@ -233,6 +237,7 @@ class DeviceServiceConnection(
             closed.await()
         } finally {
             pingJob?.cancel()
+            toolCallsJob.cancel()
             socket.cancel()
         }
     }

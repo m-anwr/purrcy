@@ -12,15 +12,18 @@ import android.net.Uri
 import android.os.BatteryManager
 import android.provider.AlarmClock
 
-enum class DndMode(val wireValue: String) {
-    OFF("off"),
-    PRIORITY("priority"),
-    ALARMS("alarms"),
-    NONE("none");
+enum class DndMode(val wireValue: String, val interruptionFilter: Int) {
+    OFF("off", NotificationManager.INTERRUPTION_FILTER_ALL),
+    PRIORITY("priority", NotificationManager.INTERRUPTION_FILTER_PRIORITY),
+    ALARMS("alarms", NotificationManager.INTERRUPTION_FILTER_ALARMS),
+    NONE("none", NotificationManager.INTERRUPTION_FILTER_NONE);
 
     companion object {
         fun fromWire(value: String): DndMode? =
             entries.firstOrNull { it.wireValue.equals(value.trim(), ignoreCase = true) }
+
+        fun fromInterruptionFilter(filter: Int?): String =
+            entries.firstOrNull { it.interruptionFilter == filter }?.wireValue ?: "unknown"
     }
 }
 
@@ -92,13 +95,7 @@ class AndroidDeviceToolPlatform(context: Context) : DeviceToolPlatform {
         }
 
         val nm = appContext.getSystemService(NotificationManager::class.java)
-        val dndMode = when (nm?.currentInterruptionFilter) {
-            NotificationManager.INTERRUPTION_FILTER_ALL -> DndMode.OFF.wireValue
-            NotificationManager.INTERRUPTION_FILTER_PRIORITY -> DndMode.PRIORITY.wireValue
-            NotificationManager.INTERRUPTION_FILTER_ALARMS -> DndMode.ALARMS.wireValue
-            NotificationManager.INTERRUPTION_FILTER_NONE -> DndMode.NONE.wireValue
-            else -> "unknown"
-        }
+        val dndMode = DndMode.fromInterruptionFilter(nm?.currentInterruptionFilter)
         val dndPolicyAccessGranted = nm?.isNotificationPolicyAccessGranted ?: false
 
         return DeviceStatusSnapshot(
@@ -113,18 +110,8 @@ class AndroidDeviceToolPlatform(context: Context) : DeviceToolPlatform {
         )
     }
 
-    override fun dismissNotification(notificationKey: String): Result<Unit> {
-        val cancelled = PurrcyNotificationListenerService.cancelNotificationByKey(notificationKey)
-        return if (cancelled) {
-            Result.success(Unit)
-        } else {
-            Result.failure(
-                IllegalStateException(
-                    "Notification Access is not active on this Android device; cannot dismiss notification.",
-                ),
-            )
-        }
-    }
+    override fun dismissNotification(notificationKey: String): Result<Unit> =
+        PurrcyNotificationListenerService.cancelNotificationByKey(notificationKey)
 
     override fun openUrl(url: String): Result<Unit> = runCatching {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
@@ -191,12 +178,6 @@ class AndroidDeviceToolPlatform(context: Context) : DeviceToolPlatform {
                 ),
             )
         }
-        val filter = when (mode) {
-            DndMode.OFF -> NotificationManager.INTERRUPTION_FILTER_ALL
-            DndMode.PRIORITY -> NotificationManager.INTERRUPTION_FILTER_PRIORITY
-            DndMode.ALARMS -> NotificationManager.INTERRUPTION_FILTER_ALARMS
-            DndMode.NONE -> NotificationManager.INTERRUPTION_FILTER_NONE
-        }
-        return runCatching { nm.setInterruptionFilter(filter) }
+        return runCatching { nm.setInterruptionFilter(mode.interruptionFilter) }
     }
 }

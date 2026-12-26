@@ -54,6 +54,10 @@ class DeviceToolDispatchResult:
         return json.dumps(payload, sort_keys=True)
 
 
+class _DeviceDisconnectedError(Exception):
+    """Raised on pending futures when the target Android device disconnects mid-call."""
+
+
 class DeviceToolDispatcher:
     """Routes synchronous Device Tool RPCs over connected `device_service` sockets."""
 
@@ -124,14 +128,7 @@ class DeviceToolDispatcher:
                 continue
             _, future = entry
             if not future.done():
-                future.set_result(
-                    DeviceToolResultEvent(
-                        type="device_tool.result",
-                        call_id=call_id,
-                        ok=False,
-                        error=reason,
-                    )
-                )
+                future.set_exception(_DeviceDisconnectedError(reason))
 
     async def dispatch(
         self,
@@ -144,10 +141,12 @@ class DeviceToolDispatcher:
         """Route and execute a Device Tool call with a synchronous timeout."""
         paired = await self._list_paired_android_devices()
         paired_by_id = {d["device_id"]: d["device_name"] for d in paired}
-        connected_ids = self._connected_capable_device_ids()
+        connected_ids = [
+            dev_id for dev_id in self._connected_capable_device_ids() if dev_id in paired_by_id
+        ]
         connected_set = set(connected_ids)
         connected_devices = [
-            {"device_id": dev_id, "device_name": paired_by_id.get(dev_id, dev_id)}
+            {"device_id": dev_id, "device_name": paired_by_id[dev_id]}
             for dev_id in connected_ids
         ]
 
@@ -181,7 +180,6 @@ class DeviceToolDispatcher:
                 capability=DEVICE_TOOL_CAPABILITY,
             )
             if not sent:
-                self._pending.pop(call_id, None)
                 return DeviceToolDispatchResult(
                     ok=False,
                     device_id=target_id,
@@ -191,8 +189,15 @@ class DeviceToolDispatcher:
                 )
 
             result_event = await asyncio.wait_for(future, timeout=self._timeout_seconds)
+        except _DeviceDisconnectedError as exc:
+            return DeviceToolDispatchResult(
+                ok=False,
+                device_id=target_id,
+                device_name=target_name,
+                error_code="offline",
+                error=str(exc) or f"Android device '{target_name or target_id}' disconnected.",
+            )
         except TimeoutError:
-            self._pending.pop(call_id, None)
             timeout_label = (
                 f"{int(self._timeout_seconds)}s"
                 if self._timeout_seconds >= 1

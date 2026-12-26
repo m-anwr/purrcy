@@ -1076,7 +1076,9 @@ class BackgroundTaskManager:
                 ordinal=ordinal,
                 tool_name=tool_name,
                 approval_status=approval_status,
+                approval_origin=approval_origin,
                 approval_id=approval_id,
+                device_id=device_id,
                 exit_code=exit_code,
                 duration_ms=duration_ms,
                 truncated=truncated,
@@ -1761,6 +1763,7 @@ class BackgroundTaskManager:
                 tool_run_id=tool_run_id,
                 approval_origin=auto_origin if approval_status == "auto" else None,
                 approval_reason=approval_reason,
+                device_id=result.device_id,
             )
             messages.append(
                 {
@@ -2284,7 +2287,7 @@ class BackgroundTaskManager:
             """
             SELECT tool_run_id, ordinal, tool_name, args_json, approval_status, approval_id,
                    exit_code, duration_ms, output_text, truncated, created_at, browser_meta_json,
-                   screenshot_meta_json, approval_origin, approval_reason
+                   screenshot_meta_json, approval_origin, approval_reason, device_id
             FROM tool_runs
             WHERE background_task_id = ?
             ORDER BY ordinal ASC
@@ -2315,6 +2318,7 @@ class BackgroundTaskManager:
                     else sanitize_text(str(tr["approval_reason"]))
                 ),
                 approval_id=None if tr["approval_id"] is None else str(tr["approval_id"]),
+                device_id=None if tr["device_id"] is None else str(tr["device_id"]),
                 exit_code=None if tr["exit_code"] is None else int(tr["exit_code"]),
                 duration_ms=None if tr["duration_ms"] is None else int(tr["duration_ms"]),
                 output_text=(

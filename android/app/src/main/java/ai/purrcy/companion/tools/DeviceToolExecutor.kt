@@ -4,6 +4,7 @@ import ai.purrcy.companion.settings.CompanionPreferences
 import ai.purrcy.companion.wire.DeviceToolCallEvent
 import ai.purrcy.companion.wire.DeviceToolResultEvent
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
@@ -69,21 +70,10 @@ class DeviceToolExecutor(
         if (key.isEmpty()) {
             return errorResult(callId, "Missing required 'notification_key' argument.")
         }
-        return platform.dismissNotification(key).fold(
-            onSuccess = {
-                DeviceToolResultEvent(
-                    callId = callId,
-                    ok = true,
-                    result = buildJsonObject {
-                        put("dismissed", true)
-                        put("notification_key", key)
-                    },
-                )
-            },
-            onFailure = { err ->
-                errorResult(callId, err.message ?: "Failed to dismiss notification.")
-            },
-        )
+        return platform.dismissNotification(key).toToolResult(callId, "Failed to dismiss notification.") {
+            put("dismissed", true)
+            put("notification_key", key)
+        }
     }
 
     private fun handleOpenUrl(callId: String, args: JsonObject): DeviceToolResultEvent {
@@ -100,21 +90,10 @@ class DeviceToolExecutor(
                 "Invalid URL: only http:// and https:// URLs with a valid host are allowed.",
             )
         }
-        return platform.openUrl(rawUrl).fold(
-            onSuccess = {
-                DeviceToolResultEvent(
-                    callId = callId,
-                    ok = true,
-                    result = buildJsonObject {
-                        put("opened", true)
-                        put("url", rawUrl)
-                    },
-                )
-            },
-            onFailure = { err ->
-                errorResult(callId, err.message ?: "Failed to open URL on Android.")
-            },
-        )
+        return platform.openUrl(rawUrl).toToolResult(callId, "Failed to open URL on Android.") {
+            put("opened", true)
+            put("url", rawUrl)
+        }
     }
 
     private fun handleShareText(callId: String, args: JsonObject): DeviceToolResultEvent {
@@ -123,20 +102,9 @@ class DeviceToolExecutor(
             return errorResult(callId, "Missing required 'text' argument.")
         }
         val title = args.stringArg("title")?.trim()?.takeIf { it.isNotEmpty() }
-        return platform.shareText(text, title).fold(
-            onSuccess = {
-                DeviceToolResultEvent(
-                    callId = callId,
-                    ok = true,
-                    result = buildJsonObject {
-                        put("shared", true)
-                    },
-                )
-            },
-            onFailure = { err ->
-                errorResult(callId, err.message ?: "Failed to open share sheet.")
-            },
-        )
+        return platform.shareText(text, title).toToolResult(callId, "Failed to open share sheet.") {
+            put("shared", true)
+        }
     }
 
     private fun handleSetAlarm(callId: String, args: JsonObject): DeviceToolResultEvent {
@@ -152,23 +120,12 @@ class DeviceToolExecutor(
         }
         val message = args.stringArg("message")?.trim()?.takeIf { it.isNotEmpty() }
         val skipUi = args.boolArg("skip_ui") ?: false
-        return platform.setAlarm(hour, minute, message, skipUi).fold(
-            onSuccess = {
-                DeviceToolResultEvent(
-                    callId = callId,
-                    ok = true,
-                    result = buildJsonObject {
-                        put("scheduled", true)
-                        put("hour", hour)
-                        put("minute", minute)
-                        if (message != null) put("message", message)
-                    },
-                )
-            },
-            onFailure = { err ->
-                errorResult(callId, err.message ?: "Failed to set alarm.")
-            },
-        )
+        return platform.setAlarm(hour, minute, message, skipUi).toToolResult(callId, "Failed to set alarm.") {
+            put("scheduled", true)
+            put("hour", hour)
+            put("minute", minute)
+            if (message != null) put("message", message)
+        }
     }
 
     private fun handleSetTimer(callId: String, args: JsonObject): DeviceToolResultEvent {
@@ -179,22 +136,11 @@ class DeviceToolExecutor(
         }
         val message = args.stringArg("message")?.trim()?.takeIf { it.isNotEmpty() }
         val skipUi = args.boolArg("skip_ui") ?: false
-        return platform.setTimer(lengthSeconds, message, skipUi).fold(
-            onSuccess = {
-                DeviceToolResultEvent(
-                    callId = callId,
-                    ok = true,
-                    result = buildJsonObject {
-                        put("started", true)
-                        put("length_seconds", lengthSeconds)
-                        if (message != null) put("message", message)
-                    },
-                )
-            },
-            onFailure = { err ->
-                errorResult(callId, err.message ?: "Failed to start timer.")
-            },
-        )
+        return platform.setTimer(lengthSeconds, message, skipUi).toToolResult(callId, "Failed to start timer.") {
+            put("started", true)
+            put("length_seconds", lengthSeconds)
+            if (message != null) put("message", message)
+        }
     }
 
     private fun handleSetDnd(callId: String, args: JsonObject): DeviceToolResultEvent {
@@ -204,21 +150,27 @@ class DeviceToolExecutor(
                 callId,
                 "Invalid 'mode': must be one of off, priority, alarms, none.",
             )
-        return platform.setDnd(mode).fold(
-            onSuccess = {
-                DeviceToolResultEvent(
-                    callId = callId,
-                    ok = true,
-                    result = buildJsonObject {
-                        put("mode", mode.wireValue)
-                    },
-                )
-            },
-            onFailure = { err ->
-                errorResult(callId, err.message ?: "Failed to set Do Not Disturb mode.")
-            },
-        )
+        return platform.setDnd(mode).toToolResult(callId, "Failed to set Do Not Disturb mode.") {
+            put("mode", mode.wireValue)
+        }
     }
+
+    private fun Result<Unit>.toToolResult(
+        callId: String,
+        fallbackError: String,
+        buildPayload: JsonObjectBuilder.() -> Unit,
+    ): DeviceToolResultEvent = fold(
+        onSuccess = {
+            DeviceToolResultEvent(
+                callId = callId,
+                ok = true,
+                result = buildJsonObject(buildPayload),
+            )
+        },
+        onFailure = { err ->
+            errorResult(callId, err.message ?: fallbackError)
+        },
+    )
 
     private fun errorResult(callId: String, message: String): DeviceToolResultEvent =
         DeviceToolResultEvent(callId = callId, ok = false, error = message)

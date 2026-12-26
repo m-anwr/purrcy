@@ -226,6 +226,14 @@ class DeviceToolExecutorTest {
         val platform = FakeDeviceToolPlatform()
         val executor = DeviceToolExecutor(platform = platform, isToolEnabled = { true })
 
+        val dismissMissing = executor.execute(
+            DeviceToolCallEvent(
+                callId = "c_dis_missing",
+                toolName = "android_dismiss_notification",
+            ),
+        )
+        assertFalse(dismissMissing.ok)
+
         val dismissOk = executor.execute(
             DeviceToolCallEvent(
                 callId = "c_dis",
@@ -235,6 +243,14 @@ class DeviceToolExecutorTest {
         )
         assertTrue(dismissOk.ok)
         assertEquals("0|com.whatsapp|1|null|10001", platform.lastDismissedKey)
+
+        val shareMissing = executor.execute(
+            DeviceToolCallEvent(
+                callId = "c_share_missing",
+                toolName = "android_share_text",
+            ),
+        )
+        assertFalse(shareMissing.ok)
 
         val shareOk = executor.execute(
             DeviceToolCallEvent(

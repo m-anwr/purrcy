@@ -96,12 +96,16 @@ class PurrcyNotificationListenerService : NotificationListenerService() {
         @Volatile
         private var activeInstance: PurrcyNotificationListenerService? = null
 
-        fun cancelNotificationByKey(key: String): Boolean {
-            val service = activeInstance ?: return false
+        fun cancelNotificationByKey(key: String): Result<Unit> {
+            val service = activeInstance
+                ?: return Result.failure(
+                    IllegalStateException(
+                        "Notification Access is not active on this Android device; cannot dismiss notification.",
+                    ),
+                )
             return runCatching {
                 service.cancelNotification(key)
-                true
-            }.getOrDefault(false)
+            }
         }
     }
 }
