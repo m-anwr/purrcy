@@ -234,6 +234,30 @@ class DevicePruneResponse(BaseModel):
     deleted_count: int
 
 
+# --- Captured Notifications REST contracts (ADR-0019) ---
+
+
+class CapturedNotificationIngestItem(BaseModel):
+    package_name: str = Field(min_length=1, max_length=256)
+    app_label: str = Field(default="", max_length=256)
+    title: str = Field(default="", max_length=1024)
+    text: str = Field(default="")
+    posted_at: str = Field(min_length=1, max_length=64)
+    notification_key: str = Field(min_length=1, max_length=512)
+
+
+class CapturedNotificationIngestRequest(BaseModel):
+    notifications: list[CapturedNotificationIngestItem] = Field(
+        default_factory=list[CapturedNotificationIngestItem], max_length=200
+    )
+
+
+class CapturedNotificationIngestResponse(BaseModel):
+    accepted: int
+    deduplicated: int
+    pruned: int
+
+
 # --- Timeline REST contracts ---
 
 

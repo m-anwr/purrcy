@@ -529,6 +529,64 @@ export type BrowserToolRunMeta = {
     redacted_url?: string | null;
 };
 
+/**
+ * CapturedNotificationIngestItem
+ */
+export type CapturedNotificationIngestItem = {
+    /**
+     * App Label
+     */
+    app_label?: string;
+    /**
+     * Notification Key
+     */
+    notification_key: string;
+    /**
+     * Package Name
+     */
+    package_name: string;
+    /**
+     * Posted At
+     */
+    posted_at: string;
+    /**
+     * Text
+     */
+    text?: string;
+    /**
+     * Title
+     */
+    title?: string;
+};
+
+/**
+ * CapturedNotificationIngestRequest
+ */
+export type CapturedNotificationIngestRequest = {
+    /**
+     * Notifications
+     */
+    notifications?: Array<CapturedNotificationIngestItem>;
+};
+
+/**
+ * CapturedNotificationIngestResponse
+ */
+export type CapturedNotificationIngestResponse = {
+    /**
+     * Accepted
+     */
+    accepted: number;
+    /**
+     * Deduplicated
+     */
+    deduplicated: number;
+    /**
+     * Pruned
+     */
+    pruned: number;
+};
+
 export type ClientEvent = ({
     type: 'auth.hello';
 } & AuthHelloEvent) | ({
@@ -3329,6 +3387,31 @@ export type GetBrowserTraceScreenshotResponses = {
      */
     200: unknown;
 };
+
+export type IngestCapturedNotificationsData = {
+    body: CapturedNotificationIngestRequest;
+    path?: never;
+    query?: never;
+    url: '/api/device/notifications/ingest';
+};
+
+export type IngestCapturedNotificationsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type IngestCapturedNotificationsError = IngestCapturedNotificationsErrors[keyof IngestCapturedNotificationsErrors];
+
+export type IngestCapturedNotificationsResponses = {
+    /**
+     * Successful Response
+     */
+    200: CapturedNotificationIngestResponse;
+};
+
+export type IngestCapturedNotificationsResponse = IngestCapturedNotificationsResponses[keyof IngestCapturedNotificationsResponses];
 
 export type GetDiagnosticsData = {
     body?: never;

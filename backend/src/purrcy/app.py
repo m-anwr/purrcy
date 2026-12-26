@@ -41,6 +41,7 @@ from purrcy.browser_screenshots import (
     parse_stored_screenshot_meta,
     resolve_screenshot_file,
 )
+from purrcy.captured_notifications import CapturedNotificationStore
 from purrcy.config import HostConfig, load_config_readonly, load_or_create_config
 from purrcy.contracts import (
     AttachmentItem,
@@ -51,6 +52,8 @@ from purrcy.contracts import (
     BackgroundTaskListResponse,
     BackgroundTaskStatus,
     BackgroundTaskTraceResponse,
+    CapturedNotificationIngestRequest,
+    CapturedNotificationIngestResponse,
     DeviceListResponse,
     DevicePruneResponse,
     DeviceRevokeResponse,
@@ -249,6 +252,8 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             async def _on_device_revoked(device_id: str) -> None:
                 await ws_manager.disconnect_device(device_id)
                 await push.delete_subscription(device_id)
+                if hasattr(app.state, "tool_runner"):
+                    await app.state.tool_runner.refresh_android_paired_status()
 
             auth = AuthService(
                 db=db,
@@ -338,6 +343,8 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             if config.skills.enabled:
                 skill_manager.seed_bundled()
             app.state.skill_manager = skill_manager
+            captured_notifications = CapturedNotificationStore(db)
+            app.state.captured_notifications = captured_notifications
             tool_runner = LocalToolRunner(
                 db=db,
                 config=config.tools,
@@ -355,9 +362,11 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 skill_manager=skill_manager,
                 mcp_config=config.mcp,
                 mcp_servers=mcp_servers,
+                captured_notifications=captured_notifications,
             )
             ensure_scratch_dir(tool_runner.scratch_dir)
             await tool_runner.refresh_autonomy_level()
+            await tool_runner.refresh_android_paired_status()
             app.state.tool_runner = tool_runner
 
             approvals = ApprovalCoordinator(
@@ -679,11 +688,14 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
     async def pair_device(body: PairRequest, request: Request) -> TokenResponse:
         _enforce_rate_limit(request, "pair")
         auth: AuthService = request.app.state.auth
-        return await auth.pair_device(
+        result = await auth.pair_device(
             code=body.code,
             device_name=body.device_name,
             platform=body.platform,
         )
+        if body.platform == "android":
+            await request.app.state.tool_runner.refresh_android_paired_status()
+        return result
 
     @app.post(
         "/api/auth/refresh",
@@ -743,6 +755,26 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 detail="Paired Device not found.",
             )
         return DeviceRevokeResponse(device_id=device_id, revoked=True)
+
+    @app.post(
+        "/api/device/notifications/ingest",
+        response_model=CapturedNotificationIngestResponse,
+        operation_id="ingestCapturedNotifications",
+        tags=["device"],
+    )
+    async def ingest_captured_notifications(
+        body: CapturedNotificationIngestRequest,
+        request: Request,
+        device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> CapturedNotificationIngestResponse:
+        store: CapturedNotificationStore = request.app.state.captured_notifications
+        try:
+            return await store.ingest_batch(device_id, body.notifications)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(exc),
+            ) from exc
 
     @app.get(
         "/api/timeline",

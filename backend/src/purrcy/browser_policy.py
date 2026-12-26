@@ -158,6 +158,10 @@ class BrowserExecutionContext:
     def mark_web_tainted(self) -> None:
         self.web_tainted = True
 
+    def mark_untrusted_content_tainted(self) -> None:
+        """Mark the Turn or Routine as tainted by Untrusted External Content (ADR-0011/0019)."""
+        self.web_tainted = True
+
     def register_web_sources(self, canonical_urls: Sequence[str]) -> None:
         for url in canonical_urls:
             cleaned = url.strip()

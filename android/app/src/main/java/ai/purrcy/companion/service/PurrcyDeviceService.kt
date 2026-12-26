@@ -102,6 +102,11 @@ class PurrcyDeviceService : Service() {
             conn.status.collect { status ->
                 _connectionStatus.value = status
                 updateServiceNotification(status)
+                if (status == DeviceConnectionStatus.CONNECTED) {
+                    serviceScope.launch {
+                        runCatching { app.capturedNotificationUploader.flush() }
+                    }
+                }
             }
         }
 

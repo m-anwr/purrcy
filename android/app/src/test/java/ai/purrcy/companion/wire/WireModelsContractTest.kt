@@ -231,4 +231,43 @@ class WireModelsContractTest {
         assertTrue("minutes" in snoozeProps)
         assertEquals("15", snoozeObj["minutes"]?.jsonPrimitive?.content)
     }
+
+    @Test
+    fun `CapturedNotificationIngestRequest and Response match OpenAPI schema`() {
+        val openapi = loadSharedJson("openapi.json")
+        val schemas = openapi["components"]!!.jsonObject["schemas"]!!.jsonObject
+
+        val itemSchema = schemas["CapturedNotificationIngestItem"]!!.jsonObject
+        val itemRequired = itemSchema["required"]!!.jsonArray.map { it.jsonPrimitive.content }.toSet()
+        val reqProps = schemas["CapturedNotificationIngestRequest"]!!.jsonObject["properties"]!!.jsonObject.keys
+        val respRequired = schemas["CapturedNotificationIngestResponse"]!!.jsonObject["required"]!!
+            .jsonArray.map { it.jsonPrimitive.content }.toSet()
+
+        val req = CapturedNotificationIngestRequest(
+            notifications = listOf(
+                CapturedNotificationIngestItem(
+                    packageName = "com.whatsapp",
+                    appLabel = "WhatsApp",
+                    title = "Alice",
+                    text = "See you at 5",
+                    postedAt = "2026-12-26T10:00:00Z",
+                    notificationKey = "0|com.whatsapp|1|null|10001",
+                ),
+            ),
+        )
+        val reqObj = Json.parseToJsonElement(
+            codec.encodeToString(CapturedNotificationIngestRequest.serializer(), req),
+        ).jsonObject
+        assertTrue("notifications" in reqProps)
+        val firstItem = reqObj["notifications"]!!.jsonArray[0].jsonObject
+        assertTrue(firstItem.keys.containsAll(itemRequired))
+
+        val goldenResp = """{"accepted": 1, "deduplicated": 0, "pruned": 0}"""
+        val parsedResp = codec.decodeFromString(CapturedNotificationIngestResponse.serializer(), goldenResp)
+        assertEquals(1, parsedResp.accepted)
+        val reencodedResp = Json.parseToJsonElement(
+            codec.encodeToString(CapturedNotificationIngestResponse.serializer(), parsedResp),
+        ).jsonObject
+        assertTrue(reencodedResp.keys.containsAll(respRequired))
+    }
 }

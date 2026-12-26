@@ -1052,6 +1052,89 @@
         "title": "BrowserToolRunMeta",
         "type": "object"
       },
+      "CapturedNotificationIngestItem": {
+        "properties": {
+          "app_label": {
+            "default": "",
+            "maxLength": 256,
+            "title": "App Label",
+            "type": "string"
+          },
+          "notification_key": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Notification Key",
+            "type": "string"
+          },
+          "package_name": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Package Name",
+            "type": "string"
+          },
+          "posted_at": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Posted At",
+            "type": "string"
+          },
+          "text": {
+            "default": "",
+            "title": "Text",
+            "type": "string"
+          },
+          "title": {
+            "default": "",
+            "maxLength": 1024,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "package_name",
+          "posted_at",
+          "notification_key"
+        ],
+        "title": "CapturedNotificationIngestItem",
+        "type": "object"
+      },
+      "CapturedNotificationIngestRequest": {
+        "properties": {
+          "notifications": {
+            "items": {
+              "$ref": "#/components/schemas/CapturedNotificationIngestItem"
+            },
+            "maxItems": 200,
+            "title": "Notifications",
+            "type": "array"
+          }
+        },
+        "title": "CapturedNotificationIngestRequest",
+        "type": "object"
+      },
+      "CapturedNotificationIngestResponse": {
+        "properties": {
+          "accepted": {
+            "title": "Accepted",
+            "type": "integer"
+          },
+          "deduplicated": {
+            "title": "Deduplicated",
+            "type": "integer"
+          },
+          "pruned": {
+            "title": "Pruned",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "accepted",
+          "deduplicated",
+          "pruned"
+        ],
+        "title": "CapturedNotificationIngestResponse",
+        "type": "object"
+      },
       "ClientEvent": {
         "discriminator": {
           "mapping": {
@@ -5964,6 +6047,52 @@
         "summary": "Get Browser Trace Screenshot",
         "tags": [
           "traces"
+        ]
+      }
+    },
+    "/api/device/notifications/ingest": {
+      "post": {
+        "operationId": "ingestCapturedNotifications",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CapturedNotificationIngestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapturedNotificationIngestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ingest Captured Notifications",
+        "tags": [
+          "device"
         ]
       }
     },

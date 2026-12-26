@@ -2,6 +2,9 @@ package ai.purrcy.companion
 
 import ai.purrcy.companion.auth.AuthRepository
 import ai.purrcy.companion.auth.KeystoreSecureStore
+import ai.purrcy.companion.notifications.CapturedNotificationDatabase
+import ai.purrcy.companion.notifications.CapturedNotificationQueue
+import ai.purrcy.companion.notifications.CapturedNotificationUploader
 import ai.purrcy.companion.notifications.PurrcyNotificationChannels
 import ai.purrcy.companion.notifications.ReminderActionClient
 import ai.purrcy.companion.settings.CompanionPreferences
@@ -12,6 +15,7 @@ import java.util.concurrent.TimeUnit
 /**
  * Application-scoped container sharing a single [AuthRepository] (and its single-flight
  * refresh mutex) across [MainActivity], [ai.purrcy.companion.service.PurrcyDeviceService],
+ * [ai.purrcy.companion.notifications.PurrcyNotificationListenerService],
  * and [ai.purrcy.companion.notifications.ReminderActionReceiver].
  */
 class PurrcyApplication : Application() {
@@ -28,6 +32,15 @@ class PurrcyApplication : Application() {
     lateinit var reminderActionClient: ReminderActionClient
         private set
 
+    lateinit var capturedNotificationDatabase: CapturedNotificationDatabase
+        private set
+
+    lateinit var capturedNotificationQueue: CapturedNotificationQueue
+        private set
+
+    lateinit var capturedNotificationUploader: CapturedNotificationUploader
+        private set
+
     override fun onCreate() {
         super.onCreate()
         httpClient = OkHttpClient.Builder()
@@ -39,6 +52,15 @@ class PurrcyApplication : Application() {
         )
         companionPreferences = CompanionPreferences(this)
         reminderActionClient = ReminderActionClient(
+            authRepository = authRepository,
+            httpClient = httpClient,
+        )
+        capturedNotificationDatabase = CapturedNotificationDatabase.create(this)
+        capturedNotificationQueue = CapturedNotificationQueue(
+            dao = capturedNotificationDatabase.capturedNotificationDao(),
+        )
+        capturedNotificationUploader = CapturedNotificationUploader(
+            queue = capturedNotificationQueue,
             authRepository = authRepository,
             httpClient = httpClient,
         )

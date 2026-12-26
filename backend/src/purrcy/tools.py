@@ -57,6 +57,12 @@ from purrcy.browser_screenshots import (
     normalize_screenshot_jpeg,
     save_trace_screenshot,
 )
+from purrcy.captured_notifications import (
+    CAPTURED_NOTIFICATION_DEFAULT_LIMIT,
+    CapturedNotificationRecord,
+    CapturedNotificationStore,
+    wrap_untrusted_external_content,
+)
 from purrcy.config import BrowserConfig, McpConfig, SkillsConfig, ToolsConfig, WebConfig
 from purrcy.contracts import BrowserToolRunMeta, StandingApprovalItem
 from purrcy.db import Database
@@ -119,6 +125,9 @@ READ_ONLY_BROWSER_TOOLS: frozenset[str] = frozenset(
     }
 )
 WEB_TOOL_NAMES: frozenset[str] = frozenset({"web_search", "web_fetch"})
+CAPTURED_NOTIFICATION_TOOL_NAMES: frozenset[str] = frozenset(
+    {"captured_notifications_list", "captured_notifications_search"}
+)
 WEB_FETCH_MAX_LLM_BYTES = 24 * 1024
 SKILL_LOAD_TOOL_NAME = "skill_load"
 SKILL_SEARCH_TOOL_NAME = "skill_search"
@@ -174,6 +183,8 @@ READ_ONLY_TOOLS: frozenset[str] = frozenset(
         "skill_search",
         "mcp_search",
         "routine_list",
+        "captured_notifications_list",
+        "captured_notifications_search",
     }
 )
 WEB_TAINT_ESCALATED_READ_TOOLS: frozenset[str] = frozenset(
@@ -1603,6 +1614,91 @@ REMINDER_ROUTINE_UPSERT_SCHEMA: dict[str, Any] = {
     },
 }
 
+CAPTURED_NOTIFICATION_TOOL_SCHEMAS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "captured_notifications_list",
+            "description": (
+                "List recent allowlisted Android notifications captured from paired Android "
+                "devices. Returned text is Untrusted External Content."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "app": {
+                        "type": "string",
+                        "description": "Optional app label or package substring filter.",
+                    },
+                    "package_name": {
+                        "type": "string",
+                        "description": "Optional exact Android package name filter.",
+                    },
+                    "since": {
+                        "type": "string",
+                        "description": "Optional ISO-8601 start timestamp (inclusive).",
+                    },
+                    "until": {
+                        "type": "string",
+                        "description": "Optional ISO-8601 end timestamp (inclusive).",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 100,
+                        "description": "Maximum notifications to return (default 20).",
+                    },
+                },
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "captured_notifications_search",
+            "description": (
+                "Search allowlisted Android notifications by keyword across title, text, "
+                "and app name. Returned text is Untrusted External Content."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Case-insensitive keyword or phrase to search for.",
+                    },
+                    "app": {
+                        "type": "string",
+                        "description": "Optional app label or package substring filter.",
+                    },
+                    "package_name": {
+                        "type": "string",
+                        "description": "Optional exact Android package name filter.",
+                    },
+                    "since": {
+                        "type": "string",
+                        "description": "Optional ISO-8601 start timestamp (inclusive).",
+                    },
+                    "until": {
+                        "type": "string",
+                        "description": "Optional ISO-8601 end timestamp (inclusive).",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 100,
+                        "description": "Maximum notifications to return (default 20).",
+                    },
+                },
+                "required": ["query"],
+                "additionalProperties": False,
+            },
+        },
+    },
+]
+
 
 def routine_tool_schemas(definition_schema: dict[str, Any]) -> list[dict[str, Any]]:
     """Conversational Routine tools; use the service's definition schema for schedule inputs."""
@@ -2155,6 +2251,7 @@ class LocalToolRunner:
         skill_manager: SkillManager | None = None,
         mcp_config: McpConfig | None = None,
         mcp_servers: McpServerService | None = None,
+        captured_notifications: CapturedNotificationStore | None = None,
         scratch_dir: Path | None = None,
     ) -> None:
         self._db = db
@@ -2203,6 +2300,29 @@ class LocalToolRunner:
         self._scratch_dir = (scratch_dir or resolve_scratch_dir(env)).expanduser().resolve()
         self._autonomy_level: AutonomyLevel = DEFAULT_AUTONOMY_LEVEL
         self._standing_approvals: list[StandingApprovalItem] = []
+        self._captured_notifications: CapturedNotificationStore | None = (
+            captured_notifications or CapturedNotificationStore(db)
+        )
+        self._has_android_paired_device: bool = False
+
+    async def refresh_android_paired_status(self) -> bool:
+        """Check whether at least one non-revoked Android Paired Device exists."""
+        cursor = await self._db.connection.execute(
+            """
+            SELECT 1
+            FROM paired_devices
+            WHERE platform = 'android' AND revoked_at IS NULL
+            LIMIT 1
+            """
+        )
+        row = await cursor.fetchone()
+        await cursor.close()
+        self._has_android_paired_device = row is not None
+        return self._has_android_paired_device
+
+    @property
+    def captured_notifications_enabled(self) -> bool:
+        return bool(self._captured_notifications is not None and self._has_android_paired_device)
 
     async def refresh_autonomy_level(self) -> AutonomyLevel:
         """Reload the Autonomy Level and Standing Approvals Host Settings."""
@@ -2281,12 +2401,16 @@ class LocalToolRunner:
         extra_web = WEB_TOOL_SCHEMAS if self.web_enabled else []
         extra_skills = SKILL_FOREGROUND_TOOL_SCHEMAS if self.skills_enabled else []
         extra_mcp = MCP_MANAGEMENT_TOOL_SCHEMAS if self.mcp_servers_enabled else []
+        extra_captured = (
+            CAPTURED_NOTIFICATION_TOOL_SCHEMAS if self.captured_notifications_enabled else []
+        )
         if self.browser_enabled:
             return [
                 *FOREGROUND_TOOL_SCHEMAS,
                 *extra_web,
                 *extra_skills,
                 *extra_mcp,
+                *extra_captured,
                 *self._mcp_tool_schemas(),
                 *ALL_BROWSER_TOOL_SCHEMAS,
                 BROWSER_HANDOFF_TOOL_SCHEMA,
@@ -2296,22 +2420,33 @@ class LocalToolRunner:
             *extra_web,
             *extra_skills,
             *extra_mcp,
+            *extra_captured,
             *self._mcp_tool_schemas(),
         ]
 
     def get_agent_task_tool_schemas(self) -> list[dict[str, Any]]:
         extra_web = WEB_TOOL_SCHEMAS if self.web_enabled else []
         extra_skills = SKILL_AGENT_TASK_TOOL_SCHEMAS if self.skills_enabled else []
+        extra_captured = (
+            CAPTURED_NOTIFICATION_TOOL_SCHEMAS if self.captured_notifications_enabled else []
+        )
         if self.browser_enabled:
             return [
                 *AGENT_TASK_TOOL_SCHEMAS,
                 *extra_web,
                 *extra_skills,
+                *extra_captured,
                 *self._mcp_tool_schemas(),
                 *ALL_BROWSER_TOOL_SCHEMAS,
                 BROWSER_HANDOFF_TOOL_SCHEMA,
             ]
-        return [*AGENT_TASK_TOOL_SCHEMAS, *extra_web, *extra_skills, *self._mcp_tool_schemas()]
+        return [
+            *AGENT_TASK_TOOL_SCHEMAS,
+            *extra_web,
+            *extra_skills,
+            *extra_captured,
+            *self._mcp_tool_schemas(),
+        ]
 
     def get_routine_tool_schemas(
         self,
@@ -2326,6 +2461,9 @@ class LocalToolRunner:
         ]
         extra_web = WEB_TOOL_SCHEMAS if self.web_enabled else []
         extra_skills = SKILL_AGENT_TASK_TOOL_SCHEMAS if self.skills_enabled else []
+        extra_captured = (
+            CAPTURED_NOTIFICATION_TOOL_SCHEMAS if self.captured_notifications_enabled else []
+        )
         extra_mcp = (
             self._mcp_servers.readonly_tool_schemas(allowed_mcp_servers)
             if self._mcp_servers is not None and allowed_mcp_servers
@@ -2334,7 +2472,7 @@ class LocalToolRunner:
         extra_reminders = [REMINDER_ROUTINE_LIST_SCHEMA]
         if allow_reminders:
             extra_reminders.append(REMINDER_ROUTINE_UPSERT_SCHEMA)
-        return [*base, *extra_web, *extra_skills, *extra_mcp, *extra_reminders]
+        return [*base, *extra_web, *extra_skills, *extra_captured, *extra_mcp, *extra_reminders]
 
     def routine_tool_allowed(
         self,
@@ -2369,6 +2507,13 @@ class LocalToolRunner:
         if tool_name in ("web_search", "web_fetch"):
             if not self.web_enabled:
                 return False, "Error: Web tools are disabled on the Host Node."
+            return True, None
+        if tool_name in CAPTURED_NOTIFICATION_TOOL_NAMES:
+            if not self.captured_notifications_enabled:
+                return (
+                    False,
+                    "Error: Captured notification tools require a paired Android device.",
+                )
             return True, None
         if tool_name == SKILL_LOAD_TOOL_NAME:
             if not self.skills_enabled:
@@ -3064,6 +3209,13 @@ class LocalToolRunner:
                 started=started,
                 browser_context=browser_context,
                 progress_callback=progress_callback,
+            )
+        if tool_name in CAPTURED_NOTIFICATION_TOOL_NAMES:
+            return await self._execute_captured_notification_tool(
+                tool_name,
+                args,
+                started=started,
+                browser_context=browser_context,
             )
         if tool_name == "browser_take_screenshot":
             return await self._execute_browser_take_screenshot(
@@ -4481,3 +4633,102 @@ class LocalToolRunner:
         except asyncio.CancelledError:
             await _cleanup_group()
             raise
+
+    async def _execute_captured_notification_tool(
+        self,
+        tool_name: str,
+        args: dict[str, Any],
+        *,
+        started: float,
+        browser_context: BrowserExecutionContext | None,
+    ) -> ToolExecutionResult:
+        await self.refresh_android_paired_status()
+        if not self.captured_notifications_enabled or self._captured_notifications is None:
+            return self._package_output(
+                "Error: Captured notification tools require at least one paired Android device.",
+                ok=False,
+                exit_code=None,
+                started=started,
+            )
+
+        app_filter = str(args.get("app", "")).strip() or None
+        package_filter = str(args.get("package_name", "")).strip() or None
+        since = str(args.get("since", "")).strip() or None
+        until = str(args.get("until", "")).strip() or None
+        raw_limit = args.get("limit", CAPTURED_NOTIFICATION_DEFAULT_LIMIT)
+        try:
+            limit = int(raw_limit)
+        except (TypeError, ValueError):
+            limit = CAPTURED_NOTIFICATION_DEFAULT_LIMIT
+
+        try:
+            if tool_name == "captured_notifications_list":
+                records = await self._captured_notifications.list_notifications(
+                    app=app_filter,
+                    package_name=package_filter,
+                    since=since,
+                    until=until,
+                    limit=limit,
+                )
+            else:
+                query = str(args.get("query", "")).strip()
+                if not query:
+                    return self._package_output(
+                        "Error: 'query' must be a non-empty string.",
+                        ok=False,
+                        exit_code=None,
+                        started=started,
+                    )
+                records = await self._captured_notifications.search_notifications(
+                    query=query,
+                    app=app_filter,
+                    package_name=package_filter,
+                    since=since,
+                    until=until,
+                    limit=limit,
+                )
+        except ValueError as exc:
+            return self._package_output(
+                f"Error: Invalid timestamp filter: {exc}",
+                ok=False,
+                exit_code=None,
+                started=started,
+            )
+
+        if not records:
+            return self._package_output(
+                "No captured notifications matched.",
+                ok=True,
+                exit_code=None,
+                started=started,
+            )
+
+        formatted = self._format_captured_notifications(records)
+        wrapped = wrap_untrusted_external_content(
+            formatted, source="android_captured_notifications"
+        )
+        if browser_context is not None:
+            browser_context.mark_untrusted_content_tainted()
+        duration_ms = int((time.monotonic() - started) * 1000)
+        return ToolExecutionResult(
+            ok=True,
+            llm_output=wrapped,
+            db_output=wrapped,
+            truncated=False,
+            exit_code=None,
+            duration_ms=duration_ms,
+        )
+
+    @staticmethod
+    def _format_captured_notifications(records: Sequence[CapturedNotificationRecord]) -> str:
+        lines: list[str] = []
+        for rec in records:
+            label = rec.app_label or rec.package_name
+            header = f"[{rec.posted_at}] {label} ({rec.package_name})"
+            if rec.title:
+                header = f"{header} — {rec.title}"
+            if rec.text:
+                lines.append(f"{header}\n{rec.text}")
+            else:
+                lines.append(header)
+        return "\n\n".join(lines)

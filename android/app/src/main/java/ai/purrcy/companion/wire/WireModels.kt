@@ -98,3 +98,25 @@ data class ReminderSnoozeRequest(
     val minutes: Int? = null,
     val until: String? = null,
 )
+
+@Serializable
+data class CapturedNotificationIngestItem(
+    @SerialName("package_name") val packageName: String,
+    @SerialName("app_label") val appLabel: String = "",
+    val title: String = "",
+    val text: String = "",
+    @SerialName("posted_at") val postedAt: String,
+    @SerialName("notification_key") val notificationKey: String,
+)
+
+@Serializable
+data class CapturedNotificationIngestRequest(
+    val notifications: List<CapturedNotificationIngestItem> = emptyList(),
+)
+
+@Serializable
+data class CapturedNotificationIngestResponse(
+    val accepted: Int,
+    val deduplicated: Int,
+    val pruned: Int,
+)
