@@ -252,6 +252,8 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             async def _on_device_revoked(device_id: str) -> None:
                 await ws_manager.disconnect_device(device_id)
                 await push.delete_subscription(device_id)
+                if hasattr(app.state, "captured_notifications"):
+                    await app.state.captured_notifications.delete_device(device_id)
                 if hasattr(app.state, "tool_runner"):
                     await app.state.tool_runner.refresh_android_paired_status()
 

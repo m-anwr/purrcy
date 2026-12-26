@@ -18,6 +18,7 @@ from purrcy.contracts import (
 from purrcy.db import Database
 
 CAPTURED_NOTIFICATION_MAX_TEXT_BYTES = 2048
+CAPTURED_NOTIFICATION_MAX_TITLE_BYTES = 1024
 CAPTURED_NOTIFICATION_TTL_DAYS = 7
 CAPTURED_NOTIFICATION_MAX_ROWS_PER_DEVICE = 1000
 CAPTURED_NOTIFICATION_DEFAULT_LIMIT = 20
@@ -107,6 +108,13 @@ def _escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+def _ttl_cutoff_iso(now: datetime | None = None) -> str:
+    now_dt = now.astimezone(UTC) if now is not None else datetime.now(UTC)
+    return (now_dt - timedelta(days=CAPTURED_NOTIFICATION_TTL_DAYS)).strftime(
+        "%Y-%m-%dT%H:%M:%S.%fZ"
+    )
+
+
 class CapturedNotificationStore:
     """Bounded SQLite store for Captured Notifications ingested from paired Android devices."""
 
@@ -123,13 +131,27 @@ class CapturedNotificationStore:
         now_dt = now.astimezone(UTC) if now is not None else datetime.now(UTC)
         ingested_at = now_dt.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
+        # Validate and normalize all items before touching SQLite so an invalid item
+        # never leaves uncommitted partial writes on the shared connection.
+        prepared_rows = [
+            (
+                uuid.uuid4().hex,
+                device_id,
+                item.package_name.strip(),
+                item.app_label.strip(),
+                truncate_utf8(item.title, CAPTURED_NOTIFICATION_MAX_TITLE_BYTES),
+                truncate_utf8(item.text, CAPTURED_NOTIFICATION_MAX_TEXT_BYTES),
+                normalize_utc_iso(item.posted_at),
+                item.notification_key.strip(),
+                ingested_at,
+            )
+            for item in items
+        ]
+
         accepted = 0
         deduplicated = 0
 
-        for item in items:
-            posted_at = normalize_utc_iso(item.posted_at)
-            truncated_text = truncate_utf8(item.text, CAPTURED_NOTIFICATION_MAX_TEXT_BYTES)
-            row_id = uuid.uuid4().hex
+        for row_params in prepared_rows:
             cursor = await self._db.connection.execute(
                 """
                 INSERT OR IGNORE INTO captured_notifications (
@@ -137,17 +159,7 @@ class CapturedNotificationStore:
                     posted_at, notification_key, ingested_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (
-                    row_id,
-                    device_id,
-                    item.package_name.strip(),
-                    item.app_label.strip(),
-                    truncate_utf8(item.title, 1024),
-                    truncated_text,
-                    posted_at,
-                    item.notification_key.strip(),
-                    ingested_at,
-                ),
+                row_params,
             )
             if cursor.rowcount == 1:
                 accepted += 1
@@ -170,10 +182,7 @@ class CapturedNotificationStore:
         now: datetime | None = None,
     ) -> int:
         """Enforce 7-day TTL and max 1,000 rows per device."""
-        now_dt = now.astimezone(UTC) if now is not None else datetime.now(UTC)
-        cutoff = (now_dt - timedelta(days=CAPTURED_NOTIFICATION_TTL_DAYS)).strftime(
-            "%Y-%m-%dT%H:%M:%S.%fZ"
-        )
+        cutoff = _ttl_cutoff_iso(now)
         pruned = 0
 
         ttl_cursor = await self._db.connection.execute(
@@ -203,6 +212,17 @@ class CapturedNotificationStore:
         await cap_cursor.close()
         return pruned
 
+    async def delete_device(self, device_id: str) -> int:
+        """Delete all captured notifications belonging to a revoked Paired Device."""
+        cursor = await self._db.connection.execute(
+            "DELETE FROM captured_notifications WHERE device_id = ?",
+            (device_id,),
+        )
+        deleted = max(0, cursor.rowcount)
+        await cursor.close()
+        await self._db.connection.commit()
+        return deleted
+
     async def list_notifications(
         self,
         *,
@@ -212,47 +232,18 @@ class CapturedNotificationStore:
         until: str | None = None,
         device_id: str | None = None,
         limit: int = CAPTURED_NOTIFICATION_DEFAULT_LIMIT,
+        now: datetime | None = None,
     ) -> list[CapturedNotificationRecord]:
-        clamped_limit = max(1, min(int(limit), CAPTURED_NOTIFICATION_MAX_LIMIT))
-        clauses: list[str] = []
-        params: list[object] = []
-
-        if device_id and device_id.strip():
-            clauses.append("device_id = ?")
-            params.append(device_id.strip())
-        if package_name and package_name.strip():
-            clauses.append("LOWER(package_name) = LOWER(?)")
-            params.append(package_name.strip())
-        if app and app.strip():
-            like = f"%{_escape_like(app.strip().lower())}%"
-            clauses.append(
-                "(LOWER(package_name) LIKE ? ESCAPE '\\' OR LOWER(app_label) LIKE ? ESCAPE '\\')"
-            )
-            params.extend([like, like])
-        if since and since.strip():
-            clauses.append("posted_at >= ?")
-            params.append(normalize_utc_iso(since))
-        if until and until.strip():
-            clauses.append("posted_at <= ?")
-            params.append(normalize_utc_iso(until))
-
-        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        params.append(clamped_limit)
-
-        cursor = await self._db.connection.execute(
-            f"""
-            SELECT id, device_id, package_name, app_label, title, text,
-                   posted_at, notification_key, ingested_at
-            FROM captured_notifications
-            {where_sql}
-            ORDER BY posted_at DESC, id DESC
-            LIMIT ?
-            """,
-            tuple(params),
+        return await self._query_notifications(
+            query=None,
+            app=app,
+            package_name=package_name,
+            since=since,
+            until=until,
+            device_id=device_id,
+            limit=limit,
+            now=now,
         )
-        rows = await cursor.fetchall()
-        await cursor.close()
-        return [self._row_to_record(row) for row in rows]
 
     async def search_notifications(
         self,
@@ -264,22 +255,49 @@ class CapturedNotificationStore:
         until: str | None = None,
         device_id: str | None = None,
         limit: int = CAPTURED_NOTIFICATION_DEFAULT_LIMIT,
+        now: datetime | None = None,
     ) -> list[CapturedNotificationRecord]:
         cleaned_query = query.strip()
         if not cleaned_query:
             return []
-        clamped_limit = max(1, min(int(limit), CAPTURED_NOTIFICATION_MAX_LIMIT))
-        like_q = f"%{_escape_like(cleaned_query.lower())}%"
-        clauses: list[str] = [
-            "("
-            "LOWER(title) LIKE ? ESCAPE '\\' "
-            "OR LOWER(text) LIKE ? ESCAPE '\\' "
-            "OR LOWER(app_label) LIKE ? ESCAPE '\\' "
-            "OR LOWER(package_name) LIKE ? ESCAPE '\\'"
-            ")"
-        ]
-        params: list[object] = [like_q, like_q, like_q, like_q]
+        return await self._query_notifications(
+            query=cleaned_query,
+            app=app,
+            package_name=package_name,
+            since=since,
+            until=until,
+            device_id=device_id,
+            limit=limit,
+            now=now,
+        )
 
+    async def _query_notifications(
+        self,
+        *,
+        query: str | None,
+        app: str | None,
+        package_name: str | None,
+        since: str | None,
+        until: str | None,
+        device_id: str | None,
+        limit: int,
+        now: datetime | None,
+    ) -> list[CapturedNotificationRecord]:
+        clamped_limit = max(1, min(int(limit), CAPTURED_NOTIFICATION_MAX_LIMIT))
+        clauses: list[str] = ["posted_at >= ?"]
+        params: list[object] = [_ttl_cutoff_iso(now)]
+
+        if query is not None:
+            like_q = f"%{_escape_like(query.lower())}%"
+            clauses.append(
+                "("
+                "LOWER(title) LIKE ? ESCAPE '\\' "
+                "OR LOWER(text) LIKE ? ESCAPE '\\' "
+                "OR LOWER(app_label) LIKE ? ESCAPE '\\' "
+                "OR LOWER(package_name) LIKE ? ESCAPE '\\'"
+                ")"
+            )
+            params.extend([like_q, like_q, like_q, like_q])
         if device_id and device_id.strip():
             clauses.append("device_id = ?")
             params.append(device_id.strip())

@@ -1614,6 +1614,31 @@ REMINDER_ROUTINE_UPSERT_SCHEMA: dict[str, Any] = {
     },
 }
 
+_CAPTURED_NOTIFICATION_FILTER_PROPERTIES: dict[str, Any] = {
+    "app": {
+        "type": "string",
+        "description": "Optional app label or package substring filter.",
+    },
+    "package_name": {
+        "type": "string",
+        "description": "Optional exact Android package name filter.",
+    },
+    "since": {
+        "type": "string",
+        "description": "Optional ISO-8601 start timestamp (inclusive).",
+    },
+    "until": {
+        "type": "string",
+        "description": "Optional ISO-8601 end timestamp (inclusive).",
+    },
+    "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100,
+        "description": "Maximum notifications to return (default 20).",
+    },
+}
+
 CAPTURED_NOTIFICATION_TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
         "type": "function",
@@ -1625,30 +1650,7 @@ CAPTURED_NOTIFICATION_TOOL_SCHEMAS: list[dict[str, Any]] = [
             ),
             "parameters": {
                 "type": "object",
-                "properties": {
-                    "app": {
-                        "type": "string",
-                        "description": "Optional app label or package substring filter.",
-                    },
-                    "package_name": {
-                        "type": "string",
-                        "description": "Optional exact Android package name filter.",
-                    },
-                    "since": {
-                        "type": "string",
-                        "description": "Optional ISO-8601 start timestamp (inclusive).",
-                    },
-                    "until": {
-                        "type": "string",
-                        "description": "Optional ISO-8601 end timestamp (inclusive).",
-                    },
-                    "limit": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": 100,
-                        "description": "Maximum notifications to return (default 20).",
-                    },
-                },
+                "properties": dict(_CAPTURED_NOTIFICATION_FILTER_PROPERTIES),
                 "additionalProperties": False,
             },
         },
@@ -1669,28 +1671,7 @@ CAPTURED_NOTIFICATION_TOOL_SCHEMAS: list[dict[str, Any]] = [
                         "minLength": 1,
                         "description": "Case-insensitive keyword or phrase to search for.",
                     },
-                    "app": {
-                        "type": "string",
-                        "description": "Optional app label or package substring filter.",
-                    },
-                    "package_name": {
-                        "type": "string",
-                        "description": "Optional exact Android package name filter.",
-                    },
-                    "since": {
-                        "type": "string",
-                        "description": "Optional ISO-8601 start timestamp (inclusive).",
-                    },
-                    "until": {
-                        "type": "string",
-                        "description": "Optional ISO-8601 end timestamp (inclusive).",
-                    },
-                    "limit": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": 100,
-                        "description": "Maximum notifications to return (default 20).",
-                    },
+                    **_CAPTURED_NOTIFICATION_FILTER_PROPERTIES,
                 },
                 "required": ["query"],
                 "additionalProperties": False,
@@ -4651,15 +4632,18 @@ class LocalToolRunner:
                 started=started,
             )
 
-        app_filter = str(args.get("app", "")).strip() or None
-        package_filter = str(args.get("package_name", "")).strip() or None
-        since = str(args.get("since", "")).strip() or None
-        until = str(args.get("until", "")).strip() or None
-        raw_limit = args.get("limit", CAPTURED_NOTIFICATION_DEFAULT_LIMIT)
-        try:
-            limit = int(raw_limit)
-        except (TypeError, ValueError):
+        app_filter = str(args.get("app") or "").strip() or None
+        package_filter = str(args.get("package_name") or "").strip() or None
+        since = str(args.get("since") or "").strip() or None
+        until = str(args.get("until") or "").strip() or None
+        raw_limit = args.get("limit")
+        if raw_limit is None:
             limit = CAPTURED_NOTIFICATION_DEFAULT_LIMIT
+        else:
+            try:
+                limit = int(raw_limit)
+            except (TypeError, ValueError):
+                limit = CAPTURED_NOTIFICATION_DEFAULT_LIMIT
 
         try:
             if tool_name == "captured_notifications_list":
@@ -4671,7 +4655,7 @@ class LocalToolRunner:
                     limit=limit,
                 )
             else:
-                query = str(args.get("query", "")).strip()
+                query = str(args.get("query") or "").strip()
                 if not query:
                     return self._package_output(
                         "Error: 'query' must be a non-empty string.",
@@ -4704,8 +4688,9 @@ class LocalToolRunner:
             )
 
         formatted = self._format_captured_notifications(records)
+        bounded_body, truncated = truncate_head_tail(formatted, WEB_FETCH_MAX_LLM_BYTES)
         wrapped = wrap_untrusted_external_content(
-            formatted, source="android_captured_notifications"
+            bounded_body, source="android_captured_notifications"
         )
         if browser_context is not None:
             browser_context.mark_untrusted_content_tainted()
@@ -4714,7 +4699,7 @@ class LocalToolRunner:
             ok=True,
             llm_output=wrapped,
             db_output=wrapped,
-            truncated=False,
+            truncated=truncated,
             exit_code=None,
             duration_ms=duration_ms,
         )

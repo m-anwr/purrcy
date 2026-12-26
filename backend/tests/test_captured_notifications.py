@@ -407,3 +407,92 @@ class TestCapturedNotificationToolsAndTaint:
                 )
                 assert rt_ok is True
                 assert rt_err is None
+
+    async def test_invalid_timestamp_batch_is_atomic_and_revocation_purges_rows(
+        self, tmp_path: Path
+    ) -> None:
+        from purrcy.browser_policy import BrowserExecutionContext
+
+        app = create_app(deps=_deps(tmp_path / "home"))
+        async with LifespanManager(app):
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                device_id, headers = await _pair_android(app, client)
+                now = datetime.now(UTC)
+                valid_ts = now.isoformat().replace("+00:00", "Z")
+
+                # Second item has an invalid timestamp -> 422 and zero partial inserts
+                bad_resp = await client.post(
+                    "/api/device/notifications/ingest",
+                    headers=headers,
+                    json={
+                        "notifications": [
+                            {
+                                "package_name": "com.whatsapp",
+                                "app_label": "WhatsApp",
+                                "title": "Should not persist",
+                                "text": "Partial write test",
+                                "posted_at": valid_ts,
+                                "notification_key": "k-atomic-1",
+                            },
+                            {
+                                "package_name": "com.whatsapp",
+                                "app_label": "WhatsApp",
+                                "title": "Bad",
+                                "text": "Bad ts",
+                                "posted_at": "not-a-timestamp",
+                                "notification_key": "k-atomic-2",
+                            },
+                        ]
+                    },
+                )
+                assert bad_resp.status_code == 422
+                assert await app.state.captured_notifications.list_notifications(limit=10) == []
+
+                # Ingest one valid notification, then verify null tool args work
+                ok_resp = await client.post(
+                    "/api/device/notifications/ingest",
+                    headers=headers,
+                    json={
+                        "notifications": [
+                            {
+                                "package_name": "com.whatsapp",
+                                "app_label": "WhatsApp",
+                                "title": "Alice",
+                                "text": "Ping",
+                                "posted_at": valid_ts,
+                                "notification_key": "k-valid-1",
+                            }
+                        ]
+                    },
+                )
+                assert ok_resp.status_code == 200
+
+                runner = app.state.tool_runner
+                null_args_res = await runner.execute(
+                    "captured_notifications_list",
+                    {
+                        "app": None,
+                        "package_name": None,
+                        "since": None,
+                        "until": None,
+                        "limit": None,
+                    },
+                    browser_context=BrowserExecutionContext(),
+                )
+                assert null_args_res.ok is True
+                assert "Ping" in null_args_res.llm_output
+
+                # 7-day TTL is also enforced on read even if no new ingest occurs
+                future_rows = await app.state.captured_notifications.list_notifications(
+                    now=now + timedelta(days=8)
+                )
+                assert future_rows == []
+
+                # Revoking the device deletes its captured notifications
+                revoke_resp = await client.delete(
+                    f"/api/auth/devices/{device_id}",
+                    headers=headers,
+                )
+                assert revoke_resp.status_code == 200
+                assert await app.state.captured_notifications.list_notifications(limit=10) == []
