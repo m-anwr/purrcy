@@ -1029,3 +1029,27 @@ class TestWebSocketNotificationTransport:
         await push_fx.service.send_test("dev_android")
         assert len(svc_ws.frames) == 2
         assert svc_ws.frames[1]["notification"]["source"] == "test"
+
+    async def test_reconnect_race_prefers_newest_device_service_socket(
+        self, push_fx: _PushFixture
+    ) -> None:
+        await _insert_device(push_fx.db, "dev_android")
+        stale_ws = _FakeDeviceServiceSocket()
+        fresh_ws = _FakeDeviceServiceSocket()
+        push_fx.ws_manager.register(
+            "dev_android",
+            cast(Any, stale_ws),
+            client_role="device_service",
+            capabilities=["native_notifications"],
+        )
+        push_fx.ws_manager.register(
+            "dev_android",
+            cast(Any, fresh_ws),
+            client_role="device_service",
+            capabilities=["native_notifications"],
+        )
+
+        sent = await push_fx.service.deliver(push_fx.notification("race-1"))
+        assert sent == 1
+        assert len(fresh_ws.frames) == 1
+        assert stale_ws.frames == []

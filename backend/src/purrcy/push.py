@@ -172,23 +172,15 @@ class WebSocketNotificationTransport:
         return result
 
     async def send_to_device(self, device_id: str, notification: Notification) -> bool:
-        sockets = self._ws_manager.device_service_sockets_for_device(
-            device_id, capability=NATIVE_NOTIFICATIONS_CAPABILITY
-        )
-        if not sockets:
-            return False
         frame = NotificationDeliverEvent(
             type="notification.deliver",
             notification=notification,
         ).model_dump(mode="json")
-        # Deliver to at most one active socket per device_id so reconnect races never double-send.
-        for conn in sockets:
-            try:
-                await conn.websocket.send_json(frame)
-                return True
-            except Exception:
-                continue
-        return False
+        return await self._ws_manager.send_to_device_service(
+            device_id,
+            frame,
+            capability=NATIVE_NOTIFICATIONS_CAPABILITY,
+        )
 
 
 async def validate_push_endpoint(endpoint: str) -> None:
@@ -240,7 +232,6 @@ class PushService:
         ws_manager: ConnectionManager,
         config: PushConfig,
         transport: NotificationTransport | None = None,
-        ws_transport: WebSocketNotificationTransport | None = None,
         trace_logger: StructuredTraceLogger | None = None,
         validate_endpoint: Callable[[str], Awaitable[None]] = validate_push_endpoint,
         now_local: Callable[[], datetime] = local_now,
@@ -250,7 +241,7 @@ class PushService:
         self._ws_manager = ws_manager
         self._config = config
         self._transport = transport
-        self._ws_transport = ws_transport or WebSocketNotificationTransport(ws_manager)
+        self._ws_transport = WebSocketNotificationTransport(ws_manager)
         self._trace_logger = trace_logger
         self._validate_endpoint = validate_endpoint
         self._now_local = now_local
@@ -518,16 +509,15 @@ class PushService:
                 self._send_times.append(now_mono)
 
         sent = 0
+        ws_sent = 0
         delivered_device_ids: set[str] = set()
         statuses: list[int | None] = []
 
         for device_id in ws_device_ids:
             if await self._ws_transport.send_to_device(device_id, notification):
                 sent += 1
+                ws_sent += 1
                 delivered_device_ids.add(device_id)
-                statuses.append(200)
-            else:
-                statuses.append(None)
 
         web_push_rows = [
             row for row in rows if str(row["device_id"]) not in delivered_device_ids
@@ -580,6 +570,7 @@ class PushService:
                 dedupe_key=notification.dedupe_key,
                 targets=len(target_device_ids),
                 sent=sent,
+                ws_sent=ws_sent,
                 statuses=statuses,
             )
         return sent

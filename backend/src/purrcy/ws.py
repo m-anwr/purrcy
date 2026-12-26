@@ -59,7 +59,8 @@ class ConnectionManager:
     """Tracks authenticated /ws/agent WebSockets per Paired Device."""
 
     def __init__(self) -> None:
-        self._connections: dict[str, set[WebSocket]] = {}
+        # Insertion-ordered per device_id so reconnect races prefer the newest socket.
+        self._connections: dict[str, dict[WebSocket, None]] = {}
         self._socket_info: dict[WebSocket, SocketConnection] = {}
         self._visible: dict[str, set[WebSocket]] = {}
 
@@ -71,7 +72,7 @@ class ConnectionManager:
         client_role: ClientRole = "ui",
         capabilities: Sequence[str] = (),
     ) -> None:
-        self._connections.setdefault(device_id, set()).add(websocket)
+        self._connections.setdefault(device_id, {})[websocket] = None
         self._socket_info[websocket] = SocketConnection(
             device_id=device_id,
             websocket=websocket,
@@ -89,7 +90,7 @@ class ConnectionManager:
         sockets = self._connections.get(device_id)
         if not sockets:
             return
-        sockets.discard(websocket)
+        sockets.pop(websocket, None)
         if not sockets:
             self._connections.pop(device_id, None)
 
@@ -123,39 +124,60 @@ class ConnectionManager:
             if info.client_role != "device_service"
         }
 
+    @staticmethod
+    def _matches_device_service(
+        info: SocketConnection | None, *, capability: str | None = None
+    ) -> bool:
+        return (
+            info is not None
+            and info.client_role == "device_service"
+            and (capability is None or capability in info.capabilities)
+        )
+
     def list_device_service_sockets(
         self, *, capability: str | None = None
     ) -> list[SocketConnection]:
-        """List all connected device_service sockets, optionally filtered by capability."""
+        """List all connected device_service sockets (newest first), optionally filtered."""
         return [
             info
-            for info in list(self._socket_info.values())
-            if info.client_role == "device_service"
-            and (capability is None or capability in info.capabilities)
+            for info in reversed(list(self._socket_info.values()))
+            if self._matches_device_service(info, capability=capability)
         ]
 
     def device_service_sockets_for_device(
         self, device_id: str, *, capability: str | None = None
     ) -> list[SocketConnection]:
-        """List connected device_service sockets for a specific Paired Device."""
+        """List connected device_service sockets for one Paired Device (newest first)."""
         sockets = self._connections.get(device_id)
         if not sockets:
             return []
         result: list[SocketConnection] = []
-        for ws in list(sockets):
+        for ws in reversed(list(sockets)):
             info = self._socket_info.get(ws)
-            if (
-                info is not None
-                and info.client_role == "device_service"
-                and (capability is None or capability in info.capabilities)
-            ):
+            if info is not None and self._matches_device_service(info, capability=capability):
                 result.append(info)
         return result
+
+    async def send_to_device_service(
+        self,
+        device_id: str,
+        payload: dict[str, Any],
+        *,
+        capability: str | None = None,
+    ) -> bool:
+        """Send one JSON frame to the newest capable device_service socket for device_id."""
+        for conn in self.device_service_sockets_for_device(device_id, capability=capability):
+            try:
+                await conn.websocket.send_json(payload)
+                return True
+            except Exception:
+                continue
+        return False
 
     async def disconnect_device(self, device_id: str) -> None:
         """Immediately close all active WebSockets for a revoked Paired Device."""
         self._visible.pop(device_id, None)
-        sockets = list(self._connections.pop(device_id, set()))
+        sockets = list(self._connections.pop(device_id, {}))
         for ws in sockets:
             self._socket_info.pop(ws, None)
             with contextlib.suppress(Exception):
