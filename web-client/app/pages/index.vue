@@ -20,6 +20,8 @@ import {
   getStoredPushHost,
   retryPendingPushRegistration,
 } from '~/utils/pushNotifications'
+import { getNativeBridge } from '~/utils/nativeBridge'
+import { canUseServiceWorkerPush } from '~/utils/pwaGuard'
 import { canMoveTurnToBackground, getInspectableAssistantSeqs } from '~/utils/timeline'
 import type {
   AttachmentLibraryItem,
@@ -247,13 +249,17 @@ const composerBlockedByMissingProvider = computed(() =>
   }),
 )
 
+let unsubscribeNativeNavigate: (() => void) | null = null
+
 onMounted(() => {
   if (pairedDevice.value) {
     void refreshProvidersAndModels()
-    void retryPendingPushRegistration({
-      hostUrl: activeHostUrl.value,
-      authorizedFetch: authFetch,
-    })
+    if (canUseServiceWorkerPush()) {
+      void retryPendingPushRegistration({
+        hostUrl: activeHostUrl.value,
+        authorizedFetch: authFetch,
+      })
+    }
   }
   const initialRef = typeof route.query.ref === 'string' ? route.query.ref : null
   const refHostId = typeof route.query.host_id === 'string' ? route.query.host_id : null
@@ -262,7 +268,13 @@ onMounted(() => {
   if (initialRef && (!refHostId || !storedHost || refHostId === storedHost.hostId)) {
     handleNotificationRef(initialRef)
   }
-  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  const nativeBridge = getNativeBridge()
+  if (nativeBridge) {
+    unsubscribeNativeNavigate = nativeBridge.onNavigateToRef((ref) => {
+      handleNotificationRef(ref)
+    })
+  }
+  if (canUseServiceWorkerPush()) {
     navigator.serviceWorker.addEventListener('message', onServiceWorkerMessage)
     void clearStalePushNotifications()
   }
@@ -409,7 +421,7 @@ async function clearStalePushNotifications(): Promise<void> {
   // Only clear what the user has actually seen: a hidden-but-alive PWA still
   // receives Timeline frames over WS and must not close a notification it just showed.
   if (!isPageVisible()) return
-  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return
+  if (!canUseServiceWorkerPush()) return
   try {
     const registration = await navigator.serviceWorker.ready
     await clearStaleNotifications(
@@ -539,7 +551,9 @@ watch(timelineContentEl, (el) => {
 
 onBeforeUnmount(() => {
   contentObserver?.disconnect()
-  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  unsubscribeNativeNavigate?.()
+  unsubscribeNativeNavigate = null
+  if (canUseServiceWorkerPush()) {
     navigator.serviceWorker.removeEventListener('message', onServiceWorkerMessage)
   }
   if (typeof document !== 'undefined') {

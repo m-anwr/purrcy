@@ -485,6 +485,15 @@ function browserStatusColor(
                 {{ device.device_name }}
               </span>
               <UBadge
+                v-if="device.platform === 'android'"
+                color="success"
+                variant="subtle"
+                size="xs"
+                data-testid="device-platform-android"
+              >
+                Android
+              </UBadge>
+              <UBadge
                 v-if="device.device_id === currentDeviceId"
                 color="primary"
                 variant="subtle"
@@ -554,6 +563,15 @@ function browserStatusColor(
                   <span class="truncate text-sm font-medium">
                     {{ device.device_name }}
                   </span>
+                  <UBadge
+                    v-if="device.platform === 'android'"
+                    color="success"
+                    variant="subtle"
+                    size="xs"
+                    data-testid="device-platform-android"
+                  >
+                    Android
+                  </UBadge>
                   <UBadge
                     color="neutral"
                     variant="subtle"

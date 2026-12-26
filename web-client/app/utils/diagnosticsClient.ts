@@ -118,8 +118,20 @@ export async function updateHostUrlWithValidation(
       },
     })
 
-    // If the short-lived access JWT expired, attempt one refresh against the new URL
-    if (diagResp.status === 401 && existingTokens.refreshToken) {
+    // If the short-lived access JWT expired, attempt one refresh (delegated on Android)
+    if (diagResp.status === 401 && options.client.isNativeMode()) {
+      const refreshed = await options.client.refreshSingleFlight(currentNorm)
+      if (refreshed) {
+        accessToken = refreshed.accessToken
+        diagResp = await fetchFn(`${nextNorm}/api/diagnostics`, {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            Accept: 'application/json',
+          },
+        })
+      }
+    } else if (diagResp.status === 401 && existingTokens.refreshToken) {
       const refreshResp = await fetchFn(`${nextNorm}/api/auth/refresh`, {
         method: 'POST',
         headers: {

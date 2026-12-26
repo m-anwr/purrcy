@@ -57,6 +57,7 @@ export default defineNuxtConfig({
   pwa: {
     strategies: 'generateSW',
     registerType: 'autoUpdate',
+    injectRegister: false,
     registerWebManifestInRouteRules: true,
     manifest: {
       id: '/',
@@ -126,6 +127,7 @@ export default defineNuxtConfig({
       ],
     },
     client: {
+      registerPlugin: false,
       installPrompt: true,
     },
     devOptions: {

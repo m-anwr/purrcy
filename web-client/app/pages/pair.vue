@@ -1,9 +1,16 @@
 <script setup lang="ts">
-import { parseAndStripPairingFragment, suggestDeviceName } from '~/utils/pairing'
+import {
+  parseAndStripPairingFragment,
+  parsePairingQrPayload,
+  suggestDeviceName,
+} from '~/utils/pairing'
+import { getNativeBridge, isAndroidNative } from '~/utils/nativeBridge'
 
 const route = useRoute()
 const { client, activeHostUrl } = useAuth()
 
+const androidNative = ref(false)
+const scanningQr = ref(false)
 const hostUrl = ref(activeHostUrl.value)
 const code = ref('')
 const deviceName = ref(suggestDeviceName())
@@ -12,6 +19,7 @@ const errorHint = ref<string | null>(null)
 const fromDeepLink = ref(false)
 
 onMounted(() => {
+  androidNative.value = isAndroidNative()
   const fragment = parseAndStripPairingFragment(window.location, window.history)
   const queryHost = typeof route.query.host === 'string' ? route.query.host.trim() : ''
 
@@ -28,6 +36,37 @@ onMounted(() => {
   }
 })
 
+async function scanQrCode() {
+  const bridge = getNativeBridge()
+  if (!bridge || scanningQr.value) return
+  scanningQr.value = true
+  errorHint.value = null
+  try {
+    const result = await bridge.scanQrCode()
+    if (result.cancelled) {
+      return
+    }
+    const parsed = result.raw ? parsePairingQrPayload(result.raw) : { hostUrl: null, code: null }
+    const scannedHost = result.hostUrl?.trim() || parsed.hostUrl
+    const scannedCode = result.code?.trim() || parsed.code
+    if (scannedHost) {
+      hostUrl.value = scannedHost
+      fromDeepLink.value = true
+    }
+    if (scannedCode) {
+      code.value = scannedCode
+      fromDeepLink.value = true
+    }
+    if (!scannedHost && !scannedCode) {
+      errorHint.value = 'That QR code did not contain a Purrcy pairing link.'
+    }
+  } catch (err) {
+    errorHint.value = err instanceof Error ? err.message : 'Unable to scan QR code.'
+  } finally {
+    scanningQr.value = false
+  }
+}
+
 async function submitPair() {
   if (!hostUrl.value.trim() || !code.value.trim() || !deviceName.value.trim()) {
     errorHint.value = 'Enter your Host Node URL, Pairing Code, and a device name.'
@@ -37,7 +76,8 @@ async function submitPair() {
   submitting.value = true
   errorHint.value = null
   try {
-    const result = await client.pair(hostUrl.value, code.value, deviceName.value)
+    const platform = androidNative.value ? 'android' : 'web'
+    const result = await client.pair(hostUrl.value, code.value, deviceName.value, platform)
     if (result.ok) {
       await navigateTo('/')
       return
@@ -83,6 +123,20 @@ async function submitPair() {
         class="space-y-4"
         @submit.prevent="submitPair"
       >
+        <UButton
+          v-if="androidNative"
+          type="button"
+          block
+          color="primary"
+          variant="soft"
+          icon="i-lucide-qr-code"
+          :loading="scanningQr"
+          data-testid="pair-scan-qr"
+          @click="scanQrCode"
+        >
+          Scan QR
+        </UButton>
+
         <UFormField
           label="Host Node URL"
           name="hostUrl"

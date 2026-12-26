@@ -34,6 +34,7 @@ import {
   setMcpServerEnabled,
   setSkillDisabled,
 } from '~/utils/extensionsClient'
+import { isAndroidNative } from '~/utils/nativeBridge'
 
 export type SettingsTab = 'appearance' | 'models' | 'memory' | 'devices' | 'autonomy' | 'extensions' | 'speech'
 
@@ -51,6 +52,7 @@ const TAB_ITEMS = [
 ] satisfies Array<{ label: string, value: SettingsTab, icon: string, slot: string }>
 
 const { client, activeHostUrl, pairedDevice, disconnectHost } = useAuth()
+const androidNative = computed(() => isAndroidNative())
 const { $pwa } = useNuxtApp()
 const { layout: stageLayout, options: stageLayoutOptions, setStageLayout } = useStageLayout()
 const { mode: appMode, options: appModeOptions, setMode: setAppMode } = useAppMode()
@@ -664,7 +666,9 @@ watch(open, async (isOpen) => {
                 :active-host-url="activeHostUrl"
                 :authorized-fetch="authorizedFetch"
               />
+              <AndroidCompanionCard v-if="androidNative" />
               <PushNotificationsCard
+                v-else
                 :active-host-url="activeHostUrl"
                 :authorized-fetch="authorizedFetch"
               />

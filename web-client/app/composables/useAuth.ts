@@ -31,6 +31,9 @@ export function useAuth() {
       },
     })
     syncFromStorage()
+    if (singletonClient.isNativeMode()) {
+      void singletonClient.hydrateNativeAuth()
+    }
   }
 
   const client = singletonClient

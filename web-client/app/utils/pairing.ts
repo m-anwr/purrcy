@@ -36,6 +36,34 @@ export function parseAndStripPairingFragment(
   return { hostUrl, code }
 }
 
+/**
+ * Parse a pairing deep link or QR payload such as
+ * `purrcy://pair#host=...&code=...` or `https://.../pair#host=...&code=...`.
+ */
+export function parsePairingQrPayload(raw: string): ParsedPairingFragment {
+  const trimmed = raw.trim()
+  if (!trimmed) {
+    return { hostUrl: null, code: null }
+  }
+  try {
+    const url = new URL(trimmed)
+    const hashParams = new URLSearchParams(url.hash.startsWith('#') ? url.hash.slice(1) : url.hash)
+    const hostUrl = hashParams.get('host')?.trim() || url.searchParams.get('host')?.trim() || null
+    const code = hashParams.get('code')?.trim() || url.searchParams.get('code')?.trim() || null
+    return { hostUrl, code }
+  } catch {
+    const hashIndex = trimmed.indexOf('#')
+    if (hashIndex === -1) {
+      return { hostUrl: null, code: null }
+    }
+    const params = new URLSearchParams(trimmed.slice(hashIndex + 1))
+    return {
+      hostUrl: params.get('host')?.trim() || null,
+      code: params.get('code')?.trim() || null,
+    }
+  }
+}
+
 export function suggestDeviceName(userAgent?: string): string {
   const ua = userAgent ?? (typeof navigator !== 'undefined' ? navigator.userAgent : '')
   if (!ua) {

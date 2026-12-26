@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import { AuthClient } from '../app/utils/authClient'
-import { getPairingErrorHint, parseAndStripPairingFragment } from '../app/utils/pairing'
+import {
+  getPairingErrorHint,
+  parseAndStripPairingFragment,
+  parsePairingQrPayload,
+} from '../app/utils/pairing'
 
 class MemoryStorage implements Storage {
   private store = new Map<string, string>()
@@ -180,5 +184,57 @@ describe('AuthClient', () => {
     expect(response.status).toBe(401)
     expect(onUnrecoverableAuth).toHaveBeenCalledWith('https://host-b.example')
     expect(client.getTokens('https://host-b.example')).toBeNull()
+  })
+
+  it('sends explicit platform when pairing via REST', async () => {
+    const storage = new MemoryStorage()
+    const mockFetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          device_id: 'dev_a1',
+          device_name: 'Pixel',
+          access_token: 'jwt-a',
+          refresh_token: 'ref-a',
+          token_type: 'Bearer',
+          expires_in: 900,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    )
+
+    const client = new AuthClient({ storage, fetchFn: mockFetch, nativeBridge: null })
+    await client.pair('https://host-a.example', 'ABCD-EFGH', 'Pixel', 'android')
+
+    const body = JSON.parse(String(mockFetch.mock.calls[0]?.[1]?.body))
+    expect(body).toEqual({
+      code: 'ABCD-EFGH',
+      device_name: 'Pixel',
+      platform: 'android',
+    })
+  })
+})
+
+describe('parsePairingQrPayload', () => {
+  it('parses purrcy://pair#host=...&code=... QR deep links', () => {
+    expect(
+      parsePairingQrPayload('purrcy://pair#host=https%3A%2F%2Fnode.example.com&code=AB12-CD34'),
+    ).toEqual({
+      hostUrl: 'https://node.example.com',
+      code: 'AB12-CD34',
+    })
+  })
+
+  it('parses https://.../pair#host=...&code=... URLs', () => {
+    expect(
+      parsePairingQrPayload('https://app.purrcy.dev/pair#host=https%3A%2F%2Fmy.tunnel.dev&code=WXYZ-9876'),
+    ).toEqual({
+      hostUrl: 'https://my.tunnel.dev',
+      code: 'WXYZ-9876',
+    })
+  })
+
+  it('returns nulls for unparseable payloads', () => {
+    expect(parsePairingQrPayload('')).toEqual({ hostUrl: null, code: null })
+    expect(parsePairingQrPayload('not a pairing link')).toEqual({ hostUrl: null, code: null })
   })
 })
