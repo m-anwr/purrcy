@@ -119,7 +119,7 @@ class DeviceToolExecutor(
             return errorResult(callId, "Invalid 'minute': must be between 0 and 59.")
         }
         val message = args.stringArg("message")?.trim()?.takeIf { it.isNotEmpty() }
-        val skipUi = args.boolArg("skip_ui") ?: false
+        val skipUi = args.boolArg("skip_ui") ?: true
         return platform.setAlarm(hour, minute, message, skipUi).toToolResult(callId, "Failed to set alarm.") {
             put("scheduled", true)
             put("hour", hour)
@@ -135,7 +135,7 @@ class DeviceToolExecutor(
             return errorResult(callId, "Invalid 'length_seconds': must be between 1 and 86400.")
         }
         val message = args.stringArg("message")?.trim()?.takeIf { it.isNotEmpty() }
-        val skipUi = args.boolArg("skip_ui") ?: false
+        val skipUi = args.boolArg("skip_ui") ?: true
         return platform.setTimer(lengthSeconds, message, skipUi).toToolResult(callId, "Failed to start timer.") {
             put("started", true)
             put("length_seconds", lengthSeconds)

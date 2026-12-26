@@ -1822,7 +1822,10 @@ DEVICE_TOOL_SCHEMAS: list[dict[str, Any]] = [
                     },
                     "skip_ui": {
                         "type": "boolean",
-                        "description": "If true, ask the clock app to set the alarm without UI.",
+                        "description": (
+                            "If true (default), ask the clock app to set the alarm directly "
+                            "without opening a confirmation UI."
+                        ),
                     },
                     **_DEVICE_TARGET_PROPERTIES,
                 },
@@ -1851,7 +1854,10 @@ DEVICE_TOOL_SCHEMAS: list[dict[str, Any]] = [
                     },
                     "skip_ui": {
                         "type": "boolean",
-                        "description": "If true, ask the clock app to start without UI.",
+                        "description": (
+                            "If true (default), ask the clock app to start the timer directly "
+                            "without opening a confirmation UI."
+                        ),
                     },
                     **_DEVICE_TARGET_PROPERTIES,
                 },

@@ -31,7 +31,7 @@ private class FakeDeviceToolPlatform : DeviceToolPlatform {
     var lastDismissedKey: String? = null
     var lastOpenedUrl: String? = null
     var lastSharedText: Pair<String, String?>? = null
-    var lastAlarm: Triple<Int, Int, String?>? = null
+    var lastAlarm: Pair<Triple<Int, Int, String?>, Boolean>? = null
     var lastTimer: Triple<Int, String?, Boolean>? = null
     var lastDndMode: DndMode? = null
     var dndError: String? = null
@@ -54,7 +54,7 @@ private class FakeDeviceToolPlatform : DeviceToolPlatform {
     }
 
     override fun setAlarm(hour: Int, minute: Int, message: String?, skipUi: Boolean): Result<Unit> {
-        lastAlarm = Triple(hour, minute, message)
+        lastAlarm = Triple(hour, minute, message) to skipUi
         return Result.success(Unit)
     }
 
@@ -195,7 +195,7 @@ class DeviceToolExecutorTest {
             ),
         )
         assertTrue(goodAlarm.ok)
-        assertEquals(Triple(6, 45, "Standup"), platform.lastAlarm)
+        assertEquals(Triple(6, 45, "Standup") to true, platform.lastAlarm)
 
         val badTimer = executor.execute(
             DeviceToolCallEvent(
@@ -213,7 +213,6 @@ class DeviceToolExecutorTest {
                 arguments = buildJsonObject {
                     put("length_seconds", 180)
                     put("message", "Tea")
-                    put("skip_ui", true)
                 },
             ),
         )
