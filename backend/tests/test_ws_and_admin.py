@@ -161,6 +161,122 @@ class TestWebSocketAuthAndRevocation:
                     ws.receive_json()
                 assert exc_info.value.code == 4401
 
+    def test_allows_android_appassets_origin_on_websocket_upgrade_by_default(
+        self, tmp_path: Path
+    ) -> None:
+        app = create_app(deps=_deps(tmp_path / "home"))
+        with TestClient(app) as raw_client:
+            client: Any = cast(Any, raw_client)
+            code = app.state.auth.create_pairing_code().code
+            token = client.post(
+                "/api/auth/pair",
+                json={"code": code, "device_name": "Android Shell", "platform": "android"},
+            ).json()["access_token"]
+
+            with client.websocket_connect(
+                "/ws/agent",
+                headers={"Origin": "https://appassets.androidplatform.net"},
+            ) as ws:
+                ws.send_json({"type": "auth.hello", "token": token})
+                snapshot = ws.receive_json()
+                assert snapshot["type"] == "session.snapshot"
+
+    def test_device_service_skips_streaming_and_never_marks_presence_visible(
+        self, tmp_path: Path
+    ) -> None:
+        app = create_app(deps=_deps(tmp_path / "home"))
+        with TestClient(app) as raw_client:
+            client: Any = cast(Any, raw_client)
+            code = app.state.auth.create_pairing_code().code
+            paired = client.post(
+                "/api/auth/pair",
+                json={"code": code, "device_name": "Pixel 9", "platform": "android"},
+            ).json()
+            device_id = paired["device_id"]
+            token = paired["access_token"]
+
+            with (
+                client.websocket_connect("/ws/agent") as svc_ws,
+                client.websocket_connect("/ws/agent") as ui_ws,
+            ):
+                svc_ws.send_json(
+                    {
+                        "type": "auth.hello",
+                        "token": token,
+                        "client_role": "device_service",
+                        "capabilities": ["native_notifications", "device_tools"],
+                    }
+                )
+                # device_service skips session.snapshot and answers ping directly.
+                svc_ws.send_json({"type": "ping", "ts": 101})
+                assert svc_ws.receive_json() == {"type": "pong", "ts": 101}
+
+                # Trying to report presence=visible from device_service is ignored.
+                svc_ws.send_json({"type": "client.presence", "state": "visible"})
+                svc_ws.send_json({"type": "ping", "ts": 102})
+                assert svc_ws.receive_json() == {"type": "pong", "ts": 102}
+                assert device_id not in app.state.ws_manager.visible_device_ids()
+                assert device_id not in app.state.ws_manager.connected_ui_device_ids()
+
+                # ConnectionManager exposes global & per-device device_service helpers.
+                all_svc = app.state.ws_manager.list_device_service_sockets()
+                assert [c.device_id for c in all_svc] == [device_id]
+                assert "native_notifications" in all_svc[0].capabilities
+                assert len(app.state.ws_manager.device_service_sockets_for_device(device_id)) == 1
+                assert (
+                    len(
+                        app.state.ws_manager.list_device_service_sockets(
+                            capability="native_notifications"
+                        )
+                    )
+                    == 1
+                )
+                assert (
+                    app.state.ws_manager.list_device_service_sockets(capability="nonexistent") == []
+                )
+
+                # UI socket on the same Paired Device still receives snapshot & streaming frames.
+                ui_ws.send_json({"type": "auth.hello", "token": token})
+                assert ui_ws.receive_json()["type"] == "session.snapshot"
+                assert device_id in app.state.ws_manager.connected_ui_device_ids()
+
+                # Broadcast streaming frames: UI gets them, device_service skips them.
+                async def _broadcast_all() -> None:
+                    await app.state.ws_manager.broadcast_json(
+                        {
+                            "type": "status.update",
+                            "turn_id": "t1",
+                            "mascot_state": "thinking",
+                            "stage_text": "Thinking",
+                            "started_at": "2026-01-01T00:00:00+00:00",
+                        }
+                    )
+                    await app.state.ws_manager.broadcast_json(
+                        {"type": "token.delta", "turn_id": "t1", "delta": "hi"}
+                    )
+                    await app.state.ws_manager.broadcast_json(
+                        {
+                            "type": "timeline.message",
+                            "seq": 1,
+                            "message_id": "m1",
+                            "turn_id": "t1",
+                            "role": "assistant",
+                            "content": "hi",
+                            "created_at": "2026-01-01T00:00:00+00:00",
+                        }
+                    )
+
+                assert raw_client.portal is not None
+                raw_client.portal.call(_broadcast_all)
+
+                assert ui_ws.receive_json()["type"] == "status.update"
+                assert ui_ws.receive_json()["type"] == "token.delta"
+                assert ui_ws.receive_json()["type"] == "timeline.message"
+
+                # device_service socket skipped all three and immediately receives pong.
+                svc_ws.send_json({"type": "ping", "ts": 103})
+                assert svc_ws.receive_json() == {"type": "pong", "ts": 103}
+
 
 class TestAdminSocketAndCli:
     async def test_admin_socket_0600_and_cli_pair_and_devices(

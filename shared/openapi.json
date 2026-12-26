@@ -455,6 +455,22 @@
       },
       "AuthHelloEvent": {
         "properties": {
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
+          "client_role": {
+            "default": "ui",
+            "enum": [
+              "ui",
+              "device_service"
+            ],
+            "title": "Client Role",
+            "type": "string"
+          },
           "token": {
             "title": "Token",
             "type": "string"
@@ -2426,6 +2442,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Ref"
           },
           "source": {
@@ -2451,8 +2468,8 @@
           },
           "ttl_seconds": {
             "default": 86400,
-            "maximum": 86400.0,
-            "minimum": 0.0,
+            "maximum": 86400,
+            "minimum": 0,
             "title": "Ttl Seconds",
             "type": "integer"
           },
@@ -2478,6 +2495,24 @@
         "title": "Notification",
         "type": "object"
       },
+      "NotificationDeliverEvent": {
+        "properties": {
+          "notification": {
+            "$ref": "#/components/schemas/Notification"
+          },
+          "type": {
+            "const": "notification.deliver",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "notification"
+        ],
+        "title": "NotificationDeliverEvent",
+        "type": "object"
+      },
       "PairRequest": {
         "properties": {
           "code": {
@@ -2490,6 +2525,15 @@
             "maxLength": 120,
             "minLength": 1,
             "title": "Device Name",
+            "type": "string"
+          },
+          "platform": {
+            "default": "web",
+            "enum": [
+              "web",
+              "android"
+            ],
+            "title": "Platform",
             "type": "string"
           }
         },
@@ -2516,6 +2560,15 @@
           },
           "last_seen_at": {
             "title": "Last Seen At",
+            "type": "string"
+          },
+          "platform": {
+            "default": "web",
+            "enum": [
+              "web",
+              "android"
+            ],
+            "title": "Platform",
             "type": "string"
           },
           "revoked_at": {
@@ -4133,6 +4186,7 @@
             "background.updated": "#/components/schemas/BackgroundUpdatedEvent",
             "mini_app.deleted": "#/components/schemas/MiniAppDeletedEvent",
             "mini_app.updated": "#/components/schemas/MiniAppUpdatedEvent",
+            "notification.deliver": "#/components/schemas/NotificationDeliverEvent",
             "pong": "#/components/schemas/PongEvent",
             "reminder.deleted": "#/components/schemas/ReminderDeletedEvent",
             "reminder.fired": "#/components/schemas/ReminderFiredEvent",
@@ -4191,6 +4245,9 @@
           },
           {
             "$ref": "#/components/schemas/MiniAppDeletedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/NotificationDeliverEvent"
           }
         ]
       },

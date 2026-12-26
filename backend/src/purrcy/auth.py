@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 import jwt
 from fastapi import HTTPException, Request, status
 
-from purrcy.contracts import PairedDeviceInfo, TokenResponse
+from purrcy.contracts import DevicePlatform, PairedDeviceInfo, TokenResponse
 from purrcy.db import Database
 from purrcy.deps import SecretStore
 
@@ -178,7 +178,12 @@ class AuthService:
         }
         return jwt.encode(payload, self.ensure_signing_key(), algorithm=JWT_ALGORITHM)
 
-    async def pair_device(self, code: str, device_name: str) -> TokenResponse:
+    async def pair_device(
+        self,
+        code: str,
+        device_name: str,
+        platform: DevicePlatform = "web",
+    ) -> TokenResponse:
         """Exchange a valid Pairing Code for a persisted Paired Device and token pair."""
         normalized_code = code.strip().upper()
         record = self._pairing_codes.get(normalized_code)
@@ -205,17 +210,19 @@ class AuthService:
             INSERT INTO paired_devices (
                 device_id,
                 device_name,
+                platform,
                 refresh_token_hash,
                 previous_refresh_hash,
                 created_at,
                 last_seen_at,
                 revoked_at,
                 refresh_expires_at
-            ) VALUES (?, ?, ?, NULL, ?, ?, NULL, ?)
+            ) VALUES (?, ?, ?, ?, NULL, ?, ?, NULL, ?)
             """,
             (
                 device_id,
                 device_name.strip(),
+                platform,
                 refresh_hash,
                 _format_iso(now),
                 _format_iso(now),
@@ -376,7 +383,7 @@ class AuthService:
     async def list_devices(self) -> list[PairedDeviceInfo]:
         cursor = await self._db.connection.execute(
             """
-            SELECT device_id, device_name, created_at, last_seen_at, revoked_at
+            SELECT device_id, device_name, platform, created_at, last_seen_at, revoked_at
             FROM paired_devices
             ORDER BY created_at DESC
             """
@@ -387,6 +394,7 @@ class AuthService:
             PairedDeviceInfo(
                 device_id=str(row["device_id"]),
                 device_name=str(row["device_name"]),
+                platform="android" if str(row["platform"]) == "android" else "web",
                 created_at=str(row["created_at"]),
                 last_seen_at=str(row["last_seen_at"]),
                 revoked_at=None if row["revoked_at"] is None else str(row["revoked_at"]),

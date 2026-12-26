@@ -190,9 +190,13 @@ class ExtensionOperationResponse(BaseModel):
 # --- Auth & Paired Device REST contracts ---
 
 
+DevicePlatform = Literal["web", "android"]
+
+
 class PairRequest(BaseModel):
     code: str = Field(min_length=1, max_length=64)
     device_name: str = Field(min_length=1, max_length=120)
+    platform: DevicePlatform = "web"
 
 
 class RefreshRequest(BaseModel):
@@ -211,6 +215,7 @@ class TokenResponse(BaseModel):
 class PairedDeviceInfo(BaseModel):
     device_id: str
     device_name: str
+    platform: DevicePlatform = "web"
     created_at: str
     last_seen_at: str
     revoked_at: str | None = None
@@ -726,9 +731,14 @@ class TimezoneSettingsUpdateRequest(BaseModel):
 # --- Client -> Host WebSocket events ---
 
 
+ClientRole = Literal["ui", "device_service"]
+
+
 class AuthHelloEvent(BaseModel):
     type: Literal["auth.hello"]
     token: str
+    client_role: ClientRole = "ui"
+    capabilities: list[str] = Field(default_factory=list)
 
 
 class PromptSendEvent(BaseModel):
@@ -998,6 +1008,11 @@ class MiniAppDeletedEvent(BaseModel):
     mini_app_id: str
 
 
+class NotificationDeliverEvent(BaseModel):
+    type: Literal["notification.deliver"]
+    notification: Notification
+
+
 ServerEvent = Annotated[
     SessionSnapshotEvent
     | StatusUpdateEvent
@@ -1013,7 +1028,8 @@ ServerEvent = Annotated[
     | ReminderDeletedEvent
     | ReminderFiredEvent
     | MiniAppUpdatedEvent
-    | MiniAppDeletedEvent,
+    | MiniAppDeletedEvent
+    | NotificationDeliverEvent,
     Field(discriminator="type"),
 ]
 

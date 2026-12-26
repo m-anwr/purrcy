@@ -869,3 +869,163 @@ class TestPushRest:
                 assert sources == ["task_failure"]
         with contextlib.suppress(Exception):
             app.state.push.shutdown()
+
+
+class _FakeDeviceServiceSocket:
+    def __init__(self, *, fail_send: bool = False) -> None:
+        self.frames: list[dict[str, Any]] = []
+        self._fail_send = fail_send
+
+    async def send_json(self, payload: dict[str, Any]) -> None:
+        if self._fail_send:
+            raise RuntimeError("socket closed")
+        self.frames.append(payload)
+
+
+class TestWebSocketNotificationTransport:
+    async def test_fans_out_to_web_push_and_capable_device_service_without_double_delivery(
+        self, push_fx: _PushFixture
+    ) -> None:
+        await _insert_device(push_fx.db, "dev_web")
+        await _insert_device(push_fx.db, "dev_android")
+        await _insert_device(push_fx.db, "dev_dual")
+        await _insert_device(push_fx.db, "dev_no_cap")
+
+        await push_fx.subscribe("dev_web")
+        await push_fx.subscribe("dev_dual")
+
+        android_ws = _FakeDeviceServiceSocket()
+        dual_ws = _FakeDeviceServiceSocket()
+        no_cap_ws = _FakeDeviceServiceSocket()
+
+        push_fx.ws_manager.register(
+            "dev_android",
+            cast(Any, android_ws),
+            client_role="device_service",
+            capabilities=["native_notifications"],
+        )
+        push_fx.ws_manager.register(
+            "dev_dual",
+            cast(Any, dual_ws),
+            client_role="device_service",
+            capabilities=["native_notifications", "device_tools"],
+        )
+        push_fx.ws_manager.register(
+            "dev_no_cap",
+            cast(Any, no_cap_ws),
+            client_role="device_service",
+            capabilities=["device_tools"],
+        )
+
+        sent = await push_fx.service.deliver(push_fx.notification("fanout-1"))
+        assert sent == 3
+        # dev_web received Web Push; dev_dual was NOT double-delivered via Web Push.
+        assert [item["endpoint"] for item in push_fx.transport.sent] == [
+            "https://push.example.com/dev_web"
+        ]
+        # dev_android and dev_dual received notification.deliver over WS; dev_no_cap did not.
+        assert len(android_ws.frames) == 1
+        assert android_ws.frames[0]["type"] == "notification.deliver"
+        assert android_ws.frames[0]["notification"]["dedupe_key"] == "fanout-1"
+        assert len(dual_ws.frames) == 1
+        assert dual_ws.frames[0]["type"] == "notification.deliver"
+        assert no_cap_ws.frames == []
+
+    async def test_presence_suppression_applies_to_device_service_when_ui_socket_visible(
+        self, push_fx: _PushFixture
+    ) -> None:
+        await _insert_device(push_fx.db, "dev_android")
+        svc_ws = _FakeDeviceServiceSocket()
+        ui_ws = cast(Any, object())
+
+        push_fx.ws_manager.register(
+            "dev_android",
+            cast(Any, svc_ws),
+            client_role="device_service",
+            capabilities=["native_notifications"],
+        )
+        push_fx.ws_manager.register("dev_android", ui_ws, client_role="ui")
+        push_fx.ws_manager.set_presence("dev_android", ui_ws, "visible")
+
+        # Suppressed while UI socket on the same Paired Device is visible.
+        assert await push_fx.service.deliver(push_fx.notification("vis-1")) == 0
+        assert svc_ws.frames == []
+
+        # Backgrounding the UI hands delivery cleanly to the device_service socket.
+        push_fx.ws_manager.set_presence("dev_android", ui_ws, "hidden")
+        assert await push_fx.service.deliver(push_fx.notification("vis-2")) == 1
+        assert len(svc_ws.frames) == 1
+        assert svc_ws.frames[0]["notification"]["dedupe_key"] == "vis-2"
+
+    async def test_quiet_hours_private_detail_and_rate_cap_apply_to_ws_transport(
+        self, tmp_path: Path
+    ) -> None:
+        fx = _PushFixture(transport=_FakeTransport(), now_local=datetime(2026, 1, 1, 23, 30))
+        await fx.open(tmp_path)
+        try:
+            await _insert_device(fx.db, "dev_android")
+            svc_ws = _FakeDeviceServiceSocket()
+            fx.ws_manager.register(
+                "dev_android",
+                cast(Any, svc_ws),
+                client_role="device_service",
+                capabilities=["native_notifications"],
+            )
+            await fx.service.update_settings(
+                PushSettingsUpdateRequest(
+                    quiet_hours_start="22:00",
+                    quiet_hours_end="08:00",
+                    rate_limit_per_hour=2,
+                    detail="private",
+                )
+            )
+            # Normal notification suppressed during Quiet Hours.
+            assert await fx.service.deliver(fx.notification("qh-normal")) == 0
+            assert svc_ws.frames == []
+
+            # Urgent notification bypasses Quiet Hours and respects private detail.
+            await fx.service.notify_task_failed(
+                task_id="bg_priv", title="Secret", status="failed", error_message="boom"
+            )
+            assert len(svc_ws.frames) == 1
+            assert svc_ws.frames[0]["notification"]["body"] == "Purrcy has something for you."
+
+            # Rate cap (2/hour) suppresses 3rd notification.
+            assert await fx.service.deliver(fx.notification("u2", urgency="urgent")) == 1
+            assert await fx.service.deliver(fx.notification("u3", urgency="urgent")) == 0
+            assert fx.service.overflow_count == 1
+        finally:
+            await fx.close()
+
+    async def test_interactive_turn_notifies_device_service_when_no_ui_connected(
+        self, push_fx: _PushFixture
+    ) -> None:
+        from purrcy.contracts import TimelineMessageItem
+
+        await _insert_device(push_fx.db, "dev_android")
+        svc_ws = _FakeDeviceServiceSocket()
+        push_fx.ws_manager.register(
+            "dev_android",
+            cast(Any, svc_ws),
+            client_role="device_service",
+            capabilities=["native_notifications"],
+        )
+        item = TimelineMessageItem(
+            seq=11,
+            message_id="msg_11",
+            turn_id="turn_11",
+            role="assistant",
+            content="All done!",
+            caption="Done!",
+            client_msg_id=None,
+            created_at="2026-01-01T00:00:00+00:00",
+        )
+        # Only device_service is connected (no UI): interactive turn still notifies.
+        await push_fx.service.notify_turn_message(item)
+        assert len(svc_ws.frames) == 1
+        assert svc_ws.frames[0]["notification"]["ref"] == "11"
+
+        # Test push also works for a capable device_service device without a Web Push sub.
+        await push_fx.service.send_test("dev_android")
+        assert len(svc_ws.frames) == 2
+        assert svc_ws.frames[1]["notification"]["source"] == "test"

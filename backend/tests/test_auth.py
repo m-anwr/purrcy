@@ -352,3 +352,60 @@ class TestOriginAndRateLimiting:
                 prune_again = await client.delete("/api/auth/devices/revoked", headers=headers)
                 assert prune_again.status_code == 200
                 assert prune_again.json() == {"deleted_count": 0}
+
+    async def test_pair_persists_platform_and_defaults_to_web(self, tmp_path: Path) -> None:
+        app = create_app(deps=_deps(tmp_path / "home"))
+        async with LifespanManager(app):
+            c_web = app.state.auth.create_pairing_code().code
+            c_android = app.state.auth.create_pairing_code().code
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                web_resp = await client.post(
+                    "/api/auth/pair",
+                    json={"code": c_web, "device_name": "Desktop Browser"},
+                )
+                assert web_resp.status_code == 200
+                web_dev = web_resp.json()
+
+                android_resp = await client.post(
+                    "/api/auth/pair",
+                    json={
+                        "code": c_android,
+                        "device_name": "Pixel 9",
+                        "platform": "android",
+                    },
+                )
+                assert android_resp.status_code == 200
+                android_dev = android_resp.json()
+
+                devices_resp = await client.get(
+                    "/api/auth/devices",
+                    headers={"Authorization": f"Bearer {android_dev['access_token']}"},
+                )
+                assert devices_resp.status_code == 200
+                by_id = {d["device_id"]: d for d in devices_resp.json()["devices"]}
+                assert by_id[web_dev["device_id"]]["platform"] == "web"
+                assert by_id[android_dev["device_id"]]["platform"] == "android"
+
+    async def test_default_allowed_origins_permits_android_appassets_cors(
+        self, tmp_path: Path
+    ) -> None:
+        app = create_app(deps=_deps(tmp_path / "home"))
+        async with LifespanManager(app):
+            pairing = app.state.auth.create_pairing_code()
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                resp = await client.post(
+                    "/api/auth/pair",
+                    headers={"Origin": "https://appassets.androidplatform.net"},
+                    json={
+                        "code": pairing.code,
+                        "device_name": "Android Shell",
+                        "platform": "android",
+                    },
+                )
+                assert resp.status_code == 200
+                assert (
+                    resp.headers.get("access-control-allow-origin")
+                    == "https://appassets.androidplatform.net"
+                )

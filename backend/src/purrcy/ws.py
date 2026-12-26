@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from fastapi import HTTPException, WebSocket, WebSocketDisconnect
@@ -18,6 +20,7 @@ from purrcy.contracts import (
     BackgroundCancelEvent,
     ClientEvent,
     ClientPresenceEvent,
+    ClientRole,
     HandoffActionEvent,
     PingEvent,
     PongEvent,
@@ -32,18 +35,52 @@ WS_CLOSE_UNAUTHORIZED = 4401
 
 _CLIENT_EVENT_ADAPTER: TypeAdapter[Any] = TypeAdapter(ClientEvent)
 
+_DEVICE_SERVICE_SKIPPED_EVENTS = frozenset(
+    {
+        "session.snapshot",
+        "token.delta",
+        "status.update",
+        "timeline.message",
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class SocketConnection:
+    """Metadata tracked for one authenticated /ws/agent WebSocket."""
+
+    device_id: str
+    websocket: WebSocket
+    client_role: ClientRole = "ui"
+    capabilities: frozenset[str] = frozenset()
+
 
 class ConnectionManager:
     """Tracks authenticated /ws/agent WebSockets per Paired Device."""
 
     def __init__(self) -> None:
         self._connections: dict[str, set[WebSocket]] = {}
+        self._socket_info: dict[WebSocket, SocketConnection] = {}
         self._visible: dict[str, set[WebSocket]] = {}
 
-    def register(self, device_id: str, websocket: WebSocket) -> None:
+    def register(
+        self,
+        device_id: str,
+        websocket: WebSocket,
+        *,
+        client_role: ClientRole = "ui",
+        capabilities: Sequence[str] = (),
+    ) -> None:
         self._connections.setdefault(device_id, set()).add(websocket)
+        self._socket_info[websocket] = SocketConnection(
+            device_id=device_id,
+            websocket=websocket,
+            client_role=client_role,
+            capabilities=frozenset(capabilities),
+        )
 
     def unregister(self, device_id: str, websocket: WebSocket) -> None:
+        self._socket_info.pop(websocket, None)
         visible = self._visible.get(device_id)
         if visible is not None:
             visible.discard(websocket)
@@ -57,7 +94,13 @@ class ConnectionManager:
             self._connections.pop(device_id, None)
 
     def set_presence(self, device_id: str, websocket: WebSocket, state: str) -> None:
-        """Track client.presence so Web Push skips devices actively watching the app."""
+        """Track client.presence so Notifications skip devices actively watching the app.
+
+        device_service sockets never mark a device as visible in Presence tracking.
+        """
+        info = self._socket_info.get(websocket)
+        if info is not None and info.client_role == "device_service":
+            return
         visible = self._visible.setdefault(device_id, set())
         if state == "visible":
             visible.add(websocket)
@@ -72,18 +115,64 @@ class ConnectionManager:
     def connected_device_ids(self) -> set[str]:
         return set(self._connections)
 
+    def connected_ui_device_ids(self) -> set[str]:
+        """Paired Devices with at least one connected UI (non-device_service) socket."""
+        return {
+            info.device_id
+            for info in self._socket_info.values()
+            if info.client_role != "device_service"
+        }
+
+    def list_device_service_sockets(
+        self, *, capability: str | None = None
+    ) -> list[SocketConnection]:
+        """List all connected device_service sockets, optionally filtered by capability."""
+        return [
+            info
+            for info in list(self._socket_info.values())
+            if info.client_role == "device_service"
+            and (capability is None or capability in info.capabilities)
+        ]
+
+    def device_service_sockets_for_device(
+        self, device_id: str, *, capability: str | None = None
+    ) -> list[SocketConnection]:
+        """List connected device_service sockets for a specific Paired Device."""
+        sockets = self._connections.get(device_id)
+        if not sockets:
+            return []
+        result: list[SocketConnection] = []
+        for ws in list(sockets):
+            info = self._socket_info.get(ws)
+            if (
+                info is not None
+                and info.client_role == "device_service"
+                and (capability is None or capability in info.capabilities)
+            ):
+                result.append(info)
+        return result
+
     async def disconnect_device(self, device_id: str) -> None:
         """Immediately close all active WebSockets for a revoked Paired Device."""
         self._visible.pop(device_id, None)
         sockets = list(self._connections.pop(device_id, set()))
         for ws in sockets:
+            self._socket_info.pop(ws, None)
             with contextlib.suppress(Exception):
                 await ws.close(code=WS_CLOSE_UNAUTHORIZED, reason="Paired Device revoked")
 
     async def broadcast_json(self, payload: dict[str, Any]) -> None:
-        """Broadcast a JSON event to all currently connected Paired Devices."""
+        """Broadcast a JSON event to connected Paired Devices, respecting socket roles."""
+        event_type = payload.get("type")
+        skip_device_service = (
+            isinstance(event_type, str) and event_type in _DEVICE_SERVICE_SKIPPED_EVENTS
+        )
         all_sockets = [ws for sockets in list(self._connections.values()) for ws in list(sockets)]
         for ws in all_sockets:
+            if skip_device_service:
+                info = self._socket_info.get(ws)
+                if info is not None and info.client_role == "device_service":
+                    continue
             with contextlib.suppress(Exception):
                 await ws.send_json(payload)
 
@@ -91,6 +180,7 @@ class ConnectionManager:
         """Gracefully close all connected WebSockets on Host Node shutdown."""
         all_sockets = [ws for sockets in list(self._connections.values()) for ws in list(sockets)]
         self._connections.clear()
+        self._socket_info.clear()
         self._visible.clear()
         for ws in all_sockets:
             with contextlib.suppress(Exception):
@@ -144,10 +234,16 @@ async def handle_agent_websocket(websocket: WebSocket) -> None:
         await websocket.close(code=WS_CLOSE_UNAUTHORIZED, reason="Unauthorized")
         return
 
-    ws_manager.register(device_id, websocket)
+    ws_manager.register(
+        device_id,
+        websocket,
+        client_role=first_event.client_role,
+        capabilities=first_event.capabilities,
+    )
     try:
-        snapshot = await turns.build_snapshot()
-        await websocket.send_json(snapshot.model_dump(mode="json"))
+        if first_event.client_role != "device_service":
+            snapshot = await turns.build_snapshot()
+            await websocket.send_json(snapshot.model_dump(mode="json"))
 
         while True:
             raw_msg = await websocket.receive_json()

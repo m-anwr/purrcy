@@ -679,7 +679,11 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
     async def pair_device(body: PairRequest, request: Request) -> TokenResponse:
         _enforce_rate_limit(request, "pair")
         auth: AuthService = request.app.state.auth
-        return await auth.pair_device(code=body.code, device_name=body.device_name)
+        return await auth.pair_device(
+            code=body.code,
+            device_name=body.device_name,
+            platform=body.platform,
+        )
 
     @app.post(
         "/api/auth/refresh",

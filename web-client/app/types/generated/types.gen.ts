@@ -235,6 +235,14 @@ export type AttachmentLibraryResponse = {
  */
 export type AuthHelloEvent = {
     /**
+     * Capabilities
+     */
+    capabilities?: Array<string>;
+    /**
+     * Client Role
+     */
+    client_role?: 'ui' | 'device_service';
+    /**
      * Token
      */
     token: string;
@@ -1417,6 +1425,17 @@ export type Notification = {
 };
 
 /**
+ * NotificationDeliverEvent
+ */
+export type NotificationDeliverEvent = {
+    notification: Notification;
+    /**
+     * Type
+     */
+    type: 'notification.deliver';
+};
+
+/**
  * PairRequest
  */
 export type PairRequest = {
@@ -1428,6 +1447,10 @@ export type PairRequest = {
      * Device Name
      */
     device_name: string;
+    /**
+     * Platform
+     */
+    platform?: 'web' | 'android';
 };
 
 /**
@@ -1450,6 +1473,10 @@ export type PairedDeviceInfo = {
      * Last Seen At
      */
     last_seen_at: string;
+    /**
+     * Platform
+     */
+    platform?: 'web' | 'android';
     /**
      * Revoked At
      */
@@ -2317,7 +2344,9 @@ export type ServerEvent = ({
     type: 'mini_app.updated';
 } & MiniAppUpdatedEvent) | ({
     type: 'mini_app.deleted';
-} & MiniAppDeletedEvent);
+} & MiniAppDeletedEvent) | ({
+    type: 'notification.deliver';
+} & NotificationDeliverEvent);
 
 /**
  * SessionSnapshotEvent

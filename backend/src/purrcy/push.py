@@ -35,6 +35,7 @@ from pywebpush import (  # pyright: ignore[reportMissingTypeStubs]
 from purrcy.config import PushConfig
 from purrcy.contracts import (
     Notification,
+    NotificationDeliverEvent,
     PendingApprovalSnapshot,
     PushSettingsResponse,
     PushSettingsUpdateRequest,
@@ -61,6 +62,7 @@ RATE_WINDOW_SECONDS = 3600.0
 SEND_TIMEOUT_SECONDS = 10.0
 MAX_BODY_CHARS = 140
 PRIVATE_BODY = "Purrcy has something for you."
+NATIVE_NOTIFICATIONS_CAPABILITY = "native_notifications"
 
 
 class PushEndpointError(ValueError):
@@ -147,6 +149,48 @@ class WebPushTransport:
         return PushSendResult(status_code=None, error="Web Push send failed")
 
 
+class WebSocketNotificationTransport:
+    """Delivers Notification frames over connected device_service WebSockets."""
+
+    def __init__(self, ws_manager: ConnectionManager) -> None:
+        self._ws_manager = ws_manager
+
+    def eligible_device_ids(self, *, only_device_id: str | None = None) -> list[str]:
+        if only_device_id is not None:
+            sockets = self._ws_manager.device_service_sockets_for_device(
+                only_device_id, capability=NATIVE_NOTIFICATIONS_CAPABILITY
+            )
+            return [only_device_id] if sockets else []
+        seen: set[str] = set()
+        result: list[str] = []
+        for conn in self._ws_manager.list_device_service_sockets(
+            capability=NATIVE_NOTIFICATIONS_CAPABILITY
+        ):
+            if conn.device_id not in seen:
+                seen.add(conn.device_id)
+                result.append(conn.device_id)
+        return result
+
+    async def send_to_device(self, device_id: str, notification: Notification) -> bool:
+        sockets = self._ws_manager.device_service_sockets_for_device(
+            device_id, capability=NATIVE_NOTIFICATIONS_CAPABILITY
+        )
+        if not sockets:
+            return False
+        frame = NotificationDeliverEvent(
+            type="notification.deliver",
+            notification=notification,
+        ).model_dump(mode="json")
+        # Deliver to at most one active socket per device_id so reconnect races never double-send.
+        for conn in sockets:
+            try:
+                await conn.websocket.send_json(frame)
+                return True
+            except Exception:
+                continue
+        return False
+
+
 async def validate_push_endpoint(endpoint: str) -> None:
     """SSRF guard: https only, and every resolved address must be public."""
     parsed = urlparse(endpoint)
@@ -196,6 +240,7 @@ class PushService:
         ws_manager: ConnectionManager,
         config: PushConfig,
         transport: NotificationTransport | None = None,
+        ws_transport: WebSocketNotificationTransport | None = None,
         trace_logger: StructuredTraceLogger | None = None,
         validate_endpoint: Callable[[str], Awaitable[None]] = validate_push_endpoint,
         now_local: Callable[[], datetime] = local_now,
@@ -205,6 +250,7 @@ class PushService:
         self._ws_manager = ws_manager
         self._config = config
         self._transport = transport
+        self._ws_transport = ws_transport or WebSocketNotificationTransport(ws_manager)
         self._trace_logger = trace_logger
         self._validate_endpoint = validate_endpoint
         self._now_local = now_local
@@ -407,6 +453,19 @@ class PushService:
             logger.exception("Web Push delivery failed for %s", notification.dedupe_key)
             return 0
 
+    async def _filter_active_device_ids(self, device_ids: list[str]) -> list[str]:
+        if not device_ids:
+            return []
+        placeholders = ",".join("?" for _ in device_ids)
+        cursor = await self._db.connection.execute(
+            "SELECT device_id FROM paired_devices "
+            f"WHERE revoked_at IS NULL AND device_id IN ({placeholders})",
+            tuple(device_ids),
+        )
+        active = {str(row["device_id"]) for row in await cursor.fetchall()}
+        await cursor.close()
+        return [device_id for device_id in device_ids if device_id in active]
+
     async def _deliver_inner(
         self,
         notification: Notification,
@@ -427,13 +486,18 @@ class PushService:
         cursor = await self._db.connection.execute(sql, params)
         rows = list(await cursor.fetchall())
         await cursor.close()
-        if not rows:
+
+        ws_candidates = self._ws_transport.eligible_device_ids(only_device_id=only_device_id)
+        ws_device_ids = await self._filter_active_device_ids(ws_candidates)
+
+        if not rows and not ws_device_ids:
             return 0
 
         if only_device_id is None:
             visible = self._ws_manager.visible_device_ids()
             rows = [row for row in rows if str(row["device_id"]) not in visible]
-            if not rows:
+            ws_device_ids = [device_id for device_id in ws_device_ids if device_id not in visible]
+            if not rows and not ws_device_ids:
                 return 0
 
         if not bypass_limits:
@@ -453,49 +517,68 @@ class PushService:
             if not bypass_rate_cap:
                 self._send_times.append(now_mono)
 
-        payload = notification.model_dump_json()
-        transport = self._transport
-        if transport is None:
-            pem = self._secret_store.get(VAPID_SECRET_KEY)
-            if pem is None:
-                return 0
-            # Never cache: reset_keys() must take effect on the next delivery.
-            transport = WebPushTransport(pem, self._config.subject)
         sent = 0
+        delivered_device_ids: set[str] = set()
         statuses: list[int | None] = []
-        for row in rows:
-            result = await transport.send(
-                endpoint=str(row["endpoint"]),
-                p256dh=str(row["p256dh"]),
-                auth=str(row["auth"]),
-                payload=payload,
-                ttl_seconds=notification.ttl_seconds,
-                urgency=notification.urgency,
-            )
-            statuses.append(result.status_code)
-            if result.ok:
+
+        for device_id in ws_device_ids:
+            if await self._ws_transport.send_to_device(device_id, notification):
                 sent += 1
-                await self._db.connection.execute(
-                    "UPDATE push_subscriptions SET last_seen_at = ? WHERE device_id = ?",
-                    (_utc_now_iso(), str(row["device_id"])),
-                )
-            elif result.status_code in (404, 410):
-                # Expired/revoked at the push service: prune only the subscription.
-                await self._db.connection.execute(
-                    "DELETE FROM push_subscriptions WHERE device_id = ?",
-                    (str(row["device_id"]),),
-                )
+                delivered_device_ids.add(device_id)
+                statuses.append(200)
             else:
-                logger.warning(
-                    "Web Push send failed (status=%s): %s", result.status_code, result.error
-                )
-        await self._db.connection.commit()
+                statuses.append(None)
+
+        web_push_rows = [
+            row for row in rows if str(row["device_id"]) not in delivered_device_ids
+        ]
+        if web_push_rows:
+            payload = notification.model_dump_json()
+            transport = self._transport
+            if transport is None:
+                pem = self._secret_store.get(VAPID_SECRET_KEY)
+                if pem is not None:
+                    # Never cache: reset_keys() must take effect on the next delivery.
+                    transport = WebPushTransport(pem, self._config.subject)
+            if transport is not None:
+                for row in web_push_rows:
+                    result = await transport.send(
+                        endpoint=str(row["endpoint"]),
+                        p256dh=str(row["p256dh"]),
+                        auth=str(row["auth"]),
+                        payload=payload,
+                        ttl_seconds=notification.ttl_seconds,
+                        urgency=notification.urgency,
+                    )
+                    statuses.append(result.status_code)
+                    if result.ok:
+                        sent += 1
+                        delivered_device_ids.add(str(row["device_id"]))
+                        await self._db.connection.execute(
+                            "UPDATE push_subscriptions SET last_seen_at = ? WHERE device_id = ?",
+                            (_utc_now_iso(), str(row["device_id"])),
+                        )
+                    elif result.status_code in (404, 410):
+                        # Expired/revoked at the push service: prune only the subscription.
+                        await self._db.connection.execute(
+                            "DELETE FROM push_subscriptions WHERE device_id = ?",
+                            (str(row["device_id"]),),
+                        )
+                    else:
+                        logger.warning(
+                            "Web Push send failed (status=%s): %s",
+                            result.status_code,
+                            result.error,
+                        )
+                await self._db.connection.commit()
+
+        target_device_ids = {str(row["device_id"]) for row in rows} | set(ws_device_ids)
         if self._trace_logger is not None:
             self._trace_logger.emit(
                 "push.delivered",
                 source=notification.source,
                 dedupe_key=notification.dedupe_key,
-                targets=len(rows),
+                targets=len(target_device_ids),
                 sent=sent,
                 statuses=statuses,
             )
@@ -621,8 +704,8 @@ class PushService:
             ):
                 # Every drained task already sent its own urgent failure push.
                 return
-        elif self._ws_manager.connected_device_ids():
-            # Interactive Turn: only push when no Paired Device is connected at all.
+        elif self._ws_manager.connected_ui_device_ids():
+            # Interactive Turn: only push when no UI Paired Device is connected at all.
             return
         body = item.caption or item.content
         notification = await self._build(
@@ -707,7 +790,8 @@ class PushService:
             await self.deliver(notification)
 
     async def send_test(self, device_id: str) -> Notification:
-        if not await self.has_subscription(device_id):
+        has_ws = bool(self._ws_transport.eligible_device_ids(only_device_id=device_id))
+        if not has_ws and not await self.has_subscription(device_id):
             raise PushSubscriptionMissingError("This device has no Push Subscription.")
         notification = await self._build(
             source="test",

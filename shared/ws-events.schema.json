@@ -347,6 +347,22 @@
     },
     "AuthHelloEvent": {
       "properties": {
+        "capabilities": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Capabilities",
+          "type": "array"
+        },
+        "client_role": {
+          "default": "ui",
+          "enum": [
+            "ui",
+            "device_service"
+          ],
+          "title": "Client Role",
+          "type": "string"
+        },
         "token": {
           "title": "Token",
           "type": "string"
@@ -735,6 +751,106 @@
         "mini_app"
       ],
       "title": "MiniAppUpdatedEvent",
+      "type": "object"
+    },
+    "Notification": {
+      "description": "Transport-agnostic outbound alert; the Web Push payload is this JSON verbatim.\n\nA Notification is a wake-up hint pointing at Timeline/snapshot state via ``ref``\n(a Timeline ``seq`` as string, an ``approval_id``, or a Background Task id),\nnever a durable event log.",
+      "properties": {
+        "body": {
+          "maxLength": 200,
+          "title": "Body",
+          "type": "string"
+        },
+        "created_at": {
+          "title": "Created At",
+          "type": "string"
+        },
+        "dedupe_key": {
+          "title": "Dedupe Key",
+          "type": "string"
+        },
+        "host_id": {
+          "title": "Host Id",
+          "type": "string"
+        },
+        "ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ref"
+        },
+        "source": {
+          "enum": [
+            "approval",
+            "turn",
+            "task_failure",
+            "routine",
+            "reminder",
+            "test"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "tag": {
+          "title": "Tag",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 80,
+          "title": "Title",
+          "type": "string"
+        },
+        "ttl_seconds": {
+          "default": 86400,
+          "maximum": 86400,
+          "minimum": 0,
+          "title": "Ttl Seconds",
+          "type": "integer"
+        },
+        "urgency": {
+          "default": "normal",
+          "enum": [
+            "normal",
+            "urgent"
+          ],
+          "title": "Urgency",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "title",
+        "body",
+        "host_id",
+        "tag",
+        "dedupe_key",
+        "created_at"
+      ],
+      "title": "Notification",
+      "type": "object"
+    },
+    "NotificationDeliverEvent": {
+      "properties": {
+        "notification": {
+          "$ref": "#/$defs/Notification"
+        },
+        "type": {
+          "const": "notification.deliver",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "notification"
+      ],
+      "title": "NotificationDeliverEvent",
       "type": "object"
     },
     "PendingApprovalSnapshot": {
@@ -1685,6 +1801,7 @@
           "background.updated": "#/$defs/BackgroundUpdatedEvent",
           "mini_app.deleted": "#/$defs/MiniAppDeletedEvent",
           "mini_app.updated": "#/$defs/MiniAppUpdatedEvent",
+          "notification.deliver": "#/$defs/NotificationDeliverEvent",
           "pong": "#/$defs/PongEvent",
           "reminder.deleted": "#/$defs/ReminderDeletedEvent",
           "reminder.fired": "#/$defs/ReminderFiredEvent",
@@ -1743,6 +1860,9 @@
         },
         {
           "$ref": "#/$defs/MiniAppDeletedEvent"
+        },
+        {
+          "$ref": "#/$defs/NotificationDeliverEvent"
         }
       ],
       "title": "Server Event"

@@ -182,6 +182,7 @@ class TestContractExport:
             "approval.resolved",
             "turn.error",
             "pong",
+            "notification.deliver",
         ):
             assert event_type in ws_text
 
