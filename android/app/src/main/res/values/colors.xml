@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="purrcy_bg_light">#F8FAFC</color>
+    <color name="purrcy_bg_dark">#020617</color>
+    <color name="purrcy_accent">#10B981</color>
+</resources>

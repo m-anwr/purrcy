@@ -44,6 +44,12 @@ test-results/
 *.sqlite3
 qdrant_storage/
 
+# Android companion app
+android/.gradle/
+android/local.properties
+android/**/build/
+android/app/src/main/assets/web/
+
 # OS & editors
 .DS_Store
 Thumbs.db

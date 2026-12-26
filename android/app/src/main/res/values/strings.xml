@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Purrcy</string>
+    <string name="qr_scanner_title">Scan Pairing QR Code</string>
+    <string name="qr_scanner_hint">Point your camera at the Purrcy pairing QR code</string>
+    <string name="qr_scanner_cancel">Cancel</string>
+    <string name="qr_camera_permission_denied">Camera permission is required to scan QR codes.</string>
+</resources>

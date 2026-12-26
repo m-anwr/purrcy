@@ -1,0 +1,414 @@
+package ai.purrcy.companion
+
+import ai.purrcy.companion.auth.AuthRepository
+import ai.purrcy.companion.auth.KeystoreSecureStore
+import ai.purrcy.companion.bridge.CompanionStatusPayload
+import ai.purrcy.companion.bridge.InstalledAppPayload
+import ai.purrcy.companion.bridge.NativeBridgeHost
+import ai.purrcy.companion.bridge.NativeQrScanResult
+import ai.purrcy.companion.bridge.PurrcyBridgeDispatcher
+import ai.purrcy.companion.bridge.PurrcyWebMessageBridge
+import ai.purrcy.companion.pairing.PairingDeepLink
+import ai.purrcy.companion.qr.QrScannerActivity
+import ai.purrcy.companion.settings.CompanionPreferences
+import ai.purrcy.companion.webview.WebAssetPathHandler
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
+import android.util.Log
+import android.view.ViewGroup
+import android.webkit.ConsoleMessage
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.lifecycleScope
+import androidx.webkit.WebViewAssetLoader
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+class MainActivity : AppCompatActivity(), NativeBridgeHost {
+
+    private lateinit var webView: WebView
+    private lateinit var authRepository: AuthRepository
+    private lateinit var companionPrefs: CompanionPreferences
+    private lateinit var webMessageBridge: PurrcyWebMessageBridge
+
+    private var pendingQrDeferred: CompletableDeferred<NativeQrScanResult>? = null
+    private var pendingNotificationPermissionDeferred: CompletableDeferred<Boolean>? = null
+
+    private val qrScannerLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val deferred = pendingQrDeferred
+        pendingQrDeferred = null
+        if (deferred == null) return@registerForActivityResult
+
+        if (result.resultCode == RESULT_OK) {
+            val raw = result.data?.getStringExtra(QrScannerActivity.EXTRA_QR_RAW)
+            val parsed = PairingDeepLink.parse(raw)
+            deferred.complete(
+                NativeQrScanResult(
+                    cancelled = false,
+                    raw = raw,
+                    hostUrl = parsed.hostUrl,
+                    code = parsed.code,
+                ),
+            )
+        } else {
+            deferred.complete(NativeQrScanResult(cancelled = true))
+        }
+    }
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val deferred = pendingNotificationPermissionDeferred
+        pendingNotificationPermissionDeferred = null
+        deferred?.complete(granted)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+
+        authRepository = AuthRepository(store = KeystoreSecureStore(this))
+        companionPrefs = CompanionPreferences(this)
+
+        val rootContainer = FrameLayout(this).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            setBackgroundColor(Color.TRANSPARENT)
+        }
+
+        webView = WebView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            )
+        }
+        rootContainer.addView(webView)
+        setContentView(rootContainer)
+
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, windowInsets ->
+            val insets = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime(),
+            )
+            view.setPadding(insets.left, insets.top, insets.right, insets.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+
+        configureWebView(webView)
+
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    if (webView.canGoBack()) {
+                        webView.goBack()
+                    } else {
+                        isEnabled = false
+                        onBackPressedDispatcher.onBackPressed()
+                    }
+                }
+            },
+        )
+
+        val initialUrl = resolveStartUrl(intent)
+        webView.loadUrl(initialUrl)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val deepLinkUrl = resolvePairingIntentUrl(intent)
+        if (deepLinkUrl != null) {
+            webView.loadUrl(deepLinkUrl)
+        }
+    }
+
+    override fun onDestroy() {
+        pendingQrDeferred?.complete(NativeQrScanResult(cancelled = true))
+        pendingQrDeferred = null
+        pendingNotificationPermissionDeferred?.complete(false)
+        pendingNotificationPermissionDeferred = null
+        webView.destroy()
+        super.onDestroy()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun configureWebView(target: WebView) {
+        if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            WebView.setWebContentsDebuggingEnabled(true)
+        }
+
+        val assetLoader = WebViewAssetLoader.Builder()
+            .setDomain(APP_ASSETS_DOMAIN)
+            .addPathHandler("/", WebAssetPathHandler(assets))
+            .build()
+
+        with(target.settings) {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            mediaPlaybackRequiresUserGesture = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            setSupportMultipleWindows(false)
+        }
+
+        val dispatcher = PurrcyBridgeDispatcher(
+            authRepository = authRepository,
+            host = this,
+        )
+        webMessageBridge = PurrcyWebMessageBridge(
+            dispatcher = dispatcher,
+            scope = lifecycleScope,
+        )
+        webMessageBridge.attachTo(target)
+
+        target.webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean {
+                Log.d(
+                    TAG,
+                    "JS [${consoleMessage.messageLevel()}] ${consoleMessage.sourceId()}:${consoleMessage.lineNumber()} ${consoleMessage.message()}",
+                )
+                return super.onConsoleMessage(consoleMessage)
+            }
+        }
+        target.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView,
+                request: WebResourceRequest,
+            ): WebResourceResponse? {
+                val resp = assetLoader.shouldInterceptRequest(request.url)
+                if (request.url.host == APP_ASSETS_DOMAIN && resp == null) {
+                    Log.w(TAG, "Asset MISS: ${request.url}")
+                }
+                return resp
+            }
+
+            override fun onReceivedError(
+                view: WebView,
+                request: WebResourceRequest,
+                error: WebResourceError,
+            ) {
+                Log.e(TAG, "WebView error ${error.errorCode} (${error.description}) on ${request.url}")
+                super.onReceivedError(view, request, error)
+            }
+
+            override fun onReceivedHttpError(
+                view: WebView,
+                request: WebResourceRequest,
+                errorResponse: WebResourceResponse,
+            ) {
+                Log.e(TAG, "WebView HTTP ${errorResponse.statusCode} on ${request.url}")
+                super.onReceivedHttpError(view, request, errorResponse)
+            }
+
+            override fun shouldOverrideUrlLoading(
+                view: WebView,
+                request: WebResourceRequest,
+            ): Boolean {
+                val uri = request.url ?: return false
+                val uriString = uri.toString()
+
+                if (PairingDeepLink.isPairingUri(uriString)) {
+                    val parsed = PairingDeepLink.parse(uriString)
+                    view.loadUrl(PairingDeepLink.buildWebViewPairUrl(parsed))
+                    return true
+                }
+
+                if (uri.scheme == "https" && uri.host == APP_ASSETS_DOMAIN) {
+                    return false
+                }
+
+                if (uri.scheme == "http" || uri.scheme == "https") {
+                    openExternalUrl(uri)
+                    return true
+                }
+
+                return runCatching {
+                    startActivity(Intent(Intent.ACTION_VIEW, uri))
+                    true
+                }.getOrDefault(false)
+            }
+        }
+    }
+
+    private fun resolveStartUrl(intent: Intent?): String {
+        return resolvePairingIntentUrl(intent) ?: PairingDeepLink.ENTRY_URL
+    }
+
+    private fun resolvePairingIntentUrl(intent: Intent?): String? {
+        if (intent?.action != Intent.ACTION_VIEW) return null
+        val dataString = intent.dataString ?: return null
+        if (!PairingDeepLink.isPairingUri(dataString)) return null
+        return PairingDeepLink.buildWebViewPairUrl(PairingDeepLink.parse(dataString))
+    }
+
+    private fun openExternalUrl(uri: Uri) {
+        try {
+            CustomTabsIntent.Builder()
+                .setShowTitle(true)
+                .build()
+                .launchUrl(this, uri)
+        } catch (_: ActivityNotFoundException) {
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+        }
+    }
+
+    // --- NativeBridgeHost implementation ---
+
+    override suspend fun scanQrCode(): NativeQrScanResult = withContext(Dispatchers.Main) {
+        pendingQrDeferred?.complete(NativeQrScanResult(cancelled = true))
+        val deferred = CompletableDeferred<NativeQrScanResult>()
+        pendingQrDeferred = deferred
+        qrScannerLauncher.launch(Intent(this@MainActivity, QrScannerActivity::class.java))
+        deferred.await()
+    }
+
+    override suspend fun getCompanionStatus(): CompanionStatusPayload {
+        val syncEnabled = companionPrefs.backgroundSyncEnabled
+        val notifGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            NotificationManagerCompat.from(this).areNotificationsEnabled()
+        }
+        val listenerEnabled = NotificationManagerCompat
+            .getEnabledListenerPackages(this)
+            .contains(packageName)
+        val powerManager = getSystemService(PowerManager::class.java)
+        val batteryIgnored = powerManager?.isIgnoringBatteryOptimizations(packageName) == true
+        val isMiui = isMiuiDevice()
+
+        return CompanionStatusPayload(
+            backgroundSyncEnabled = syncEnabled,
+            connectionStatus = if (syncEnabled) "disconnected" else "paused",
+            notificationPermissionGranted = notifGranted,
+            notificationListenerEnabled = listenerEnabled,
+            batteryOptimizationIgnored = batteryIgnored,
+            isMiui = isMiui,
+        )
+    }
+
+    override suspend fun setBackgroundSync(enabled: Boolean): CompanionStatusPayload {
+        companionPrefs.backgroundSyncEnabled = enabled
+        return getCompanionStatus()
+    }
+
+    override suspend fun openBatterySettings() = withContext(Dispatchers.Main) {
+        val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        runCatching { startActivity(intent) }.onFailure {
+            runCatching {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", packageName, null),
+                    ),
+                )
+            }
+        }
+        Unit
+    }
+
+    override suspend fun requestNotificationPermission(): Boolean = withContext(Dispatchers.Main) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return@withContext NotificationManagerCompat.from(this@MainActivity).areNotificationsEnabled()
+        }
+        val alreadyGranted = ContextCompat.checkSelfPermission(
+            this@MainActivity,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (alreadyGranted) {
+            return@withContext true
+        }
+        pendingNotificationPermissionDeferred?.complete(false)
+        val deferred = CompletableDeferred<Boolean>()
+        pendingNotificationPermissionDeferred = deferred
+        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        deferred.await()
+    }
+
+    override suspend fun openNotificationChannels() = withContext(Dispatchers.Main) {
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        }
+        runCatching { startActivity(intent) }
+        Unit
+    }
+
+    override suspend fun openNotificationListenerSettings() = withContext(Dispatchers.Main) {
+        val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+        runCatching { startActivity(intent) }
+        Unit
+    }
+
+    override suspend fun getInstalledApps(): List<InstalledAppPayload> = withContext(Dispatchers.IO) {
+        val pm = packageManager
+        val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
+        pm.queryIntentActivities(launcherIntent, 0)
+            .mapNotNull { resolveInfo ->
+                val pkg = resolveInfo.activityInfo?.packageName ?: return@mapNotNull null
+                if (pkg == packageName) return@mapNotNull null
+                val label = resolveInfo.loadLabel(pm)?.toString()?.trim().orEmpty().ifEmpty { pkg }
+                InstalledAppPayload(packageName = pkg, label = label)
+            }
+            .distinctBy { it.packageName }
+            .sortedBy { it.label.lowercase() }
+    }
+
+    override suspend fun getNotificationAllowlist(): List<String> =
+        companionPrefs.getNotificationAllowlist()
+
+    override suspend fun setNotificationAllowlist(packages: List<String>): List<String> =
+        companionPrefs.setNotificationAllowlist(packages)
+
+    override suspend fun getDeviceToolSwitches(): Map<String, Boolean> =
+        companionPrefs.getDeviceToolSwitches()
+
+    override suspend fun setDeviceToolSwitch(toolName: String, enabled: Boolean): Map<String, Boolean> =
+        companionPrefs.setDeviceToolSwitch(toolName, enabled)
+
+    private fun isMiuiDevice(): Boolean {
+        val manufacturer = Build.MANUFACTURER.orEmpty()
+        return manufacturer.equals("Xiaomi", ignoreCase = true) ||
+            manufacturer.equals("Redmi", ignoreCase = true) ||
+            manufacturer.equals("POCO", ignoreCase = true)
+    }
+
+    companion object {
+        private const val TAG = "PurrcyWebView"
+        private const val APP_ASSETS_DOMAIN = "appassets.androidplatform.net"
+    }
+}

@@ -1,0 +1,69 @@
+package ai.purrcy.companion.wire
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+/**
+ * Shared JSON configuration for Host Node wire contracts (`/shared/openapi.json` and
+ * `/shared/ws-events.schema.json`).
+ */
+object PurrcyJson {
+    val codec: Json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        explicitNulls = false
+    }
+}
+
+@Serializable
+data class PairRequest(
+    val code: String,
+    @SerialName("device_name") val deviceName: String,
+    val platform: String = "android",
+)
+
+@Serializable
+data class RefreshRequest(
+    @SerialName("refresh_token") val refreshToken: String,
+)
+
+@Serializable
+data class TokenResponse(
+    @SerialName("device_id") val deviceId: String,
+    @SerialName("device_name") val deviceName: String,
+    @SerialName("access_token") val accessToken: String,
+    @SerialName("refresh_token") val refreshToken: String,
+    @SerialName("token_type") val tokenType: String = "Bearer",
+    @SerialName("expires_in") val expiresIn: Long,
+)
+
+@Serializable
+data class PairedDeviceInfo(
+    @SerialName("device_id") val deviceId: String,
+    @SerialName("device_name") val deviceName: String,
+    val platform: String = "web",
+    @SerialName("created_at") val createdAt: String,
+    @SerialName("last_seen_at") val lastSeenAt: String,
+    @SerialName("revoked_at") val revokedAt: String? = null,
+)
+
+@Serializable
+data class AuthHelloEvent(
+    val type: String = "auth.hello",
+    val token: String,
+    @SerialName("client_role") val clientRole: String = "device_service",
+    val capabilities: List<String> = emptyList(),
+)
+
+@Serializable
+data class PingEvent(
+    val type: String = "ping",
+    val ts: Long,
+)
+
+@Serializable
+data class PongEvent(
+    val type: String = "pong",
+    val ts: Long,
+)
