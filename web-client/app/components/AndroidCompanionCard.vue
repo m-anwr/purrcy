@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   getNativeBridge,
   type CompanionStatus,
@@ -196,8 +196,23 @@ async function toggleDeviceTool(toolName: string, enabled: boolean): Promise<voi
   )
 }
 
+function handleVisibilityChange(): void {
+  if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+    void loadAll()
+  }
+}
+
 onMounted(() => {
   void loadAll()
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+  }
+})
+
+onBeforeUnmount(() => {
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', handleVisibilityChange)
+  }
 })
 </script>
 
@@ -325,6 +340,13 @@ onMounted(() => {
               @update:model-value="toggleFloatingBubble"
             />
           </div>
+          <p
+            v-if="status.floatingBubbleEnabled && !status.backgroundSyncEnabled"
+            class="text-xs text-warning"
+            data-testid="android-floating-bubble-sync-warning"
+          >
+            Enable Background Sync above so the Floating Bubble can stay active.
+          </p>
           <div
             v-if="!status.overlayPermissionGranted"
             class="flex flex-wrap items-center justify-between gap-2"

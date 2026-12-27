@@ -4,12 +4,12 @@ Purrcy's opt-in Android **Floating Bubble** is implemented as a `SYSTEM_ALERT_WI
 
 ## Considered Options
 
-- **Android Bubbles API (`Notification.BubbleMetadata`)**: Rejected. Bubbles only appear when tied to an active conversation notification rather than providing an always-available chat head, and OEMs such as MIUI/HyperOS exhibit inconsistent Bubble behavior.
-- **Translucent dialog `Activity` launched when tapping the floating icon**: Rejected. Launching an `Activity` from a background service is restricted on Android 10+ and frequently blocked on MIUI/HyperOS unless the user grants an extra OEM-specific "Display pop-up windows while running in the background" permission. A `WindowManager` overlay opens reliably over any app with only the standard `SYSTEM_ALERT_WINDOW` permission.
+- **Android Bubbles API (`Notification.BubbleMetadata`)**: Rejected. Bubbles only appear when tied to an active conversation notification rather than providing an always-available **Floating Bubble**, and OEMs such as MIUI/HyperOS exhibit inconsistent Bubble behavior.
+- **Translucent dialog `Activity` launched when tapping the **Floating Bubble****: Rejected. Launching an `Activity` from a background service is restricted on Android 10+ and frequently blocked on MIUI/HyperOS unless the user grants an extra OEM-specific "Display pop-up windows while running in the background" permission. A `WindowManager` overlay opens reliably over any app with only the standard `SYSTEM_ALERT_WINDOW` permission.
 - **Native Kotlin / Jetpack Compose quick-chat UI**: Rejected for the same reason as ADR-0019: `/web-client` already owns **Timeline** rendering, markdown, streaming, **Floating Status Stage**, **Approval Gates**, and **Attachments**; duplicating that UI in native Kotlin would cause ongoing feature drift.
 - **Keeping the overlay `WebView` resident in memory while collapsed**: Rejected. Creating the `WebView` on expand and destroying it on collapse keeps idle RAM and background WebSocket overhead near zero, while `WebViewAssetLoader` serves local bundled assets quickly enough for snappy reopens.
 - **Streaming live **Mascot State** **Status Events** to the collapsed bubble**: Rejected. Driving the collapsed bubble's unread and **Approval Gate** badge dot from existing outbound **Notification** payloads on `PurrcyDeviceService` requires zero **Host Node** changes and avoids extra background wakeups.
-- **Disabling **Attachments** inside the **Floating Bubble****: Rejected. A translucent proxy `Activity` (`OverlayFileChooserActivity`) lets the overlay reuse `WebViewFileChooser` and `FileChooserCoordinator` cleanly while gracefully cancelling if an OEM blocks the background launch.
+- **Disabling **Attachments** inside the **Floating Bubble****: Rejected. A translucent proxy `Activity` (`OverlayFileChooserActivity`) backed by `OverlayFileChooserBroker` lets the overlay reuse `WebViewFileChooser` cleanly while cancelling on timeout or launch error if an OEM blocks the background launch.
 
 ## Consequences
 

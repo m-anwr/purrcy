@@ -89,7 +89,7 @@ const {
 })
 
 const showMiniAppSplitPane = computed(
-  () => Boolean(activeMiniApp.value) && appMode.value === 'chat' && isWideViewport.value,
+  () => Boolean(activeMiniApp.value) && effectiveAppMode.value === 'chat' && isWideViewport.value,
 )
 const showMiniAppSheet = computed(
   () => Boolean(activeMiniApp.value) && !showMiniAppSplitPane.value,
@@ -102,7 +102,7 @@ function handleEditMiniAppWithPurrcy(app: MiniAppSummary): void {
   }
   draft.value = `Update my Mini-App "${app.title}" (${app.id}): `
   void nextTick(() => {
-    if (appMode.value === 'companion') {
+    if (effectiveAppMode.value === 'companion') {
       companionComposerRef.value?.focus()
     } else {
       chatComposerRef.value?.focus()
@@ -153,7 +153,7 @@ function handleDiscussReminder(reminder: ReminderRecord): void {
   dismissReminderAlert(reminder.id)
   draft.value = `About my reminder: ${reminder.title} — `
   void nextTick(() => {
-    if (appMode.value === 'companion') {
+    if (effectiveAppMode.value === 'companion') {
       companionComposerRef.value?.focus()
     } else {
       chatComposerRef.value?.focus()
@@ -574,7 +574,7 @@ watch(
 )
 
 // Switching to chat mode mounts a fresh Timeline scroller; land on the latest message.
-watch(appMode, (mode) => {
+watch(effectiveAppMode, (mode) => {
   if (mode === 'chat') {
     scrollToBottom()
   }

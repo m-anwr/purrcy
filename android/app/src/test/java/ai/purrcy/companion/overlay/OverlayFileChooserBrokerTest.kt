@@ -31,7 +31,9 @@ class OverlayFileChooserBrokerTest {
         assertEquals(1, hideCount)
         assertEquals(0, restoreCount)
         assertTrue(broker.hasPending)
+        assertFalse(broker.isPlanConsumed(reqId))
         assertEquals(plan, broker.consumePlan(reqId))
+        assertTrue(broker.isPlanConsumed(reqId))
         // Second consume returns null so duplicate starts don't double-launch
         assertNull(broker.consumePlan(reqId))
 

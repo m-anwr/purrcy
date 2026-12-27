@@ -70,6 +70,18 @@ class OverlayFileChooserActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState != null) {
+            requestId = savedInstanceState.getLong(STATE_REQUEST_ID, INVALID_REQUEST_ID)
+            val cameraPath = savedInstanceState.getString(STATE_CAMERA_FILE)
+            pendingCameraFile = cameraPath?.let(::File)
+            val cameraUriStr = savedInstanceState.getString(STATE_CAMERA_URI)
+            pendingCameraUri = cameraUriStr?.let(Uri::parse)
+            if (requestId == INVALID_REQUEST_ID) {
+                finish()
+            }
+            return
+        }
+
         requestId = intent.getLongExtra(EXTRA_REQUEST_ID, INVALID_REQUEST_ID)
         if (requestId == INVALID_REQUEST_ID) {
             finish()
@@ -88,8 +100,15 @@ class OverlayFileChooserActivity : AppCompatActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putLong(STATE_REQUEST_ID, requestId)
+        pendingCameraFile?.absolutePath?.let { outState.putString(STATE_CAMERA_FILE, it) }
+        pendingCameraUri?.toString()?.let { outState.putString(STATE_CAMERA_URI, it) }
+    }
+
     override fun onDestroy() {
-        if (!completed && requestId != INVALID_REQUEST_ID) {
+        if (!isChangingConfigurations && !completed && requestId != INVALID_REQUEST_ID) {
             runCatching { pendingCameraFile?.delete() }
             pendingCameraFile = null
             pendingCameraUri = null
@@ -164,6 +183,9 @@ class OverlayFileChooserActivity : AppCompatActivity() {
     companion object {
         private const val TAG = "OverlayFileChooser"
         private const val EXTRA_REQUEST_ID = "ai.purrcy.companion.extra.OVERLAY_FILE_REQUEST_ID"
+        private const val STATE_REQUEST_ID = "state_request_id"
+        private const val STATE_CAMERA_FILE = "state_camera_file"
+        private const val STATE_CAMERA_URI = "state_camera_uri"
         private const val INVALID_REQUEST_ID = -1L
 
         fun createIntent(context: Context, requestId: Long): Intent {

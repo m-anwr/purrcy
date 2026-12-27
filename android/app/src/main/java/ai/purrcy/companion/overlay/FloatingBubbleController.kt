@@ -10,6 +10,7 @@ import ai.purrcy.companion.bridge.NativeQrScanResult
 import ai.purrcy.companion.bridge.PurrcyBridgeDispatcher
 import ai.purrcy.companion.bridge.PurrcyWebMessageBridge
 import ai.purrcy.companion.pairing.PairingDeepLink
+import ai.purrcy.companion.service.PurrcyDeviceService
 import ai.purrcy.companion.webview.WebAssetPathHandler
 import ai.purrcy.companion.webview.WebViewFileChooser
 import android.annotation.SuppressLint
@@ -50,8 +51,17 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewAssetLoader
+import androidx.webkit.WebViewCompat
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -71,18 +81,17 @@ class FloatingBubbleController(
     private val stateMachine = FloatingBubbleStateMachine()
 
     private var bubbleView: FrameLayout? = null
-    private var bubbleParams: WindowManager.LayoutParams? = null
     private var badgeView: View? = null
 
     private var dismissView: FrameLayout? = null
-    private var dismissParams: WindowManager.LayoutParams? = null
     private var dismissCircle: TextView? = null
 
     private var expandedRoot: FrameLayout? = null
     private var expandedParams: WindowManager.LayoutParams? = null
     private var overlayWebView: WebView? = null
-    private var overlayWebMessageBridge: PurrcyWebMessageBridge? = null
+    private var overlayScope: CoroutineScope? = null
     private var hiddenForFilePicker: Boolean = false
+    private var lastReportedDismissed: Boolean = false
 
     val currentState: FloatingBubbleUiState
         get() = stateMachine.state
@@ -138,7 +147,10 @@ class FloatingBubbleController(
             ensureBubbleView()
             updateBadge(st.badge)
         }
-        onStateChanged(st)
+        if (st.temporarilyDismissed != lastReportedDismissed) {
+            lastReportedDismissed = st.temporarilyDismissed
+            onStateChanged(st)
+        }
     }
 
     // --- Collapsed Bubble ---
@@ -272,7 +284,9 @@ class FloatingBubbleController(
                         render()
                     } else if (wasDragging) {
                         val m = screenMetrics()
-                        if (isBubbleInDismissZone(params.x, params.y, sizePx, m)) {
+                        if (event.actionMasked == MotionEvent.ACTION_UP &&
+                            isBubbleInDismissZone(params.x, params.y, sizePx, m)
+                        ) {
                             stateMachine.dismissTemporarily()
                             render()
                         } else {
@@ -323,7 +337,6 @@ class FloatingBubbleController(
 
         if (added) {
             bubbleView = container
-            bubbleParams = params
             badgeView = badge
         }
     }
@@ -346,7 +359,6 @@ class FloatingBubbleController(
     private fun removeBubbleView() {
         val view = bubbleView ?: return
         bubbleView = null
-        bubbleParams = null
         badgeView = null
         runCatching { windowManager?.removeViewImmediate(view) }
     }
@@ -393,7 +405,6 @@ class FloatingBubbleController(
         }.getOrDefault(false)
         if (added) {
             dismissView = container
-            dismissParams = params
             dismissCircle = circle
         }
     }
@@ -412,14 +423,14 @@ class FloatingBubbleController(
     private fun removeDismissTarget() {
         val view = dismissView ?: return
         dismissView = null
-        dismissParams = null
         dismissCircle = null
         runCatching { windowManager?.removeViewImmediate(view) }
     }
 
     private fun isBubbleInDismissZone(x: Int, y: Int, bubbleSizePx: Int, m: ScreenMetrics): Boolean {
         val dismissCenterX = m.width / 2
-        val dismissCenterY = m.height - m.insetBottom - dp(DISMISS_BOTTOM_MARGIN_DP) - dp(DISMISS_TARGET_SIZE_DP) / 2
+        val containerHeight = dp(DISMISS_TARGET_SIZE_DP) + dp(24)
+        val dismissCenterY = m.height - m.insetBottom - dp(DISMISS_BOTTOM_MARGIN_DP) - containerHeight / 2
         return BubblePositionMath.isInDismissZone(
             bubbleCenterX = x + bubbleSizePx / 2,
             bubbleCenterY = y + bubbleSizePx / 2,
@@ -530,19 +541,36 @@ class FloatingBubbleController(
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
         )
 
-        val cardHeight = ((m.height - m.insetTop - m.insetBottom) * 0.84f).roundToInt()
-            .coerceAtLeast(dp(320))
+        val idleBottomMargin = (
+            m.insetBottom + ((m.height - m.insetTop - m.insetBottom) * 0.14f).roundToInt()
+            ).coerceAtLeast(m.insetBottom + dp(12))
         val cardParams = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            cardHeight,
+            ViewGroup.LayoutParams.MATCH_PARENT,
             Gravity.TOP or Gravity.CENTER_HORIZONTAL,
         ).apply {
             leftMargin = dp(10)
             rightMargin = dp(10)
             topMargin = m.insetTop + dp(12)
-            bottomMargin = m.insetBottom + dp(12)
+            bottomMargin = idleBottomMargin
         }
         root.addView(card, cardParams)
+
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val sys = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val lp = card.layoutParams as? FrameLayout.LayoutParams
+            if (lp != null) {
+                lp.topMargin = sys.top.coerceAtLeast(m.insetTop) + dp(12)
+                lp.bottomMargin = if (ime.bottom > 0) {
+                    ime.bottom + dp(8)
+                } else {
+                    idleBottomMargin.coerceAtLeast(sys.bottom + dp(12))
+                }
+                card.layoutParams = lp
+            }
+            insets
+        }
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -553,6 +581,7 @@ class FloatingBubbleController(
             PixelFormat.TRANSLUCENT,
         ).apply {
             dimAmount = 0.35f
+            @Suppress("DEPRECATION")
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
         }
 
@@ -590,14 +619,18 @@ class FloatingBubbleController(
             setSupportMultipleWindows(false)
         }
 
+        val childScope = CoroutineScope(SupervisorJob(scope.coroutineContext[Job]) + Dispatchers.Main.immediate)
+        overlayScope?.cancel()
+        overlayScope = childScope
+
         val dispatcher = PurrcyBridgeDispatcher(
             authRepository = app.authRepository,
             host = OverlayNativeBridgeHost(app),
         )
-        overlayWebMessageBridge = PurrcyWebMessageBridge(
+        PurrcyWebMessageBridge(
             dispatcher = dispatcher,
-            scope = scope,
-        ).also { it.attachTo(target) }
+            scope = childScope,
+        ).attachTo(target)
 
         target.webChromeClient = object : WebChromeClient() {
             override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean {
@@ -640,6 +673,18 @@ class FloatingBubbleController(
                         R.string.floating_bubble_picker_blocked_hint,
                         Toast.LENGTH_SHORT,
                     ).show()
+                } else {
+                    childScope.launch {
+                        delay(FILE_CHOOSER_LAUNCH_TIMEOUT_MS)
+                        if (!OverlayFileChooserBroker.shared.isPlanConsumed(requestId)) {
+                            OverlayFileChooserBroker.shared.cancel(requestId)
+                            Toast.makeText(
+                                themedContext,
+                                R.string.floating_bubble_picker_blocked_hint,
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    }
                 }
                 return true
             }
@@ -725,25 +770,30 @@ class FloatingBubbleController(
     }
 
     private fun removeExpandedOverlay() {
-        OverlayFileChooserBroker.shared.cancel()
+        val root = expandedRoot
+        expandedRoot = null
+        expandedParams = null
         hiddenForFilePicker = false
+        overlayScope?.cancel()
+        overlayScope = null
+        OverlayFileChooserBroker.shared.cancel()
         val webView = overlayWebView
         overlayWebView = null
-        overlayWebMessageBridge = null
         if (webView != null) {
             destroyWebView(webView)
         }
-        val root = expandedRoot ?: return
-        expandedRoot = null
-        expandedParams = null
-        runCatching { windowManager?.removeViewImmediate(root) }
+        if (root != null) {
+            runCatching { windowManager?.removeViewImmediate(root) }
+        }
     }
 
     private fun destroyWebView(webView: WebView) {
         runCatching {
+            WebViewCompat.removeWebMessageListener(webView, PurrcyBridgeDispatcher.JS_OBJECT_NAME)
+        }
+        runCatching {
             (webView.parent as? ViewGroup)?.removeView(webView)
             webView.stopLoading()
-            webView.loadUrl("about:blank")
             webView.onPause()
             webView.destroy()
         }
@@ -800,7 +850,10 @@ class FloatingBubbleController(
         private val onBackPressed: () -> Unit,
     ) : FrameLayout(context) {
         override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-            if (event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
+            if (event.keyCode == KeyEvent.KEYCODE_BACK &&
+                event.action == KeyEvent.ACTION_UP &&
+                !event.isCanceled
+            ) {
                 onBackPressed()
                 return true
             }
@@ -836,6 +889,10 @@ class FloatingBubbleController(
             app.companionPreferences.getDeviceToolSwitches()
         override suspend fun setDeviceToolSwitch(toolName: String, enabled: Boolean): Map<String, Boolean> =
             app.companionPreferences.setDeviceToolSwitch(toolName, enabled)
+
+        override fun onAuthStateChanged() {
+            PurrcyDeviceService.syncServiceState(app)
+        }
     }
 
     companion object {
@@ -847,5 +904,6 @@ class FloatingBubbleController(
         private const val DISMISS_TARGET_SIZE_DP = 56
         private const val DISMISS_BOTTOM_MARGIN_DP = 32
         private const val DISMISS_RADIUS_DP = 64
+        private const val FILE_CHOOSER_LAUNCH_TIMEOUT_MS = 2_000L
     }
 }

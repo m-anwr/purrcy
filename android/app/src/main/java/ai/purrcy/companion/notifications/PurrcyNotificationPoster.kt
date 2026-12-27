@@ -58,7 +58,7 @@ class PurrcyNotificationPoster(private val context: Context) {
             val showBubbleIntent = Intent(context, PurrcyDeviceService::class.java).apply {
                 action = PurrcyDeviceService.ACTION_SHOW_FLOATING_BUBBLE
             }
-            val showBubblePendingIntent = PendingIntent.getService(
+            val showBubblePendingIntent = PendingIntent.getForegroundService(
                 context,
                 1,
                 showBubbleIntent,

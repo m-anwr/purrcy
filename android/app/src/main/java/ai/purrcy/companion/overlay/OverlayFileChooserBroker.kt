@@ -58,6 +58,12 @@ class OverlayFileChooserBroker<U> {
         plan
     }
 
+    fun isPlanConsumed(requestId: Long): Boolean = synchronized(this) {
+        val current = active ?: return true
+        if (current.requestId != requestId) return true
+        current.plan == null
+    }
+
     fun complete(requestId: Long, uris: List<U>?) {
         val finished = synchronized(this) {
             val current = active ?: return

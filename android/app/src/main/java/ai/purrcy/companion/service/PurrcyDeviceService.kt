@@ -41,6 +41,7 @@ class PurrcyDeviceService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         PurrcyNotificationChannels.ensureCreated(this)
         notificationPoster = PurrcyNotificationPoster(this)
         val app = application as PurrcyApplication
@@ -76,33 +77,22 @@ class PurrcyDeviceService : Service() {
         }
 
         ensureConnectionStarted(app)
-        when (intent?.action) {
-            ACTION_SHOW_FLOATING_BUBBLE -> {
-                floatingBubbleController?.restoreFromNotification()
-                floatingBubbleController?.sync(
-                    serviceRunning = true,
-                    mainActivityForeground = isMainActivityForeground,
-                )
-            }
-            ACTION_SYNC_FLOATING_BUBBLE -> {
-                floatingBubbleController?.sync(
-                    serviceRunning = true,
-                    mainActivityForeground = isMainActivityForeground,
-                )
-            }
-            else -> {
-                floatingBubbleController?.sync(
-                    serviceRunning = true,
-                    mainActivityForeground = isMainActivityForeground,
-                )
-            }
+        if (intent?.action == ACTION_SHOW_FLOATING_BUBBLE) {
+            floatingBubbleController?.restoreFromNotification()
         }
+        floatingBubbleController?.sync(
+            serviceRunning = true,
+            mainActivityForeground = isMainActivityForeground,
+        )
         return START_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        if (activeInstance === this) {
+            activeInstance = null
+        }
         floatingBubbleController?.destroy()
         floatingBubbleController = null
         unregisterNetworkCallback()
@@ -229,6 +219,9 @@ class PurrcyDeviceService : Service() {
         @Volatile
         private var isMainActivityForeground: Boolean = false
 
+        @Volatile
+        private var activeInstance: PurrcyDeviceService? = null
+
         private val _connectionStatus = MutableStateFlow(DeviceConnectionStatus.DISCONNECTED)
         val connectionStatus: StateFlow<DeviceConnectionStatus> = _connectionStatus.asStateFlow()
 
@@ -237,11 +230,30 @@ class PurrcyDeviceService : Service() {
 
         fun setMainActivityForeground(context: Context, inForeground: Boolean) {
             isMainActivityForeground = inForeground
-            syncFloatingBubble(context)
+            val running = activeInstance
+            if (running != null) {
+                running.serviceScope.launch {
+                    running.floatingBubbleController?.sync(
+                        serviceRunning = true,
+                        mainActivityForeground = inForeground,
+                    )
+                }
+            }
         }
 
         fun syncFloatingBubble(context: Context) {
+            val running = activeInstance
+            if (running != null) {
+                running.serviceScope.launch {
+                    running.floatingBubbleController?.sync(
+                        serviceRunning = true,
+                        mainActivityForeground = isMainActivityForeground,
+                    )
+                }
+                return
+            }
             val app = context.applicationContext as? PurrcyApplication ?: return
+            if (!app.companionPreferences.floatingBubbleEnabled) return
             val syncEnabled = app.companionPreferences.backgroundSyncEnabled
             val paired = app.authRepository.loadCredentials() != null
             if (!syncEnabled || !paired) return
