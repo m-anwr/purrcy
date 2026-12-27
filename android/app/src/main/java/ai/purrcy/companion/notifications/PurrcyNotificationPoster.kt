@@ -3,6 +3,7 @@ package ai.purrcy.companion.notifications
 import ai.purrcy.companion.MainActivity
 import ai.purrcy.companion.R
 import ai.purrcy.companion.service.DeviceConnectionStatus
+import ai.purrcy.companion.service.PurrcyDeviceService
 import ai.purrcy.companion.wire.NotificationPayload
 import android.Manifest
 import android.annotation.SuppressLint
@@ -18,7 +19,10 @@ import androidx.core.content.ContextCompat
 
 class PurrcyNotificationPoster(private val context: Context) {
 
-    fun buildServiceNotification(status: DeviceConnectionStatus): Notification {
+    fun buildServiceNotification(
+        status: DeviceConnectionStatus,
+        showBubbleRestoreAction: Boolean = false,
+    ): Notification {
         val contentText = when (status) {
             DeviceConnectionStatus.CONNECTED ->
                 context.getString(R.string.service_status_connected)
@@ -40,8 +44,8 @@ class PurrcyNotificationPoster(private val context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        return NotificationCompat.Builder(context, NotificationChannels.CHANNEL_SERVICE)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+        val builder = NotificationCompat.Builder(context, NotificationChannels.CHANNEL_SERVICE)
+            .setSmallIcon(R.drawable.ic_stat_purrcy)
             .setContentTitle(context.getString(R.string.app_name))
             .setContentText(contentText)
             .setOngoing(true)
@@ -49,7 +53,25 @@ class PurrcyNotificationPoster(private val context: Context) {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setContentIntent(contentPendingIntent)
-            .build()
+
+        if (showBubbleRestoreAction) {
+            val showBubbleIntent = Intent(context, PurrcyDeviceService::class.java).apply {
+                action = PurrcyDeviceService.ACTION_SHOW_FLOATING_BUBBLE
+            }
+            val showBubblePendingIntent = PendingIntent.getService(
+                context,
+                1,
+                showBubbleIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(
+                0,
+                context.getString(R.string.notif_action_show_bubble),
+                showBubblePendingIntent,
+            )
+        }
+
+        return builder.build()
     }
 
     @SuppressLint("MissingPermission")
@@ -73,7 +95,7 @@ class PurrcyNotificationPoster(private val context: Context) {
         )
 
         val builder = NotificationCompat.Builder(context, mapped.channelId)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_purrcy)
             .setContentTitle(mapped.title)
             .setContentText(mapped.body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(mapped.body))

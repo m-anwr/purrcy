@@ -12,7 +12,10 @@ import ai.purrcy.companion.pairing.PairingDeepLink
 import ai.purrcy.companion.qr.QrScannerActivity
 import ai.purrcy.companion.service.PurrcyDeviceService
 import ai.purrcy.companion.settings.CompanionPreferences
+import ai.purrcy.companion.webview.FileChooserCoordinator
+import ai.purrcy.companion.webview.FileChooserPlan
 import ai.purrcy.companion.webview.WebAssetPathHandler
+import ai.purrcy.companion.webview.WebViewFileChooser
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
@@ -27,6 +30,7 @@ import android.provider.Settings
 import android.util.Log
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -42,13 +46,16 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.webkit.WebViewAssetLoader
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 class MainActivity : AppCompatActivity(), NativeBridgeHost {
 
@@ -59,6 +66,77 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
 
     private var pendingQrDeferred: CompletableDeferred<NativeQrScanResult>? = null
     private var pendingNotificationPermissionDeferred: CompletableDeferred<Boolean>? = null
+    private var pendingSaveFileDeferred: CompletableDeferred<Boolean>? = null
+    private var pendingSaveFileContent: String? = null
+    private val fileChooserCoordinator = FileChooserCoordinator<Uri>()
+    private var pendingCameraFile: File? = null
+
+    private val saveFileLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val deferred = pendingSaveFileDeferred
+        val content = pendingSaveFileContent
+        pendingSaveFileDeferred = null
+        pendingSaveFileContent = null
+        if (deferred == null) return@registerForActivityResult
+
+        val uri = if (result.resultCode == RESULT_OK) result.data?.data else null
+        if (uri == null || content == null) {
+            deferred.complete(false)
+            return@registerForActivityResult
+        }
+
+        lifecycleScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching {
+                    contentResolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(content.toByteArray(Charsets.UTF_8))
+                        stream.flush()
+                        true
+                    } ?: false
+                }.onFailure { err ->
+                    Log.e(TAG, "Failed to write exported file to $uri", err)
+                }.getOrDefault(false)
+            }
+            deferred.complete(saved)
+        }
+    }
+
+    private val filePickerLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        fileChooserCoordinator.completePickerResult(
+            resultOk = result.resultCode == RESULT_OK,
+            singleUri = result.data?.data,
+            clipUris = WebViewFileChooser.extractClipUris(result.data),
+        )
+    }
+
+    private val cameraCaptureLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val file = pendingCameraFile
+        pendingCameraFile = null
+        val ok = result.resultCode == RESULT_OK && file != null && file.exists() && file.length() > 0L
+        if (!ok) {
+            runCatching { file?.delete() }
+        }
+        fileChooserCoordinator.completeCameraResult(
+            resultOk = result.resultCode == RESULT_OK,
+            fileHasContent = ok,
+        )
+    }
+
+    private val cameraPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (!fileChooserCoordinator.hasPending) return@registerForActivityResult
+        if (granted) {
+            launchCameraCapture()
+        } else {
+            fileChooserCoordinator.cancel()
+        }
+    }
 
     private val qrScannerLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -146,6 +224,16 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
         webView.loadUrl(initialUrl)
     }
 
+    override fun onStart() {
+        super.onStart()
+        PurrcyDeviceService.setMainActivityForeground(this, true)
+    }
+
+    override fun onStop() {
+        PurrcyDeviceService.setMainActivityForeground(this, false)
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -161,6 +249,12 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
         pendingQrDeferred = null
         pendingNotificationPermissionDeferred?.complete(false)
         pendingNotificationPermissionDeferred = null
+        pendingSaveFileDeferred?.complete(false)
+        pendingSaveFileDeferred = null
+        pendingSaveFileContent = null
+        fileChooserCoordinator.cancel()
+        runCatching { pendingCameraFile?.delete() }
+        pendingCameraFile = null
         webView.destroy()
         super.onDestroy()
     }
@@ -203,6 +297,25 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
                     "JS [${consoleMessage.messageLevel()}] ${consoleMessage.sourceId()}:${consoleMessage.lineNumber()} ${consoleMessage.message()}",
                 )
                 return super.onConsoleMessage(consoleMessage)
+            }
+
+            override fun onShowFileChooser(
+                webView: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?,
+            ): Boolean {
+                if (filePathCallback == null) return false
+
+                fileChooserCoordinator.begin { uris ->
+                    filePathCallback.onReceiveValue(uris?.toTypedArray())
+                }
+
+                val spec = WebViewFileChooser.specFromParams(fileChooserParams)
+                when (val plan = WebViewFileChooser.plan(spec)) {
+                    FileChooserPlan.CameraCapture -> startCameraCaptureFlow()
+                    is FileChooserPlan.DocumentPicker -> launchDocumentPicker(plan)
+                }
+                return true
             }
         }
         target.webViewClient = object : WebViewClient() {
@@ -308,6 +421,82 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
         }
     }
 
+    private fun startCameraCaptureFlow() {
+        val granted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.CAMERA,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            launchCameraCapture()
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    private fun launchCameraCapture() {
+        val captureFile = runCatching {
+            WebViewFileChooser.createCameraCaptureFile(cacheDir)
+        }.onFailure { err ->
+            Log.e(TAG, "Failed to allocate temp file for camera capture", err)
+        }.getOrNull()
+
+        if (captureFile == null) {
+            launchDocumentPicker(
+                FileChooserPlan.DocumentPicker(
+                    primaryMimeType = "image/*",
+                    extraMimeTypes = emptyList(),
+                    allowMultiple = false,
+                ),
+            )
+            return
+        }
+
+        val outputUri = runCatching {
+            FileProvider.getUriForFile(this, "$packageName.fileprovider", captureFile)
+        }.onFailure { err ->
+            Log.e(TAG, "Failed to build FileProvider URI for camera capture", err)
+            runCatching { captureFile.delete() }
+        }.getOrNull()
+
+        if (outputUri == null) {
+            launchDocumentPicker(
+                FileChooserPlan.DocumentPicker(
+                    primaryMimeType = "image/*",
+                    extraMimeTypes = emptyList(),
+                    allowMultiple = false,
+                ),
+            )
+            return
+        }
+
+        pendingCameraFile = captureFile
+        fileChooserCoordinator.setPendingCameraOutput(outputUri)
+        try {
+            cameraCaptureLauncher.launch(WebViewFileChooser.buildCameraCaptureIntent(outputUri))
+        } catch (err: ActivityNotFoundException) {
+            Log.w(TAG, "No camera app available; falling back to image picker", err)
+            pendingCameraFile = null
+            runCatching { captureFile.delete() }
+            fileChooserCoordinator.setPendingCameraOutput(null)
+            launchDocumentPicker(
+                FileChooserPlan.DocumentPicker(
+                    primaryMimeType = "image/*",
+                    extraMimeTypes = emptyList(),
+                    allowMultiple = false,
+                ),
+            )
+        }
+    }
+
+    private fun launchDocumentPicker(plan: FileChooserPlan.DocumentPicker) {
+        try {
+            filePickerLauncher.launch(WebViewFileChooser.buildDocumentPickerIntent(plan))
+        } catch (err: ActivityNotFoundException) {
+            Log.e(TAG, "No file picker activity available", err)
+            fileChooserCoordinator.cancel()
+        }
+    }
+
     // --- NativeBridgeHost implementation ---
 
     override suspend fun scanQrCode(): NativeQrScanResult = withContext(Dispatchers.Main) {
@@ -338,6 +527,8 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
             notificationPermissionGranted = notifGranted,
             notificationListenerEnabled = listenerEnabled,
             batteryOptimizationIgnored = batteryIgnored,
+            floatingBubbleEnabled = companionPrefs.floatingBubbleEnabled,
+            overlayPermissionGranted = Settings.canDrawOverlays(this),
             isMiui = false,
         )
     }
@@ -346,6 +537,33 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
         companionPrefs.backgroundSyncEnabled = enabled
         PurrcyDeviceService.syncServiceState(this)
         return getCompanionStatus()
+    }
+
+    override suspend fun setFloatingBubbleEnabled(enabled: Boolean): CompanionStatusPayload {
+        companionPrefs.floatingBubbleEnabled = enabled
+        if (enabled && !Settings.canDrawOverlays(this)) {
+            openOverlayPermissionSettings()
+        }
+        PurrcyDeviceService.syncFloatingBubble(this)
+        return getCompanionStatus()
+    }
+
+    override suspend fun openOverlayPermissionSettings() = withContext(Dispatchers.Main) {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.fromParts("package", packageName, null),
+        )
+        runCatching { startActivity(intent) }.onFailure {
+            runCatching {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", packageName, null),
+                    ),
+                )
+            }
+        }
+        Unit
     }
 
     override fun onAuthStateChanged() {
@@ -426,6 +644,31 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
 
     override suspend fun setDeviceToolSwitch(toolName: String, enabled: Boolean): Map<String, Boolean> =
         companionPrefs.setDeviceToolSwitch(toolName, enabled)
+
+    override suspend fun saveTextFile(
+        filename: String,
+        mimeType: String,
+        content: String,
+    ): Boolean = withContext(Dispatchers.Main) {
+        pendingSaveFileDeferred?.complete(false)
+        val deferred = CompletableDeferred<Boolean>()
+        pendingSaveFileDeferred = deferred
+        pendingSaveFileContent = content
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = mimeType
+            putExtra(Intent.EXTRA_TITLE, filename)
+        }
+        try {
+            saveFileLauncher.launch(intent)
+        } catch (err: ActivityNotFoundException) {
+            Log.e(TAG, "No document saver activity available", err)
+            pendingSaveFileDeferred = null
+            pendingSaveFileContent = null
+            deferred.complete(false)
+        }
+        deferred.await()
+    }
 
     companion object {
         private const val TAG = "PurrcyWebView"

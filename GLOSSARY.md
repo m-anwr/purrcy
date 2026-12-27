@@ -1,6 +1,6 @@
 # Purrcy
 
-Personal companion AI running continuously on the user's primary Linux workstation and accessed from thin clients over encrypted tunnels.
+Personal companion AI running continuously on the user's primary Linux workstation and accessed from thin clients over local networks or encrypted tunnels.
 
 ## Language
 
@@ -113,7 +113,7 @@ A **Background Task** that executes a detached local shell command on the **Host
 _Avoid_: Background process, detached job, async command
 
 **Routine**:
-A named, scheduled, read-focused **Agent Task** that Purrcy runs unattended to check things the user cares about using only the tools and command prefixes pre-approved at its **Approval Gate**, never pausing for runtime approval. It stays silent unless it finds something worth reporting or the user asks for a report every run.
+A named, unattended **Agent Task**—triggered on a schedule or by a matching **Captured Notification**—that Purrcy runs using only the tools, command prefixes, and scoped actions (such as notification replies or **Reminders**) pre-approved at its **Approval Gate**, never pausing for runtime approval. It stays silent unless it finds something worth reporting or the user asks for a report every run.
 _Avoid_: Cron job, scheduled task, timer task
 
 **Reminder**:
@@ -187,6 +187,10 @@ _Avoid_: Task list, to-do panel, reminder modal
 **Mini-Apps Drawer**:
 The slide-over panel (a full-screen sheet on mobile) opened from the top bar in **Chat Mode** or **Companion Mode** to launch, pin, rename, delete, or iterate on **Mini-Apps** with Purrcy.
 _Avoid_: Apps menu, canvas drawer, widgets panel
+
+**Floating Bubble**:
+An opt-in Android system-wide draggable overlay icon that expands an in-place panel over the current app to interact with the **Timeline**, controlled as a **Device Setting**.
+_Avoid_: Chat head, floating icon, overlay widget
 
 **Device Setting**:
 A preference stored only on the current **Paired Device**—theme, **Chat Mode**/**Companion Mode** choice, and **Floating Status Stage** layout—applied immediately and never synced to the **Host Node**.

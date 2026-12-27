@@ -52,6 +52,8 @@ export interface CompanionStatus {
   notificationPermissionGranted: boolean
   notificationListenerEnabled: boolean
   batteryOptimizationIgnored: boolean
+  floatingBubbleEnabled?: boolean
+  overlayPermissionGranted?: boolean
   isMiui?: boolean
 }
 
@@ -242,6 +244,14 @@ export class NativeBridge {
     await this.call<unknown>('openBatterySettings')
   }
 
+  setFloatingBubbleEnabled(enabled: boolean): Promise<CompanionStatus> {
+    return this.call<CompanionStatus>('setFloatingBubbleEnabled', { enabled })
+  }
+
+  async openOverlayPermissionSettings(): Promise<void> {
+    await this.call<unknown>('openOverlayPermissionSettings')
+  }
+
   requestNotificationPermission(): Promise<{ granted: boolean }> {
     return this.call<{ granted: boolean }>(
       'requestNotificationPermission',
@@ -276,6 +286,15 @@ export class NativeBridge {
 
   setDeviceToolSwitch(toolName: string, enabled: boolean): Promise<DeviceToolSwitches> {
     return this.call<DeviceToolSwitches>('setDeviceToolSwitch', { toolName, enabled })
+  }
+
+  async saveTextFile(filename: string, content: string, mimeType = 'text/html'): Promise<boolean> {
+    const res = await this.call<{ saved?: boolean }>(
+      'saveTextFile',
+      { filename, mimeType, content },
+      INTERACTIVE_TIMEOUT_MS,
+    )
+    return Boolean(res?.saved)
   }
 
   dispose(): void {

@@ -71,6 +71,8 @@ function createMockBridge(overrides: Partial<CompanionStatus> = {}) {
     notificationPermissionGranted: false,
     notificationListenerEnabled: false,
     batteryOptimizationIgnored: false,
+    floatingBubbleEnabled: false,
+    overlayPermissionGranted: false,
     isMiui: true,
     ...overrides,
   }
@@ -92,6 +94,11 @@ function createMockBridge(overrides: Partial<CompanionStatus> = {}) {
       return { ...status }
     }),
     openBatterySettings: vi.fn(async () => {}),
+    setFloatingBubbleEnabled: vi.fn(async (enabled: boolean) => {
+      status = { ...status, floatingBubbleEnabled: enabled }
+      return { ...status }
+    }),
+    openOverlayPermissionSettings: vi.fn(async () => {}),
     requestNotificationPermission: vi.fn(async () => {
       status = { ...status, notificationPermissionGranted: true }
       return { granted: true }
@@ -182,6 +189,26 @@ describe('AndroidCompanionCard', () => {
     await flushPromises()
 
     expect(bridge.setDeviceToolSwitch).toHaveBeenCalledWith('android_set_alarm', false)
+  })
+
+  it('toggles Floating Bubble and opens Android overlay permission settings', async () => {
+    const bridge = createMockBridge({
+      floatingBubbleEnabled: false,
+      overlayPermissionGranted: false,
+    })
+    const wrapper = mount(AndroidCompanionCard, {
+      props: { bridge },
+      global: { stubs: STUBS },
+    })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="android-floating-bubble-toggle"]').trigger('click')
+    await flushPromises()
+    expect(bridge.setFloatingBubbleEnabled).toHaveBeenCalledWith(true)
+
+    await wrapper.get('[data-testid="android-overlay-permission-settings"]').trigger('click')
+    await flushPromises()
+    expect(bridge.openOverlayPermissionSettings).toHaveBeenCalledTimes(1)
   })
 })
 

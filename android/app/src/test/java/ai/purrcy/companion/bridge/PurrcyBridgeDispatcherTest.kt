@@ -34,6 +34,9 @@ private class FakeBridgeSecureStore : SecureStore {
 
 private class FakeNativeBridgeHost : NativeBridgeHost {
     var backgroundSync = true
+    var floatingBubble = false
+    var overlayPermission = false
+    var openedOverlaySettings = false
     var allowlist = listOf("org.telegram.messenger")
     var switches = mutableMapOf("android_device_status" to true, "android_open_url" to true)
     var qrResult = NativeQrScanResult(
@@ -51,12 +54,23 @@ private class FakeNativeBridgeHost : NativeBridgeHost {
         notificationPermissionGranted = true,
         notificationListenerEnabled = false,
         batteryOptimizationIgnored = true,
+        floatingBubbleEnabled = floatingBubble,
+        overlayPermissionGranted = overlayPermission,
         isMiui = false,
     )
 
     override suspend fun setBackgroundSync(enabled: Boolean): CompanionStatusPayload {
         backgroundSync = enabled
         return getCompanionStatus()
+    }
+
+    override suspend fun setFloatingBubbleEnabled(enabled: Boolean): CompanionStatusPayload {
+        floatingBubble = enabled
+        return getCompanionStatus()
+    }
+
+    override suspend fun openOverlayPermissionSettings() {
+        openedOverlaySettings = true
     }
 
     override suspend fun openBatterySettings() = Unit
@@ -80,6 +94,12 @@ private class FakeNativeBridgeHost : NativeBridgeHost {
     override suspend fun setDeviceToolSwitch(toolName: String, enabled: Boolean): Map<String, Boolean> {
         switches[toolName] = enabled
         return switches.toMap()
+    }
+
+    var lastSavedFile: Triple<String, String, String>? = null
+    override suspend fun saveTextFile(filename: String, mimeType: String, content: String): Boolean {
+        lastSavedFile = Triple(filename, mimeType, content)
+        return true
     }
 }
 
@@ -179,5 +199,59 @@ class PurrcyBridgeDispatcherTest {
         val unknownJson = Json.parseToJsonElement(unknownResp!!).jsonObject
         assertFalse(unknownJson["ok"]!!.jsonPrimitive.boolean)
         assertEquals("404", unknownJson["status"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `saveTextFile delegates to host and validates required params`() = runTest {
+        val okResp = dispatcher.handleMessage(
+            rawMessage = """{"id":"nb_5","method":"saveTextFile","params":{"filename":"german-quiz.html","mimeType":"text/html","content":"<html>hi</html>"}}""",
+            sourceOrigin = PurrcyBridgeDispatcher.ALLOWED_ORIGIN,
+            isMainFrame = true,
+        )
+        val okJson = Json.parseToJsonElement(okResp!!).jsonObject
+        assertTrue(okJson["ok"]!!.jsonPrimitive.boolean)
+        assertTrue(okJson["result"]!!.jsonObject["saved"]!!.jsonPrimitive.boolean)
+        assertEquals(
+            Triple("german-quiz.html", "text/html", "<html>hi</html>"),
+            host.lastSavedFile,
+        )
+
+        val badResp = dispatcher.handleMessage(
+            rawMessage = """{"id":"nb_6","method":"saveTextFile","params":{"filename":"only-name.html"}}""",
+            sourceOrigin = PurrcyBridgeDispatcher.ALLOWED_ORIGIN,
+            isMainFrame = true,
+        )
+        val badJson = Json.parseToJsonElement(badResp!!).jsonObject
+        assertFalse(badJson["ok"]!!.jsonPrimitive.boolean)
+        assertEquals("400", badJson["status"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `floating bubble bridge methods report status, toggle preference, and open overlay settings`() = runTest {
+        val initialResp = dispatcher.handleMessage(
+            rawMessage = """{"id":"nb_7","method":"getCompanionStatus"}""",
+            sourceOrigin = PurrcyBridgeDispatcher.ALLOWED_ORIGIN,
+            isMainFrame = true,
+        )
+        val initialResult = Json.parseToJsonElement(initialResp!!).jsonObject["result"]!!.jsonObject
+        assertFalse(initialResult["floatingBubbleEnabled"]!!.jsonPrimitive.boolean)
+        assertFalse(initialResult["overlayPermissionGranted"]!!.jsonPrimitive.boolean)
+
+        val enableResp = dispatcher.handleMessage(
+            rawMessage = """{"id":"nb_8","method":"setFloatingBubbleEnabled","params":{"enabled":true}}""",
+            sourceOrigin = PurrcyBridgeDispatcher.ALLOWED_ORIGIN,
+            isMainFrame = true,
+        )
+        val enableJson = Json.parseToJsonElement(enableResp!!).jsonObject
+        assertTrue(enableJson["ok"]!!.jsonPrimitive.boolean)
+        assertTrue(enableJson["result"]!!.jsonObject["floatingBubbleEnabled"]!!.jsonPrimitive.boolean)
+
+        val permResp = dispatcher.handleMessage(
+            rawMessage = """{"id":"nb_9","method":"openOverlayPermissionSettings"}""",
+            sourceOrigin = PurrcyBridgeDispatcher.ALLOWED_ORIGIN,
+            isMainFrame = true,
+        )
+        assertTrue(Json.parseToJsonElement(permResp!!).jsonObject["ok"]!!.jsonPrimitive.boolean)
+        assertTrue(host.openedOverlaySettings)
     }
 }

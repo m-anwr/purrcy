@@ -41,6 +41,8 @@ data class CompanionStatusPayload(
     val notificationPermissionGranted: Boolean,
     val notificationListenerEnabled: Boolean,
     val batteryOptimizationIgnored: Boolean,
+    val floatingBubbleEnabled: Boolean = false,
+    val overlayPermissionGranted: Boolean = false,
     val isMiui: Boolean = false,
 )
 
@@ -58,6 +60,8 @@ interface NativeBridgeHost {
     suspend fun getCompanionStatus(): CompanionStatusPayload
     suspend fun setBackgroundSync(enabled: Boolean): CompanionStatusPayload
     suspend fun openBatterySettings()
+    suspend fun setFloatingBubbleEnabled(enabled: Boolean): CompanionStatusPayload = getCompanionStatus()
+    suspend fun openOverlayPermissionSettings() {}
     suspend fun requestNotificationPermission(): Boolean
     suspend fun openNotificationChannels()
     suspend fun openNotificationListenerSettings()
@@ -66,6 +70,7 @@ interface NativeBridgeHost {
     suspend fun setNotificationAllowlist(packages: List<String>): List<String>
     suspend fun getDeviceToolSwitches(): Map<String, Boolean>
     suspend fun setDeviceToolSwitch(toolName: String, enabled: Boolean): Map<String, Boolean>
+    suspend fun saveTextFile(filename: String, mimeType: String, content: String): Boolean = false
     fun onAuthStateChanged() {}
 }
 
@@ -153,6 +158,18 @@ class PurrcyBridgeDispatcher(
                     host.openBatterySettings()
                     JsonNull
                 }
+                "setFloatingBubbleEnabled" -> {
+                    val enabled = params?.get("enabled")?.jsonPrimitive?.booleanOrNull
+                        ?: throw IllegalArgumentException("Missing 'enabled' boolean parameter")
+                    json.encodeToJsonElement(
+                        CompanionStatusPayload.serializer(),
+                        host.setFloatingBubbleEnabled(enabled),
+                    )
+                }
+                "openOverlayPermissionSettings" -> {
+                    host.openOverlayPermissionSettings()
+                    JsonNull
+                }
                 "requestNotificationPermission" -> buildJsonObject {
                     put("granted", host.requestNotificationPermission())
                 }
@@ -179,6 +196,19 @@ class PurrcyBridgeDispatcher(
                     val enabled = params["enabled"]?.jsonPrimitive?.booleanOrNull
                         ?: throw IllegalArgumentException("Missing 'enabled' boolean parameter")
                     json.encodeToJsonElement(host.setDeviceToolSwitch(toolName, enabled))
+                }
+                "saveTextFile" -> {
+                    val filename = params?.get("filename")?.jsonPrimitive?.content?.trim()
+                        ?.takeIf(String::isNotEmpty)
+                        ?: throw IllegalArgumentException("Missing 'filename' parameter")
+                    val mimeType = params["mimeType"]?.jsonPrimitive?.content?.trim()
+                        ?.takeIf(String::isNotEmpty)
+                        ?: "text/html"
+                    val content = params["content"]?.jsonPrimitive?.content
+                        ?: throw IllegalArgumentException("Missing 'content' parameter")
+                    buildJsonObject {
+                        put("saved", host.saveTextFile(filename, mimeType, content))
+                    }
                 }
                 else -> return encodeError(id, "Unknown bridge method: $method", status = 404)
             }

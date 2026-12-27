@@ -21,6 +21,7 @@ import {
   retryPendingPushRegistration,
 } from '~/utils/pushNotifications'
 import { getNativeBridge } from '~/utils/nativeBridge'
+import { isOverlayModeQuery, resolveEffectiveAppMode } from '~/utils/overlayMode'
 import { canUseServiceWorkerPush } from '~/utils/pwaGuard'
 import { canMoveTurnToBackground, getInspectableAssistantSeqs } from '~/utils/timeline'
 import type {
@@ -60,6 +61,10 @@ const isWideViewport = ref(false)
 const companionComposerRef = ref<InstanceType<typeof MessageComposer> | null>(null)
 const chatComposerRef = ref<InstanceType<typeof MessageComposer> | null>(null)
 const route = useRoute()
+const isOverlayMode = computed(() =>
+  isOverlayModeQuery(route.query as Record<string, string | null | undefined | Array<string | null | undefined>>),
+)
+const effectiveAppMode = computed(() => resolveEffectiveAppMode(appMode.value, isOverlayMode.value))
 
 const {
   pinnedApps: pinnedMiniApps,
@@ -772,7 +777,7 @@ const effectiveActiveBackgroundTasks = computed(() =>
       @dismiss="dismissReminderAlert"
     />
     <CompanionView
-      v-if="appMode === 'companion'"
+      v-if="effectiveAppMode === 'companion'"
       class="min-h-0 flex-1"
       :paired="Boolean(pairedDevice)"
       :connection-status="connectionStatus"
@@ -838,6 +843,7 @@ const effectiveActiveBackgroundTasks = computed(() =>
     <template v-else>
     <!-- Top bar -->
     <header
+      v-if="!isOverlayMode"
       class="flex shrink-0 items-center justify-between gap-2 border-b border-default/80 bg-default/90 px-3 py-3 backdrop-blur-md"
       style="padding-top: max(0.75rem, env(safe-area-inset-top))"
     >
@@ -902,13 +908,6 @@ const effectiveActiveBackgroundTasks = computed(() =>
             name="i-lucide-layout-grid"
             class="size-5"
           />
-          <span
-            v-if="pinnedMiniApps.length > 0"
-            data-testid="chat-mini-apps-badge"
-            class="absolute -top-0.5 -right-0.5 flex min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold leading-4 text-inverted"
-          >
-            {{ pinnedMiniApps.length }}
-          </span>
         </button>
         <button
           type="button"
@@ -1148,8 +1147,9 @@ const effectiveActiveBackgroundTasks = computed(() =>
     />
 
     <!-- Overlay Settings & Turn Trace drawers (keep live Timeline & WebSocket mounted) -->
-    <SettingsDrawer v-model:open="settingsOpen" v-model:tab="settingsTab" />
+    <SettingsDrawer v-if="!isOverlayMode" v-model:open="settingsOpen" v-model:tab="settingsTab" />
     <RemindersDrawer
+      v-if="!isOverlayMode"
       v-model:open="remindersDrawerOpen"
       :open-reminders="openReminders"
       :recent-completed="recentCompletedReminders"
@@ -1166,6 +1166,7 @@ const effectiveActiveBackgroundTasks = computed(() =>
       @refresh="() => void refreshReminders()"
     />
     <MiniAppsDrawer
+      v-if="!isOverlayMode"
       v-model:open="miniAppsDrawerOpen"
       :pinned-apps="pinnedMiniApps"
       :unpinned-apps="unpinnedMiniApps"

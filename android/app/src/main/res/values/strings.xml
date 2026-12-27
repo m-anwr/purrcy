@@ -22,4 +22,10 @@
 
     <string name="notif_action_done">Done</string>
     <string name="notif_action_snooze">Snooze 15m</string>
+    <string name="notif_action_show_bubble">Show bubble</string>
+
+    <string name="floating_bubble_cd">Open Purrcy Floating Bubble</string>
+    <string name="floating_bubble_open_full_app">Full app</string>
+    <string name="floating_bubble_collapse_cd">Collapse Floating Bubble</string>
+    <string name="floating_bubble_picker_blocked_hint">Allow background pop-ups or tap Full app to attach files.</string>
 </resources>

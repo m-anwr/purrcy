@@ -134,6 +134,22 @@ async function handleOpenBatterySettings(): Promise<void> {
   await runBridgeAction('Unable to open battery settings.', (bridge) => bridge.openBatterySettings())
 }
 
+async function toggleFloatingBubble(enabled: boolean): Promise<void> {
+  await runBridgeAction(
+    'Unable to update Floating Bubble.',
+    async (bridge) => {
+      status.value = await bridge.setFloatingBubbleEnabled(enabled)
+    },
+    { trackBusy: true },
+  )
+}
+
+async function handleOpenOverlayPermissionSettings(): Promise<void> {
+  await runBridgeAction('Unable to open overlay permission settings.', (bridge) =>
+    bridge.openOverlayPermissionSettings(),
+  )
+}
+
 async function handleRequestNotifications(): Promise<void> {
   await runBridgeAction(
     'Unable to request notification permission.',
@@ -189,37 +205,40 @@ onMounted(() => {
   <UCard
     variant="subtle"
     data-testid="android-companion-card"
-    :ui="{ header: 'flex items-center justify-between gap-2 p-4', body: 'space-y-4 p-4 pt-0' }"
+    :ui="{ body: 'space-y-5' }"
   >
     <template #header>
-      <div class="flex items-center gap-2">
-        <UIcon
-          name="i-lucide-smartphone"
-          class="size-4 text-muted"
-        />
-        <h3 class="text-sm font-semibold text-highlighted">
-          Android Companion
-        </h3>
-        <UBadge
-          v-if="status"
-          :color="connectionBadge.color"
-          variant="subtle"
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <UIcon
+            name="i-lucide-smartphone"
+            class="size-4 text-muted"
+          />
+          <h3 class="text-sm font-semibold text-highlighted">
+            Android Companion
+          </h3>
+          <UBadge
+            v-if="status"
+            :color="connectionBadge.color"
+            variant="subtle"
+            size="xs"
+            data-testid="android-connection-status"
+          >
+            {{ connectionBadge.label }}
+          </UBadge>
+        </div>
+        <UButton
           size="xs"
-          data-testid="android-connection-status"
+          color="neutral"
+          variant="soft"
+          icon="i-lucide-refresh-cw"
+          :loading="loading"
+          data-testid="android-companion-refresh"
+          @click="loadAll"
         >
-          {{ connectionBadge.label }}
-        </UBadge>
+          Refresh
+        </UButton>
       </div>
-      <UButton
-        size="xs"
-        color="neutral"
-        variant="soft"
-        :loading="loading"
-        data-testid="android-companion-refresh"
-        @click="loadAll"
-      >
-        Refresh
-      </UButton>
     </template>
 
     <UAlert
@@ -239,13 +258,13 @@ onMounted(() => {
 
     <template v-else-if="status">
       <!-- Background Sync & Battery Optimization -->
-      <div class="space-y-3 rounded-lg border border-default bg-default/60 p-3">
-        <div class="flex items-center justify-between gap-3">
+      <div class="space-y-4">
+        <div class="flex items-center justify-between gap-4">
           <div class="min-w-0">
-            <p class="text-xs font-medium text-default">
+            <p class="text-sm font-medium text-highlighted">
               Background Sync
             </p>
-            <p class="mt-0.5 text-xs text-muted">
+            <p class="text-xs text-muted">
               Keep the Foreground Service connected for native notifications and Device Tools.
             </p>
           </div>
@@ -258,9 +277,9 @@ onMounted(() => {
           />
         </div>
 
-        <div class="flex flex-wrap items-center justify-between gap-2 border-t border-default/70 pt-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="min-w-0">
-            <p class="text-xs font-medium text-default">
+            <p class="text-sm font-medium text-highlighted">
               {{ status.isMiui ? 'MIUI / Battery Optimization' : 'Battery Optimization' }}
             </p>
             <p class="text-xs text-muted">
@@ -277,13 +296,62 @@ onMounted(() => {
             Battery settings
           </UButton>
         </div>
+
+        <div class="space-y-2">
+          <div class="flex items-center justify-between gap-4">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <p class="text-sm font-medium text-highlighted">
+                  Floating Bubble
+                </p>
+                <UBadge
+                  v-if="status.floatingBubbleEnabled && !status.overlayPermissionGranted"
+                  color="warning"
+                  variant="subtle"
+                  size="xs"
+                >
+                  Permission needed
+                </UBadge>
+              </div>
+              <p class="text-xs text-muted">
+                Show a draggable floating bubble over other apps for quick Timeline replies.
+              </p>
+            </div>
+            <USwitch
+              :model-value="Boolean(status.floatingBubbleEnabled)"
+              :disabled="busy"
+              aria-label="Floating Bubble"
+              data-testid="android-floating-bubble-toggle"
+              @update:model-value="toggleFloatingBubble"
+            />
+          </div>
+          <div
+            v-if="!status.overlayPermissionGranted"
+            class="flex flex-wrap items-center justify-between gap-2"
+          >
+            <p class="text-xs text-muted">
+              Allow “Display over other apps” so the Floating Bubble can appear over other apps.
+            </p>
+            <UButton
+              size="xs"
+              color="neutral"
+              variant="soft"
+              data-testid="android-overlay-permission-settings"
+              @click="handleOpenOverlayPermissionSettings"
+            >
+              Overlay permission
+            </UButton>
+          </div>
+        </div>
       </div>
 
+      <USeparator />
+
       <!-- Notification & Listener Permissions -->
-      <div class="space-y-2.5 rounded-lg border border-default bg-default/60 p-3">
+      <div class="space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2">
-            <span class="text-xs font-medium text-default">Notifications</span>
+            <span class="text-sm font-medium text-highlighted">Notifications</span>
             <UBadge
               :color="status.notificationPermissionGranted ? 'success' : 'warning'"
               variant="subtle"
@@ -315,9 +383,9 @@ onMounted(() => {
           </div>
         </div>
 
-        <div class="flex flex-wrap items-center justify-between gap-2 border-t border-default/70 pt-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2">
-            <span class="text-xs font-medium text-default">Notification Listener</span>
+            <span class="text-sm font-medium text-highlighted">Notification Listener</span>
             <UBadge
               :color="status.notificationListenerEnabled ? 'success' : 'neutral'"
               variant="subtle"
@@ -338,8 +406,10 @@ onMounted(() => {
         </div>
       </div>
 
+      <USeparator />
+
       <!-- Per-App Notification Allowlist -->
-      <div class="space-y-2.5 border-t border-default pt-3">
+      <div class="space-y-3">
         <div>
           <h4 class="text-xs font-semibold text-highlighted">
             Captured Notification Allowlist ({{ allowlist.length }} selected)
@@ -351,7 +421,8 @@ onMounted(() => {
 
         <UInput
           v-model="appSearch"
-          size="xs"
+          size="sm"
+          icon="i-lucide-search"
           placeholder="Search installed apps…"
           aria-label="Search installed apps"
           class="w-full"
@@ -360,16 +431,16 @@ onMounted(() => {
 
         <ul
           v-if="filteredApps.length > 0"
-          class="max-h-48 space-y-1.5 overflow-y-auto pr-1"
+          class="max-h-48 divide-y divide-default overflow-y-auto rounded-lg border border-default bg-default"
         >
           <li
             v-for="app in filteredApps"
             :key="app.packageName"
-            class="flex items-center justify-between gap-2 rounded-md border border-default bg-default px-2.5 py-1.5"
+            class="flex items-center justify-between gap-2 px-3 py-2"
             :data-testid="`android-app-row-${app.packageName}`"
           >
             <div class="min-w-0">
-              <p class="truncate text-xs font-medium text-default">
+              <p class="truncate text-xs font-medium text-highlighted">
                 {{ app.label }}
               </p>
               <p class="truncate font-mono text-[11px] text-muted">
@@ -393,8 +464,10 @@ onMounted(() => {
         </p>
       </div>
 
+      <USeparator />
+
       <!-- Per-Tool Local Kill-Switches -->
-      <div class="space-y-2.5 border-t border-default pt-3">
+      <div class="space-y-3">
         <div>
           <h4 class="text-xs font-semibold text-highlighted">
             Device Tool Kill-Switches
@@ -406,15 +479,15 @@ onMounted(() => {
 
         <ul
           v-if="toolEntries.length > 0"
-          class="space-y-1.5"
+          class="divide-y divide-default overflow-hidden rounded-lg border border-default bg-default"
         >
           <li
             v-for="tool in toolEntries"
             :key="tool.name"
-            class="flex items-center justify-between gap-2 rounded-md border border-default bg-default px-2.5 py-1.5"
+            class="flex items-center justify-between gap-2 px-3 py-2"
           >
             <div class="min-w-0">
-              <p class="truncate text-xs font-medium text-default">
+              <p class="truncate text-xs font-medium text-highlighted">
                 {{ tool.label }}
               </p>
               <p class="truncate font-mono text-[11px] text-muted">

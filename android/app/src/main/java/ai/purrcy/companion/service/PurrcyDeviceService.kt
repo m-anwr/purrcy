@@ -4,6 +4,7 @@ import ai.purrcy.companion.PurrcyApplication
 import ai.purrcy.companion.notifications.NotificationChannels
 import ai.purrcy.companion.notifications.PurrcyNotificationChannels
 import ai.purrcy.companion.notifications.PurrcyNotificationPoster
+import ai.purrcy.companion.overlay.FloatingBubbleController
 import android.annotation.SuppressLint
 import android.app.Service
 import android.content.Context
@@ -33,6 +34,7 @@ class PurrcyDeviceService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var notificationPoster: PurrcyNotificationPoster
+    private var floatingBubbleController: FloatingBubbleController? = null
     private var connection: DeviceServiceConnection? = null
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -41,6 +43,15 @@ class PurrcyDeviceService : Service() {
         super.onCreate()
         PurrcyNotificationChannels.ensureCreated(this)
         notificationPoster = PurrcyNotificationPoster(this)
+        val app = application as PurrcyApplication
+        floatingBubbleController = FloatingBubbleController(
+            serviceContext = this,
+            app = app,
+            scope = serviceScope,
+            onStateChanged = {
+                updateServiceNotification(_connectionStatus.value)
+            },
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -58,18 +69,42 @@ class PurrcyDeviceService : Service() {
 
         if (!syncEnabled || app.authRepository.loadCredentials() == null) {
             _connectionStatus.value = stoppedStatus(paused = !syncEnabled)
+            floatingBubbleController?.sync(serviceRunning = false, mainActivityForeground = isMainActivityForeground)
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
 
         ensureConnectionStarted(app)
+        when (intent?.action) {
+            ACTION_SHOW_FLOATING_BUBBLE -> {
+                floatingBubbleController?.restoreFromNotification()
+                floatingBubbleController?.sync(
+                    serviceRunning = true,
+                    mainActivityForeground = isMainActivityForeground,
+                )
+            }
+            ACTION_SYNC_FLOATING_BUBBLE -> {
+                floatingBubbleController?.sync(
+                    serviceRunning = true,
+                    mainActivityForeground = isMainActivityForeground,
+                )
+            }
+            else -> {
+                floatingBubbleController?.sync(
+                    serviceRunning = true,
+                    mainActivityForeground = isMainActivityForeground,
+                )
+            }
+        }
         return START_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        floatingBubbleController?.destroy()
+        floatingBubbleController = null
         unregisterNetworkCallback()
         val app = application as? PurrcyApplication
         val paused = app?.companionPreferences?.backgroundSyncEnabled == false
@@ -88,6 +123,9 @@ class PurrcyDeviceService : Service() {
             httpClient = app.httpClient,
             onNotification = { payload ->
                 notificationPoster.post(payload)
+                serviceScope.launch {
+                    floatingBubbleController?.onNotificationReceived(payload.source)
+                }
             },
             onDeviceToolCall = { call ->
                 app.deviceToolExecutor.execute(call)
@@ -117,8 +155,17 @@ class PurrcyDeviceService : Service() {
         registerNetworkCallback(conn)
     }
 
+    private fun shouldShowBubbleRestoreAction(): Boolean {
+        val app = application as? PurrcyApplication ?: return false
+        val st = floatingBubbleController?.currentState ?: return false
+        return app.companionPreferences.floatingBubbleEnabled && st.temporarilyDismissed
+    }
+
     private fun promoteToForeground(status: DeviceConnectionStatus) {
-        val notification = notificationPoster.buildServiceNotification(status)
+        val notification = notificationPoster.buildServiceNotification(
+            status = status,
+            showBubbleRestoreAction = shouldShowBubbleRestoreAction(),
+        )
         val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING
         } else {
@@ -137,7 +184,10 @@ class PurrcyDeviceService : Service() {
         runCatching {
             NotificationManagerCompat.from(this).notify(
                 NotificationChannels.FOREGROUND_SERVICE_NOTIFICATION_ID,
-                notificationPoster.buildServiceNotification(status),
+                notificationPoster.buildServiceNotification(
+                    status = status,
+                    showBubbleRestoreAction = shouldShowBubbleRestoreAction(),
+                ),
             )
         }
     }
@@ -173,12 +223,33 @@ class PurrcyDeviceService : Service() {
 
     companion object {
         const val ACTION_START = "ai.purrcy.companion.service.START"
+        const val ACTION_SYNC_FLOATING_BUBBLE = "ai.purrcy.companion.service.SYNC_FLOATING_BUBBLE"
+        const val ACTION_SHOW_FLOATING_BUBBLE = "ai.purrcy.companion.service.SHOW_FLOATING_BUBBLE"
+
+        @Volatile
+        private var isMainActivityForeground: Boolean = false
 
         private val _connectionStatus = MutableStateFlow(DeviceConnectionStatus.DISCONNECTED)
         val connectionStatus: StateFlow<DeviceConnectionStatus> = _connectionStatus.asStateFlow()
 
         private fun stoppedStatus(paused: Boolean): DeviceConnectionStatus =
             if (paused) DeviceConnectionStatus.PAUSED else DeviceConnectionStatus.DISCONNECTED
+
+        fun setMainActivityForeground(context: Context, inForeground: Boolean) {
+            isMainActivityForeground = inForeground
+            syncFloatingBubble(context)
+        }
+
+        fun syncFloatingBubble(context: Context) {
+            val app = context.applicationContext as? PurrcyApplication ?: return
+            val syncEnabled = app.companionPreferences.backgroundSyncEnabled
+            val paired = app.authRepository.loadCredentials() != null
+            if (!syncEnabled || !paired) return
+            val intent = Intent(app, PurrcyDeviceService::class.java).apply {
+                action = ACTION_SYNC_FLOATING_BUBBLE
+            }
+            runCatching { ContextCompat.startForegroundService(app, intent) }
+        }
 
         /**
          * Starts [PurrcyDeviceService] when paired and Background Sync is enabled; otherwise
