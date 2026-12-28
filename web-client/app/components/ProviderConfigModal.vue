@@ -75,15 +75,30 @@ watch(
   { immediate: true },
 )
 
-function handleTypeChange(event: Event): void {
-  const nextType = (event.target as HTMLSelectElement).value as ProviderType
-  selectedType.value = nextType
+const providerTypeItems = computed(() =>
+  props.providerTypes.map((pt) => ({
+    label: pt.name,
+    value: pt.id,
+  })),
+)
+
+function handleTypeChange(nextType: string): void {
+  const typed = nextType as ProviderType
+  selectedType.value = typed
   if (!nameTouched.value) {
-    instanceName.value = suggestInstanceName(nextType)
+    instanceName.value = suggestInstanceName(typed)
   }
-  const info = props.providerTypes.find((t) => t.id === nextType)
+  const info = props.providerTypes.find((t) => t.id === typed)
   baseUrl.value = info?.default_base_url ?? ''
   feedback.value = null
+}
+
+function handleOpenChange(nextOpen: boolean): void {
+  if (!nextOpen) {
+    close()
+    return
+  }
+  emit('update:open', true)
 }
 
 function close(): void {
@@ -157,156 +172,113 @@ async function handleSubmit(): Promise<void> {
 </script>
 
 <template>
-  <div
-    v-if="open"
-    role="dialog"
-    aria-modal="true"
-    data-testid="provider-config-modal"
-    class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-    @keydown.esc.stop.prevent="close"
+  <UModal
+    :open="open"
+    :title="editingProvider ? 'Edit provider' : 'Configure provider'"
+    description="API keys are write-only and stored securely in the Host Node's SecretStore."
+    @update:open="handleOpenChange"
   >
-    <div class="w-full max-w-md space-y-4 rounded-2xl border border-default bg-default p-5 shadow-2xl">
-      <div class="flex items-start justify-between gap-3">
-        <div>
-          <h3 class="text-base font-semibold text-highlighted">
-            {{ editingProvider ? 'Edit provider' : 'Configure provider' }}
-          </h3>
-          <p class="mt-0.5 text-xs text-muted">
-            API keys are write-only and stored securely in the Host Node's SecretStore.
-          </p>
-        </div>
-        <button
-          type="button"
-          class="rounded-lg px-2 py-1 text-sm text-muted hover:bg-elevated hover:text-highlighted"
-          @click="close"
-        >
-          ×
-        </button>
-      </div>
-
+    <template #body>
       <form
-        class="space-y-3.5"
+        data-testid="provider-config-modal"
+        class="space-y-4"
         @submit.prevent="handleSubmit"
       >
-        <div class="space-y-1">
-          <label class="block text-xs font-medium text-default">
-            Provider
-          </label>
-          <select
-            :value="selectedType"
+        <UFormField label="Provider">
+          <USelect
+            :model-value="selectedType"
+            :items="providerTypeItems"
             :disabled="Boolean(editingProvider)"
             data-testid="modal-provider-type-select"
-            class="w-full rounded-lg border border-accented bg-default px-2.5 py-2 text-xs text-highlighted focus:border-primary focus:outline-none disabled:opacity-60"
-            @change="handleTypeChange"
-          >
-            <option
-              v-for="pt in providerTypes"
-              :key="pt.id"
-              :value="pt.id"
-            >
-              {{ pt.name }}
-            </option>
-          </select>
-        </div>
+            class="w-full"
+            @update:model-value="handleTypeChange"
+          />
+        </UFormField>
 
-        <div class="space-y-1">
-          <label class="block text-xs font-medium text-default">
-            Instance name
-          </label>
-          <input
+        <UFormField label="Instance name">
+          <UInput
             v-model="instanceName"
             data-testid="modal-provider-name-input"
             type="text"
             placeholder="e.g. OpenRouter 1, Google Dev, Anthropic Local Use"
-            class="w-full rounded-lg border border-accented bg-default px-2.5 py-2 text-xs text-highlighted placeholder:text-dimmed focus:border-primary focus:outline-none"
+            class="w-full"
             @input="nameTouched = true"
-          >
-        </div>
+          />
+        </UFormField>
 
-        <div
+        <UFormField
           v-if="activeTypeInfo?.requires_api_key !== false"
-          class="space-y-1"
+          label="API key"
+          :hint="editingProvider?.masked_suffix ? `Current: ${editingProvider.masked_suffix}` : undefined"
         >
-          <div class="flex items-center justify-between">
-            <label class="block text-xs font-medium text-default">
-              API key
-            </label>
-            <span
-              v-if="editingProvider?.masked_suffix"
-              class="font-mono text-[11px] text-muted"
-            >
-              Current: {{ editingProvider.masked_suffix }}
-            </span>
-          </div>
-          <input
+          <UInput
             v-model="apiKey"
             data-testid="modal-provider-key-input"
             type="password"
             autocomplete="off"
             :placeholder="editingProvider ? 'Leave blank to keep existing key…' : 'Paste API key…'"
-            class="w-full rounded-lg border border-accented bg-default px-2.5 py-2 text-xs text-highlighted placeholder:text-dimmed focus:border-primary focus:outline-none"
-          >
-        </div>
+            class="w-full"
+          />
+        </UFormField>
 
-        <div
+        <UFormField
           v-else
-          class="space-y-1"
+          label="Ollama Base URL"
         >
-          <label class="block text-xs font-medium text-default">
-            Ollama Base URL
-          </label>
-          <input
+          <UInput
             v-model="baseUrl"
             data-testid="modal-provider-url-input"
             type="url"
             placeholder="http://127.0.0.1:11434"
-            class="w-full rounded-lg border border-accented bg-default px-2.5 py-2 text-xs text-highlighted placeholder:text-dimmed focus:border-primary focus:outline-none"
-          >
-        </div>
+            class="w-full"
+          />
+        </UFormField>
 
-        <p
+        <UAlert
           v-if="feedback"
+          :color="feedback.ok ? 'primary' : 'error'"
+          variant="subtle"
+          :description="feedback.message"
           data-testid="modal-provider-feedback"
-          class="rounded-lg border px-3 py-2 text-xs"
-          :class="
-            feedback.ok
-              ? 'border-primary/40 bg-primary/10 text-primary'
-              : 'border-error/40 bg-error/10 text-error'
-          "
-        >
-          {{ feedback.message }}
-        </p>
+        />
 
         <div class="flex items-center justify-between gap-2 pt-2">
-          <button
+          <UButton
             type="button"
+            size="sm"
+            color="neutral"
+            variant="outline"
             data-testid="modal-provider-verify-btn"
-            :disabled="verifying || busy"
-            class="rounded-lg border border-accented bg-elevated px-3 py-1.5 text-xs font-medium text-default hover:bg-accented disabled:opacity-50"
+            :loading="verifying"
+            :disabled="busy"
             @click="handleVerify"
           >
             {{ verifying ? 'Verifying…' : 'Verify' }}
-          </button>
+          </UButton>
 
           <div class="flex items-center gap-2">
-            <button
+            <UButton
               type="button"
-              class="rounded-lg px-3 py-1.5 text-xs font-medium text-muted hover:bg-elevated hover:text-highlighted"
+              size="sm"
+              color="neutral"
+              variant="ghost"
               @click="close"
             >
               Cancel
-            </button>
-            <button
+            </UButton>
+            <UButton
               type="submit"
+              size="sm"
+              color="primary"
               data-testid="modal-provider-save-btn"
-              :disabled="busy || verifying"
-              class="rounded-lg bg-primary px-3.5 py-1.5 text-xs font-semibold text-inverted hover:opacity-90 disabled:opacity-50"
+              :loading="busy"
+              :disabled="verifying"
             >
               {{ busy ? 'Saving…' : editingProvider ? 'Save changes' : 'Add provider' }}
-            </button>
+            </UButton>
           </div>
         </div>
       </form>
-    </div>
-  </div>
+    </template>
+  </UModal>
 </template>

@@ -27,12 +27,21 @@ const UAlertStub = defineComponent({
     title: { type: String, default: '' },
     description: { type: String, default: '' },
   },
-  template: '<div data-testid="alert"><strong>{{ title }}</strong><span>{{ description }}</span></div>',
+  template: '<div data-testid="alert"><strong>{{ title }}</strong><span>{{ description }}</span><slot name="actions" /></div>',
 })
 
 const UCardStub = defineComponent({
   name: 'UCard',
   template: '<div><slot name="header" /><slot /><slot name="footer" /></div>',
+})
+
+const UEmptyStub = defineComponent({
+  name: 'UEmpty',
+  props: {
+    title: { type: String, default: '' },
+    description: { type: String, default: '' },
+  },
+  template: '<div><p>{{ title }}</p><p>{{ description }}</p></div>',
 })
 
 const SAMPLE_SUMMARY: RollingSummaryResponse = {
@@ -106,6 +115,7 @@ describe('MemorySettings Rolling Summary card', () => {
           UBadge: UBadgeStub,
           UAlert: UAlertStub,
           UCard: UCardStub,
+          UEmpty: UEmptyStub,
         },
       },
     })
@@ -162,6 +172,7 @@ describe('MemorySettings Rolling Summary card', () => {
           UBadge: UBadgeStub,
           UAlert: UAlertStub,
           UCard: UCardStub,
+          UEmpty: UEmptyStub,
         },
       },
     })

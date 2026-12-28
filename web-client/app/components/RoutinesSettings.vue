@@ -256,6 +256,18 @@ onMounted(() => {
           <p v-if="routine.notification_trigger">
             Trigger: {{ formatNotificationTrigger(routine) }}
           </p>
+          <p v-else-if="routine.sms_trigger">
+            Trigger: Incoming SMS{{ routine.sms_trigger.sender_regex ? ` (${routine.sms_trigger.sender_regex})` : '' }}
+          </p>
+          <p v-else-if="routine.missed_call_trigger">
+            Trigger: Missed call{{ routine.missed_call_trigger.number_regex ? ` (${routine.missed_call_trigger.number_regex})` : '' }}
+          </p>
+          <p v-else-if="routine.context_signal_trigger">
+            Trigger: {{ routine.context_signal_trigger.signal_type }}{{ routine.context_signal_trigger.target ? ` (${routine.context_signal_trigger.target})` : '' }}
+          </p>
+          <p v-else-if="routine.watched_folder_trigger">
+            Trigger: Watched folder ({{ routine.watched_folder_trigger.path }})
+          </p>
           <p v-if="routine.allowed_commands?.length">
             Allowed commands: <span class="font-mono text-default">{{ routine.allowed_commands.join(', ') }}</span>
           </p>
@@ -263,10 +275,10 @@ onMounted(() => {
             Allowed MCP servers: <span class="font-mono text-default">{{ routine.allowed_mcp_servers.join(', ') }}</span>
           </p>
           <div
-            v-if="routine.allow_reminders || routine.allow_alarm_reminders"
+            v-if="routine.allow_reminders || routine.allow_alarm_reminders || routine.allow_emergency_ring"
             class="flex flex-wrap items-center gap-1 pt-0.5"
           >
-            <span>Reminders:</span>
+            <span>Alerts:</span>
             <UBadge
               v-if="routine.allow_reminders"
               color="neutral"
@@ -282,6 +294,15 @@ onMounted(() => {
               size="xs"
             >
               Alarm Reminders
+            </UBadge>
+            <UBadge
+              v-if="routine.allow_emergency_ring"
+              color="error"
+              variant="solid"
+              size="xs"
+              data-testid="routine-emergency-ring-badge"
+            >
+              Emergency Ring
             </UBadge>
           </div>
           <div

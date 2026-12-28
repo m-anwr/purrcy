@@ -344,56 +344,55 @@ async function handleSaveModelSettings(): Promise<void> {
 </script>
 
 <template>
-  <div class="space-y-4">
+  <div class="space-y-5">
     <!-- Configured Provider Instances -->
-    <UCard
-      variant="subtle"
-      :ui="{ header: 'flex items-center justify-between gap-2 p-3.5', body: 'space-y-3 p-3.5 pt-0' }"
-    >
+    <UCard variant="subtle">
       <template #header>
-        <div>
-          <h3 class="text-sm font-semibold text-highlighted">
-            Providers
-          </h3>
-          <p class="text-xs text-muted">
-            Add one or more named provider instances (e.g. OpenRouter 1, Google Dev).
-          </p>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="space-y-0.5">
+            <h3 class="text-sm font-semibold text-highlighted">
+              Providers
+            </h3>
+            <p class="text-xs text-muted">
+              Add one or more named provider instances (e.g. OpenRouter 1, Google Dev).
+            </p>
+          </div>
+          <UButton
+            size="sm"
+            icon="i-lucide-plus"
+            data-testid="open-configure-provider-btn"
+            class="shrink-0"
+            @click="openAddProviderModal"
+          >
+            Configure provider
+          </UButton>
         </div>
-        <UButton
-          size="xs"
-          icon="i-lucide-plus"
-          data-testid="open-configure-provider-btn"
-          class="shrink-0"
-          @click="openAddProviderModal"
-        >
-          Configure provider
-        </UButton>
       </template>
 
-      <div
+      <UEmpty
         v-if="providers.length === 0"
         data-testid="empty-providers-state"
-        class="rounded-xl border border-dashed border-accented bg-muted p-4 text-center text-xs text-muted"
-      >
-        No providers configured yet. Click <strong class="text-default">+ Configure provider</strong> to add an API key or local Ollama endpoint.
-      </div>
+        icon="i-lucide-key-round"
+        title="No providers configured"
+        description="Add an API key or local Ollama endpoint to start using models."
+        variant="naked"
+        size="sm"
+      />
 
       <ul
         v-else
-        class="space-y-2"
+        class="divide-y divide-default overflow-hidden rounded-lg border border-default bg-default"
       >
-        <UCard
+        <li
           v-for="provider in providers"
           :key="provider.id"
-          as="li"
-          variant="outline"
           :data-testid="`provider-card-${provider.id}`"
-          :ui="{ body: 'space-y-2 p-3' }"
+          class="space-y-2 p-3.5"
         >
-          <div class="flex items-start justify-between gap-2">
-            <div class="min-w-0">
-              <div class="flex flex-wrap items-center gap-1.5">
-                <span class="truncate text-sm font-semibold text-highlighted">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="truncate text-sm font-medium text-highlighted">
                   {{ provider.name }}
                 </span>
                 <UBadge
@@ -404,7 +403,7 @@ async function handleSaveModelSettings(): Promise<void> {
                   {{ providerTypeLabelMap[provider.provider_type] ?? provider.provider_type }}
                 </UBadge>
               </div>
-              <p class="mt-0.5 font-mono text-[11px] text-muted">
+              <p class="mt-0.5 truncate font-mono text-xs text-muted">
                 <template v-if="provider.masked_suffix">
                   Key {{ provider.masked_suffix }}
                 </template>
@@ -455,29 +454,28 @@ async function handleSaveModelSettings(): Promise<void> {
           >
             {{ providerFeedback[provider.id]?.message }}
           </p>
-        </UCard>
+        </li>
       </ul>
     </UCard>
 
     <!-- Model Routing -->
     <UCard
       variant="subtle"
-      :ui="{ header: 'p-3.5', body: 'space-y-3 p-3.5 pt-0' }"
+      :ui="{ body: 'space-y-4' }"
     >
       <template #header>
-        <h3 class="text-sm font-semibold text-highlighted">
-          Model Routing
-        </h3>
-        <p class="text-xs text-muted">
-          Applies on the next Turn and syncs across all Paired Devices.
-        </p>
+        <div class="space-y-0.5">
+          <h3 class="text-sm font-semibold text-highlighted">
+            Model Routing
+          </h3>
+          <p class="text-xs text-muted">
+            Applies on the next Turn and syncs across all Paired Devices.
+          </p>
+        </div>
       </template>
 
-      <div class="space-y-2.5">
-        <div class="space-y-1">
-          <label class="block text-xs font-medium text-default">
-            Provider instance
-          </label>
+      <div class="space-y-4">
+        <UFormField label="Provider instance">
           <div class="flex items-center gap-2">
             <USelect
               :model-value="selectedProviderId"
@@ -489,9 +487,10 @@ async function handleSaveModelSettings(): Promise<void> {
               @update:model-value="handleProviderSelectChange"
             />
             <UButton
-              size="sm"
+              size="md"
               color="neutral"
               variant="outline"
+              icon="i-lucide-refresh-cw"
               data-testid="refresh-models-btn"
               :loading="loadingModels"
               :disabled="!selectedProviderId"
@@ -500,21 +499,23 @@ async function handleSaveModelSettings(): Promise<void> {
               Discover
             </UButton>
           </div>
-        </div>
+        </UFormField>
 
-        <div class="space-y-1">
-          <div class="flex items-center justify-between">
-            <label class="block text-xs font-medium text-default">
-              Chat model
-            </label>
-            <span
-              v-if="activeProviderEntry?.source"
+        <UFormField label="Chat model">
+          <template
+            v-if="activeProviderEntry?.source"
+            #hint
+          >
+            <UBadge
+              color="neutral"
+              variant="subtle"
+              size="xs"
               data-testid="active-model-source"
-              class="rounded bg-elevated px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-muted"
+              class="uppercase"
             >
               {{ activeProviderEntry.source }}
-            </span>
-          </div>
+            </UBadge>
+          </template>
 
           <ModelSearchSelect
             v-model="chatModelId"
@@ -526,19 +527,19 @@ async function handleSaveModelSettings(): Promise<void> {
             test-id="chat-model-select"
           />
 
-          <p
+          <template
             v-if="activeProviderEntry?.warning"
-            class="text-[11px] text-warning"
+            #help
           >
-            {{ activeProviderEntry.warning }}
-          </p>
-        </div>
+            <span class="text-warning">{{ activeProviderEntry.warning }}</span>
+          </template>
+        </UFormField>
       </div>
 
       <!-- Collapsible Advanced: Role Overrides & Fallbacks -->
       <UCollapsible
         v-model:open="advancedOpen"
-        class="rounded-xl border border-default bg-muted"
+        class="rounded-lg border border-default bg-default"
       >
         <UButton
           block
@@ -546,204 +547,198 @@ async function handleSaveModelSettings(): Promise<void> {
           variant="ghost"
           data-testid="toggle-advanced-routing"
           trailing-icon="i-lucide-chevron-down"
-          class="group justify-between px-3 py-2.5 text-xs font-semibold"
+          class="group justify-between px-3.5 py-2.5 text-xs font-semibold"
           :ui="{ trailingIcon: 'transition-transform duration-200 group-data-[state=open]:rotate-180' }"
         >
           Advanced: Role Overrides &amp; Fallbacks
         </UButton>
 
         <template #content>
-          <div class="space-y-4 border-t border-default p-3">
-          <div class="space-y-2.5">
-            <p class="text-[11px] text-muted">
-              Leave any optional role unset to inherit the active chat model.
-            </p>
+          <div class="space-y-5 border-t border-default p-4">
+            <div class="space-y-3.5">
+              <p class="text-xs text-muted">
+                Leave any optional role unset to inherit the active chat model.
+              </p>
 
-            <div class="space-y-1">
-              <label class="block text-[11px] font-medium text-default">
-                Utility model override
-              </label>
-              <ModelSearchSelect
-                v-model="utilityModelId"
-                :provider-id="utilityProviderId"
-                :options="allConfiguredModels"
-                :loading="loadingModels"
-                clearable
-                :placeholder="`Inherit chat (${chatModelId || 'unset'})`"
-                test-id="role-override-utility"
-                @select="(sel) => { utilityProviderId = sel.providerId }"
-              />
+              <div class="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                <UFormField label="Utility model">
+                  <ModelSearchSelect
+                    v-model="utilityModelId"
+                    :provider-id="utilityProviderId"
+                    :options="allConfiguredModels"
+                    :loading="loadingModels"
+                    clearable
+                    :placeholder="`Inherit chat (${chatModelId || 'unset'})`"
+                    test-id="role-override-utility"
+                    @select="(sel) => { utilityProviderId = sel.providerId }"
+                  />
+                </UFormField>
+
+                <UFormField label="Summarization model">
+                  <ModelSearchSelect
+                    v-model="summarizationModelId"
+                    :provider-id="summarizationProviderId"
+                    :options="allConfiguredModels"
+                    :loading="loadingModels"
+                    clearable
+                    :placeholder="`Inherit chat (${chatModelId || 'unset'})`"
+                    test-id="role-override-summarization"
+                    @select="(sel) => { summarizationProviderId = sel.providerId }"
+                  />
+                </UFormField>
+
+                <UFormField label="Memory extraction model">
+                  <ModelSearchSelect
+                    v-model="memoryExtractionModelId"
+                    :provider-id="memoryExtractionProviderId"
+                    :options="allConfiguredModels"
+                    :loading="loadingModels"
+                    clearable
+                    :placeholder="`Inherit chat (${chatModelId || 'unset'})`"
+                    test-id="role-override-memory-extraction"
+                    @select="(sel) => { memoryExtractionProviderId = sel.providerId }"
+                  />
+                </UFormField>
+
+                <UFormField label="Browser agent model">
+                  <ModelSearchSelect
+                    v-model="browserModelId"
+                    :provider-id="browserProviderId"
+                    :options="allConfiguredModels"
+                    :loading="loadingModels"
+                    clearable
+                    :placeholder="`Inherit chat (${chatModelId || 'unset'})`"
+                    test-id="role-override-browser"
+                    @select="(sel) => { browserProviderId = sel.providerId }"
+                  />
+                </UFormField>
+
+                <UFormField label="Vision model">
+                  <ModelSearchSelect
+                    v-model="visionModelId"
+                    :provider-id="visionProviderId"
+                    :options="allConfiguredModels"
+                    :loading="loadingModels"
+                    clearable
+                    :placeholder="`Inherit chat (${chatModelId || 'unset'})`"
+                    test-id="role-override-vision"
+                    @select="(sel) => { visionProviderId = sel.providerId }"
+                  />
+                </UFormField>
+
+                <UFormField label="Approval judge (Auto level)">
+                  <ModelSearchSelect
+                    v-model="approvalJudgeModelId"
+                    :provider-id="approvalJudgeProviderId"
+                    :options="allConfiguredModels"
+                    :loading="loadingModels"
+                    clearable
+                    :placeholder="`Inherit utility (${utilityModelId || chatModelId || 'unset'})`"
+                    test-id="role-override-approval-judge"
+                    @select="(sel) => { approvalJudgeProviderId = sel.providerId }"
+                  />
+                </UFormField>
+              </div>
             </div>
 
-            <div class="space-y-1">
-              <label class="block text-[11px] font-medium text-default">
-                Summarization model override
-              </label>
-              <ModelSearchSelect
-                v-model="summarizationModelId"
-                :provider-id="summarizationProviderId"
-                :options="allConfiguredModels"
-                :loading="loadingModels"
-                clearable
-                :placeholder="`Inherit chat (${chatModelId || 'unset'})`"
-                test-id="role-override-summarization"
-                @select="(sel) => { summarizationProviderId = sel.providerId }"
-              />
-            </div>
+            <USeparator />
 
-            <div class="space-y-1">
-              <label class="block text-[11px] font-medium text-default">
-                Memory extraction model override
-              </label>
-              <ModelSearchSelect
-                v-model="memoryExtractionModelId"
-                :provider-id="memoryExtractionProviderId"
-                :options="allConfiguredModels"
-                :loading="loadingModels"
-                clearable
-                :placeholder="`Inherit chat (${chatModelId || 'unset'})`"
-                test-id="role-override-memory-extraction"
-                @select="(sel) => { memoryExtractionProviderId = sel.providerId }"
-              />
-            </div>
+            <UFormField label="Ordered Fallback Chain">
+              <div class="space-y-2.5">
+                <ModelSearchSelect
+                  model-value=""
+                  :options="allConfiguredModels"
+                  :loading="loadingModels"
+                  reset-after-select
+                  placeholder="Search and add a fallback model…"
+                  test-id="fallback-model-select"
+                  @select="handleAddFallback"
+                />
 
-            <div class="space-y-1">
-              <label class="block text-[11px] font-medium text-default">
-                Browser agent model override
-              </label>
-              <ModelSearchSelect
-                v-model="browserModelId"
-                :provider-id="browserProviderId"
-                :options="allConfiguredModels"
-                :loading="loadingModels"
-                clearable
-                :placeholder="`Inherit chat (${chatModelId || 'unset'})`"
-                test-id="role-override-browser"
-                @select="(sel) => { browserProviderId = sel.providerId }"
-              />
-            </div>
-
-            <div class="space-y-1">
-              <label class="block text-[11px] font-medium text-default">
-                Vision model override
-              </label>
-              <ModelSearchSelect
-                v-model="visionModelId"
-                :provider-id="visionProviderId"
-                :options="allConfiguredModels"
-                :loading="loadingModels"
-                clearable
-                :placeholder="`Inherit chat (${chatModelId || 'unset'})`"
-                test-id="role-override-vision"
-                @select="(sel) => { visionProviderId = sel.providerId }"
-              />
-            </div>
-
-            <div class="space-y-1">
-              <label class="block text-[11px] font-medium text-default">
-                Approval judge model override (Auto level)
-              </label>
-              <ModelSearchSelect
-                v-model="approvalJudgeModelId"
-                :provider-id="approvalJudgeProviderId"
-                :options="allConfiguredModels"
-                :loading="loadingModels"
-                clearable
-                :placeholder="`Inherit utility (${utilityModelId || chatModelId || 'unset'})`"
-                test-id="role-override-approval-judge"
-                @select="(sel) => { approvalJudgeProviderId = sel.providerId }"
-              />
-            </div>
-          </div>
-
-          <div class="space-y-2 border-t border-default pt-3">
-            <label class="block text-[11px] font-medium text-default">
-              Ordered Fallback Chain
-            </label>
-            <ModelSearchSelect
-              model-value=""
-              :options="allConfiguredModels"
-              :loading="loadingModels"
-              reset-after-select
-              placeholder="Search and add a fallback model…"
-              test-id="fallback-model-select"
-              @select="handleAddFallback"
-            />
-
-            <ul
-              v-if="fallbackEntries.length > 0"
-              class="space-y-1.5"
-            >
-              <li
-                v-for="(fb, idx) in fallbackEntries"
-                :key="`${fb.providerId ?? ''}:${fb.modelId}:${idx}`"
-                class="flex items-center justify-between gap-2 rounded-lg border border-default bg-default px-2.5 py-1.5"
-              >
-                <div class="flex min-w-0 items-center gap-1.5">
-                  <span class="shrink-0 text-[11px] text-muted">{{ idx + 1 }}.</span>
-                  <span
-                    v-if="fb.providerId && providerNameMap[fb.providerId]"
-                    class="shrink-0 rounded bg-elevated px-1.5 py-0.5 text-[10px] text-primary"
+                <ul
+                  v-if="fallbackEntries.length > 0"
+                  class="divide-y divide-default overflow-hidden rounded-lg border border-default bg-muted/30"
+                >
+                  <li
+                    v-for="(fb, idx) in fallbackEntries"
+                    :key="`${fb.providerId ?? ''}:${fb.modelId}:${idx}`"
+                    class="flex items-center justify-between gap-2 px-3 py-2"
                   >
-                    {{ providerNameMap[fb.providerId] }}
-                  </span>
-                  <span class="truncate font-mono text-xs text-default">
-                    {{ fb.modelId }}
-                  </span>
-                </div>
-                <div class="flex shrink-0 items-center gap-1">
-                  <UButton
-                    size="xs"
-                    color="neutral"
-                    variant="ghost"
-                    square
-                    icon="i-lucide-arrow-up"
-                    :disabled="idx === 0"
-                    @click="moveFallback(idx, -1)"
-                  />
-                  <UButton
-                    size="xs"
-                    color="neutral"
-                    variant="ghost"
-                    square
-                    icon="i-lucide-arrow-down"
-                    :disabled="idx === fallbackEntries.length - 1"
-                    @click="moveFallback(idx, 1)"
-                  />
-                  <UButton
-                    size="xs"
-                    color="error"
-                    variant="ghost"
-                    square
-                    icon="i-lucide-x"
-                    @click="removeFallbackModel(idx)"
-                  />
-                </div>
-              </li>
-            </ul>
-          </div>
+                    <div class="flex min-w-0 items-center gap-2">
+                      <span class="shrink-0 text-xs text-muted">{{ idx + 1 }}.</span>
+                      <UBadge
+                        v-if="fb.providerId && providerNameMap[fb.providerId]"
+                        color="primary"
+                        variant="subtle"
+                        size="xs"
+                        class="shrink-0"
+                      >
+                        {{ providerNameMap[fb.providerId] }}
+                      </UBadge>
+                      <span class="truncate font-mono text-xs text-default">
+                        {{ fb.modelId }}
+                      </span>
+                    </div>
+                    <div class="flex shrink-0 items-center gap-1">
+                      <UButton
+                        size="xs"
+                        color="neutral"
+                        variant="ghost"
+                        square
+                        icon="i-lucide-arrow-up"
+                        aria-label="Move fallback up"
+                        :disabled="idx === 0"
+                        @click="moveFallback(idx, -1)"
+                      />
+                      <UButton
+                        size="xs"
+                        color="neutral"
+                        variant="ghost"
+                        square
+                        icon="i-lucide-arrow-down"
+                        aria-label="Move fallback down"
+                        :disabled="idx === fallbackEntries.length - 1"
+                        @click="moveFallback(idx, 1)"
+                      />
+                      <UButton
+                        size="xs"
+                        color="error"
+                        variant="ghost"
+                        square
+                        icon="i-lucide-x"
+                        aria-label="Remove fallback"
+                        @click="removeFallbackModel(idx)"
+                      />
+                    </div>
+                  </li>
+                </ul>
+              </div>
+            </UFormField>
           </div>
         </template>
       </UCollapsible>
 
-      <div class="flex items-center gap-3">
-        <UButton
-          size="sm"
-          data-testid="save-model-settings"
-          :loading="savingModel"
-          :disabled="providers.length === 0"
-          @click="handleSaveModelSettings"
-        >
-          {{ savingModel ? 'Saving…' : 'Save model routing' }}
-        </UButton>
-        <p
-          v-if="modelFeedback"
-          class="text-xs"
-          :class="modelFeedback.ok ? 'text-primary' : 'text-error'"
-        >
-          {{ modelFeedback.message }}
-        </p>
-      </div>
+      <template #footer>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <p
+            v-if="modelFeedback"
+            class="text-xs"
+            :class="modelFeedback.ok ? 'text-primary' : 'text-error'"
+          >
+            {{ modelFeedback.message }}
+          </p>
+          <span v-else />
+          <UButton
+            size="sm"
+            data-testid="save-model-settings"
+            :loading="savingModel"
+            :disabled="providers.length === 0"
+            @click="handleSaveModelSettings"
+          >
+            {{ savingModel ? 'Saving…' : 'Save model routing' }}
+          </UButton>
+        </div>
+      </template>
     </UCard>
 
     <ProviderConfigModal

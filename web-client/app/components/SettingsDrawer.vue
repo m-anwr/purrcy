@@ -146,7 +146,9 @@ const resettingSummary = ref(false)
 const summaryErrorMessage = ref<string | null>(null)
 
 const memories = ref<MemoryEntryItem[]>([])
+const memoriesTotal = ref(0)
 const loadingMemories = ref(false)
+const loadingMoreMemories = ref(false)
 const memoriesErrorMessage = ref<string | null>(null)
 const memorySearchQuery = ref('')
 const memoryCategory = ref<MemoryCategory | 'all'>('all')
@@ -232,6 +234,7 @@ async function handleRemoveMcpServer(name: string) {
 async function loadMemories(filters?: MemoryFilterState) {
   if (!pairedDevice.value) {
     memories.value = []
+    memoriesTotal.value = 0
     return
   }
   if (filters) {
@@ -252,11 +255,46 @@ async function loadMemories(filters?: MemoryFilterState) {
       },
     )
     memories.value = response.entries
+    memoriesTotal.value = response.total
   } catch (err) {
     memoriesErrorMessage.value =
       err instanceof Error ? err.message : 'Unable to load Memory Entries'
   } finally {
     loadingMemories.value = false
+  }
+}
+
+async function loadMoreMemories() {
+  if (
+    !pairedDevice.value
+    || loadingMemories.value
+    || loadingMoreMemories.value
+    || memories.value.length >= memoriesTotal.value
+  ) {
+    return
+  }
+  loadingMoreMemories.value = true
+  memoriesErrorMessage.value = null
+  try {
+    const response = await fetchMemories(
+      (hostUrl, path, init) => client.authorizedFetch(hostUrl, path, init),
+      activeHostUrl.value,
+      {
+        q: memorySearchQuery.value,
+        category: memoryCategory.value,
+        includeInvalidated: showInvalidatedMemories.value,
+        offset: memories.value.length,
+      },
+    )
+    const seenIds = new Set(memories.value.map((entry) => entry.id))
+    const appended = response.entries.filter((entry) => !seenIds.has(entry.id))
+    memories.value = [...memories.value, ...appended]
+    memoriesTotal.value = response.total
+  } catch (err) {
+    memoriesErrorMessage.value =
+      err instanceof Error ? err.message : 'Unable to load more Memory Entries'
+  } finally {
+    loadingMoreMemories.value = false
   }
 }
 
@@ -444,8 +482,12 @@ watch(open, async (isOpen) => {
   <USlideover
     v-model:open="open"
     title="Settings"
-    description="Customize this device's Floating Status Stage and manage Paired Devices."
-    :ui="{ content: 'w-full max-w-none sm:max-w-md', body: 'p-0' }"
+    description="Manage appearance, models, memory, autonomy, extensions, voice, and connected devices."
+    :ui="{
+      content: 'w-full max-w-none sm:max-w-2xl',
+      header: 'px-5 py-4 sm:px-6',
+      body: 'p-0',
+    }"
   >
     <template #body>
       <UTabs
@@ -456,49 +498,53 @@ watch(open, async (isOpen) => {
         size="sm"
         class="w-full"
         :ui="{
-          list: 'sticky top-0 z-10 w-full justify-start gap-1 border-b border-default bg-default px-4 py-2 sm:px-6',
-          trigger: 'group',
-          label: 'sr-only sm:not-sr-only group-data-[state=active]:not-sr-only',
-          content: 'p-4 sm:p-6',
+          list: 'sticky top-0 z-10 w-full justify-start gap-1 overflow-x-auto overflow-y-hidden border-b border-default bg-default/95 px-4 py-0 backdrop-blur-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:px-6',
+          trigger: 'shrink-0 py-2.5',
+          content: 'p-5 sm:p-6',
         }"
       >
         <!-- Appearance & Stage (Device Settings, per-device localStorage) -->
         <template #appearance>
-          <section class="space-y-5">
-            <div>
-              <h2 class="text-base font-semibold">
+          <section class="space-y-6">
+            <header class="space-y-1">
+              <h2 class="text-base font-semibold text-highlighted">
                 Appearance &amp; Stage
               </h2>
-              <p class="text-xs text-muted">
-                Saved on this device only. Switches theme and Floating Status Stage immediately.
+              <p class="text-sm text-muted">
+                Saved on this device only. Changes apply immediately.
               </p>
-            </div>
+            </header>
 
-            <URadioGroup
-              v-model="themeModel"
-              :items="themeItems"
-              legend="Theme"
-              variant="table"
-              indicator="hidden"
-              orientation="horizontal"
-              :ui="{
-                legend: 'text-xs font-semibold uppercase tracking-wide text-muted',
-                fieldset: 'grid grid-cols-3 gap-2',
-                item: 'w-full',
-              }"
-            />
+            <UCard variant="subtle">
+              <URadioGroup
+                v-model="themeModel"
+                :items="themeItems"
+                legend="Theme"
+                variant="card"
+                indicator="hidden"
+                orientation="horizontal"
+                :ui="{
+                  legend: 'mb-3 text-sm font-medium text-highlighted',
+                  fieldset: 'grid grid-cols-3 gap-2.5',
+                  item: 'w-full bg-default',
+                }"
+              />
+            </UCard>
 
-            <div class="space-y-4 border-t border-default pt-4">
-              <h3 class="text-xs font-semibold uppercase tracking-wide text-muted">
-                Companion &amp; Stage
-              </h3>
-
+            <UCard
+              variant="subtle"
+              :ui="{ body: 'space-y-6' }"
+            >
               <URadioGroup
                 v-model="appModeModel"
                 :items="appModeItems"
                 legend="Interface Mode"
                 variant="card"
-                :ui="{ legend: 'text-xs font-semibold uppercase tracking-wide text-muted' }"
+                :ui="{
+                  legend: 'mb-3 text-sm font-medium text-highlighted',
+                  fieldset: 'space-y-2',
+                  item: 'bg-default',
+                }"
               >
                 <template #label="{ item }">
                   <span class="flex items-center gap-2">
@@ -515,12 +561,18 @@ watch(open, async (isOpen) => {
                 </template>
               </URadioGroup>
 
+              <USeparator />
+
               <URadioGroup
                 v-model="stageLayoutModel"
                 :items="stageLayoutItems"
                 legend="Floating Status Stage"
                 variant="card"
-                :ui="{ legend: 'text-xs font-semibold uppercase tracking-wide text-muted' }"
+                :ui="{
+                  legend: 'mb-3 text-sm font-medium text-highlighted',
+                  fieldset: 'space-y-2',
+                  item: 'bg-default',
+                }"
               >
                 <template #label="{ item }">
                   <span class="flex items-center gap-2">
@@ -536,14 +588,21 @@ watch(open, async (isOpen) => {
                   </span>
                 </template>
               </URadioGroup>
+            </UCard>
 
-              <div
-                v-if="$pwa?.showInstallPrompt && !$pwa?.isPWAInstalled"
-                class="space-y-2"
-              >
-                <h3 class="text-xs font-semibold uppercase tracking-wide text-muted">
-                  Install App
-                </h3>
+            <UCard
+              v-if="$pwa?.showInstallPrompt && !$pwa?.isPWAInstalled"
+              variant="subtle"
+            >
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="space-y-0.5">
+                  <h3 class="text-sm font-semibold text-highlighted">
+                    Install App
+                  </h3>
+                  <p class="text-xs text-muted">
+                    Add Purrcy to your device for quick access and native windowing.
+                  </p>
+                </div>
                 <UButton
                   size="sm"
                   color="primary"
@@ -555,28 +614,29 @@ watch(open, async (isOpen) => {
                   Install Purrcy
                 </UButton>
               </div>
-            </div>
+            </UCard>
           </section>
         </template>
 
         <!-- Models & Providers (Host Settings) -->
         <template #models>
-          <section class="space-y-4">
-            <div>
-              <h2 class="text-base font-semibold">
+          <section class="space-y-6">
+            <header class="space-y-1">
+              <h2 class="text-base font-semibold text-highlighted">
                 Models &amp; Providers
               </h2>
-              <p class="text-xs text-muted">
+              <p class="text-sm text-muted">
                 Manage LLM provider API keys, active model, role overrides, and fallback chain.
               </p>
-            </div>
+            </header>
 
-            <div
+            <UEmpty
               v-if="!pairedDevice"
-              class="rounded-lg border border-default p-4 text-sm text-muted"
-            >
-              Pair this device with a Host Node to configure LLM providers and models.
-            </div>
+              icon="i-lucide-cpu"
+              title="No Host Node paired"
+              description="Pair this device with a Host Node to configure LLM providers and models."
+              :actions="[{ label: 'Pair this device', to: '/pair', size: 'sm' }]"
+            />
 
             <ModelsProvidersSettings
               v-else
@@ -598,22 +658,23 @@ watch(open, async (isOpen) => {
 
         <!-- Memory (Host Settings) -->
         <template #memory>
-          <section class="space-y-4">
-            <div>
-              <h2 class="text-base font-semibold">
+          <section class="space-y-6">
+            <header class="space-y-1">
+              <h2 class="text-base font-semibold text-highlighted">
                 Memory
               </h2>
-              <p class="text-xs text-muted">
+              <p class="text-sm text-muted">
                 Search, edit, or forget long-term Memory Entries and manage the Rolling Summary.
               </p>
-            </div>
+            </header>
 
-            <div
+            <UEmpty
               v-if="!pairedDevice"
-              class="rounded-lg border border-default p-4 text-sm text-muted"
-            >
-              Pair this device with a Host Node to view and manage Memory.
-            </div>
+              icon="i-lucide-brain"
+              title="No Host Node paired"
+              description="Pair this device with a Host Node to view and manage Memory."
+              :actions="[{ label: 'Pair this device', to: '/pair', size: 'sm' }]"
+            />
 
             <MemorySettings
               v-else
@@ -624,12 +685,15 @@ watch(open, async (isOpen) => {
               :on-refresh="loadRollingSummary"
               :on-reset="handleResetRollingSummary"
               :memories="memories"
+              :total-memories="memoriesTotal"
               :loading-memories="loadingMemories"
+              :loading-more-memories="loadingMoreMemories"
               :memories-error="memoriesErrorMessage"
               :search-query="memorySearchQuery"
               :selected-category="memoryCategory"
               :include-invalidated="showInvalidatedMemories"
               :on-search-memories="loadMemories"
+              :on-load-more-memories="loadMoreMemories"
               :on-update-memory="handleUpdateMemory"
               :on-forget-memory="handleForgetMemory"
             />
@@ -638,30 +702,28 @@ watch(open, async (isOpen) => {
 
         <!-- Devices & Host (Host Settings) -->
         <template #devices>
-          <section class="space-y-4">
-            <div>
-              <h2 class="text-base font-semibold">
+          <section class="space-y-6">
+            <header class="space-y-1">
+              <h2 class="text-base font-semibold text-highlighted">
                 Devices &amp; Host
               </h2>
-              <p class="text-xs text-muted">
+              <p class="text-sm text-muted">
                 Time zone, notifications, Paired Devices, and Host Node connection &amp; diagnostics.
               </p>
-            </div>
+            </header>
+
+            <UEmpty
+              v-if="!pairedDevice"
+              icon="i-lucide-monitor-smartphone"
+              title="No Host Node paired"
+              description="This browser is not paired with a Host Node yet."
+              :actions="[{ label: 'Pair this device', to: '/pair', size: 'sm' }]"
+            />
 
             <div
-              v-if="!pairedDevice"
-              class="space-y-3 rounded-lg border border-default p-4 text-sm text-muted"
+              v-else
+              class="space-y-5"
             >
-              <p>This browser is not paired with a Host Node yet.</p>
-              <UButton
-                to="/pair"
-                size="sm"
-              >
-                Pair this device
-              </UButton>
-            </div>
-
-            <template v-else>
               <TimezoneSettingsCard
                 :active-host-url="activeHostUrl"
                 :authorized-fetch="authorizedFetch"
@@ -689,30 +751,34 @@ watch(open, async (isOpen) => {
                 :on-update-host-url="handleUpdateHostUrl"
                 :on-disconnect-host="handleDisconnectHost"
               />
-            </template>
+            </div>
           </section>
         </template>
 
         <!-- Autonomy (Host Settings: Autonomy Level, Standing Approvals) -->
         <template #autonomy>
-          <section class="space-y-4">
-            <div>
-              <h2 class="text-base font-semibold">
+          <section class="space-y-6">
+            <header class="space-y-1">
+              <h2 class="text-base font-semibold text-highlighted">
                 Autonomy
               </h2>
-              <p class="text-xs text-muted">
+              <p class="text-sm text-muted">
                 How often Purrcy asks before acting. Syncs across all paired devices.
               </p>
-            </div>
+            </header>
+
+            <UEmpty
+              v-if="!pairedDevice"
+              icon="i-lucide-shield-check"
+              title="No Host Node paired"
+              description="Pair this device with a Host Node to manage Autonomy."
+              :actions="[{ label: 'Pair this device', to: '/pair', size: 'sm' }]"
+            />
 
             <div
-              v-if="!pairedDevice"
-              class="rounded-lg border border-default p-4 text-sm text-muted"
+              v-else
+              class="space-y-5"
             >
-              Pair this device with a Host Node to manage Autonomy.
-            </div>
-
-            <template v-else>
               <AutonomySettings
                 :active-host-url="activeHostUrl"
                 :authorized-fetch="authorizedFetch"
@@ -723,21 +789,21 @@ watch(open, async (isOpen) => {
                 :active-host-url="activeHostUrl"
                 :authorized-fetch="authorizedFetch"
               />
-            </template>
+            </div>
           </section>
         </template>
 
         <!-- Voice (Device Setting, per-device localStorage) -->
         <template #speech>
-          <section class="space-y-4">
-            <div>
-              <h2 class="text-base font-semibold">
-                Voice
+          <section class="space-y-6">
+            <header class="space-y-1">
+              <h2 class="text-base font-semibold text-highlighted">
+                Voice &amp; Sounds
               </h2>
-              <p class="text-xs text-muted">
-                Saved on this device only. Speak Purrcy's replies aloud with your browser's built-in voices.
+              <p class="text-sm text-muted">
+                Saved on this device only. Uses your browser's built-in voices—nothing is sent to a server.
               </p>
-            </div>
+            </header>
 
             <SpeechSettings />
           </section>
@@ -745,22 +811,23 @@ watch(open, async (isOpen) => {
 
         <!-- Extensions (Host Settings: Skills & MCP Servers) -->
         <template #extensions>
-          <section class="space-y-4">
-            <div>
-              <h2 class="text-base font-semibold">
+          <section class="space-y-6">
+            <header class="space-y-1">
+              <h2 class="text-base font-semibold text-highlighted">
                 Extensions
               </h2>
-              <p class="text-xs text-muted">
+              <p class="text-sm text-muted">
                 Manage installed Skills and MCP Servers. Ask Purrcy in chat to find and install new ones.
               </p>
-            </div>
+            </header>
 
-            <div
+            <UEmpty
               v-if="!pairedDevice"
-              class="rounded-lg border border-default p-4 text-sm text-muted"
-            >
-              Pair this device with a Host Node to manage Extensions.
-            </div>
+              icon="i-lucide-puzzle"
+              title="No Host Node paired"
+              description="Pair this device with a Host Node to manage Extensions."
+              :actions="[{ label: 'Pair this device', to: '/pair', size: 'sm' }]"
+            />
 
             <ExtensionsSettings
               v-else

@@ -13,6 +13,7 @@ export interface MemoryQueryOptions {
   category?: MemoryCategory | 'all' | null
   includeInvalidated?: boolean
   limit?: number
+  offset?: number
 }
 
 async function extractErrorDetail(response: Response, fallback: string): Promise<string> {
@@ -71,6 +72,9 @@ export async function fetchMemories(
   }
   if (typeof options.limit === 'number') {
     params.set('limit', String(options.limit))
+  }
+  if (typeof options.offset === 'number' && options.offset > 0) {
+    params.set('offset', String(options.offset))
   }
   const qs = params.toString()
   const path = qs ? `/api/memories?${qs}` : '/api/memories'

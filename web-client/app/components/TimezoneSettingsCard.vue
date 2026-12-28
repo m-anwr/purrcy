@@ -112,29 +112,31 @@ onMounted(() => {
 <template>
   <UCard
     variant="subtle"
-    :ui="{ header: 'flex flex-wrap items-center justify-between gap-2 p-4', body: 'space-y-3 p-4 pt-0' }"
+    :ui="{ body: 'space-y-3' }"
     data-testid="timezone-settings-card"
   >
     <template #header>
-      <div class="flex items-center gap-2">
-        <UIcon
-          name="i-lucide-clock"
-          class="size-4 text-muted"
-        />
-        <h3 class="text-sm font-semibold text-highlighted">
-          Time Zone
-        </h3>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <UIcon
+            name="i-lucide-clock"
+            class="size-4 text-muted"
+          />
+          <h3 class="text-sm font-semibold text-highlighted">
+            Time Zone
+          </h3>
+        </div>
+        <UBadge
+          v-if="settings"
+          color="neutral"
+          variant="subtle"
+          size="xs"
+          class="font-mono tabular-nums"
+          data-testid="timezone-current-time"
+        >
+          {{ settings.current_local_time }}
+        </UBadge>
       </div>
-      <UBadge
-        v-if="settings"
-        color="neutral"
-        variant="subtle"
-        size="xs"
-        class="font-mono tabular-nums"
-        data-testid="timezone-current-time"
-      >
-        {{ settings.current_local_time }}
-      </UBadge>
     </template>
 
     <UAlert

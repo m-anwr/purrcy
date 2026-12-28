@@ -87,7 +87,7 @@ function shortCommit(commit: string): string {
 </script>
 
 <template>
-  <div class="space-y-4">
+  <div class="space-y-5">
     <UAlert
       v-if="errorMessage"
       color="error"
@@ -99,114 +99,123 @@ function shortCommit(commit: string): string {
     <UCard
       variant="subtle"
       data-testid="extensions-skills-card"
-      :ui="{ header: 'flex items-start justify-between gap-3 p-4', body: 'space-y-3 p-4 pt-0' }"
     >
       <template #header>
-        <div class="space-y-0.5">
-          <div class="flex flex-wrap items-center gap-2">
-            <h3 class="text-sm font-semibold text-highlighted">
-              Skills
-            </h3>
-            <UBadge
-              color="neutral"
-              variant="subtle"
-              size="xs"
-            >
-              {{ skills.length }}
-            </UBadge>
-          </div>
-          <p class="text-xs text-muted">
-            Instruction packages Purrcy loads on demand. Discover and install new skills by chatting.
-          </p>
-        </div>
-        <UButton
-          size="xs"
-          color="neutral"
-          variant="soft"
-          :loading="loading"
-          data-testid="extensions-refresh"
-          @click="onRefresh()"
-        >
-          Refresh
-        </UButton>
-      </template>
-
-      <p
-        v-if="!skills.length"
-        class="text-xs text-muted"
-      >
-        No skills installed yet.
-      </p>
-
-      <div
-        v-for="skill in skills"
-        :key="skill.name"
-        class="rounded-lg border border-default bg-default p-3"
-        :data-testid="`skill-item-${skill.name}`"
-      >
         <div class="flex items-start justify-between gap-3">
-          <div class="min-w-0 space-y-1">
+          <div class="space-y-0.5">
             <div class="flex flex-wrap items-center gap-2">
-              <span class="text-sm font-medium text-highlighted">{{ skill.name }}</span>
+              <h3 class="text-sm font-semibold text-highlighted">
+                Skills
+              </h3>
               <UBadge
-                v-if="skill.bundled"
-                color="info"
-                variant="subtle"
-                size="xs"
-              >
-                Bundled
-              </UBadge>
-              <UBadge
-                v-if="skill.disabled"
                 color="neutral"
                 variant="subtle"
                 size="xs"
               >
-                Disabled
+                {{ skills.length }}
               </UBadge>
             </div>
-            <p
-              v-if="skill.description"
-              class="line-clamp-2 text-xs text-muted"
-            >
-              {{ skill.description }}
-            </p>
-            <p
-              v-if="skill.source"
-              class="text-[11px] text-dimmed"
-            >
-              {{ skill.source }}<span v-if="skill.commit"> @ {{ shortCommit(skill.commit) }}</span>
+            <p class="text-xs text-muted">
+              Instruction packages Purrcy loads on demand. Discover and install new skills by chatting.
             </p>
           </div>
-          <div class="flex shrink-0 items-center gap-2">
-            <USwitch
-              :model-value="!skill.disabled"
-              :disabled="isBusy(skill.name)"
-              :aria-label="`Enable skill ${skill.name}`"
-              :data-testid="`skill-toggle-${skill.name}`"
-              @update:model-value="(value: boolean) => toggleSkill(skill, !value)"
-            />
-            <UButton
-              v-if="!skill.bundled"
-              size="xs"
-              :color="confirmingRemove === `skill:${skill.name}` ? 'error' : 'neutral'"
-              variant="soft"
-              :loading="isBusy(skill.name)"
-              :data-testid="`skill-remove-${skill.name}`"
-              @click="removeSkill(skill.name)"
-            >
-              {{ confirmingRemove === `skill:${skill.name}` ? 'Confirm' : 'Remove' }}
-            </UButton>
-          </div>
+          <UButton
+            size="xs"
+            color="neutral"
+            variant="soft"
+            icon="i-lucide-refresh-cw"
+            :loading="loading"
+            data-testid="extensions-refresh"
+            class="shrink-0"
+            @click="onRefresh()"
+          >
+            Refresh
+          </UButton>
         </div>
-      </div>
+      </template>
+
+      <UEmpty
+        v-if="!skills.length"
+        icon="i-lucide-sparkles"
+        title="No skills installed yet."
+        description="Ask Purrcy in chat to discover and install skills."
+        variant="naked"
+        size="sm"
+      />
+
+      <ul
+        v-else
+        class="divide-y divide-default overflow-hidden rounded-lg border border-default bg-default"
+      >
+        <li
+          v-for="skill in skills"
+          :key="skill.name"
+          class="p-3.5"
+          :data-testid="`skill-item-${skill.name}`"
+        >
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0 space-y-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-sm font-medium text-highlighted">{{ skill.name }}</span>
+                <UBadge
+                  v-if="skill.bundled"
+                  color="info"
+                  variant="subtle"
+                  size="xs"
+                >
+                  Bundled
+                </UBadge>
+                <UBadge
+                  v-if="skill.disabled"
+                  color="neutral"
+                  variant="subtle"
+                  size="xs"
+                >
+                  Disabled
+                </UBadge>
+              </div>
+              <p
+                v-if="skill.description"
+                class="line-clamp-2 text-xs text-muted"
+              >
+                {{ skill.description }}
+              </p>
+              <p
+                v-if="skill.source"
+                class="text-xs text-dimmed"
+              >
+                {{ skill.source }}<span v-if="skill.commit"> @ {{ shortCommit(skill.commit) }}</span>
+              </p>
+            </div>
+            <div class="flex shrink-0 items-center gap-2">
+              <USwitch
+                :model-value="!skill.disabled"
+                :disabled="isBusy(skill.name)"
+                :aria-label="`Enable skill ${skill.name}`"
+                :data-testid="`skill-toggle-${skill.name}`"
+                @update:model-value="(value: boolean) => toggleSkill(skill, !value)"
+              />
+              <UButton
+                v-if="!skill.bundled"
+                size="xs"
+                :color="confirmingRemove === `skill:${skill.name}` ? 'error' : 'neutral'"
+                variant="soft"
+                :loading="isBusy(skill.name)"
+                :data-testid="`skill-remove-${skill.name}`"
+                @click="removeSkill(skill.name)"
+              >
+                {{ confirmingRemove === `skill:${skill.name}` ? 'Confirm' : 'Remove' }}
+              </UButton>
+            </div>
+          </div>
+        </li>
+      </ul>
     </UCard>
 
     <!-- MCP Servers -->
     <UCard
       variant="subtle"
       data-testid="extensions-mcp-card"
-      :ui="{ header: 'flex items-start justify-between gap-3 p-4', body: 'space-y-3 p-4 pt-0' }"
     >
       <template #header>
         <div class="space-y-0.5">
@@ -228,150 +237,158 @@ function shortCommit(commit: string): string {
         </div>
       </template>
 
-      <p
+      <UEmpty
         v-if="!mcpServers.length"
-        class="text-xs text-muted"
-      >
-        No MCP servers installed yet.
-      </p>
+        icon="i-lucide-plug"
+        title="No MCP servers installed yet."
+        description="Ask Purrcy in chat to connect external MCP tool servers."
+        variant="naked"
+        size="sm"
+      />
 
-      <div
-        v-for="server in mcpServers"
-        :key="server.name"
-        class="space-y-3 rounded-lg border border-default bg-default p-3"
-        :data-testid="`mcp-item-${server.name}`"
+      <ul
+        v-else
+        class="divide-y divide-default overflow-hidden rounded-lg border border-default bg-default"
       >
-        <div class="flex items-start justify-between gap-3">
-          <div class="min-w-0 space-y-1">
-            <div class="flex flex-wrap items-center gap-2">
-              <span class="text-sm font-medium text-highlighted">{{ server.name }}</span>
-              <UBadge
-                color="neutral"
-                variant="subtle"
-                size="xs"
+        <li
+          v-for="server in mcpServers"
+          :key="server.name"
+          class="space-y-3.5 p-3.5"
+          :data-testid="`mcp-item-${server.name}`"
+        >
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0 space-y-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-sm font-medium text-highlighted">{{ server.name }}</span>
+                <UBadge
+                  color="neutral"
+                  variant="subtle"
+                  size="xs"
+                >
+                  {{ server.transport }}
+                </UBadge>
+                <UBadge
+                  v-if="!server.enabled"
+                  color="neutral"
+                  variant="subtle"
+                  size="xs"
+                >
+                  Disabled
+                </UBadge>
+              </div>
+              <p
+                v-if="server.description"
+                class="line-clamp-2 text-xs text-muted"
               >
-                {{ server.transport }}
-              </UBadge>
-              <UBadge
-                v-if="!server.enabled"
-                color="neutral"
-                variant="subtle"
-                size="xs"
+                {{ server.description }}
+              </p>
+              <p class="text-xs text-dimmed">
+                v{{ server.version }} · {{ server.tool_count }} tools
+              </p>
+              <p
+                v-if="server.command || server.url"
+                class="break-all font-mono text-xs text-dimmed"
               >
-                Disabled
-              </UBadge>
+                {{ server.command ? `${server.command} ${(server.args ?? []).join(' ')}` : server.url }}
+              </p>
             </div>
-            <p
-              v-if="server.description"
-              class="line-clamp-2 text-xs text-muted"
-            >
-              {{ server.description }}
-            </p>
-            <p class="text-[11px] text-dimmed">
-              v{{ server.version }} · {{ server.tool_count }} tools
-            </p>
-            <p
-              v-if="server.command || server.url"
-              class="break-all font-mono text-[11px] text-dimmed"
-            >
-              {{ server.command ? `${server.command} ${(server.args ?? []).join(' ')}` : server.url }}
-            </p>
+            <div class="flex shrink-0 items-center gap-2">
+              <USwitch
+                :model-value="server.enabled"
+                :disabled="isBusy(server.name)"
+                :aria-label="`Enable MCP server ${server.name}`"
+                :data-testid="`mcp-toggle-${server.name}`"
+                @update:model-value="(value: boolean) => onSetMcpEnabled(server.name, value)"
+              />
+              <UButton
+                size="xs"
+                :color="confirmingRemove === `mcp:${server.name}` ? 'error' : 'neutral'"
+                variant="soft"
+                :loading="isBusy(server.name)"
+                :data-testid="`mcp-remove-${server.name}`"
+                @click="removeMcp(server.name)"
+              >
+                {{ confirmingRemove === `mcp:${server.name}` ? 'Confirm' : 'Remove' }}
+              </UButton>
+            </div>
           </div>
-          <div class="flex shrink-0 items-center gap-2">
+
+          <div class="flex items-center justify-between gap-3 rounded-md bg-muted/40 px-3 py-2 text-xs text-toned">
+            <span>Auto-approve read-only tools</span>
             <USwitch
-              :model-value="server.enabled"
+              :model-value="server.auto_approve_readonly"
               :disabled="isBusy(server.name)"
-              :aria-label="`Enable MCP server ${server.name}`"
-              :data-testid="`mcp-toggle-${server.name}`"
-              @update:model-value="(value: boolean) => onSetMcpEnabled(server.name, value)"
+              size="sm"
+              :aria-label="`Auto-approve read-only tools for ${server.name}`"
+              :data-testid="`mcp-auto-approve-${server.name}`"
+              @update:model-value="(value: boolean) => onSetMcpAutoApprove(server.name, value)"
             />
+          </div>
+
+          <div
+            v-if="server.env_vars?.length"
+            class="space-y-2.5 border-t border-default pt-3"
+          >
+            <p class="text-xs font-semibold text-highlighted">
+              Secrets
+            </p>
+            <div
+              v-for="env in server.env_vars"
+              :key="env.name"
+              class="space-y-1.5"
+            >
+              <div class="flex items-center justify-between gap-2 text-xs">
+                <span class="font-mono text-toned">{{ env.name }}</span>
+                <UBadge
+                  :color="env.secret_set ? 'success' : (env.required ? 'warning' : 'neutral')"
+                  variant="subtle"
+                  size="xs"
+                >
+                  {{ env.secret_set ? 'Set' : (env.required ? 'Required' : 'Optional') }}
+                </UBadge>
+              </div>
+              <form
+                class="flex items-center gap-2"
+                @submit.prevent="saveSecret(server.name, env.name)"
+              >
+                <UInput
+                  v-model="secretDrafts[secretKey(server.name, env.name)]"
+                  type="password"
+                  size="sm"
+                  autocomplete="off"
+                  :placeholder="env.secret_set ? 'Replace value…' : 'Enter value…'"
+                  :data-testid="`mcp-secret-input-${server.name}-${env.name}`"
+                  class="min-w-0 flex-1"
+                />
+                <UButton
+                  type="submit"
+                  size="sm"
+                  color="neutral"
+                  variant="soft"
+                  :loading="savingSecret === secretKey(server.name, env.name)"
+                  :data-testid="`mcp-secret-save-${server.name}-${env.name}`"
+                >
+                  Save
+                </UButton>
+              </form>
+            </div>
+          </div>
+
+          <div class="flex justify-end">
             <UButton
               size="xs"
-              :color="confirmingRemove === `mcp:${server.name}` ? 'error' : 'neutral'"
-              variant="soft"
+              color="neutral"
+              variant="ghost"
+              icon="i-lucide-refresh-cw"
               :loading="isBusy(server.name)"
-              :data-testid="`mcp-remove-${server.name}`"
-              @click="removeMcp(server.name)"
+              :data-testid="`mcp-refresh-tools-${server.name}`"
+              @click="onRefreshMcpTools(server.name)"
             >
-              {{ confirmingRemove === `mcp:${server.name}` ? 'Confirm' : 'Remove' }}
+              Refresh tools
             </UButton>
           </div>
-        </div>
-
-        <label class="flex items-center justify-between gap-3 text-xs text-toned">
-          <span>Auto-approve read-only tools</span>
-          <USwitch
-            :model-value="server.auto_approve_readonly"
-            :disabled="isBusy(server.name)"
-            size="sm"
-            :aria-label="`Auto-approve read-only tools for ${server.name}`"
-            :data-testid="`mcp-auto-approve-${server.name}`"
-            @update:model-value="(value: boolean) => onSetMcpAutoApprove(server.name, value)"
-          />
-        </label>
-
-        <div
-          v-if="server.env_vars?.length"
-          class="space-y-2 border-t border-default pt-2"
-        >
-          <p class="text-[11px] font-semibold uppercase tracking-wide text-muted">
-            Secrets
-          </p>
-          <div
-            v-for="env in server.env_vars"
-            :key="env.name"
-            class="space-y-1"
-          >
-            <div class="flex items-center justify-between gap-2 text-xs">
-              <span class="font-mono text-toned">{{ env.name }}</span>
-              <UBadge
-                :color="env.secret_set ? 'success' : (env.required ? 'warning' : 'neutral')"
-                variant="subtle"
-                size="xs"
-              >
-                {{ env.secret_set ? 'Set' : (env.required ? 'Required' : 'Optional') }}
-              </UBadge>
-            </div>
-            <form
-              class="flex items-center gap-2"
-              @submit.prevent="saveSecret(server.name, env.name)"
-            >
-              <input
-                v-model="secretDrafts[secretKey(server.name, env.name)]"
-                type="password"
-                autocomplete="off"
-                :placeholder="env.secret_set ? 'Replace value…' : 'Enter value…'"
-                :data-testid="`mcp-secret-input-${server.name}-${env.name}`"
-                class="min-w-0 flex-1 rounded-lg border border-accented bg-default px-3 py-1.5 text-xs text-highlighted placeholder:text-dimmed focus:border-primary focus:outline-none"
-              >
-              <UButton
-                type="submit"
-                size="xs"
-                color="neutral"
-                variant="soft"
-                :loading="savingSecret === secretKey(server.name, env.name)"
-                :data-testid="`mcp-secret-save-${server.name}-${env.name}`"
-              >
-                Save
-              </UButton>
-            </form>
-          </div>
-        </div>
-
-        <div class="flex justify-end">
-          <UButton
-            size="xs"
-            color="neutral"
-            variant="ghost"
-            icon="i-lucide-refresh-cw"
-            :loading="isBusy(server.name)"
-            :data-testid="`mcp-refresh-tools-${server.name}`"
-            @click="onRefreshMcpTools(server.name)"
-          >
-            Refresh tools
-          </UButton>
-        </div>
-      </div>
+        </li>
+      </ul>
     </UCard>
   </div>
 </template>

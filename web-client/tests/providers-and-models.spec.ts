@@ -69,12 +69,54 @@ const USelectStub = defineComponent({
     '<select :value="modelValue" @change="$emit(\'update:modelValue\', $event.target.value)"><option v-for="i in items" :key="i.value" :value="i.value">{{ i.label }}</option></select>',
 })
 
+const UModalStub = defineComponent({
+  name: 'UModal',
+  props: { open: { type: Boolean, default: false }, title: { type: String, default: '' } },
+  emits: ['update:open'],
+  template: '<div v-if="open"><slot name="body" /><slot name="footer" /></div>',
+})
+
+const UFormFieldStub = defineComponent({
+  name: 'UFormField',
+  props: { label: { type: String, default: '' } },
+  template: '<div><label>{{ label }}</label><slot name="hint" /><slot /><slot name="help" /></div>',
+})
+
+const UInputStub = defineComponent({
+  name: 'UInput',
+  props: { modelValue: { type: String, default: '' } },
+  emits: ['update:modelValue'],
+  template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)">',
+})
+
+const UAlertStub = defineComponent({
+  name: 'UAlert',
+  props: { description: { type: String, default: '' } },
+  template: '<div role="alert">{{ description }}</div>',
+})
+
+const UEmptyStub = defineComponent({
+  name: 'UEmpty',
+  props: { title: { type: String, default: '' }, description: { type: String, default: '' } },
+  template: '<div><p>{{ title }}</p><p>{{ description }}</p></div>',
+})
+
+const USeparatorStub = defineComponent({ name: 'USeparator', template: '<hr>' })
+const UIconStub = defineComponent({ name: 'UIcon', template: '<span />' })
+
 const MODELS_STUBS = {
   UButton: UButtonStub,
   UBadge: UBadgeStub,
   UCard: UCardStub,
   UCollapsible: UCollapsibleStub,
   USelect: USelectStub,
+  UModal: UModalStub,
+  UFormField: UFormFieldStub,
+  UInput: UInputStub,
+  UAlert: UAlertStub,
+  UEmpty: UEmptyStub,
+  USeparator: USeparatorStub,
+  UIcon: UIconStub,
 }
 
 function jsonResponse(payload: unknown, status = 200): Response {

@@ -217,12 +217,17 @@ const accentClasses = computed(() => {
             </div>
 
             <button
-              v-if="activeTurnId && canMoveToBackground"
+              v-if="activeTurnId && canMoveToBackground && !hasApproval"
               type="button"
-              class="shrink-0 rounded-lg bg-primary/15 px-2.5 py-1.5 text-[11px] font-semibold text-primary ring-1 ring-primary/30 hover:bg-primary/25"
+              aria-label="Move to background"
+              title="Move to background"
+              class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary ring-1 ring-primary/30 hover:bg-primary/25"
               @click="emit('moveToBackground')"
             >
-              Move to background
+              <UIcon
+                name="i-lucide-picture-in-picture-2"
+                class="size-4"
+              />
             </button>
             <button
               v-if="!hasApproval && retryAvailable"
@@ -304,17 +309,22 @@ const accentClasses = computed(() => {
             </p>
 
             <div
-              v-if="(activeTurnId && canMoveToBackground) || (!hasApproval && (retryAvailable || actionLabel))"
+              v-if="!hasApproval && ((activeTurnId && canMoveToBackground) || retryAvailable || actionLabel)"
               class="mt-2.5 flex items-center justify-center gap-2"
             >
               <button
                 v-if="activeTurnId && canMoveToBackground"
                 type="button"
                 data-testid="move-to-background-btn"
-                class="rounded-lg bg-primary/15 px-3 py-1.5 text-xs font-semibold text-primary ring-1 ring-primary/30 hover:bg-primary/25"
+                aria-label="Move to background"
+                title="Move to background"
+                class="inline-flex size-8 items-center justify-center rounded-lg bg-primary/15 text-primary ring-1 ring-primary/30 hover:bg-primary/25"
                 @click="emit('moveToBackground')"
               >
-                Move to background
+                <UIcon
+                  name="i-lucide-picture-in-picture-2"
+                  class="size-4"
+                />
               </button>
               <button
                 v-if="!hasApproval && retryAvailable"
@@ -399,22 +409,31 @@ const accentClasses = computed(() => {
             {{ elapsedLabel }}
           </span>
           <button
-            v-if="activeTurnId && canMoveToBackground"
+            v-if="activeTurnId && canMoveToBackground && !hasApproval"
             type="button"
             data-testid="move-to-background-btn"
-            class="shrink-0 rounded-full bg-primary/15 px-2.5 py-0.5 text-[11px] font-semibold text-primary ring-1 ring-primary/30 hover:bg-primary/25"
+            aria-label="Move to background"
+            title="Move to background"
+            class="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary ring-1 ring-primary/30 hover:bg-primary/25"
             @click="emit('moveToBackground')"
           >
-            Move to background
+            <UIcon
+              name="i-lucide-picture-in-picture-2"
+              class="size-3.5"
+            />
           </button>
           <button
             v-if="activeTurnId"
             type="button"
-            class="ml-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-elevated text-xs text-default hover:bg-accented"
+            class="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-elevated text-default hover:bg-accented"
             aria-label="Cancel turn"
+            title="Stop"
             @click="emit('cancel')"
           >
-            ×
+            <UIcon
+              name="i-lucide-square"
+              class="size-3 fill-current"
+            />
           </button>
         </div>
 
@@ -497,21 +516,31 @@ const accentClasses = computed(() => {
           </span>
           <div class="ml-auto flex shrink-0 items-center gap-1.5">
             <button
-              v-if="activeTurnId && canMoveToBackground"
+              v-if="activeTurnId && canMoveToBackground && !hasApproval"
               type="button"
               data-testid="move-to-background-btn"
-              class="rounded-lg bg-primary/15 px-2.5 py-1 text-xs font-semibold text-primary ring-1 ring-primary/30 hover:bg-primary/25"
+              aria-label="Move to background"
+              title="Move to background"
+              class="inline-flex size-7 items-center justify-center rounded-lg bg-primary/15 text-primary ring-1 ring-primary/30 hover:bg-primary/25"
               @click="emit('moveToBackground')"
             >
-              Move to background
+              <UIcon
+                name="i-lucide-picture-in-picture-2"
+                class="size-4"
+              />
             </button>
             <button
               v-if="activeTurnId && !hasApproval"
               type="button"
-              class="rounded-lg bg-elevated px-2.5 py-1 text-xs font-semibold text-default hover:bg-accented"
+              aria-label="Stop"
+              title="Stop"
+              class="inline-flex size-7 items-center justify-center rounded-lg bg-elevated text-default hover:bg-accented"
               @click="emit('cancel')"
             >
-              Stop
+              <UIcon
+                name="i-lucide-square"
+                class="size-3.5 fill-current"
+              />
             </button>
             <button
               v-else-if="!hasApproval && retryAvailable"
@@ -650,26 +679,39 @@ const accentClasses = computed(() => {
           </p>
         </div>
 
-        <div class="flex shrink-0 items-center gap-1.5">
+        <div
+          v-if="!hasApproval && (activeTurnId || retryAvailable || actionLabel)"
+          class="flex shrink-0 items-center gap-1.5"
+        >
           <button
             v-if="activeTurnId && canMoveToBackground"
             type="button"
             data-testid="move-to-background-btn"
-            class="shrink-0 rounded-lg bg-primary/15 px-2.5 py-1 text-xs font-semibold text-primary ring-1 ring-primary/30 hover:bg-primary/25"
+            aria-label="Move to background"
+            title="Move to background"
+            class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary ring-1 ring-primary/30 hover:bg-primary/25"
             @click="emit('moveToBackground')"
           >
-            Move to background
+            <UIcon
+              name="i-lucide-picture-in-picture-2"
+              class="size-4"
+            />
           </button>
           <button
-            v-if="activeTurnId && !hasApproval"
+            v-if="activeTurnId"
             type="button"
-            class="shrink-0 rounded-lg bg-elevated px-2.5 py-1 text-xs font-semibold text-default hover:bg-accented"
+            aria-label="Stop"
+            title="Stop"
+            class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-elevated text-default hover:bg-accented"
             @click="emit('cancel')"
           >
-            Stop
+            <UIcon
+              name="i-lucide-square"
+              class="size-3.5 fill-current"
+            />
           </button>
           <button
-            v-else-if="!hasApproval && retryAvailable"
+            v-else-if="retryAvailable"
             type="button"
             data-testid="stage-retry-btn"
             class="shrink-0 rounded-lg bg-error/15 px-2.5 py-1 text-xs font-semibold text-error ring-1 ring-error/40 hover:bg-error/25"
@@ -678,7 +720,7 @@ const accentClasses = computed(() => {
             Retry
           </button>
           <button
-            v-else-if="!hasApproval && actionLabel"
+            v-else-if="actionLabel"
             type="button"
             data-testid="stage-action-btn"
             class="shrink-0 rounded-lg bg-warning/15 px-2.5 py-1 text-xs font-semibold text-warning ring-1 ring-warning/50 hover:bg-warning/25"

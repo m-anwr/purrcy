@@ -127,152 +127,211 @@ defineExpose({ refresh: load })
 
 <template>
   <div class="space-y-5">
-    <div
+    <UAlert
       v-if="errorMessage"
+      color="error"
+      variant="subtle"
       role="alert"
       data-testid="autonomy-error"
-      class="rounded-lg border border-error/40 bg-error/10 px-3 py-2 text-xs text-error"
-    >
-      {{ errorMessage }}
-    </div>
+      :description="errorMessage"
+    />
 
-    <div v-if="loading && !settings" class="text-sm text-muted">
+    <div
+      v-if="loading && !settings"
+      class="text-sm text-muted"
+    >
       Loading Autonomy settings…
     </div>
 
     <template v-if="settings">
       <!-- Autonomy Level -->
-      <div class="space-y-2">
-        <h3 class="text-sm font-semibold">
-          Autonomy Level
-        </h3>
-        <div class="space-y-2">
+      <UCard variant="subtle">
+        <template #header>
+          <div class="space-y-0.5">
+            <h3 class="text-sm font-semibold text-highlighted">
+              Autonomy Level
+            </h3>
+            <p class="text-xs text-muted">
+              Choose how much independence Purrcy has before prompting for approval.
+            </p>
+          </div>
+        </template>
+
+        <div class="space-y-2.5">
           <button
             v-for="option in LEVEL_OPTIONS"
             :key="option.value"
             type="button"
             :data-testid="`autonomy-level-${option.value}`"
-            class="w-full rounded-lg border p-3 text-left transition-colors"
+            class="flex w-full items-start justify-between gap-3 rounded-lg border p-3.5 text-left transition-colors"
             :class="
               settings.level === option.value
                 ? 'border-primary bg-primary/10'
-                : 'border-default hover:bg-elevated'
+                : 'border-default bg-default hover:bg-elevated/60'
             "
             :disabled="busy"
             @click="setLevel(option.value)"
           >
-            <span class="block text-sm font-semibold">{{ option.label }}</span>
-            <span class="block text-xs text-muted">{{ option.description }}</span>
+            <div class="space-y-0.5">
+              <span class="block text-sm font-medium text-highlighted">{{ option.label }}</span>
+              <span class="block text-xs text-muted">{{ option.description }}</span>
+            </div>
+            <UBadge
+              v-if="settings.level === option.value"
+              color="primary"
+              variant="subtle"
+              size="xs"
+              class="shrink-0"
+            >
+              Active
+            </UBadge>
           </button>
         </div>
-      </div>
+      </UCard>
 
-      <!-- Scratch Directory -->
-      <div class="space-y-1">
-        <h3 class="text-sm font-semibold">
-          Scratch Directory
-        </h3>
-        <p class="text-xs text-muted">
-          Purrcy's free read/write space for throwaway files.
-        </p>
-        <code
-          data-testid="autonomy-scratch-dir"
-          class="block break-all rounded-lg border border-default bg-elevated px-2 py-1.5 font-mono text-[11px]"
-        >{{ settings.scratch_dir }}</code>
-      </div>
+      <!-- Standing Approvals & Scratch Directory -->
+      <UCard
+        variant="subtle"
+        :ui="{ body: 'space-y-5' }"
+      >
+        <template #header>
+          <div class="space-y-0.5">
+            <h3 class="text-sm font-semibold text-highlighted">
+              Standing Approvals
+            </h3>
+            <p class="text-xs text-muted">
+              Permanent allowances granted from approval cards or added here. Revocable anytime.
+            </p>
+          </div>
+        </template>
 
-      <!-- Standing Approvals -->
-      <div class="space-y-2">
-        <h3 class="text-sm font-semibold">
-          Standing Approvals
-        </h3>
-        <p class="text-xs text-muted">
-          Permanent allowances granted from approval cards or added here. Revocable anytime.
-        </p>
-        <ul
-          v-if="(settings.standing_approvals ?? []).length"
-          class="space-y-1.5"
-          data-testid="standing-approvals-list"
-        >
-          <li
-            v-for="item in settings.standing_approvals ?? []"
-            :key="`${item.kind}:${item.value}`"
-            class="flex items-center justify-between gap-2 rounded-lg border border-default px-2.5 py-1.5"
+        <div class="space-y-3">
+          <ul
+            v-if="(settings.standing_approvals ?? []).length"
+            class="divide-y divide-default overflow-hidden rounded-lg border border-default bg-default"
+            data-testid="standing-approvals-list"
           >
-            <span class="min-w-0 break-all font-mono text-[11px]">
-              {{ item.kind === 'shell_prefix' ? `$ ${item.value}` : item.value }}
-            </span>
-            <UButton
-              size="xs"
-              color="error"
-              variant="ghost"
-              :disabled="busy"
-              :data-testid="`standing-approval-revoke-${item.value}`"
-              @click="revokeApproval(item.kind, item.value)"
+            <li
+              v-for="item in settings.standing_approvals ?? []"
+              :key="`${item.kind}:${item.value}`"
+              class="flex items-center justify-between gap-2 px-3 py-2"
             >
-              Revoke
+              <span class="min-w-0 break-all font-mono text-xs text-default">
+                {{ item.kind === 'shell_prefix' ? `$ ${item.value}` : item.value }}
+              </span>
+              <UButton
+                size="xs"
+                color="error"
+                variant="ghost"
+                :disabled="busy"
+                :data-testid="`standing-approval-revoke-${item.value}`"
+                @click="revokeApproval(item.kind, item.value)"
+              >
+                Revoke
+              </UButton>
+            </li>
+          </ul>
+          <p
+            v-else
+            class="text-xs text-muted"
+          >
+            No Standing Approvals yet.
+          </p>
+
+          <div class="flex flex-col gap-2 sm:flex-row">
+            <USelect
+              v-model="newKind"
+              :items="[
+                { label: 'Command prefix', value: 'shell_prefix' },
+                { label: 'Write directory', value: 'write_path' },
+              ]"
+              size="sm"
+              class="sm:w-44"
+              data-testid="standing-approval-kind"
+            />
+            <UInput
+              v-model="newValue"
+              size="sm"
+              placeholder="git commit"
+              class="min-w-0 flex-1"
+              data-testid="standing-approval-value"
+              @keyup.enter="addApproval"
+            />
+            <UButton
+              size="sm"
+              class="justify-center sm:w-auto"
+              :disabled="busy || !newValue.trim()"
+              data-testid="standing-approval-add"
+              @click="addApproval"
+            >
+              Add
             </UButton>
-          </li>
-        </ul>
-        <p v-else class="text-xs text-muted">
-          No Standing Approvals yet.
-        </p>
-        <div class="flex gap-2">
-          <USelect
-            v-model="newKind"
-            :items="[
-              { label: 'Command prefix', value: 'shell_prefix' },
-              { label: 'Write directory', value: 'write_path' },
-            ]"
-            class="w-40"
-            data-testid="standing-approval-kind"
-          />
-          <UInput
-            v-model="newValue"
-            placeholder="git commit"
-            class="flex-1"
-            data-testid="standing-approval-value"
-            @keyup.enter="addApproval"
-          />
-          <UButton
-            size="sm"
-            :disabled="busy || !newValue.trim()"
-            data-testid="standing-approval-add"
-            @click="addApproval"
-          >
-            Add
-          </UButton>
+          </div>
         </div>
-      </div>
 
-      <!-- Config allowlist (locked) -->
-      <div v-if="(settings.config_allowlist_prefixes ?? []).length" class="space-y-2">
-        <h3 class="text-sm font-semibold">
-          From config.toml
-        </h3>
-        <ul class="space-y-1.5" data-testid="config-allowlist-list">
-          <li
-            v-for="prefix in settings.config_allowlist_prefixes ?? []"
-            :key="prefix"
-            class="flex items-center justify-between gap-2 rounded-lg border border-default px-2.5 py-1.5"
+        <USeparator />
+
+        <!-- Scratch Directory -->
+        <div class="space-y-1.5">
+          <h4 class="text-xs font-semibold text-highlighted">
+            Scratch Directory
+          </h4>
+          <p class="text-xs text-muted">
+            Purrcy's free read/write space for throwaway files.
+          </p>
+          <code
+            data-testid="autonomy-scratch-dir"
+            class="block break-all rounded-md border border-default bg-default px-3 py-2 font-mono text-xs text-default"
+          >{{ settings.scratch_dir }}</code>
+        </div>
+
+        <!-- Config allowlist (locked) -->
+        <template v-if="(settings.config_allowlist_prefixes ?? []).length">
+          <USeparator />
+          <div class="space-y-2">
+            <h4 class="text-xs font-semibold text-highlighted">
+              From config.toml
+            </h4>
+            <ul
+              class="divide-y divide-default overflow-hidden rounded-lg border border-default bg-default"
+              data-testid="config-allowlist-list"
+            >
+              <li
+                v-for="prefix in settings.config_allowlist_prefixes ?? []"
+                :key="prefix"
+                class="flex items-center justify-between gap-2 px-3 py-2"
+              >
+                <span class="min-w-0 break-all font-mono text-xs text-default">$ {{ prefix }}</span>
+                <UBadge
+                  color="neutral"
+                  variant="subtle"
+                  size="xs"
+                  class="shrink-0"
+                >
+                  from config
+                </UBadge>
+              </li>
+            </ul>
+          </div>
+        </template>
+
+        <!-- Built-in safe commands -->
+        <details class="group rounded-lg border border-default bg-default">
+          <summary class="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 text-xs font-semibold text-default">
+            <span>Built-in safe commands ({{ (settings.builtin_safe_commands ?? []).length }})</span>
+            <UIcon
+              name="i-lucide-chevron-down"
+              class="size-4 text-muted transition-transform duration-200 group-open:rotate-180"
+            />
+          </summary>
+          <p
+            class="border-t border-default px-3.5 py-2.5 font-mono text-xs leading-relaxed text-muted"
+            data-testid="builtin-safe-commands"
           >
-            <span class="min-w-0 break-all font-mono text-[11px]">$ {{ prefix }}</span>
-            <span class="shrink-0 rounded-full bg-elevated px-2 py-0.5 text-[10px] text-muted">
-              from config
-            </span>
-          </li>
-        </ul>
-      </div>
-
-      <!-- Built-in safe commands -->
-      <details class="rounded-lg border border-default px-3 py-2">
-        <summary class="cursor-pointer text-sm font-semibold">
-          Built-in safe commands ({{ (settings.builtin_safe_commands ?? []).length }})
-        </summary>
-        <p class="mt-2 font-mono text-[11px] text-muted" data-testid="builtin-safe-commands">
-          {{ (settings.builtin_safe_commands ?? []).join(', ') }}
-        </p>
-      </details>
+            {{ (settings.builtin_safe_commands ?? []).join(', ') }}
+          </p>
+        </details>
+      </UCard>
     </template>
   </div>
 </template>

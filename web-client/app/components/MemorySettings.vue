@@ -31,23 +31,29 @@ const props = withDefaults(
     onRefresh: () => Promise<void>
     onReset: () => Promise<void>
     memories?: MemoryEntryItem[]
+    totalMemories?: number
     loadingMemories?: boolean
+    loadingMoreMemories?: boolean
     memoriesError?: string | null
     searchQuery?: string
     selectedCategory?: MemoryCategory | 'all'
     includeInvalidated?: boolean
     onSearchMemories?: (filters: MemoryFilterState) => Promise<void>
+    onLoadMoreMemories?: () => Promise<void>
     onUpdateMemory?: (memoryId: string, body: MemoryUpdateRequest) => Promise<void>
     onForgetMemory?: (memoryId: string) => Promise<void>
   }>(),
   {
     memories: () => [],
+    totalMemories: undefined,
     loadingMemories: false,
+    loadingMoreMemories: false,
     memoriesError: null,
     searchQuery: '',
     selectedCategory: 'all',
     includeInvalidated: false,
     onSearchMemories: undefined,
+    onLoadMoreMemories: undefined,
     onUpdateMemory: undefined,
     onForgetMemory: undefined,
   },
@@ -77,6 +83,10 @@ const forgettingId = ref<string | null>(null)
 
 const summaryText = computed(() => props.summary?.summary_text.trim() ?? '')
 const hasSummary = computed(() => summaryText.value.length > 0)
+const totalCount = computed(() => props.totalMemories ?? props.memories.length)
+const hasMoreMemories = computed(
+  () => Boolean(props.onLoadMoreMemories) && props.memories.length < totalCount.value,
+)
 
 const chunkLabel = computed(() => {
   const count = props.summary?.chunk_count ?? 0
@@ -130,9 +140,16 @@ async function selectCategory(category: MemoryCategory | 'all'): Promise<void> {
   await triggerSearch()
 }
 
-async function toggleIncludeInvalidated(event: Event): Promise<void> {
-  const target = event.target as HTMLInputElement
-  localIncludeInvalidated.value = target.checked
+const EDIT_CATEGORY_ITEMS: Array<{ label: string, value: MemoryCategory }> = [
+  { label: 'Fact', value: 'fact' },
+  { label: 'Preference', value: 'preference' },
+  { label: 'Project', value: 'project' },
+  { label: 'Person', value: 'person' },
+  { label: 'Rule', value: 'rule' },
+]
+
+async function toggleIncludeInvalidated(checked: boolean | 'indeterminate'): Promise<void> {
+  localIncludeInvalidated.value = Boolean(checked)
   await triggerSearch()
 }
 
@@ -192,42 +209,47 @@ async function handleConfirmReset(): Promise<void> {
 </script>
 
 <template>
-  <div class="space-y-4">
+  <div class="space-y-5">
     <!-- Tier 2 Long-Term Memory Entries -->
     <UCard
       v-if="onSearchMemories"
       variant="subtle"
       data-testid="long-term-memory-card"
-      :ui="{ header: 'flex items-start justify-between gap-3 p-4', body: 'space-y-3 p-4 pt-0' }"
+      :ui="{ body: 'space-y-4' }"
     >
       <template #header>
-        <div class="space-y-0.5">
-          <div class="flex flex-wrap items-center gap-2">
-            <h3 class="text-sm font-semibold text-highlighted">
-              Memory Entries
-            </h3>
-            <UBadge
-              color="neutral"
-              variant="subtle"
-              size="xs"
-            >
-              {{ memories.length }}
-            </UBadge>
+        <div class="flex items-start justify-between gap-3">
+          <div class="space-y-0.5">
+            <div class="flex flex-wrap items-center gap-2">
+              <h3 class="text-sm font-semibold text-highlighted">
+                Memory Entries
+              </h3>
+              <UBadge
+                color="neutral"
+                variant="subtle"
+                size="xs"
+                data-testid="memory-entries-count"
+              >
+                {{ totalCount }}
+              </UBadge>
+            </div>
+            <p class="text-xs text-muted">
+              Atomic personal facts, preferences, projects, people, and rules recalled automatically.
+            </p>
           </div>
-          <p class="text-xs text-muted">
-            Atomic personal facts, preferences, projects, people, and rules recalled automatically.
-          </p>
-        </div>
 
-        <UButton
-          size="xs"
-          color="neutral"
-          variant="soft"
-          :loading="loadingMemories"
-          @click="triggerSearch()"
-        >
-          Refresh
-        </UButton>
+          <UButton
+            size="xs"
+            color="neutral"
+            variant="soft"
+            icon="i-lucide-refresh-cw"
+            :loading="loadingMemories"
+            class="shrink-0"
+            @click="triggerSearch()"
+          >
+            Refresh
+          </UButton>
+        </div>
       </template>
 
       <UAlert
@@ -237,88 +259,85 @@ async function handleConfirmReset(): Promise<void> {
         :description="memoriesError"
       />
 
-      <!-- Search input -->
-      <form
-        class="flex items-center gap-2"
-        @submit.prevent="triggerSearch()"
-      >
-        <input
-          v-model="localQuery"
-          type="search"
-          data-testid="memory-search-input"
-          placeholder="Search memories..."
-          class="min-w-0 flex-1 rounded-lg border border-accented bg-default px-3 py-1.5 text-xs text-highlighted placeholder:text-dimmed focus:border-primary focus:outline-none"
+      <!-- Search & Filters -->
+      <div class="space-y-3">
+        <form
+          class="flex items-center gap-2"
+          @submit.prevent="triggerSearch()"
         >
-        <UButton
-          type="submit"
-          size="xs"
-          color="neutral"
-          variant="soft"
-          :loading="loadingMemories"
-        >
-          Search
-        </UButton>
-      </form>
+          <UInput
+            v-model="localQuery"
+            type="search"
+            size="sm"
+            icon="i-lucide-search"
+            data-testid="memory-search-input"
+            placeholder="Search memories…"
+            class="min-w-0 flex-1"
+          />
+          <UButton
+            type="submit"
+            size="sm"
+            color="neutral"
+            variant="soft"
+            :loading="loadingMemories"
+          >
+            Search
+          </UButton>
+        </form>
 
-      <!-- Category filter pills -->
-      <div
-        class="flex flex-wrap gap-1.5"
-        role="group"
-        aria-label="Filter memories by category"
-      >
-        <button
-          v-for="pill in CATEGORY_PILLS"
-          :key="pill.id"
-          type="button"
-          :data-testid="`memory-category-pill-${pill.id}`"
-          :aria-pressed="localCategory === pill.id"
-          class="rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors"
-          :class="
-            localCategory === pill.id
-              ? 'border-primary/70 bg-primary/10 text-primary'
-              : 'border-accented bg-default text-toned hover:border-inverted/30 hover:text-highlighted'
-          "
-          @click="selectCategory(pill.id)"
-        >
-          {{ pill.label }}
-        </button>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div
+            class="flex flex-wrap gap-1.5"
+            role="group"
+            aria-label="Filter memories by category"
+          >
+            <UButton
+              v-for="pill in CATEGORY_PILLS"
+              :key="pill.id"
+              type="button"
+              size="xs"
+              :color="localCategory === pill.id ? 'primary' : 'neutral'"
+              :variant="localCategory === pill.id ? 'soft' : 'outline'"
+              :data-testid="`memory-category-pill-${pill.id}`"
+              :aria-pressed="localCategory === pill.id"
+              class="rounded-full"
+              @click="selectCategory(pill.id)"
+            >
+              {{ pill.label }}
+            </UButton>
+          </div>
+
+          <UCheckbox
+            :model-value="localIncludeInvalidated"
+            label="Show invalidated"
+            size="sm"
+            data-testid="memory-show-invalidated"
+            @update:model-value="toggleIncludeInvalidated"
+          />
+        </div>
       </div>
-
-      <!-- Show invalidated toggle -->
-      <label class="flex cursor-pointer items-center gap-2 text-xs text-default">
-        <input
-          type="checkbox"
-          data-testid="memory-show-invalidated"
-          :checked="localIncludeInvalidated"
-          class="h-3.5 w-3.5 rounded border-accented bg-default accent-primary"
-          @change="toggleIncludeInvalidated"
-        >
-        <span>Show invalidated</span>
-      </label>
 
       <!-- Entries list -->
-      <div
+      <UEmpty
         v-if="memories.length === 0"
         data-testid="memory-entries-empty"
-        class="rounded-lg border border-dashed border-accented bg-default/70 p-3 text-xs text-muted"
-      >
-        No matching Memory Entries. Purrcy extracts durable memories automatically as you chat.
-      </div>
+        icon="i-lucide-brain"
+        title="No matching Memory Entries"
+        description="Purrcy extracts durable memories automatically as you chat."
+        variant="naked"
+        size="sm"
+      />
 
       <ul
         v-else
-        class="max-h-80 space-y-2 overflow-y-auto pr-0.5"
+        class="max-h-96 divide-y divide-default overflow-y-auto rounded-lg border border-default bg-default"
       >
         <li
           v-for="entry in memories"
           :key="entry.id"
           data-testid="memory-entry-item"
-          class="space-y-2 rounded-lg border p-3 text-xs"
-          :class="
-            entry.active === false
-              ? 'border-default bg-elevated/70 opacity-75'
-              : 'border-default bg-default'
-          "
+          class="space-y-2 p-3.5 text-xs"
+          :class="entry.active === false ? 'bg-elevated/40 opacity-80' : ''"
         >
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex flex-wrap items-center gap-1.5">
@@ -339,7 +358,7 @@ async function handleConfirmReset(): Promise<void> {
               </UBadge>
               <span
                 v-if="typeof entry.score === 'number'"
-                class="font-mono text-[10px] text-muted"
+                class="font-mono text-[11px] text-muted"
               >
                 {{ entry.score.toFixed(2) }}
               </span>
@@ -347,7 +366,7 @@ async function handleConfirmReset(): Promise<void> {
 
             <div
               v-if="entry.active !== false && editingId !== entry.id"
-              class="flex items-center gap-1.5"
+              class="flex items-center gap-1"
             >
               <UButton
                 size="xs"
@@ -372,27 +391,33 @@ async function handleConfirmReset(): Promise<void> {
           <div
             v-if="editingId === entry.id"
             data-testid="memory-edit-form"
-            class="space-y-2"
+            class="space-y-2.5"
           >
-            <textarea
+            <UTextarea
               v-model="editText"
               data-testid="memory-edit-input"
-              rows="2"
-              class="w-full rounded-lg border border-accented bg-default p-2 text-xs text-highlighted focus:border-primary focus:outline-none"
+              :rows="2"
+              size="sm"
+              class="w-full"
             />
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <select
+              <USelect
                 v-model="editCategory"
+                :items="EDIT_CATEGORY_ITEMS"
+                size="xs"
                 data-testid="memory-edit-category"
-                class="rounded-md border border-accented bg-default px-2 py-1 text-xs text-default"
-              >
-                <option value="fact">fact</option>
-                <option value="preference">preference</option>
-                <option value="project">project</option>
-                <option value="person">person</option>
-                <option value="rule">rule</option>
-              </select>
+                class="w-36"
+              />
               <div class="flex items-center gap-1.5">
+                <UButton
+                  size="xs"
+                  color="neutral"
+                  variant="ghost"
+                  :disabled="savingEdit"
+                  @click="cancelEdit"
+                >
+                  Cancel
+                </UButton>
                 <UButton
                   size="xs"
                   color="primary"
@@ -404,15 +429,6 @@ async function handleConfirmReset(): Promise<void> {
                 >
                   Save
                 </UButton>
-                <UButton
-                  size="xs"
-                  color="neutral"
-                  variant="ghost"
-                  :disabled="savingEdit"
-                  @click="cancelEdit"
-                >
-                  Cancel
-                </UButton>
               </div>
             </div>
           </div>
@@ -420,7 +436,7 @@ async function handleConfirmReset(): Promise<void> {
           <!-- Display text -->
           <p
             v-else
-            class="leading-relaxed"
+            class="text-sm leading-relaxed"
             :class="entry.active === false ? 'text-muted line-through' : 'text-default'"
           >
             {{ entry.text }}
@@ -430,7 +446,7 @@ async function handleConfirmReset(): Promise<void> {
           <div
             v-if="entry.active === false"
             data-testid="memory-invalidated-meta"
-            class="rounded-md border border-default bg-muted px-2.5 py-1.5 text-[11px] text-muted"
+            class="rounded-md bg-muted/60 px-2.5 py-1.5 text-xs text-muted"
           >
             <span v-if="entry.invalidated_reason">
               Reason: {{ entry.invalidated_reason }}
@@ -441,15 +457,14 @@ async function handleConfirmReset(): Promise<void> {
           </div>
 
           <!-- Confirmed Forget prompt -->
-          <div
+          <UAlert
             v-if="confirmingForgetId === entry.id"
+            color="warning"
+            variant="subtle"
+            description="Forget this Memory Entry? It will be soft-invalidated and excluded from future recall."
             data-testid="memory-forget-confirm"
-            class="space-y-2 rounded-lg border border-warning/50 bg-warning/10 p-2.5"
           >
-            <p class="text-[11px] text-warning">
-              Forget this Memory Entry? It will be soft-invalidated and excluded from future recall.
-            </p>
-            <div class="flex items-center gap-2">
+            <template #actions>
               <UButton
                 size="xs"
                 color="error"
@@ -468,10 +483,30 @@ async function handleConfirmReset(): Promise<void> {
               >
                 Cancel
               </UButton>
-            </div>
-          </div>
+            </template>
+          </UAlert>
         </li>
       </ul>
+
+      <div
+        v-if="hasMoreMemories"
+        class="flex items-center justify-between gap-2 pt-1 text-xs text-muted"
+      >
+        <span>
+          Showing {{ memories.length }} of {{ totalCount }}
+        </span>
+        <UButton
+          size="xs"
+          color="neutral"
+          variant="soft"
+          data-testid="memory-load-more"
+          :loading="loadingMoreMemories"
+          :disabled="loadingMemories"
+          @click="onLoadMoreMemories?.()"
+        >
+          Load more
+        </UButton>
+      </div>
     </UCard>
 
     <!-- Rolling Summary -->
@@ -485,70 +520,75 @@ async function handleConfirmReset(): Promise<void> {
     <UCard
       variant="subtle"
       data-testid="rolling-summary-card"
-      :ui="{ header: 'flex items-start justify-between gap-3 p-4', body: 'space-y-3 p-4 pt-0' }"
+      :ui="{ body: 'space-y-3' }"
     >
       <template #header>
-        <div class="space-y-0.5">
-          <div class="flex flex-wrap items-center gap-2">
-            <h3 class="text-sm font-semibold text-highlighted">
-              Rolling Summary
-            </h3>
-            <UBadge
-              v-if="chunkLabel"
-              color="neutral"
-              variant="subtle"
-              size="xs"
-            >
-              {{ chunkLabel }}
-            </UBadge>
+        <div class="flex items-start justify-between gap-3">
+          <div class="space-y-0.5">
+            <div class="flex flex-wrap items-center gap-2">
+              <h3 class="text-sm font-semibold text-highlighted">
+                Rolling Summary
+              </h3>
+              <UBadge
+                v-if="chunkLabel"
+                color="neutral"
+                variant="subtle"
+                size="xs"
+              >
+                {{ chunkLabel }}
+              </UBadge>
+            </div>
+            <p class="text-xs text-muted">
+              Updated automatically in the background every 10 completed Turns.
+            </p>
           </div>
-          <p class="text-xs text-muted">
-            Updated automatically in the background every 10 completed Turns.
-          </p>
-        </div>
 
-        <UButton
-          size="xs"
-          color="neutral"
-          variant="soft"
-          :loading="loading"
-          @click="onRefresh()"
-        >
-          Refresh
-        </UButton>
+          <UButton
+            size="xs"
+            color="neutral"
+            variant="soft"
+            icon="i-lucide-refresh-cw"
+            :loading="loading"
+            class="shrink-0"
+            @click="onRefresh()"
+          >
+            Refresh
+          </UButton>
+        </div>
       </template>
 
       <div
         v-if="hasSummary"
         data-testid="rolling-summary-text"
-        class="max-h-56 overflow-y-auto whitespace-pre-wrap rounded-lg border border-default bg-default p-3 text-xs leading-relaxed text-default"
+        class="max-h-56 overflow-y-auto whitespace-pre-wrap rounded-lg border border-default bg-default p-3.5 text-xs leading-relaxed text-default"
       >
         {{ summaryText }}
       </div>
-      <p
+      <UEmpty
         v-else
         data-testid="rolling-summary-empty"
-        class="rounded-lg border border-dashed border-accented bg-default/70 p-3 text-xs text-muted"
-      >
-        No Rolling Summary yet. Purrcy will condense older Turns automatically once 10 Turns complete.
-      </p>
+        icon="i-lucide-scroll-text"
+        title="No Rolling Summary yet"
+        description="Purrcy will condense older Turns automatically once 10 Turns complete."
+        variant="naked"
+        size="sm"
+      />
 
       <div
         v-if="formattedUpdatedAt"
-        class="text-[11px] text-muted"
+        class="text-xs text-muted"
       >
         Last updated {{ formattedUpdatedAt }}
       </div>
 
-      <div
+      <UAlert
         v-if="confirmingReset"
+        color="warning"
+        variant="subtle"
+        description="Reset the Rolling Summary? Purrcy will start fresh on the next 10 completed Turns."
         data-testid="rolling-summary-reset-confirm"
-        class="space-y-2 rounded-lg border border-warning/50 bg-warning/10 p-3"
       >
-        <p class="text-xs text-warning">
-          Reset the Rolling Summary? Purrcy will start fresh on the next 10 completed Turns.
-        </p>
-        <div class="flex items-center gap-2">
+        <template #actions>
           <UButton
             size="xs"
             color="error"
@@ -567,23 +607,25 @@ async function handleConfirmReset(): Promise<void> {
           >
             Cancel
           </UButton>
-        </div>
-      </div>
+        </template>
+      </UAlert>
 
-      <div
-        v-else
-        class="flex justify-end"
+      <template
+        v-if="!confirmingReset"
+        #footer
       >
-        <UButton
-          size="xs"
-          color="error"
-          variant="soft"
-          :disabled="!hasSummary || loading || resetting"
-          @click="confirmingReset = true"
-        >
-          Reset summary
-        </UButton>
-      </div>
+        <div class="flex justify-end">
+          <UButton
+            size="xs"
+            color="error"
+            variant="soft"
+            :disabled="!hasSummary || loading || resetting"
+            @click="confirmingReset = true"
+          >
+            Reset summary
+          </UButton>
+        </div>
+      </template>
     </UCard>
   </div>
 </template>

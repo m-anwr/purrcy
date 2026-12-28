@@ -13,7 +13,7 @@ watch(
 </script>
 
 <template>
-  <UApp>
+  <UApp :toaster="{ position: 'top-center', expand: true }">
     <NuxtPage />
   </UApp>
 </template>

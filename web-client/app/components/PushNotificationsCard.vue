@@ -244,27 +244,25 @@ onMounted(() => {
   <UCard
     variant="subtle"
     data-testid="push-card"
-    :ui="{ header: 'flex items-center justify-between gap-2 p-4', body: 'space-y-3 p-4 pt-0' }"
+    :ui="{ body: 'space-y-4' }"
   >
     <template #header>
-      <div class="flex items-center justify-between gap-2">
-        <div class="flex items-center gap-2">
-          <UIcon
-            name="i-lucide-bell"
-            class="size-4 text-muted"
-          />
-          <h3 class="text-sm font-semibold text-highlighted">
-            Notifications
-          </h3>
-          <UBadge
-            :color="support === 'enabled' ? 'success' : 'neutral'"
-            variant="subtle"
-            size="xs"
-            data-testid="push-state"
-          >
-            {{ stateLabel }}
-          </UBadge>
-        </div>
+      <div class="flex items-center gap-2">
+        <UIcon
+          name="i-lucide-bell"
+          class="size-4 text-muted"
+        />
+        <h3 class="text-sm font-semibold text-highlighted">
+          Notifications
+        </h3>
+        <UBadge
+          :color="support === 'enabled' ? 'success' : 'neutral'"
+          variant="subtle"
+          size="xs"
+          data-testid="push-state"
+        >
+          {{ stateLabel }}
+        </UBadge>
       </div>
     </template>
 
@@ -322,11 +320,11 @@ onMounted(() => {
 
     <div
       v-else-if="support === 'prompt'"
-      class="space-y-2"
+      class="flex flex-wrap items-center justify-between gap-3"
     >
-      <p class="text-xs text-muted">
+      <p class="min-w-0 flex-1 text-xs text-muted">
         Get a nudge when Purrcy needs your approval or finishes background work
-        while you're away. You'll be asked for permission once.
+        while you're away.
       </p>
       <UButton
         size="xs"
@@ -334,6 +332,7 @@ onMounted(() => {
         :loading="busy"
         :disabled="hostDisabled"
         data-testid="push-enable"
+        class="shrink-0"
         @click="handleEnable"
       >
         Enable notifications
@@ -342,12 +341,12 @@ onMounted(() => {
 
     <div
       v-else
-      class="space-y-2"
+      class="flex flex-wrap items-center justify-between gap-3"
     >
-      <p class="text-xs text-muted">
+      <p class="min-w-0 flex-1 text-xs text-muted">
         This device receives Purrcy notifications when you're not looking at the app.
       </p>
-      <div class="flex flex-wrap gap-2">
+      <div class="flex shrink-0 flex-wrap gap-2">
         <UButton
           size="xs"
           color="neutral"
@@ -371,8 +370,10 @@ onMounted(() => {
       </div>
     </div>
 
+    <USeparator />
+
     <div
-      class="space-y-3 border-t border-default pt-3.5"
+      class="space-y-4"
       data-testid="push-settings"
     >
       <div>
@@ -408,13 +409,13 @@ onMounted(() => {
       </p>
 
       <template v-else>
-        <div class="space-y-3 rounded-lg border border-default bg-default/60 p-3">
-          <div class="flex items-center justify-between gap-3">
+        <div class="space-y-3">
+          <div class="flex items-center justify-between gap-4">
             <div class="min-w-0">
-              <p class="text-xs font-medium text-default">
+              <p class="text-sm font-medium text-highlighted">
                 Quiet Hours
               </p>
-              <p class="mt-0.5 text-xs text-muted">
+              <p class="text-xs text-muted">
                 Pause ordinary notifications during this window. Urgent ones still go through.
               </p>
             </div>
@@ -427,11 +428,10 @@ onMounted(() => {
 
           <div
             v-if="quietEnabled"
-            class="grid grid-cols-2 gap-3 border-t border-default/70 pt-3"
+            class="grid grid-cols-2 gap-3"
             data-testid="push-quiet-times"
           >
-            <label class="flex flex-col gap-1.5 text-xs text-muted">
-              <span class="font-medium text-default">Start</span>
+            <UFormField label="Start">
               <UInput
                 v-model="quietStart"
                 type="time"
@@ -439,9 +439,8 @@ onMounted(() => {
                 class="w-full"
                 data-testid="push-quiet-start"
               />
-            </label>
-            <label class="flex flex-col gap-1.5 text-xs text-muted">
-              <span class="font-medium text-default">End</span>
+            </UFormField>
+            <UFormField label="End">
               <UInput
                 v-model="quietEnd"
                 type="time"
@@ -449,13 +448,12 @@ onMounted(() => {
                 class="w-full"
                 data-testid="push-quiet-end"
               />
-            </label>
+            </UFormField>
           </div>
         </div>
 
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <label class="flex flex-col gap-1.5 text-xs text-muted">
-            <span class="font-medium text-default">Max per hour</span>
+          <UFormField label="Max per hour">
             <UInput
               v-model="rateLimit"
               type="number"
@@ -465,9 +463,8 @@ onMounted(() => {
               class="w-full"
               data-testid="push-rate-limit"
             />
-          </label>
-          <label class="flex flex-col gap-1.5 text-xs text-muted">
-            <span class="font-medium text-default">Notification text</span>
+          </UFormField>
+          <UFormField label="Notification text">
             <USelect
               v-model="detail"
               :items="DETAIL_OPTIONS"
@@ -475,10 +472,10 @@ onMounted(() => {
               class="w-full"
               data-testid="push-detail"
             />
-          </label>
+          </UFormField>
         </div>
 
-        <div class="flex justify-end pt-0.5">
+        <div class="flex justify-end">
           <UButton
             size="sm"
             color="primary"

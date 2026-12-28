@@ -86,14 +86,26 @@ const SAMPLE_DIAGNOSTICS: DiagnosticsResponse = {
   version: '0.1.0',
   protocol_version: 1,
   uptime_seconds: 42,
-  tunnel: {
-    provider: 'cloudflared_quick',
-    status: 'ready',
-    ready: true,
-    public_url: 'https://new-cat.trycloudflare.com',
-    startup_latency_ms: 1200,
-    restart_count: 0,
-    error: null,
+  ingress: {
+    bind_host: '127.0.0.1',
+    bind_port: 8787,
+    public_url: null,
+    tailscale_status: 'funneling',
+    tailscale_dns_name: 'mybox.tailnet.ts.net',
+    endpoints: [
+      {
+        url: 'https://mybox.tailnet.ts.net',
+        label: 'Tailscale Funnel (public)',
+        source: 'tailscale_funnel',
+        scope: 'public',
+      },
+      {
+        url: 'http://127.0.0.1:8787',
+        label: 'Localhost (this machine only)',
+        source: 'local',
+        scope: 'local',
+      },
+    ],
   },
   sqlite: { ready: true, schema_version: 2, error: null },
   qdrant: { ready: true, error: null },
@@ -154,7 +166,8 @@ describe('diagnosticsClient and Quick Tunnel Update Host URL flow', () => {
     )
 
     expect(diag.status).toBe('ok')
-    expect(diag.tunnel.public_url).toBe('https://new-cat.trycloudflare.com')
+    expect(diag.ingress.tailscale_status).toBe('funneling')
+    expect(diag.ingress.endpoints[0]?.url).toBe('https://mybox.tailnet.ts.net')
     expect(fetchFn).toHaveBeenCalledWith(
       'https://old-cat.trycloudflare.com/api/diagnostics',
       expect.objectContaining({
@@ -194,7 +207,7 @@ describe('diagnosticsClient and Quick Tunnel Update Host URL flow', () => {
     expect(result.ok).toBe(true)
     if (result.ok) {
       expect(result.hostUrl).toBe('https://new-cat.trycloudflare.com')
-      expect(result.diagnostics.tunnel.provider).toBe('cloudflared_quick')
+      expect(result.diagnostics.ingress.tailscale_status).toBe('funneling')
     }
     expect(calls).toEqual([
       'https://new-cat.trycloudflare.com/api/health',
@@ -279,7 +292,8 @@ describe('DevicesHostSettings component', () => {
     })
 
     expect(wrapper.text()).toContain('Healthy')
-    expect(wrapper.text()).toContain('cloudflared_quick')
+    expect(wrapper.text()).toContain('Tailscale: funneling')
+    expect(wrapper.text()).toContain('https://mybox.tailnet.ts.net')
     expect(wrapper.text()).toContain('SQLite v2')
     expect(wrapper.text()).toContain('BAAI/bge-small-en-v1.5')
     expect(wrapper.text()).toContain('gpt-4o-mini')

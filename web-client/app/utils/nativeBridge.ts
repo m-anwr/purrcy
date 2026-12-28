@@ -55,6 +55,18 @@ export interface CompanionStatus {
   floatingBubbleEnabled?: boolean
   overlayPermissionGranted?: boolean
   isMiui?: boolean
+  calendarReadGranted?: boolean
+  calendarWriteGranted?: boolean
+  contactsReadGranted?: boolean
+  phoneStateGranted?: boolean
+  callLogReadGranted?: boolean
+  smsReadGranted?: boolean
+  smsSendGranted?: boolean
+  callPhoneGranted?: boolean
+  locationGranted?: boolean
+  backgroundLocationGranted?: boolean
+  activityRecognitionGranted?: boolean
+  bluetoothConnectGranted?: boolean
 }
 
 export interface InstalledAppInfo {
@@ -256,6 +268,14 @@ export class NativeBridge {
     return this.call<{ granted: boolean }>(
       'requestNotificationPermission',
       undefined,
+      INTERACTIVE_TIMEOUT_MS,
+    )
+  }
+
+  requestPermissions(permissions: string[]): Promise<Record<string, boolean>> {
+    return this.call<Record<string, boolean>>(
+      'requestPermissions',
+      { permissions },
       INTERACTIVE_TIMEOUT_MS,
     )
   }

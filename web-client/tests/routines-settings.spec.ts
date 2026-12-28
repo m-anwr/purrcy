@@ -79,3 +79,33 @@ it('shows Alarm Reminders permission badge when allow_alarm_reminders is enabled
   await vi.waitFor(() => expect(wrapper.text()).toContain('Wake escalation'))
   expect(wrapper.text()).toContain('Alarm Reminders')
 })
+
+it('shows Emergency Ring permission badge when allow_emergency_ring is enabled', async () => {
+  const routine: RoutineSnapshot = {
+    id: 'routine_emergency',
+    name: 'VIP Emergency',
+    brief: 'Ring on urgent VIP message.',
+    timezone: 'Africa/Cairo',
+    enabled: true,
+    allow_emergency_ring: true,
+    next_run_at: null,
+    last_run_at: null,
+    last_outcome: null,
+    last_error: null,
+  }
+  const authorizedFetch = vi.fn(async () => new Response(JSON.stringify([routine])))
+  const wrapper = mount(RoutinesSettings, {
+    props: { activeHostUrl: 'http://localhost:8787', authorizedFetch },
+    global: {
+      stubs: {
+        UButton: { template: '<button><slot /></button>' },
+        UBadge: { template: '<span><slot /></span>' },
+        UCard: { template: '<div><slot name="header" /><slot /><slot name="footer" /></div>' },
+        UAlert: { props: ['description'], template: '<div role="alert">{{ description }}</div>' },
+        UEmpty: { props: ['title', 'description'], template: '<div>{{ title }} {{ description }}</div>' },
+      },
+    },
+  })
+  await vi.waitFor(() => expect(wrapper.text()).toContain('VIP Emergency'))
+  expect(wrapper.text()).toContain('Emergency Ring')
+})

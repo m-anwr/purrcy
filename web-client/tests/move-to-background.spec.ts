@@ -343,22 +343,24 @@ describe('Move active foreground Turn to background', () => {
       expect(wrapper.find('[data-testid="move-to-background-btn"]').exists()).toBe(false)
     }
 
-    // Also visible in center compact/alert mode while waiting on a foreground Approval Gate
-    const alertWrapper = mount(FloatingStatusStage, {
-      props: {
-        layout: 'center',
-        visible: true,
-        mascotState: 'alert',
-        stageText: 'Needs your approval',
-        spriteUrl: '/mascot/alert.webp',
-        activeTurnId: 'turn_1',
-        canMoveToBackground: true,
-        pendingApprovals: [fgGate],
-      },
-    })
-    const alertBtn = alertWrapper.find('[data-testid="move-to-background-btn"]')
-    expect(alertBtn.exists()).toBe(true)
-    await alertBtn.trigger('click')
-    expect(alertWrapper.emitted('moveToBackground')).toHaveLength(1)
+    // Hidden while waiting on an Approval Gate across layouts
+    for (const layout of ['center', 'dock', 'pill'] as const) {
+      const alertWrapper = mount(FloatingStatusStage, {
+        props: {
+          layout,
+          visible: true,
+          mascotState: 'alert',
+          stageText: 'Needs your approval',
+          spriteUrl: '/mascot/alert.webp',
+          activeTurnId: 'turn_1',
+          canMoveToBackground: true,
+          pendingApprovals: [fgGate],
+        },
+      })
+      expect(
+        alertWrapper.find('[data-testid="move-to-background-btn"]').exists(),
+        `expected button hidden on approval card in ${layout} layout`,
+      ).toBe(false)
+    }
   })
 })

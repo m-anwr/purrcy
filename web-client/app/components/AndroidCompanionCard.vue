@@ -23,6 +23,15 @@ const TOOL_LABELS: Record<string, string> = {
   android_set_dnd: 'Change Do Not Disturb',
   android_ring_alarm: 'Ring Purrcy alarm',
   android_stop_alarm: 'Stop Purrcy alarm',
+  android_read_calendar: 'Read calendar events',
+  android_create_calendar_event: 'Create calendar events (opt-in)',
+  android_update_calendar_event: 'Update calendar events (opt-in)',
+  android_read_contacts: 'Search contacts (read-only)',
+  android_read_sms: 'Read SMS messages',
+  android_send_sms: 'Send SMS messages (opt-in)',
+  android_read_call_log: 'Read call log',
+  android_call_phone: 'Place phone calls (opt-in)',
+  android_get_location: 'Get current location (on-demand)',
 }
 
 const loading = ref(true)
@@ -165,6 +174,17 @@ async function handleRequestNotifications(): Promise<void> {
   )
 }
 
+async function handleRequestPermissions(permissions: string[]): Promise<void> {
+  await runBridgeAction(
+    'Unable to request Android permissions.',
+    async (bridge) => {
+      await bridge.requestPermissions(permissions)
+      status.value = await bridge.getCompanionStatus()
+    },
+    { trackBusy: true },
+  )
+}
+
 async function handleOpenNotificationChannels(): Promise<void> {
   await runBridgeAction('Unable to open notification channels.', (bridge) => bridge.openNotificationChannels())
 }
@@ -300,7 +320,7 @@ onBeforeUnmount(() => {
               {{ status.isMiui ? 'MIUI / Battery Optimization' : 'Battery Optimization' }}
             </p>
             <p class="text-xs text-muted">
-              {{ status.batteryOptimizationIgnored ? 'Unrestricted background battery enabled.' : 'Set battery saver to No restrictions for reliable delivery.' }}
+              {{ status.batteryOptimizationIgnored ? 'Unrestricted background battery enabled.' : 'Exempt Purrcy from battery optimization for reliable background sync and emergency rings.' }}
             </p>
           </div>
           <UButton
@@ -312,6 +332,245 @@ onBeforeUnmount(() => {
           >
             Battery settings
           </UButton>
+        </div>
+
+        <USeparator />
+
+        <div
+          class="space-y-2.5"
+          data-testid="android-secretary-permissions"
+        >
+          <p class="text-xs font-semibold uppercase tracking-wide text-muted">
+            Secretary Permissions (Opt-In)
+          </p>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <p class="text-sm font-medium text-highlighted">
+                  Calendar
+                </p>
+                <UBadge
+                  :color="status.calendarReadGranted ? 'success' : 'neutral'"
+                  variant="subtle"
+                  size="xs"
+                >
+                  {{ status.calendarWriteGranted ? 'Read & Write' : status.calendarReadGranted ? 'Read-only' : 'Not granted' }}
+                </UBadge>
+              </div>
+              <p class="text-xs text-muted">
+                Read synced phone calendars and optionally create or update events.
+              </p>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              <UButton
+                v-if="!status.calendarReadGranted"
+                size="xs"
+                color="neutral"
+                variant="soft"
+                :disabled="busy"
+                data-testid="android-grant-calendar-read"
+                @click="handleRequestPermissions(['android.permission.READ_CALENDAR'])"
+              >
+                Grant Read
+              </UButton>
+              <UButton
+                v-if="!status.calendarWriteGranted"
+                size="xs"
+                color="neutral"
+                variant="soft"
+                :disabled="busy"
+                data-testid="android-grant-calendar-write"
+                @click="handleRequestPermissions(['android.permission.READ_CALENDAR', 'android.permission.WRITE_CALENDAR'])"
+              >
+                Grant Write
+              </UButton>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <p class="text-sm font-medium text-highlighted">
+                  Contacts
+                </p>
+                <UBadge
+                  :color="status.contactsReadGranted ? 'success' : 'neutral'"
+                  variant="subtle"
+                  size="xs"
+                >
+                  {{ status.contactsReadGranted ? 'Read-only' : 'Not granted' }}
+                </UBadge>
+              </div>
+              <p class="text-xs text-muted">
+                Resolve sender names, phone numbers, and VIPs (strictly read-only).
+              </p>
+            </div>
+            <UButton
+              v-if="!status.contactsReadGranted"
+              size="xs"
+              color="neutral"
+              variant="soft"
+              :disabled="busy"
+              data-testid="android-grant-contacts-read"
+              @click="handleRequestPermissions(['android.permission.READ_CONTACTS'])"
+            >
+              Grant Read
+            </UButton>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <p class="text-sm font-medium text-highlighted">
+                  Calls &amp; Call Log
+                </p>
+                <UBadge
+                  :color="(status.callLogReadGranted || status.phoneStateGranted) ? 'success' : 'neutral'"
+                  variant="subtle"
+                  size="xs"
+                >
+                  {{ status.callPhoneGranted ? 'Read & Call' : (status.callLogReadGranted || status.phoneStateGranted) ? 'Observe & Log' : 'Not granted' }}
+                </UBadge>
+              </div>
+              <p class="text-xs text-muted">
+                Detect active calls, read call logs, and optionally place calls behind Approval Gates.
+              </p>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              <UButton
+                v-if="!status.callLogReadGranted || !status.phoneStateGranted"
+                size="xs"
+                color="neutral"
+                variant="soft"
+                :disabled="busy"
+                data-testid="android-grant-calls-read"
+                @click="handleRequestPermissions(['android.permission.READ_PHONE_STATE', 'android.permission.READ_CALL_LOG'])"
+              >
+                Grant Observe
+              </UButton>
+              <UButton
+                v-if="!status.callPhoneGranted"
+                size="xs"
+                color="neutral"
+                variant="soft"
+                :disabled="busy"
+                data-testid="android-grant-call-phone"
+                @click="handleRequestPermissions(['android.permission.CALL_PHONE'])"
+              >
+                Grant Call
+              </UButton>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <p class="text-sm font-medium text-highlighted">
+                  SMS
+                </p>
+                <UBadge
+                  :color="status.smsReadGranted ? 'success' : 'neutral'"
+                  variant="subtle"
+                  size="xs"
+                >
+                  {{ status.smsSendGranted ? 'Read & Send' : status.smsReadGranted ? 'Read-only' : 'Not granted' }}
+                </UBadge>
+              </div>
+              <p class="text-xs text-muted">
+                Read OTPs/alerts on demand, trigger Routines on incoming SMS, and optionally send SMS.
+              </p>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              <UButton
+                v-if="!status.smsReadGranted"
+                size="xs"
+                color="neutral"
+                variant="soft"
+                :disabled="busy"
+                data-testid="android-grant-sms-read"
+                @click="handleRequestPermissions(['android.permission.READ_SMS', 'android.permission.RECEIVE_SMS'])"
+              >
+                Grant Read
+              </UButton>
+              <UButton
+                v-if="!status.smsSendGranted"
+                size="xs"
+                color="neutral"
+                variant="soft"
+                :disabled="busy"
+                data-testid="android-grant-sms-send"
+                @click="handleRequestPermissions(['android.permission.SEND_SMS'])"
+              >
+                Grant Send
+              </UButton>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <p class="text-sm font-medium text-highlighted">
+                  Location &amp; Context Signals
+                </p>
+                <UBadge
+                  :color="status.locationGranted ? 'success' : 'neutral'"
+                  variant="subtle"
+                  size="xs"
+                >
+                  {{ status.backgroundLocationGranted ? 'Geofences Ready' : status.locationGranted ? 'Foreground Only' : 'Not granted' }}
+                </UBadge>
+              </div>
+              <p class="text-xs text-muted">
+                Emit Saved Place arrival/departure, Bluetooth, and activity Context Signals without streaming raw GPS.
+              </p>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              <UButton
+                v-if="!status.locationGranted"
+                size="xs"
+                color="neutral"
+                variant="soft"
+                :disabled="busy"
+                data-testid="android-grant-location"
+                @click="handleRequestPermissions(['android.permission.ACCESS_FINE_LOCATION'])"
+              >
+                Grant Location
+              </UButton>
+              <UButton
+                v-if="status.locationGranted && !status.backgroundLocationGranted"
+                size="xs"
+                color="neutral"
+                variant="soft"
+                :disabled="busy"
+                data-testid="android-grant-background-location"
+                @click="handleRequestPermissions(['android.permission.ACCESS_BACKGROUND_LOCATION'])"
+              >
+                Enable Geofences
+              </UButton>
+              <UButton
+                v-if="!status.bluetoothConnectGranted"
+                size="xs"
+                color="neutral"
+                variant="soft"
+                :disabled="busy"
+                data-testid="android-grant-bluetooth"
+                @click="handleRequestPermissions(['android.permission.BLUETOOTH_CONNECT'])"
+              >
+                Grant Bluetooth
+              </UButton>
+              <UButton
+                v-if="!status.activityRecognitionGranted"
+                size="xs"
+                color="neutral"
+                variant="soft"
+                :disabled="busy"
+                data-testid="android-grant-activity"
+                @click="handleRequestPermissions(['android.permission.ACTIVITY_RECOGNITION'])"
+              >
+                Grant Activity
+              </UButton>
+            </div>
+          </div>
         </div>
 
         <div class="space-y-2">

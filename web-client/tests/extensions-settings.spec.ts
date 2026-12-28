@@ -41,6 +41,17 @@ const USwitchStub = defineComponent({
     '<button type="button" role="switch" :aria-checked="String(modelValue)" :disabled="disabled" '
     + '@click="$emit(\'update:modelValue\', !modelValue)"><slot /></button>',
 })
+const UInputStub = defineComponent({
+  name: 'UInput',
+  props: { modelValue: { type: String, default: '' } },
+  emits: ['update:modelValue'],
+  template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)">',
+})
+const UEmptyStub = defineComponent({
+  name: 'UEmpty',
+  props: { title: { type: String, default: '' }, description: { type: String, default: '' } },
+  template: '<div><p>{{ title }}</p><p>{{ description }}</p></div>',
+})
 
 const STUBS = {
   UButton: UButtonStub,
@@ -48,6 +59,8 @@ const STUBS = {
   UAlert: UAlertStub,
   UCard: UCardStub,
   USwitch: USwitchStub,
+  UInput: UInputStub,
+  UEmpty: UEmptyStub,
 }
 
 const SKILLS: SkillExtensionItem[] = [

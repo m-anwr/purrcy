@@ -34,7 +34,7 @@ const UAlertStub = defineComponent({
     title: { type: String, default: '' },
     description: { type: String, default: '' },
   },
-  template: '<div data-testid="alert"><strong>{{ title }}</strong><span>{{ description }}</span></div>',
+  template: '<div data-testid="alert"><strong>{{ title }}</strong><span>{{ description }}</span><slot name="actions" /></div>',
 })
 
 const USlideoverStub = defineComponent({
@@ -48,6 +48,44 @@ const USlideoverStub = defineComponent({
 const UCardStub = defineComponent({
   name: 'UCard',
   template: '<div><slot name="header" /><slot /><slot name="footer" /></div>',
+})
+
+const UInputStub = defineComponent({
+  name: 'UInput',
+  props: { modelValue: { type: String, default: '' } },
+  emits: ['update:modelValue'],
+  template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)">',
+})
+
+const UCheckboxStub = defineComponent({
+  name: 'UCheckbox',
+  props: { modelValue: { type: Boolean, default: false }, label: { type: String, default: '' } },
+  emits: ['update:modelValue'],
+  template: '<input type="checkbox" :checked="modelValue" @change="$emit(\'update:modelValue\', $event.target.checked)">',
+})
+
+const UTextareaStub = defineComponent({
+  name: 'UTextarea',
+  props: { modelValue: { type: String, default: '' } },
+  emits: ['update:modelValue'],
+  template: '<textarea :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
+})
+
+const USelectStub = defineComponent({
+  name: 'USelect',
+  props: {
+    modelValue: { type: String, default: '' },
+    items: { type: Array as () => Array<{ label: string, value: string }>, default: () => [] },
+  },
+  emits: ['update:modelValue'],
+  template:
+    '<select :value="modelValue" @change="$emit(\'update:modelValue\', $event.target.value)"><option v-for="i in items" :key="i.value" :value="i.value">{{ i.label }}</option></select>',
+})
+
+const UEmptyStub = defineComponent({
+  name: 'UEmpty',
+  props: { title: { type: String, default: '' }, description: { type: String, default: '' } },
+  template: '<div><p>{{ title }}</p><p>{{ description }}</p></div>',
 })
 
 const EMPTY_SUMMARY: RollingSummaryResponse = {
@@ -132,6 +170,23 @@ describe('memoryClient Tier 2 REST helpers', () => {
       { method: 'GET' },
     )
 
+    const pagedFetch = vi.fn().mockResolvedValueOnce(
+      new Response(JSON.stringify({ entries: [SAMPLE_ENTRIES[1]], total: 142 }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+    const paged = await fetchMemories(pagedFetch, 'http://127.0.0.1:8787', {
+      limit: 100,
+      offset: 100,
+    })
+    expect(paged.total).toBe(142)
+    expect(pagedFetch).toHaveBeenCalledWith(
+      'http://127.0.0.1:8787',
+      '/api/memories?limit=100&offset=100',
+      { method: 'GET' },
+    )
+
     const patched = await updateMemory(authorizedFetch, 'http://127.0.0.1:8787', 'mem-1', {
       text: 'User prefers double espresso.',
       category: 'preference',
@@ -189,6 +244,11 @@ describe('MemorySettings Tier 2 Memory Entries UI', () => {
           UBadge: UBadgeStub,
           UAlert: UAlertStub,
           UCard: UCardStub,
+          UInput: UInputStub,
+          UCheckbox: UCheckboxStub,
+          UTextarea: UTextareaStub,
+          USelect: USelectStub,
+          UEmpty: UEmptyStub,
         },
       },
     })
@@ -238,6 +298,47 @@ describe('MemorySettings Tier 2 Memory Entries UI', () => {
     await confirmBtn!.trigger('click')
     await flushPromises()
     expect(onForgetMemory).toHaveBeenCalledWith('mem-1')
+  })
+
+  it('displays totalMemories in the count badge and triggers Load more when truncated', async () => {
+    const onLoadMoreMemories = vi.fn().mockResolvedValue(undefined)
+    const wrapper = mount(MemorySettings, {
+      props: {
+        summary: EMPTY_SUMMARY,
+        loading: false,
+        resetting: false,
+        errorMessage: null,
+        onRefresh: vi.fn().mockResolvedValue(undefined),
+        onReset: vi.fn().mockResolvedValue(undefined),
+        memories: SAMPLE_ENTRIES,
+        totalMemories: 142,
+        loadingMemories: false,
+        loadingMoreMemories: false,
+        memoriesError: null,
+        onSearchMemories: vi.fn().mockResolvedValue(undefined),
+        onLoadMoreMemories,
+      },
+      global: {
+        stubs: {
+          UButton: UButtonStub,
+          UBadge: UBadgeStub,
+          UAlert: UAlertStub,
+          UCard: UCardStub,
+          UInput: UInputStub,
+          UCheckbox: UCheckboxStub,
+          UTextarea: UTextareaStub,
+          USelect: USelectStub,
+          UEmpty: UEmptyStub,
+        },
+      },
+    })
+
+    expect(wrapper.get('[data-testid="memory-entries-count"]').text().trim()).toBe('142')
+    expect(wrapper.text()).toContain('Showing 2 of 142')
+
+    const loadMoreBtn = wrapper.get('[data-testid="memory-load-more"]')
+    await loadMoreBtn.trigger('click')
+    expect(onLoadMoreMemories).toHaveBeenCalledTimes(1)
   })
 })
 

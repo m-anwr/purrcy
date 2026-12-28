@@ -493,7 +493,27 @@ describe('SpeechSettings cat sound controls', () => {
 
   it('defaults on, persists toggles, and plays test clips', async () => {
     const wrapper = mount(SpeechSettings, {
-      global: { stubs: { UIcon: true } },
+      global: {
+        stubs: {
+          UIcon: true,
+          UCard: { template: '<div><slot name="header" /><slot /><slot name="footer" /></div>' },
+          UAlert: { props: ['description'], template: '<div role="status">{{ description }}</div>' },
+          USeparator: true,
+          UFormField: { template: '<div><slot name="hint" /><slot /></div>' },
+          USelect: true,
+          USlider: true,
+          UButton: {
+            props: ['disabled'],
+            emits: ['click'],
+            template: '<button type="button" :disabled="disabled" @click="$emit(\'click\', $event)"><slot /></button>',
+          },
+          USwitch: {
+            props: ['modelValue', 'disabled'],
+            emits: ['update:modelValue'],
+            template: '<button type="button" role="switch" :aria-checked="String(modelValue)" :disabled="disabled" @click="$emit(\'update:modelValue\', !modelValue)" />',
+          },
+        },
+      },
     })
 
     const soundsToggle = wrapper.find('[data-testid="cat-sounds-enabled-toggle"]')

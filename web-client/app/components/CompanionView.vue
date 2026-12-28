@@ -457,13 +457,6 @@ onBeforeUnmount(() => {
             name="i-lucide-layout-grid"
             class="size-5"
           />
-          <span
-            v-if="pinnedMiniAppCount > 0"
-            data-testid="companion-mini-apps-badge"
-            class="absolute -top-0.5 -right-0.5 flex min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold leading-4 text-inverted"
-          >
-            {{ pinnedMiniAppCount }}
-          </span>
         </button>
         <button
           type="button"
@@ -751,26 +744,36 @@ onBeforeUnmount(() => {
           </p>
 
           <div
-            v-if="(activeTurnId && (canMoveToBackground || !hasApproval)) || (!hasApproval && (retryAvailable || actionLabel))"
+            v-if="!hasApproval && (activeTurnId || retryAvailable || actionLabel)"
             class="mt-3 flex flex-wrap items-center justify-center gap-2"
           >
             <button
               v-if="activeTurnId && canMoveToBackground"
               type="button"
               data-testid="move-to-background-btn"
-              class="rounded-full bg-primary/15 px-3 py-1.5 text-xs font-semibold text-primary ring-1 ring-primary/30 hover:bg-primary/25"
+              aria-label="Move to background"
+              title="Move to background"
+              class="inline-flex size-8 items-center justify-center rounded-full bg-primary/15 text-primary ring-1 ring-primary/30 hover:bg-primary/25"
               @click="emit('moveToBackground')"
             >
-              Move to background
+              <UIcon
+                name="i-lucide-picture-in-picture-2"
+                class="size-4"
+              />
             </button>
             <button
-              v-if="activeTurnId && !hasApproval"
+              v-if="activeTurnId"
               type="button"
               data-testid="response-stop-button"
-              class="rounded-full bg-elevated px-3.5 py-1.5 text-xs font-semibold text-default hover:bg-accented"
+              aria-label="Stop"
+              title="Stop"
+              class="inline-flex size-8 items-center justify-center rounded-full bg-elevated text-default hover:bg-accented"
               @click="emit('stop')"
             >
-              Stop
+              <UIcon
+                name="i-lucide-square"
+                class="size-3.5 fill-current"
+              />
             </button>
             <button
               v-if="!hasApproval && !activeTurnId && retryAvailable"

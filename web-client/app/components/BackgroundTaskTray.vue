@@ -84,7 +84,40 @@ function statusBadgeClass(status: BackgroundTaskSnapshot['status']): string {
         :data-task-id="task.task_id"
         class="flex flex-col gap-1.5 rounded-xl border border-default/80 bg-elevated/70 px-3 py-2 text-left"
       >
-        <div class="flex items-center gap-2">
+        <div class="flex items-start gap-2">
+          <span class="min-w-0 flex-1 line-clamp-2 text-xs font-semibold leading-snug text-highlighted">
+            {{ task.title }}
+          </span>
+          <div class="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              data-testid="background-task-trace-btn"
+              aria-label="Inspect trace"
+              title="Inspect trace"
+              class="inline-flex size-7 items-center justify-center rounded-lg bg-default text-muted ring-1 ring-default hover:bg-accented hover:text-highlighted"
+              @click="emit('inspectTask', task.task_id)"
+            >
+              <UIcon
+                name="i-lucide-scroll-text"
+                class="size-3.5"
+              />
+            </button>
+            <button
+              type="button"
+              data-testid="background-task-cancel-btn"
+              aria-label="Cancel task"
+              title="Cancel task"
+              class="inline-flex size-7 items-center justify-center rounded-lg bg-error/15 text-error ring-1 ring-error/40 hover:bg-error/25"
+              @click="emit('cancelTask', task.task_id)"
+            >
+              <UIcon
+                name="i-lucide-x"
+                class="size-3.5"
+              />
+            </button>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5">
           <span
             data-testid="background-task-kind"
             class="shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wide ring-1"
@@ -95,9 +128,6 @@ function statusBadgeClass(status: BackgroundTaskSnapshot['status']): string {
             "
           >
             {{ task.kind }}
-          </span>
-          <span class="min-w-0 flex-1 truncate text-xs font-semibold text-highlighted">
-            {{ task.title }}
           </span>
           <span
             data-testid="background-task-status"
@@ -112,22 +142,6 @@ function statusBadgeClass(status: BackgroundTaskSnapshot['status']): string {
           >
             {{ formatElapsed(task) }}
           </span>
-          <button
-            type="button"
-            data-testid="background-task-trace-btn"
-            class="shrink-0 rounded-md bg-default px-2 py-0.5 text-[11px] font-medium text-default ring-1 ring-default hover:bg-accented"
-            @click="emit('inspectTask', task.task_id)"
-          >
-            Trace
-          </button>
-          <button
-            type="button"
-            data-testid="background-task-cancel-btn"
-            class="shrink-0 rounded-md bg-error/15 px-2 py-0.5 text-[11px] font-semibold text-error ring-1 ring-error/40 hover:bg-error/25"
-            @click="emit('cancelTask', task.task_id)"
-          >
-            Cancel
-          </button>
         </div>
         <p
           v-if="task.progress_preview"

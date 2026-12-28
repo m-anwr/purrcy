@@ -151,58 +151,65 @@ onBeforeUnmount(() => {
     class="relative"
     :data-testid="testId"
   >
-    <div class="flex items-center gap-1">
+    <div class="flex items-center gap-1.5">
       <button
         type="button"
         role="combobox"
         :aria-expanded="open"
         :disabled="disabled"
         :data-testid="`${testId}-trigger`"
-        class="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg border border-accented bg-default px-2.5 py-1.5 text-left text-xs text-highlighted transition-colors hover:border-inverted/30 focus:border-primary focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+        class="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md border border-accented bg-default px-2.5 py-1.5 text-left text-sm text-highlighted transition-colors hover:border-inverted/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-50"
         @click="toggleOpen"
       >
         <span
           v-if="modelValue"
           class="flex min-w-0 items-center gap-1.5 truncate"
         >
-          <span
+          <UBadge
             v-if="selectedOption?.provider_name"
-            class="shrink-0 rounded bg-elevated px-1.5 py-0.5 text-[10px] font-medium text-primary"
+            color="primary"
+            variant="subtle"
+            size="xs"
+            class="shrink-0"
           >
             {{ selectedOption.provider_name }}
-          </span>
+          </UBadge>
           <span class="truncate font-mono text-xs text-highlighted">
             {{ selectedOption ? selectedOption.label : modelValue }}
           </span>
         </span>
         <span
           v-else
-          class="truncate text-dimmed"
+          class="truncate text-xs text-dimmed"
         >
           {{ loading ? 'Loading models…' : placeholder }}
         </span>
-        <span class="shrink-0 text-[10px] text-muted">
-          {{ open ? '▴' : '▾' }}
-        </span>
+        <UIcon
+          name="i-lucide-chevron-down"
+          class="size-4 shrink-0 text-muted transition-transform duration-200"
+          :class="{ 'rotate-180': open }"
+        />
       </button>
 
-      <button
+      <UButton
         v-if="clearable && modelValue"
         type="button"
+        size="sm"
+        color="neutral"
+        variant="ghost"
+        square
+        icon="i-lucide-x"
         :data-testid="`${testId}-clear`"
-        title="Clear selection"
-        class="shrink-0 rounded-lg border border-accented bg-muted px-2 py-1.5 text-xs text-muted hover:bg-elevated hover:text-highlighted"
+        aria-label="Clear selection"
         @click="handleClear"
-      >
-        ×
-      </button>
+      />
     </div>
 
     <div
       v-if="open"
       role="listbox"
       :data-testid="`${testId}-dropdown`"
-      class="absolute z-50 mt-1 w-full overflow-hidden rounded-xl border border-default bg-default shadow-2xl"
+      class="absolute z-50 mt-1.5 w-full overflow-hidden rounded-lg border border-default bg-default shadow-lg"
     >
       <div class="border-b border-default p-2">
         <input
@@ -211,17 +218,17 @@ onBeforeUnmount(() => {
           type="search"
           :data-testid="`${testId}-search`"
           :placeholder="searchPlaceholder"
-          class="w-full rounded-lg border border-accented bg-muted px-2.5 py-1.5 text-xs text-highlighted placeholder:text-dimmed focus:border-primary focus:outline-none"
+          class="w-full rounded-md border border-accented bg-muted/40 px-2.5 py-1.5 text-xs text-highlighted placeholder:text-dimmed focus:border-primary focus:outline-none"
           @keydown.esc.stop.prevent="close"
           @keydown.enter.prevent="handleEnter"
         >
       </div>
 
-      <div class="max-h-56 overflow-y-auto p-1">
+      <div class="max-h-60 overflow-y-auto p-1">
         <button
           v-if="clearable && modelValue"
           type="button"
-          class="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs text-muted hover:bg-elevated hover:text-highlighted"
+          class="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-xs text-muted hover:bg-elevated hover:text-highlighted"
           @click="handleClear"
         >
           <span>{{ clearLabel }}</span>
@@ -231,7 +238,7 @@ onBeforeUnmount(() => {
           v-if="customQueryOption"
           type="button"
           :data-testid="`${testId}-custom-option`"
-          class="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-primary hover:bg-primary/10"
+          class="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-primary hover:bg-primary/10"
           @click="chooseOption(customQueryOption, providerId ?? null)"
         >
           <span class="truncate">
@@ -245,7 +252,7 @@ onBeforeUnmount(() => {
           type="button"
           role="option"
           :aria-selected="opt.id === modelValue && (!providerId || opt.provider_id === providerId)"
-          class="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-elevated"
+          class="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-elevated"
           :class="
             opt.id === modelValue && (!providerId || opt.provider_id === providerId)
               ? 'bg-primary/10 text-primary'
@@ -257,23 +264,29 @@ onBeforeUnmount(() => {
             <div class="truncate font-medium">
               {{ opt.label }}
             </div>
-            <div class="truncate font-mono text-[10px] text-muted">
+            <div class="truncate font-mono text-[11px] text-muted">
               {{ opt.id }}
             </div>
           </div>
-          <span
+          <UBadge
             v-if="opt.supports_vision"
-            class="shrink-0 rounded bg-elevated px-1.5 py-0.5 text-[10px] font-medium text-primary"
+            color="primary"
+            variant="subtle"
+            size="xs"
+            class="shrink-0"
             title="This model accepts image inputs"
           >
             vision
-          </span>
-          <span
+          </UBadge>
+          <UBadge
             v-if="opt.provider_name"
-            class="shrink-0 rounded bg-elevated px-1.5 py-0.5 text-[10px] text-toned"
+            color="neutral"
+            variant="subtle"
+            size="xs"
+            class="shrink-0"
           >
             {{ opt.provider_name }}
-          </span>
+          </UBadge>
         </button>
 
         <p
@@ -285,7 +298,7 @@ onBeforeUnmount(() => {
 
         <p
           v-if="filteredOptions.length > MAX_VISIBLE_OPTIONS"
-          class="border-t border-default px-2.5 py-1.5 text-center text-[10px] text-muted"
+          class="border-t border-default px-2.5 py-1.5 text-center text-[11px] text-muted"
         >
           Showing {{ MAX_VISIBLE_OPTIONS }} of {{ filteredOptions.length }} models — type to narrow results.
         </p>

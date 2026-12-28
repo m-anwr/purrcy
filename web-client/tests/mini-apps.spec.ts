@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import type { MiniAppCardItem, MiniAppRecord, MiniAppSummary } from '../app/types/generated/types.gen'
 import { MINI_APP_CSP, buildSandboxedMiniAppHtml } from '../app/utils/miniAppSandbox'
@@ -160,5 +160,59 @@ describe('TimelineBubble inline Mini-App cards', () => {
 
     await wrapper.get('[data-testid="mini-app-card-open"]').trigger('click')
     expect(wrapper.emitted('openMiniApp')?.[0]).toEqual(['app_tip1'])
+  })
+
+  it('builds standalone downloadable HTML and triggers download from MiniAppViewer', async () => {
+    const { buildStandaloneMiniAppHtml, miniAppDownloadFilename } = await import(
+      '../app/utils/miniAppSandbox'
+    )
+    expect(miniAppDownloadFilename('German G1 Exam Trainer!')).toBe('german-g1-exam-trainer.html')
+    expect(miniAppDownloadFilename('   ')).toBe('mini-app.html')
+
+    const standalone = buildStandaloneMiniAppHtml(
+      '<html><head><title>Quiz</title></head><body>Hi</body></html>',
+      'app_quiz',
+      { streak: 4 },
+    )
+    expect(standalone).toContain('window.purrcy=')
+    expect(standalone).toContain('localStorage')
+    expect(standalone).toContain('"streak":4')
+    expect(standalone).not.toContain('Content-Security-Policy')
+
+    const createObjectURL = vi.fn(() => 'blob:mock-url')
+    const revokeObjectURL = vi.fn()
+    const origCreate = URL.createObjectURL
+    const origRevoke = URL.revokeObjectURL
+    URL.createObjectURL = createObjectURL
+    URL.revokeObjectURL = revokeObjectURL
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    try {
+      const wrapper = mount(MiniAppViewer, {
+        props: {
+          app: {
+            id: 'app_quiz',
+            title: 'German G1 Exam Trainer',
+            description: 'Practice words',
+            icon: 'sparkles',
+            html: '<html><body>Hi</body></html>',
+            state: { streak: 4 },
+            pinned: false,
+            version: 1,
+            has_previous_version: false,
+            created_at: '2026-12-27T00:00:00Z',
+            updated_at: '2026-12-27T00:00:00Z',
+          },
+        },
+        global: { stubs: uiStubs },
+      })
+      await wrapper.get('[data-testid="mini-app-viewer-download"]').trigger('click')
+      expect(createObjectURL).toHaveBeenCalledTimes(1)
+      expect(clickSpy).toHaveBeenCalledTimes(1)
+      wrapper.unmount()
+    } finally {
+      clickSpy.mockRestore()
+      URL.createObjectURL = origCreate
+      URL.revokeObjectURL = origRevoke
+    }
   })
 })

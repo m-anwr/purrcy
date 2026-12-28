@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { MiniAppRecord } from '../types/generated/types.gen'
-import { buildSandboxedMiniAppHtml } from '../utils/miniAppSandbox'
+import {
+  buildSandboxedMiniAppHtml,
+  buildStandaloneMiniAppHtml,
+  miniAppDownloadFilename,
+} from '../utils/miniAppSandbox'
+import { getNativeBridge } from '../utils/nativeBridge'
 
 const props = withDefaults(
   defineProps<{
@@ -25,6 +30,32 @@ const emit = defineEmits<{
 
 const iframeEl = ref<HTMLIFrameElement | null>(null)
 const reloadNonce = ref(0)
+const downloading = ref(false)
+
+async function downloadHtml(): Promise<void> {
+  if (downloading.value) return
+  downloading.value = true
+  try {
+    const filename = miniAppDownloadFilename(props.app.title)
+    const html = buildStandaloneMiniAppHtml(props.app.html, props.app.id, props.app.state ?? {})
+    const nativeBridge = getNativeBridge()
+    if (nativeBridge) {
+      await nativeBridge.saveTextFile(filename, html, 'text/html')
+      return
+    }
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = filename
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  } finally {
+    downloading.value = false
+  }
+}
 
 function makeToken(): string {
   return `ma_${Math.random().toString(36).slice(2)}_${Date.now().toString(36)}`
@@ -159,58 +190,71 @@ const containerClass = computed(() =>
         <UButton
           v-if="props.app.has_previous_version"
           size="xs"
+          square
           color="warning"
           variant="soft"
           icon="i-lucide-undo-2"
+          aria-label="Undo last change"
+          title="Undo"
           data-testid="mini-app-viewer-undo"
           @click="emit('undo', props.app.id)"
-        >
-          Undo
-        </UButton>
+        />
         <UButton
           size="xs"
+          square
           :color="props.app.pinned ? 'primary' : 'neutral'"
           :variant="props.app.pinned ? 'soft' : 'ghost'"
           :icon="props.app.pinned ? 'i-lucide-pin-off' : 'i-lucide-pin'"
+          :aria-label="props.app.pinned ? 'Unpin Mini-App' : 'Pin Mini-App'"
+          :title="props.app.pinned ? 'Unpin' : 'Pin'"
           data-testid="mini-app-viewer-pin"
           @click="emit('togglePin', props.app.id, !props.app.pinned)"
-        >
-          {{ props.app.pinned ? 'Pinned' : 'Pin' }}
-        </UButton>
+        />
         <UButton
           size="xs"
+          square
           color="neutral"
-          variant="soft"
+          variant="ghost"
           icon="i-lucide-sparkles"
+          aria-label="Edit with Purrcy"
+          title="Edit with Purrcy"
           data-testid="mini-app-viewer-edit"
           @click="emit('editWithPurrcy', props.app)"
-        >
-          Edit
-        </UButton>
-        <button
-          type="button"
-          class="flex size-7 items-center justify-center rounded-md text-muted transition hover:bg-elevated hover:text-highlighted"
+        />
+        <UButton
+          size="xs"
+          square
+          color="neutral"
+          variant="ghost"
+          icon="i-lucide-download"
+          aria-label="Download HTML"
+          title="Download HTML"
+          data-testid="mini-app-viewer-download"
+          :disabled="downloading"
+          @click="downloadHtml"
+        />
+        <UButton
+          size="xs"
+          square
+          color="neutral"
+          variant="ghost"
+          icon="i-lucide-rotate-cw"
           aria-label="Reload Mini-App"
+          title="Reload"
           data-testid="mini-app-viewer-reload"
           @click="reloadNonce += 1"
-        >
-          <UIcon
-            name="i-lucide-rotate-cw"
-            class="size-3.5"
-          />
-        </button>
-        <button
-          type="button"
-          class="flex size-7 items-center justify-center rounded-md text-muted transition hover:bg-elevated hover:text-highlighted"
+        />
+        <UButton
+          size="xs"
+          square
+          color="neutral"
+          variant="ghost"
+          icon="i-lucide-x"
           aria-label="Close Mini-App"
+          title="Close"
           data-testid="mini-app-viewer-close"
           @click="emit('close')"
-        >
-          <UIcon
-            name="i-lucide-x"
-            class="size-4"
-          />
-        </button>
+        />
       </div>
     </header>
 
