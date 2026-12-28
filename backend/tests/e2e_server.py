@@ -1,7 +1,7 @@
 """Dedicated E2E test server launcher for Playwright Chromium tests.
 
 Instantiates the real Host Node via ``create_app(deps=...)`` with deterministic offline
-fakes (FakeLLMRouter, DeterministicHashEmbedder, InMemorySecretStore, NullTunnelProvider,
+fakes (FakeLLMRouter, DeterministicHashEmbedder, InMemorySecretStore,
 FakeProviderDiscoveryClient) and an isolated ``PURRCY_HOME``, and optionally serves the
 built static Nuxt SPA (``nuxt generate``) alongside it on a separate loopback origin.
 """
@@ -53,22 +53,6 @@ _STREAM_GATED_RE = re.compile(r"\[STREAM_GATED:gate=([A-Za-z0-9_-]+)\]")
 _PROMOTE_GATED_RE = re.compile(r"\[PROMOTE_GATED:gate=([A-Za-z0-9_-]+)\]")
 _GATE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _COMPLETION_TASK_RE = re.compile(r"^- Task: (.+?) \(id=", re.MULTILINE)
-
-
-class NullTunnelProvider:
-    """No-op TunnelProvider for isolated offline E2E runs."""
-
-    public_url: str | None = None
-
-    async def start(self) -> None:
-        return None
-
-    async def stop(self) -> None:
-        return None
-
-    async def ready(self) -> bool:
-        return True
-
 
 class DeterministicHashEmbedder:
     """Fast offline embedder using normalized hashed bag-of-words vectors."""
@@ -698,7 +682,6 @@ def create_e2e_app(
         llm_router=router,
         embedder=DeterministicHashEmbedder(),
         secret_store=InMemorySecretStore(),
-        tunnel_provider=NullTunnelProvider(),
         env=env,
         provider_discovery=FakeProviderDiscoveryClient(),
         approval_timeout_seconds=approval_timeout_seconds,

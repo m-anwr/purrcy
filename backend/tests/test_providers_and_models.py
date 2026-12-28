@@ -20,20 +20,6 @@ class _FakeEmbedder:
     async def embed(self, texts: list[str]) -> list[list[float]]:
         return [[0.0] for _ in texts]
 
-
-class _FakeTunnelProvider:
-    public_url: str | None = None
-
-    async def start(self) -> None:
-        pass
-
-    async def stop(self) -> None:
-        pass
-
-    async def ready(self) -> bool:
-        return True
-
-
 class _LockedKeyringSecretStore:
     """SecretStore fake that permits JWT signing key but raises keyring_locked on provider keys."""
 
@@ -180,7 +166,6 @@ class TestProviderKeyManagement:
             llm_router=LiteLLMRouter(env={"PURRCY_HOME": str(tmp_path / "home")}),
             embedder=_FakeEmbedder(),
             secret_store=secret_store,
-            tunnel_provider=_FakeTunnelProvider(),
             provider_discovery=discovery,
             env={"PURRCY_HOME": str(tmp_path / "home")},
         )
@@ -281,7 +266,6 @@ class TestProviderKeyManagement:
             llm_router=LiteLLMRouter(env={"PURRCY_HOME": str(home)}, router_factory=_factory),
             embedder=_FakeEmbedder(),
             secret_store=secret_store,
-            tunnel_provider=_FakeTunnelProvider(),
             provider_discovery=discovery,
             env={"PURRCY_HOME": str(home)},
         )
@@ -343,7 +327,6 @@ class TestProviderKeyManagement:
             llm_router=LiteLLMRouter(env={"PURRCY_HOME": str(tmp_path / "home")}),
             embedder=_FakeEmbedder(),
             secret_store=_LockedKeyringSecretStore(),
-            tunnel_provider=_FakeTunnelProvider(),
             provider_discovery=_FakeProviderDiscovery(),
             env={"PURRCY_HOME": str(tmp_path / "home")},
         )
@@ -379,7 +362,6 @@ class TestModelDiscoveryAndRegistryFallback:
             llm_router=LiteLLMRouter(env={"PURRCY_HOME": str(tmp_path / "home")}),
             embedder=_FakeEmbedder(),
             secret_store=secret_store,
-            tunnel_provider=_FakeTunnelProvider(),
             provider_discovery=discovery,
             env={"PURRCY_HOME": str(tmp_path / "home")},
         )
@@ -443,7 +425,6 @@ class TestModelRoutingAndHotRebuild:
             llm_router=llm_router,
             embedder=_FakeEmbedder(),
             secret_store=secret_store,
-            tunnel_provider=_FakeTunnelProvider(),
             provider_discovery=_FakeProviderDiscovery(),
             env={"PURRCY_HOME": str(home)},
         )

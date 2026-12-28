@@ -25,7 +25,6 @@ from purrcy.deps import (
     ProductionEmbedder,
     ProductionLLMRouter,
     ProductionSecretStore,
-    ProductionTunnelProvider,
     build_production_deps,
 )
 from purrcy.lock import InstanceLockError
@@ -60,25 +59,11 @@ class InMemorySecretStore:
         self._data.pop(key, None)
 
 
-class FakeTunnelProvider:
-    public_url: str | None = None
-
-    async def start(self) -> None:
-        self.public_url = "https://fake.trycloudflare.com"
-
-    async def stop(self) -> None:
-        self.public_url = None
-
-    async def ready(self) -> bool:
-        return self.public_url is not None
-
-
 def _fake_deps(home: Path) -> HostNodeDeps:
     return HostNodeDeps(
         llm_router=FakeLLMRouter(),
         embedder=FakeEmbedder(),
         secret_store=InMemorySecretStore(),
-        tunnel_provider=FakeTunnelProvider(),
         env={"PURRCY_HOME": str(home)},
     )
 
@@ -126,7 +111,6 @@ class TestHostNodeAppFactory:
         assert isinstance(deps.llm_router, ProductionLLMRouter)
         assert isinstance(deps.embedder, ProductionEmbedder)
         assert isinstance(deps.secret_store, ProductionSecretStore)
-        assert isinstance(deps.tunnel_provider, ProductionTunnelProvider)
 
 
 class TestContractExport:

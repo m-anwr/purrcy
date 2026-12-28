@@ -34,20 +34,6 @@ class _FakeEmbedder:
     async def embed(self, texts: list[str]) -> list[list[float]]:
         return [[0.0] for _ in texts]
 
-
-class _FakeTunnelProvider:
-    public_url: str | None = "https://purrcy.example.com"
-
-    async def start(self) -> None:
-        pass
-
-    async def stop(self) -> None:
-        pass
-
-    async def ready(self) -> bool:
-        return True
-
-
 def _deps(home: Path, extra_env: dict[str, str] | None = None) -> HostNodeDeps:
     env = {"PURRCY_HOME": str(home)}
     if extra_env:
@@ -56,7 +42,6 @@ def _deps(home: Path, extra_env: dict[str, str] | None = None) -> HostNodeDeps:
         llm_router=_FakeLLMRouter(),
         embedder=_FakeEmbedder(),
         secret_store=InMemorySecretStore(),
-        tunnel_provider=_FakeTunnelProvider(),
         env=env,
     )
 

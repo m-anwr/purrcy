@@ -89,7 +89,8 @@ class TestConfigLoading:
         raw_text = config_file.read_text(encoding="utf-8")
         assert "#" in raw_text
         assert "[server]" in raw_text
-        assert "[tunnel]" in raw_text
+        assert "[tunnel]" not in raw_text
+        assert "public_url" in raw_text
         assert isinstance(cfg, HostConfig)
         assert cfg.server.host == "127.0.0.1"
         assert cfg.server.port == 8787
@@ -111,13 +112,13 @@ class TestConfigLoading:
             config_file,
             env={
                 "PURRCY_SERVER_PORT": "9123",
-                "PURRCY_TUNNEL_PROVIDER": "cloudflared_quick",
+                "PURRCY_SERVER_PUBLIC_URL": "https://purrcy.example.com",
             },
         )
 
         assert config_file.read_text(encoding="utf-8") == original
         assert cfg.server.port == 9123
-        assert cfg.tunnel.provider == "cloudflared_quick"
+        assert cfg.server.public_url == "https://purrcy.example.com"
 
 
 class TestInstanceLock:

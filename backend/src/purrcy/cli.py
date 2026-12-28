@@ -13,7 +13,7 @@ from typing import Any, cast
 import segno
 import uvicorn
 
-from purrcy.admin_ipc import send_admin_request
+from purrcy.admin_ipc import build_pairing_deep_link, send_admin_request
 from purrcy.app import create_app
 from purrcy.browser_handoff import run_browser_login
 from purrcy.browser_runtime import (
@@ -24,6 +24,7 @@ from purrcy.browser_runtime import (
 from purrcy.config import load_config_readonly, load_or_create_config
 from purrcy.contracts import DiagnosticsResponse, export_contracts, validate_mascot_manifest
 from purrcy.db import Database
+from purrcy.ingress import is_loopback_url
 from purrcy.ops import (
     install_systemd_service,
     run_doctor,
@@ -104,7 +105,7 @@ def main(argv: list[str] | None = None) -> int:
 
     doctor_parser = subparsers.add_parser(
         "doctor",
-        help="Verify Python/deps, SecretStore, tunnel binary, lockfile, and config validity",
+        help="Verify Python/deps, SecretStore, ingress/Tailscale, lockfile, and config validity",
     )
     doctor_parser.add_argument(
         "--json",
@@ -133,6 +134,12 @@ def main(argv: list[str] | None = None) -> int:
         type=str,
         default=None,
         help="Override the PWA base URL used in the pairing QR deep link",
+    )
+    pair_parser.add_argument(
+        "--host-url",
+        type=str,
+        default=None,
+        help="Use this exact Host Node URL instead of prompting from detected endpoints",
     )
 
     devices_parser = subparsers.add_parser("devices", help="Manage Paired Devices")
@@ -290,21 +297,80 @@ def main(argv: list[str] | None = None) -> int:
         req: dict[str, Any] = {"action": "pair.create"}
         if args.pwa_url:
             req["pwa_origin"] = args.pwa_url
+        if args.host_url:
+            req["host_url"] = args.host_url
         resp = _call_admin_socket(paths.admin_sock, req, "Failed to generate Pairing Code")
         if resp is None:
             return 1
 
-        deep_link = str(resp["deep_link"])
-        host_url = str(resp["host_url"])
         code = str(resp["code"])
         expires_at = str(resp["expires_at"])
+        pwa_origin = str(resp.get("pwa_origin") or "https://app.purrcy.ai")
+        bind_port = int(resp.get("bind_port") or 8787)
+        raw_endpoints = cast(list[dict[str, Any]], resp.get("endpoints") or [])
 
-        print("Scan this QR code with your phone or open the link below to pair:")
-        print(_render_qr_terminal(deep_link))
-        print(f"Pairing link: {deep_link}")
-        print(f"Host Node URL: {host_url}")
-        print(f"Pairing Code:  {code}")
-        print(f"Expires at:    {expires_at} (single-use, 5 minutes)")
+        chosen_url = str(resp["host_url"])
+        chosen_scope = "local" if is_loopback_url(chosen_url) else "public"
+        chosen_label: str | None = None
+
+        if not args.host_url and raw_endpoints:
+            selected_idx = 0
+            if len(raw_endpoints) > 1 and sys.stdin.isatty():
+                print("Select a Host Node endpoint to pair with:")
+                for idx, ep in enumerate(raw_endpoints, start=1):
+                    ep_label = str(ep.get("label") or ep.get("source") or "Endpoint")
+                    ep_url = str(ep.get("url") or "")
+                    no_qr_note = " (link only, no QR)" if ep.get("scope") == "local" else ""
+                    print(f"  [{idx}] {ep_label} — {ep_url}{no_qr_note}")
+                while True:
+                    try:
+                        raw_choice = input(f"Choice [1-{len(raw_endpoints)}] (default 1): ").strip()
+                    except EOFError:
+                        raw_choice = ""
+                    if not raw_choice:
+                        selected_idx = 0
+                        break
+                    if raw_choice.isdigit():
+                        parsed_idx = int(raw_choice)
+                        if 1 <= parsed_idx <= len(raw_endpoints):
+                            selected_idx = parsed_idx - 1
+                            break
+                    print(f"Please enter a number between 1 and {len(raw_endpoints)}.")
+
+            chosen = raw_endpoints[selected_idx]
+            chosen_url = str(chosen.get("url") or chosen_url)
+            chosen_scope = str(chosen.get("scope") or chosen_scope)
+            chosen_label = str(chosen.get("label") or "") or None
+            deep_link = build_pairing_deep_link(pwa_origin, chosen_url, code)
+        else:
+            deep_link = str(resp["deep_link"])
+
+        if chosen_scope == "local" or is_loopback_url(chosen_url):
+            print("Open this link on this machine to pair (no QR code for localhost):")
+            print(f"Pairing link:  {deep_link}")
+            print(f"Host Node URL: {chosen_url}")
+            print(f"Pairing Code:  {code}")
+            print(f"Expires at:    {expires_at} (single-use, 5 minutes)")
+            has_remote = any(ep.get("scope") != "local" for ep in raw_endpoints)
+            if not has_remote and not args.host_url:
+                print(
+                    f"Tip: To pair from a phone, run 'tailscale serve --bg {bind_port}' (tailnet), "
+                    f"'tailscale funnel --bg {bind_port}' (public), or set host = \"0.0.0.0\" in "
+                    "config.toml for LAN."
+                )
+        else:
+            header = (
+                f"Scan this QR code with your phone ({chosen_label}) "
+                "or open the link below to pair:"
+                if chosen_label
+                else "Scan this QR code with your phone or open the link below to pair:"
+            )
+            print(header)
+            print(_render_qr_terminal(deep_link))
+            print(f"Pairing link:  {deep_link}")
+            print(f"Host Node URL: {chosen_url}")
+            print(f"Pairing Code:  {code}")
+            print(f"Expires at:    {expires_at} (single-use, 5 minutes)")
         return 0
 
     if args.command == "devices":
@@ -396,9 +462,16 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(diag_raw, indent=2, sort_keys=True))
             return 0
         diag = DiagnosticsResponse.model_validate(diag_raw)
-        tunnel_url_suffix = f" ({diag.tunnel.public_url})" if diag.tunnel.public_url else ""
+        remote_eps = [ep for ep in diag.ingress.endpoints if ep.scope != "local"]
+        if remote_eps:
+            ingress_summary = ", ".join(f"{ep.url} [{ep.scope}]" for ep in remote_eps)
+        else:
+            ingress_summary = (
+                f"local-only ({diag.ingress.bind_host}:{diag.ingress.bind_port}; "
+                f"tailscale={diag.ingress.tailscale_status})"
+            )
         print(f"Purrcy Host Node v{diag.version} — {diag.status}")
-        print(f"  Tunnel:       {diag.tunnel.provider} [{diag.tunnel.status}]{tunnel_url_suffix}")
+        print(f"  Ingress:      {ingress_summary}")
         print(
             f"  SQLite:       {'ready' if diag.sqlite.ready else 'degraded'} "
             f"(schema v{diag.sqlite.schema_version})"

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import shutil
 import time
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, Literal
 
 from purrcy import PROTOCOL_VERSION, __version__
@@ -17,15 +17,16 @@ from purrcy.contracts import (
     DiagnosticsResponse,
     EmbedderDiagnostics,
     ExtensionDiagnostics,
+    IngressDiagnostics,
     MemoryQueueDiagnostics,
     ModelDiagnostics,
     QdrantDiagnostics,
     SecretStoreDiagnostics,
-    TunnelDiagnostics,
     WebDiagnostics,
 )
 from purrcy.db import Database
 from purrcy.deps import Embedder, SecretStore
+from purrcy.ingress import discover_ingress
 from purrcy.mcp_servers import McpServerService
 from purrcy.memory import RollingSummaryService
 from purrcy.paths import HostPaths
@@ -37,7 +38,6 @@ from purrcy.tier2_memory import (
     Tier2MemoryExtractor,
     resolve_embedding_provider,
 )
-from purrcy.tunnels import TunnelSupervisor
 
 
 def probe_secret_store(
@@ -66,7 +66,7 @@ async def collect_diagnostics(
     embedder: Embedder,
     secret_store: SecretStore,
     providers: ProviderSettingsService,
-    tunnel_supervisor: TunnelSupervisor,
+    ingress_probe: Callable[[HostConfig], Awaitable[IngressDiagnostics]] | None = None,
     env: Mapping[str, str] | None = None,
     browser_active_lease_owner: str | None = None,
     browser_live_status: Literal["running", "handed_off"] | None = None,
@@ -77,17 +77,11 @@ async def collect_diagnostics(
     """Gather full Host Node subsystem readiness for GET /api/diagnostics and admin.sock."""
     uptime_seconds = max(0, int(time.monotonic() - started_monotonic))
 
-    # Tunnel diagnostics
-    t_snap = tunnel_supervisor.snapshot()
-    tunnel_diag = TunnelDiagnostics(
-        provider=config.tunnel.provider,
-        status=t_snap.status,
-        ready=t_snap.ready,
-        public_url=t_snap.public_url,
-        startup_latency_ms=t_snap.startup_latency_ms,
-        restart_count=t_snap.restart_count,
-        error=t_snap.error,
-    )
+    # Passive ingress & endpoint discovery (informational; never degrades the Host Node)
+    if ingress_probe is not None:
+        ingress_diag = await ingress_probe(config)
+    else:
+        ingress_diag = await discover_ingress(config, env=env)
 
     # SQLite diagnostics
     try:
@@ -190,8 +184,7 @@ async def collect_diagnostics(
             tier3_enabled=config.web.tier3_enabled,
         )
 
-    tunnel_ok = tunnel_diag.provider == "none" or tunnel_diag.ready
-    overall_ok = sqlite_diag.ready and qdrant_diag.ready and secret_diag.ready and tunnel_ok
+    overall_ok = sqlite_diag.ready and qdrant_diag.ready and secret_diag.ready
     overall_status: Literal["ok", "degraded"] = "ok" if overall_ok else "degraded"
 
     attachment_diag = AttachmentDiagnostics()
@@ -226,7 +219,7 @@ async def collect_diagnostics(
         version=__version__,
         protocol_version=PROTOCOL_VERSION,
         uptime_seconds=uptime_seconds,
-        tunnel=tunnel_diag,
+        ingress=ingress_diag,
         sqlite=sqlite_diag,
         qdrant=qdrant_diag,
         embedder=embedder_diag,

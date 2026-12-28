@@ -31,20 +31,6 @@ class _FakeEmbedder:
     async def embed(self, texts: list[str]) -> list[list[float]]:
         return [[0.1, 0.2, 0.3, 0.4] for _ in texts]
 
-
-class _FakeTunnelProvider:
-    public_url: str | None = None
-
-    async def start(self) -> None:
-        pass
-
-    async def stop(self) -> None:
-        pass
-
-    async def ready(self) -> bool:
-        return True
-
-
 class _ScriptedLLM:
     def __init__(self, steps: list[list[LLMStreamItem]]) -> None:
         self._steps = list(steps)
@@ -486,7 +472,6 @@ class TestWebTaintEndToEndPropagation:
             llm_router=llm,
             embedder=_FakeEmbedder(),
             secret_store=InMemorySecretStore(),
-            tunnel_provider=_FakeTunnelProvider(),
             env={
                 "PURRCY_HOME": str(home),
                 "PURRCY_TOOLS_DEFAULT_WORKING_DIR": str(workspace),
@@ -653,7 +638,6 @@ class TestWebTaintEndToEndPropagation:
             llm_router=_RoutingScriptedLLM(),
             embedder=_FakeEmbedder(),
             secret_store=InMemorySecretStore(),
-            tunnel_provider=_FakeTunnelProvider(),
             env={
                 "PURRCY_HOME": str(home),
                 "PURRCY_TOOLS_DEFAULT_WORKING_DIR": str(workspace),

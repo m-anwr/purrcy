@@ -22,7 +22,6 @@ from purrcy.llm import LLMStepMetadata, LLMTextDelta, LLMToolCall
 from purrcy.mcp_client import McpToolCallResult
 from purrcy.routines import RoutineDefinition, RoutineService
 from purrcy.secrets import InMemorySecretStore
-from purrcy.tunnels import NoneTunnelProvider
 from purrcy.web_access import SearchHit, SearchResult, WebStatus
 
 
@@ -165,7 +164,6 @@ async def test_routine_scoped_allowed_commands_and_isolation_from_standing_appro
             llm_router=router,
             embedder=_DummyEmbedder(),
             secret_store=InMemorySecretStore(),
-            tunnel_provider=NoneTunnelProvider(),
             env={
                 "PURRCY_HOME": str(tmp_path / "home"),
                 "PURRCY_SCRATCH_DIR": str(tmp_path / "scratch"),
@@ -286,7 +284,6 @@ async def test_routine_dynamic_web_taint_blocks_local_and_mcp_tools(
             llm_router=router,
             embedder=_DummyEmbedder(),
             secret_store=InMemorySecretStore(),
-            tunnel_provider=NoneTunnelProvider(),
             env={
                 "PURRCY_HOME": str(tmp_path / "home"),
                 "PURRCY_SCRATCH_DIR": str(scratch_dir),
@@ -354,7 +351,6 @@ async def test_routine_allowed_mcp_servers_exposes_only_readonly_tools(tmp_path:
             llm_router=router,
             embedder=_DummyEmbedder(),
             secret_store=InMemorySecretStore(),
-            tunnel_provider=NoneTunnelProvider(),
             env={
                 "PURRCY_HOME": str(tmp_path / "home"),
                 "PURRCY_SCRATCH_DIR": str(tmp_path / "scratch"),
@@ -452,7 +448,6 @@ async def test_legacy_workspace_read_and_source_file_rows_load_cleanly(tmp_path:
             llm_router=_ScriptedToolRouter([]),
             embedder=_DummyEmbedder(),
             secret_store=InMemorySecretStore(),
-            tunnel_provider=NoneTunnelProvider(),
             env={
                 "PURRCY_HOME": str(tmp_path / "home"),
                 "PURRCY_SCRATCH_DIR": str(tmp_path / "scratch"),
@@ -495,7 +490,6 @@ async def test_delete_routine_rest_endpoint(tmp_path: Path) -> None:
             llm_router=_ScriptedToolRouter([]),
             embedder=_DummyEmbedder(),
             secret_store=InMemorySecretStore(),
-            tunnel_provider=NoneTunnelProvider(),
             env={
                 "PURRCY_HOME": str(tmp_path / "home"),
                 "PURRCY_SCRATCH_DIR": str(tmp_path / "scratch"),

@@ -440,7 +440,6 @@ class TestBrowserCLIAndDiagnostics:
 
         from purrcy.app import create_app
         from purrcy.deps import HostNodeDeps
-        from purrcy.tunnels import NoneTunnelProvider
 
         class _FakeLLMRouter:
             async def complete(self, role: str, messages: list[dict[str, Any]]) -> str:
@@ -486,7 +485,6 @@ class TestBrowserCLIAndDiagnostics:
             llm_router=_FakeLLMRouter(),
             embedder=_FakeEmbedder(),
             secret_store=_InMemorySecretStore(),
-            tunnel_provider=NoneTunnelProvider(),
             env={"PURRCY_HOME": str(home), "PATH": str(tmp_path / "empty-bin")},
         )
         app = create_app(deps=deps)

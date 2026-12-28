@@ -23,20 +23,6 @@ class _FakeEmbedder:
     async def embed(self, texts: list[str]) -> list[list[float]]:
         return [[0.2, 0.3, 0.4, 0.5] for _ in texts]
 
-
-class _FakeTunnelProvider:
-    public_url: str | None = None
-
-    async def start(self) -> None:
-        pass
-
-    async def stop(self) -> None:
-        pass
-
-    async def ready(self) -> bool:
-        return True
-
-
 def _deps(
     home: Path,
     llm_router: Any,
@@ -57,7 +43,6 @@ def _deps(
         llm_router=llm_router,
         embedder=_FakeEmbedder(),
         secret_store=InMemorySecretStore(),
-        tunnel_provider=_FakeTunnelProvider(),
         env=env,
         approval_timeout_seconds=approval_timeout_seconds,
     )

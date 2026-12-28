@@ -14,8 +14,8 @@ from urllib.parse import quote
 
 from purrcy.auth import AuthService
 from purrcy.config import HostConfig
-from purrcy.contracts import DiagnosticsResponse
-from purrcy.deps import TunnelProvider
+from purrcy.contracts import DiagnosticsResponse, IngressDiagnostics
+from purrcy.ingress import discover_ingress
 
 DEFAULT_PWA_ORIGIN = "https://app.purrcy.ai"
 
@@ -36,7 +36,7 @@ class AdminSocketServer:
         sock_path: Path,
         auth: AuthService,
         config: HostConfig,
-        tunnel_provider: TunnelProvider,
+        get_ingress: Callable[[], Awaitable[IngressDiagnostics]] | None = None,
         get_diagnostics: Callable[[], Awaitable[DiagnosticsResponse]] | None = None,
         acquire_browser_lease: Callable[[str, bool], Awaitable[dict[str, Any]]] | None = None,
         release_browser_lease: Callable[[str], Awaitable[dict[str, Any]]] | None = None,
@@ -45,17 +45,17 @@ class AdminSocketServer:
         self._sock_path = sock_path
         self._auth = auth
         self._config = config
-        self._tunnel_provider = tunnel_provider
+        self._get_ingress = get_ingress
         self._get_diagnostics = get_diagnostics
         self._acquire_browser_lease = acquire_browser_lease
         self._release_browser_lease = release_browser_lease
         self._reset_push_keys = reset_push_keys
         self._server: asyncio.AbstractServer | None = None
 
-    def _effective_host_url(self) -> str:
-        if self._tunnel_provider.public_url:
-            return self._tunnel_provider.public_url.rstrip("/")
-        return f"http://{self._config.server.host}:{self._config.server.port}"
+    async def _discover_ingress(self) -> IngressDiagnostics:
+        if self._get_ingress is not None:
+            return await self._get_ingress()
+        return await discover_ingress(self._config)
 
     def _default_pwa_origin(self) -> str:
         if self._config.security.allowed_origins:
@@ -116,7 +116,15 @@ class AdminSocketServer:
             ttl_raw = payload.get("ttl_seconds", 300)
             ttl_seconds = int(ttl_raw) if isinstance(ttl_raw, int) else 300
             record = self._auth.create_pairing_code(ttl_seconds=ttl_seconds)
-            host_url = self._effective_host_url()
+            ingress = await self._discover_ingress()
+            endpoints = [ep.model_dump(mode="json") for ep in ingress.endpoints]
+            host_url_raw = payload.get("host_url")
+            if isinstance(host_url_raw, str) and host_url_raw.strip():
+                host_url = host_url_raw.strip().rstrip("/")
+            elif ingress.endpoints:
+                host_url = ingress.endpoints[0].url
+            else:
+                host_url = f"http://{self._config.server.host}:{self._config.server.port}"
             pwa_origin_raw = payload.get("pwa_origin")
             pwa_origin = (
                 str(pwa_origin_raw).strip()
@@ -129,7 +137,10 @@ class AdminSocketServer:
                 "code": record.code,
                 "expires_at": record.expires_at.isoformat(),
                 "host_url": host_url,
+                "pwa_origin": pwa_origin,
                 "deep_link": deep_link,
+                "endpoints": endpoints,
+                "bind_port": self._config.server.port,
             }
 
         if action == "devices.list":

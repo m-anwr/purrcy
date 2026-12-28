@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import fcntl
 import getpass
 import importlib.util
@@ -17,8 +18,8 @@ from typing import Literal
 from purrcy.config import HostConfig, load_config_readonly
 from purrcy.deps import ProductionSecretStore
 from purrcy.diagnostics import probe_secret_store
+from purrcy.ingress import discover_ingress
 from purrcy.paths import resolve_paths
-from purrcy.tunnels import resolve_cloudflared_token
 
 _REQUIRED_MODULES: tuple[str, ...] = (
     "aiosqlite",
@@ -156,84 +157,43 @@ def run_doctor(env: Mapping[str, str] | None = None) -> list[DoctorCheck]:
             )
         )
 
-    # Tunnel binary & token check
-    tunnel_provider = config.tunnel.provider if config is not None else "none"
-    path_env = resolved_env.get("PATH")
-    if tunnel_provider == "none":
+    # Passive ingress / Tailscale informational check (never fails doctor)
+    resolved_cfg = config if config is not None else HostConfig()
+    ingress = asyncio.run(discover_ingress(resolved_cfg, env=resolved_env))
+    remote_eps = [ep for ep in ingress.endpoints if ep.scope != "local"]
+    if remote_eps:
+        summary = ", ".join(f"{ep.label}: {ep.url}" for ep in remote_eps)
         checks.append(
             DoctorCheck(
-                name="tunnel",
+                name="ingress",
                 status="ok",
-                detail="Tunnel provider is 'none' (local-only 127.0.0.1 mode).",
+                detail=f"Detected reachable endpoint(s): {summary}.",
             )
         )
-    elif tunnel_provider in ("cloudflared_named", "cloudflared_quick"):
-        binary = shutil.which("cloudflared", path=path_env)
-        if binary is None:
-            checks.append(
-                DoctorCheck(
-                    name="tunnel",
-                    status="fail",
-                    detail=(
-                        f"Tunnel provider '{tunnel_provider}' requires 'cloudflared' on PATH, "
-                        "but it was not found."
-                    ),
-                )
+    elif ingress.tailscale_status == "running":
+        checks.append(
+            DoctorCheck(
+                name="ingress",
+                status="ok",
+                detail=(
+                    f"Local-only ({ingress.bind_host}:{ingress.bind_port}). "
+                    f"Tailscale is running; expose Purrcy with "
+                    f"'tailscale serve --bg {ingress.bind_port}' (tailnet) or "
+                    f"'tailscale funnel --bg {ingress.bind_port}' (public)."
+                ),
             )
-        elif tunnel_provider == "cloudflared_named":
-            resolved_token: str | None = None
-            try:
-                resolved_token = resolve_cloudflared_token(secret_store=store, env=resolved_env)
-            except Exception:
-                resolved_token = resolve_cloudflared_token(secret_store=None, env=resolved_env)
-            if not resolved_token:
-                checks.append(
-                    DoctorCheck(
-                        name="tunnel",
-                        status="fail",
-                        detail=(
-                            f"Found cloudflared ({binary}), but no TUNNEL_TOKEN found in "
-                            "SecretStore ('tunnel:cloudflared_token') or environment."
-                        ),
-                    )
-                )
-            else:
-                checks.append(
-                    DoctorCheck(
-                        name="tunnel",
-                        status="ok",
-                        detail=f"cloudflared ({binary}) and TUNNEL_TOKEN are ready.",
-                    )
-                )
-        else:
-            checks.append(
-                DoctorCheck(
-                    name="tunnel",
-                    status="ok",
-                    detail=f"cloudflared ({binary}) is available for Quick Tunnel.",
-                )
+        )
+    else:
+        checks.append(
+            DoctorCheck(
+                name="ingress",
+                status="ok",
+                detail=(
+                    f"Local-only ({ingress.bind_host}:{ingress.bind_port}); "
+                    f"Tailscale status: {ingress.tailscale_status}."
+                ),
             )
-    elif tunnel_provider == "tailscale_funnel":
-        binary = shutil.which("tailscale", path=path_env)
-        if binary is None:
-            checks.append(
-                DoctorCheck(
-                    name="tunnel",
-                    status="fail",
-                    detail=(
-                        "Tunnel provider 'tailscale_funnel' requires 'tailscale' on PATH, "
-                        "but it was not found."
-                    ),
-                )
-            )
-        else:
-            checks.append(
-                DoctorCheck(
-                    name="tunnel",
-                    status="ok",
-                    detail=f"tailscale ({binary}) is available for Funnel.",
-                )
-            )
+        )
 
     checks.append(_check_lockfile(paths.lock_file))
     return checks

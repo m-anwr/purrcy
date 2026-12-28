@@ -25,20 +25,6 @@ class _FakeEmbedder:
     async def embed(self, texts: list[str]) -> list[list[float]]:
         return [[0.0] for _ in texts]
 
-
-class _FakeTunnelProvider:
-    public_url: str | None = "https://purrcy.example.com"
-
-    async def start(self) -> None:
-        pass
-
-    async def stop(self) -> None:
-        pass
-
-    async def ready(self) -> bool:
-        return True
-
-
 class _ScriptedRouter:
     def __init__(self, steps: list[list[LLMToolCall] | str]) -> None:
         self._steps = list(steps)
@@ -113,7 +99,6 @@ def _deps(home: Path, router: Any) -> HostNodeDeps:
         llm_router=router,
         embedder=_FakeEmbedder(),
         secret_store=InMemorySecretStore(),
-        tunnel_provider=_FakeTunnelProvider(),
         env={"PURRCY_HOME": str(home)},
     )
 

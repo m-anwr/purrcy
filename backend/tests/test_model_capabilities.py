@@ -32,20 +32,6 @@ class _FakeEmbedder:
     async def embed(self, texts: list[str]) -> list[list[float]]:
         return [[0.0] for _ in texts]
 
-
-class _FakeTunnelProvider:
-    public_url: str | None = None
-
-    async def start(self) -> None:
-        pass
-
-    async def stop(self) -> None:
-        pass
-
-    async def ready(self) -> bool:
-        return True
-
-
 class _FakeProviderDiscovery:
     def __init__(self, models_by_provider: dict[str, list[ModelOption]] | None = None) -> None:
         self.models_by_provider = models_by_provider or {}
@@ -149,7 +135,6 @@ def _make_deps(home: Path, llm_router: Any, discovery: Any) -> HostNodeDeps:
         llm_router=llm_router,
         embedder=_FakeEmbedder(),
         secret_store=InMemorySecretStore(),
-        tunnel_provider=_FakeTunnelProvider(),
         provider_discovery=discovery,
         env={"PURRCY_HOME": str(home)},
     )
