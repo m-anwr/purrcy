@@ -1,6 +1,48 @@
 {
   "components": {
     "schemas": {
+      "AlarmSyncItem": {
+        "properties": {
+          "effective_at": {
+            "title": "Effective At",
+            "type": "string"
+          },
+          "escalate_every_minutes": {
+            "default": 5,
+            "maximum": 60,
+            "minimum": 1,
+            "title": "Escalate Every Minutes",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "max_escalation_minutes": {
+            "default": 60,
+            "maximum": 240,
+            "minimum": 5,
+            "title": "Max Escalation Minutes",
+            "type": "integer"
+          },
+          "notes": {
+            "default": "",
+            "title": "Notes",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "effective_at"
+        ],
+        "title": "AlarmSyncItem",
+        "type": "object"
+      },
       "ApprovalRequestEvent": {
         "properties": {
           "action_summary": {
@@ -1383,6 +1425,9 @@
           "extensions": {
             "$ref": "#/components/schemas/ExtensionDiagnostics"
           },
+          "ingress": {
+            "$ref": "#/components/schemas/IngressDiagnostics"
+          },
           "memory_queue": {
             "$ref": "#/components/schemas/MemoryQueueDiagnostics"
           },
@@ -1410,9 +1455,6 @@
             "title": "Status",
             "type": "string"
           },
-          "tunnel": {
-            "$ref": "#/components/schemas/TunnelDiagnostics"
-          },
           "uptime_seconds": {
             "title": "Uptime Seconds",
             "type": "integer"
@@ -1430,7 +1472,7 @@
           "version",
           "protocol_version",
           "uptime_seconds",
-          "tunnel",
+          "ingress",
           "sqlite",
           "qdrant",
           "embedder",
@@ -1642,6 +1684,107 @@
           "protocol_version"
         ],
         "title": "HealthResponse",
+        "type": "object"
+      },
+      "HostEndpoint": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "public",
+              "tailnet",
+              "lan",
+              "local"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "config",
+              "tailscale_funnel",
+              "tailscale_serve",
+              "lan",
+              "tailnet_http",
+              "local"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "label",
+          "source",
+          "scope"
+        ],
+        "title": "HostEndpoint",
+        "type": "object"
+      },
+      "IngressDiagnostics": {
+        "properties": {
+          "bind_host": {
+            "title": "Bind Host",
+            "type": "string"
+          },
+          "bind_port": {
+            "title": "Bind Port",
+            "type": "integer"
+          },
+          "endpoints": {
+            "items": {
+              "$ref": "#/components/schemas/HostEndpoint"
+            },
+            "title": "Endpoints",
+            "type": "array"
+          },
+          "public_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Url"
+          },
+          "tailscale_dns_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tailscale Dns Name"
+          },
+          "tailscale_status": {
+            "default": "not_installed",
+            "enum": [
+              "not_installed",
+              "stopped",
+              "running",
+              "serving",
+              "funneling"
+            ],
+            "title": "Tailscale Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bind_host",
+          "bind_port"
+        ],
+        "title": "IngressDiagnostics",
         "type": "object"
       },
       "MascotState": {
@@ -2589,6 +2732,15 @@
       "Notification": {
         "description": "Transport-agnostic outbound alert; the Web Push payload is this JSON verbatim.\n\nA Notification is a wake-up hint pointing at Timeline/snapshot state via ``ref``\n(a Timeline ``seq`` as string, an ``approval_id``, or a Background Task id),\nnever a durable event log.",
         "properties": {
+          "alert_mode": {
+            "default": "notification",
+            "enum": [
+              "notification",
+              "alarm"
+            ],
+            "title": "Alert Mode",
+            "type": "string"
+          },
           "body": {
             "maxLength": 200,
             "title": "Body",
@@ -3620,6 +3772,53 @@
         "title": "RefreshRequest",
         "type": "object"
       },
+      "ReminderAlarmStopEvent": {
+        "properties": {
+          "reminder_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reminder Id"
+          },
+          "type": {
+            "const": "reminder.alarm_stop",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "ReminderAlarmStopEvent",
+        "type": "object"
+      },
+      "ReminderAlarmSyncEvent": {
+        "properties": {
+          "alarms": {
+            "items": {
+              "$ref": "#/components/schemas/AlarmSyncItem"
+            },
+            "title": "Alarms",
+            "type": "array"
+          },
+          "type": {
+            "const": "reminder.alarm_sync",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "ReminderAlarmSyncEvent",
+        "type": "object"
+      },
       "ReminderCardItem": {
         "properties": {
           "action": {
@@ -3727,6 +3926,29 @@
       },
       "ReminderCreateRequest": {
         "properties": {
+          "alert_mode": {
+            "default": "notification",
+            "enum": [
+              "notification",
+              "alarm"
+            ],
+            "title": "Alert Mode",
+            "type": "string"
+          },
+          "escalate_every_minutes": {
+            "default": 5,
+            "maximum": 60.0,
+            "minimum": 1.0,
+            "title": "Escalate Every Minutes",
+            "type": "integer"
+          },
+          "max_escalation_minutes": {
+            "default": 60,
+            "maximum": 240.0,
+            "minimum": 5.0,
+            "title": "Max Escalation Minutes",
+            "type": "integer"
+          },
           "notes": {
             "default": "",
             "maxLength": 2000,
@@ -3874,6 +4096,15 @@
       },
       "ReminderRecord": {
         "properties": {
+          "alert_mode": {
+            "default": "notification",
+            "enum": [
+              "notification",
+              "alarm"
+            ],
+            "title": "Alert Mode",
+            "type": "string"
+          },
           "completed_at": {
             "anyOf": [
               {
@@ -3902,6 +4133,31 @@
             "default": null,
             "title": "Effective At"
           },
+          "escalate_every_minutes": {
+            "default": 5,
+            "maximum": 60,
+            "minimum": 1,
+            "title": "Escalate Every Minutes",
+            "type": "integer"
+          },
+          "escalation_count": {
+            "default": 0,
+            "minimum": 0,
+            "title": "Escalation Count",
+            "type": "integer"
+          },
+          "escalation_started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Escalation Started At"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -3917,6 +4173,13 @@
             ],
             "default": null,
             "title": "Last Fired At"
+          },
+          "max_escalation_minutes": {
+            "default": 60,
+            "maximum": 240,
+            "minimum": 5,
+            "title": "Max Escalation Minutes",
+            "type": "integer"
           },
           "notes": {
             "default": "",
@@ -4055,6 +4318,21 @@
       },
       "ReminderUpdateRequest": {
         "properties": {
+          "alert_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "notification",
+                  "alarm"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert Mode"
+          },
           "clear_recurrence": {
             "default": false,
             "title": "Clear Recurrence",
@@ -4064,6 +4342,32 @@
             "default": false,
             "title": "Clear Remind At",
             "type": "boolean"
+          },
+          "escalate_every_minutes": {
+            "anyOf": [
+              {
+                "maximum": 60.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Escalate Every Minutes"
+          },
+          "max_escalation_minutes": {
+            "anyOf": [
+              {
+                "maximum": 240.0,
+                "minimum": 5.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Escalation Minutes"
           },
           "notes": {
             "anyOf": [
@@ -4232,6 +4536,12 @@
       "RoutineSnapshot": {
         "additionalProperties": false,
         "properties": {
+          "allow_alarm_reminders": {
+            "default": false,
+            "description": "Optional opt-in granting this Routine permission to schedule escalating Alarm Reminders (alert_mode='alarm') that ring on the phone's alarm audio stream and bypass Quiet Hours/DND.",
+            "title": "Allow Alarm Reminders",
+            "type": "boolean"
+          },
           "allow_reminders": {
             "default": false,
             "description": "Optional opt-in granting this Routine permission to call reminder_upsert to schedule or update idempotent Purrcy Reminders.",
@@ -4492,6 +4802,8 @@
             "mini_app.updated": "#/components/schemas/MiniAppUpdatedEvent",
             "notification.deliver": "#/components/schemas/NotificationDeliverEvent",
             "pong": "#/components/schemas/PongEvent",
+            "reminder.alarm_stop": "#/components/schemas/ReminderAlarmStopEvent",
+            "reminder.alarm_sync": "#/components/schemas/ReminderAlarmSyncEvent",
             "reminder.deleted": "#/components/schemas/ReminderDeletedEvent",
             "reminder.fired": "#/components/schemas/ReminderFiredEvent",
             "reminder.updated": "#/components/schemas/ReminderUpdatedEvent",
@@ -4543,6 +4855,12 @@
           },
           {
             "$ref": "#/components/schemas/ReminderFiredEvent"
+          },
+          {
+            "$ref": "#/components/schemas/ReminderAlarmSyncEvent"
+          },
+          {
+            "$ref": "#/components/schemas/ReminderAlarmStopEvent"
           },
           {
             "$ref": "#/components/schemas/MiniAppUpdatedEvent"
@@ -5295,80 +5613,6 @@
           "created_at"
         ],
         "title": "ToolRunTraceItem",
-        "type": "object"
-      },
-      "TunnelDiagnostics": {
-        "properties": {
-          "error": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Error"
-          },
-          "provider": {
-            "enum": [
-              "none",
-              "cloudflared_named",
-              "cloudflared_quick",
-              "tailscale_funnel"
-            ],
-            "title": "Provider",
-            "type": "string"
-          },
-          "public_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Public Url"
-          },
-          "ready": {
-            "title": "Ready",
-            "type": "boolean"
-          },
-          "restart_count": {
-            "default": 0,
-            "title": "Restart Count",
-            "type": "integer"
-          },
-          "startup_latency_ms": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Startup Latency Ms"
-          },
-          "status": {
-            "enum": [
-              "disabled",
-              "starting",
-              "ready",
-              "degraded",
-              "stopped"
-            ],
-            "title": "Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "provider",
-          "status",
-          "ready"
-        ],
-        "title": "TunnelDiagnostics",
         "type": "object"
       },
       "TurnBackgroundEvent": {

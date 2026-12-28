@@ -23,7 +23,6 @@ from purrcy.reminders import ReminderService, advance_next_future_occurrence
 from purrcy.routines import RoutineDefinition, RoutineService
 from purrcy.secrets import InMemorySecretStore
 from purrcy.timestamps import set_configured_timezone
-from purrcy.tunnels import NoneTunnelProvider
 from purrcy.web_access import SearchHit, SearchResult, WebStatus
 
 
@@ -139,7 +138,6 @@ async def test_reminders_rest_crud_recurrence_and_non_drifting_snooze(tmp_path: 
         llm_router=_ScriptedToolRouter([]),
         embedder=_DummyEmbedder(),
         secret_store=InMemorySecretStore(),
-        tunnel_provider=NoneTunnelProvider(),
         env=_isolated_env(tmp_path),
         reminder_clock=lambda: clock_now[0],
     )
@@ -239,7 +237,6 @@ async def test_scheduler_single_fire_and_urgent_vs_normal_push_policy(tmp_path: 
         llm_router=_ScriptedToolRouter([]),
         embedder=_DummyEmbedder(),
         secret_store=InMemorySecretStore(),
-        tunnel_provider=NoneTunnelProvider(),
         env=_isolated_env(tmp_path),
         push_transport=push_transport,
         reminder_clock=lambda: clock_now[0],
@@ -339,7 +336,6 @@ def test_interactive_reminder_tools_no_gate_and_timeline_cards(tmp_path: Path) -
         llm_router=router,
         embedder=_DummyEmbedder(),
         secret_store=InMemorySecretStore(),
-        tunnel_provider=NoneTunnelProvider(),
         env=_isolated_env(tmp_path),
     )
     app = create_app(deps=deps)
@@ -428,7 +424,6 @@ async def test_routine_allow_reminders_opt_in_and_web_taint_block(tmp_path: Path
         llm_router=router_ok,
         embedder=_DummyEmbedder(),
         secret_store=InMemorySecretStore(),
-        tunnel_provider=NoneTunnelProvider(),
         env=_isolated_env(tmp_path / "ok"),
     )
     app_ok = create_app(deps=deps_ok)
@@ -474,7 +469,6 @@ async def test_routine_allow_reminders_opt_in_and_web_taint_block(tmp_path: Path
         llm_router=router_denied,
         embedder=_DummyEmbedder(),
         secret_store=InMemorySecretStore(),
-        tunnel_provider=NoneTunnelProvider(),
         env=_isolated_env(tmp_path / "denied"),
     )
     app_denied = create_app(deps=deps_denied)
@@ -527,7 +521,6 @@ async def test_routine_allow_reminders_opt_in_and_web_taint_block(tmp_path: Path
         llm_router=router_taint,
         embedder=_DummyEmbedder(),
         secret_store=InMemorySecretStore(),
-        tunnel_provider=NoneTunnelProvider(),
         env=_isolated_env(tmp_path / "taint"),
     )
     app_taint = create_app(deps=deps_taint)
@@ -567,3 +560,293 @@ async def test_routine_allow_reminders_opt_in_and_web_taint_block(tmp_path: Path
 
         assert await app_taint.state.reminders.list_open() == []
         assert any("untrusted web content" in out for out in router_taint.tool_results)
+
+
+@pytest.mark.asyncio
+async def test_alarm_reminder_escalation_snooze_complete_and_sync(tmp_path: Path) -> None:
+    set_configured_timezone("UTC")
+    clock = [datetime(2026, 12, 28, 3, 40, tzinfo=UTC)]
+    broadcasts: list[dict[str, Any]] = []
+    notified: list[tuple[str, str, int]] = []
+
+    deps = HostNodeDeps(
+        llm_router=_ScriptedToolRouter([]),
+        embedder=_DummyEmbedder(),
+        secret_store=InMemorySecretStore(),
+        env=_isolated_env(tmp_path),
+    )
+    app = create_app(deps=deps)
+    async with LifespanManager(app):
+        db = app.state.db
+
+        async def _broadcast(payload: dict[str, Any]) -> None:
+            broadcasts.append(payload)
+
+        async def _notify_due(record: Any) -> None:
+            notified.append((record.id, record.alert_mode, record.escalation_count))
+
+        svc = ReminderService(
+            db,
+            broadcast=_broadcast,
+            notify_due=_notify_due,
+            now=lambda: clock[0],
+        )
+
+        # Undated alarm reminder is rejected
+        with pytest.raises(Exception, match="remind_at"):
+            await svc.create(title="No time", alert_mode="alarm")
+
+        # Create an Alarm Reminder for 03:45 UTC with 5m cadence and 15m safety cap
+        alarm = await svc.create(
+            title="Wake up — Odai exam",
+            remind_at="2026-12-28T03:45:00+00:00",
+            alert_mode="alarm",
+            escalate_every_minutes=5,
+            max_escalation_minutes=15,
+        )
+        assert alarm.alert_mode == "alarm"
+        assert alarm.priority == "urgent"
+        assert alarm.escalate_every_minutes == 5
+        assert alarm.max_escalation_minutes == 15
+        assert alarm.escalation_count == 0
+        assert any(b.get("type") == "reminder.alarm_sync" for b in broadcasts)
+
+        # Before 03:45 -> does not fire
+        assert await svc.tick() == []
+        assert await svc.list_active_alarms() == []
+
+        # At 03:45 -> first fire
+        clock[0] = datetime(2026, 12, 28, 3, 45, tzinfo=UTC)
+        fired1 = await svc.tick()
+        assert len(fired1) == 1
+        assert fired1[0].escalation_count == 1
+        assert fired1[0].escalation_started_at == "2026-12-28T03:45:00+00:00"
+        assert notified[-1] == (alarm.id, "alarm", 1)
+        assert [r.id for r in await svc.list_active_alarms()] == [alarm.id]
+
+        # At 03:48 (3m later) -> does not re-fire yet
+        clock[0] = datetime(2026, 12, 28, 3, 48, tzinfo=UTC)
+        assert await svc.tick() == []
+
+        # At 03:50 (5m later) -> second fire
+        clock[0] = datetime(2026, 12, 28, 3, 50, tzinfo=UTC)
+        fired2 = await svc.tick()
+        assert len(fired2) == 1
+        assert fired2[0].escalation_count == 2
+
+        # At 03:55 (10m later) -> third fire
+        clock[0] = datetime(2026, 12, 28, 3, 55, tzinfo=UTC)
+        fired3 = await svc.tick()
+        assert len(fired3) == 1
+        assert fired3[0].escalation_count == 3
+
+        # At 04:00 (15m later = max_escalation_minutes) -> safety cap reached, no 4th fire
+        clock[0] = datetime(2026, 12, 28, 4, 0, tzinfo=UTC)
+        assert await svc.tick() == []
+
+        # Snooze resets escalation and emits reminder.alarm_stop
+        broadcasts.clear()
+        snoozed = await svc.snooze(alarm.id, minutes=5)
+        assert snoozed.escalation_count == 0
+        assert snoozed.escalation_started_at is None
+        assert await svc.list_active_alarms() == []
+        assert any(
+            b.get("type") == "reminder.alarm_stop" and b.get("reminder_id") == alarm.id
+            for b in broadcasts
+        )
+
+        # At 04:05 -> fires again fresh after snooze
+        clock[0] = datetime(2026, 12, 28, 4, 5, tzinfo=UTC)
+        fired_after_snooze = await svc.tick()
+        assert len(fired_after_snooze) == 1
+        assert fired_after_snooze[0].escalation_count == 1
+        assert [r.id for r in await svc.list_active_alarms()] == [alarm.id]
+
+        # Complete stops escalation and emits reminder.alarm_stop + updated alarm_sync
+        broadcasts.clear()
+        done = await svc.complete(alarm.id)
+        assert done.status == "done"
+        assert done.escalation_count == 0
+        assert done.escalation_started_at is None
+        assert await svc.list_active_alarms() == []
+        assert any(
+            b.get("type") == "reminder.alarm_stop" and b.get("reminder_id") == alarm.id
+            for b in broadcasts
+        )
+        sync_events = [b for b in broadcasts if b.get("type") == "reminder.alarm_sync"]
+        assert sync_events and sync_events[-1]["alarms"] == []
+
+
+@pytest.mark.asyncio
+async def test_active_alarm_reminder_injected_into_turn_context_and_completed_naturally(
+    tmp_path: Path,
+) -> None:
+    set_configured_timezone("UTC")
+    seen_system_prompts: list[str] = []
+
+    class _CapturingRouter(_ScriptedToolRouter):
+        async def stream_with_tools(
+            self,
+            role: str,
+            messages: list[dict[str, Any]],
+            tools: list[dict[str, Any]],
+        ) -> AsyncIterator[LLMTextDelta | LLMToolCall | LLMStepMetadata]:
+            if messages and messages[0].get("role") == "system":
+                seen_system_prompts.append(str(messages[0].get("content", "")))
+            async for item in super().stream_with_tools(role, messages, tools):
+                yield item
+
+    deps = HostNodeDeps(
+        llm_router=_CapturingRouter([]),
+        embedder=_DummyEmbedder(),
+        secret_store=InMemorySecretStore(),
+        env=_isolated_env(tmp_path),
+    )
+    app = create_app(deps=deps)
+    async with LifespanManager(app):
+        # Create an already-due Alarm Reminder and fire it
+        past = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+        alarm = await app.state.reminders.create(
+            title="Wake up — Odai exam",
+            remind_at=past,
+            alert_mode="alarm",
+        )
+        fired = await app.state.reminders.tick()
+        assert len(fired) == 1
+
+        # Script the LLM to call reminder_complete on seeing the active alarm in context
+        app.state.turns._llm_router._steps = [
+            [
+                LLMToolCall(
+                    call_id="call_done_alarm",
+                    name="reminder_complete",
+                    arguments=json.dumps({"reminder_id": alarm.id}),
+                )
+            ],
+            "Good morning! Stopped your wake-up alarm.",
+        ]
+
+        await app.state.turns.submit_prompt(
+            client_msg_id="msg_awake_1",
+            text="I'm awake now, thanks",
+            attachment_ids=[],
+            sender="test-device",
+        )
+        for _ in range(50):
+            if app.state.turns._active is None:
+                break
+            await asyncio.sleep(0.05)
+
+        assert seen_system_prompts
+        assert alarm.id in seen_system_prompts[0]
+        assert "Wake up — Odai exam" in seen_system_prompts[0]
+        assert await app.state.reminders.list_active_alarms() == []
+        updated = await app.state.reminders.get(alarm.id)
+        assert updated.status == "done"
+
+
+@pytest.mark.asyncio
+async def test_routine_alarm_reminder_requires_allow_alarm_reminders_opt_in(
+    tmp_path: Path,
+) -> None:
+    set_configured_timezone("UTC")
+    future = (datetime.now(UTC) + timedelta(minutes=10)).isoformat()
+
+    # Routine 1: allow_reminders=True ONLY -> alarm mode MUST be blocked
+    router_blocked = _ScriptedToolRouter(
+        [
+            [
+                LLMToolCall(
+                    call_id="c1",
+                    name="reminder_upsert",
+                    arguments=json.dumps(
+                        {
+                            "source_ref": "wake:odai",
+                            "title": "Wake up now",
+                            "remind_at": future,
+                            "alert_mode": "alarm",
+                        }
+                    ),
+                )
+            ],
+            json.dumps({"should_report": False, "summary": "", "carry_over": "", "dedupe_key": ""}),
+        ]
+    )
+    deps_blocked = HostNodeDeps(
+        llm_router=router_blocked,
+        embedder=_DummyEmbedder(),
+        secret_store=InMemorySecretStore(),
+        env=_isolated_env(tmp_path / "blocked"),
+    )
+    app_blocked = create_app(deps=deps_blocked)
+    async with LifespanManager(app_blocked):
+        routines: RoutineService = app_blocked.state.routines
+        r = await routines.create(
+            RoutineDefinition(
+                name="Normal sync",
+                brief="Try to set alarm.",
+                interval_minutes=30,
+                allow_reminders=True,
+                allow_alarm_reminders=False,
+            )
+        )
+        await routines.run_now(r.id)
+        for _ in range(50):
+            if r.id not in routines._runs:
+                break
+            await asyncio.sleep(0.05)
+
+        assert await app_blocked.state.reminders.list_open() == []
+        assert any("allow_alarm_reminders" in out for out in router_blocked.tool_results)
+
+    # Routine 2: allow_alarm_reminders=True -> alarm mode succeeds
+    router_allowed = _ScriptedToolRouter(
+        [
+            [
+                LLMToolCall(
+                    call_id="c2",
+                    name="reminder_upsert",
+                    arguments=json.dumps(
+                        {
+                            "source_ref": "wake:odai",
+                            "title": "Wake up now",
+                            "remind_at": future,
+                            "alert_mode": "alarm",
+                            "escalate_every_minutes": 5,
+                        }
+                    ),
+                )
+            ],
+            json.dumps({"should_report": False, "summary": "", "carry_over": "", "dedupe_key": ""}),
+        ]
+    )
+    deps_allowed = HostNodeDeps(
+        llm_router=router_allowed,
+        embedder=_DummyEmbedder(),
+        secret_store=InMemorySecretStore(),
+        env=_isolated_env(tmp_path / "allowed"),
+    )
+    app_allowed = create_app(deps=deps_allowed)
+    async with LifespanManager(app_allowed):
+        routines2: RoutineService = app_allowed.state.routines
+        r2 = await routines2.create(
+            RoutineDefinition(
+                name="Wake escalation",
+                brief="Schedule alarm.",
+                interval_minutes=30,
+                allow_reminders=True,
+                allow_alarm_reminders=True,
+            )
+        )
+        await routines2.run_now(r2.id)
+        for _ in range(50):
+            if r2.id not in routines2._runs:
+                break
+            await asyncio.sleep(0.05)
+
+        open_rems = await app_allowed.state.reminders.list_open()
+        assert len(open_rems) == 1
+        assert open_rems[0].alert_mode == "alarm"
+        assert open_rems[0].priority == "urgent"
+
+

@@ -58,6 +58,8 @@ const newTitle = ref('')
 const newRemindAtLocal = ref('')
 const newRecurrence = ref<'' | ReminderRecurrence>('')
 const newNotes = ref('')
+const newAlarmMode = ref(false)
+const newEscalateEvery = ref(5)
 
 // Inline edit state
 const editingId = ref<string | null>(null)
@@ -117,18 +119,23 @@ function submitCreate(): void {
   const title = newTitle.value.trim()
   if (!title) return
   const remindAt = fromLocalInputValue(newRemindAtLocal.value)
+  const useAlarm = Boolean(remindAt && newAlarmMode.value)
   emit('create', {
     title,
     notes: newNotes.value.trim(),
     remind_at: remindAt,
     recurrence: remindAt && newRecurrence.value ? newRecurrence.value : null,
     priority: 'urgent',
+    alert_mode: useAlarm ? 'alarm' : 'notification',
+    ...(useAlarm ? { escalate_every_minutes: newEscalateEvery.value } : {}),
     source: 'user',
   })
   newTitle.value = ''
   newRemindAtLocal.value = ''
   newRecurrence.value = ''
   newNotes.value = ''
+  newAlarmMode.value = false
+  newEscalateEvery.value = 5
   showAddForm.value = false
 }
 
@@ -250,6 +257,31 @@ function submitCustomSnooze(reminderId: string): void {
               data-testid="reminders-add-notes"
               class="w-full rounded-lg border border-default bg-default px-3 py-1.5 text-xs text-highlighted outline-none focus:border-primary"
             >
+            <label
+              class="flex items-center justify-between gap-2 rounded-lg border border-default bg-default px-2.5 py-1.5 text-xs text-highlighted"
+              :class="!newRemindAtLocal ? 'opacity-50' : ''"
+            >
+              <span class="flex items-center gap-1.5">
+                <input
+                  v-model="newAlarmMode"
+                  type="checkbox"
+                  :disabled="!newRemindAtLocal"
+                  data-testid="reminders-add-alarm-toggle"
+                  class="rounded border-default"
+                >
+                Alarm Reminder (rings &amp; escalates until check-in)
+              </span>
+              <select
+                v-if="newAlarmMode && newRemindAtLocal"
+                v-model.number="newEscalateEvery"
+                aria-label="Escalation interval"
+                class="rounded border border-default bg-default px-1.5 py-0.5 text-xs"
+              >
+                <option :value="3">Every 3m</option>
+                <option :value="5">Every 5m</option>
+                <option :value="10">Every 10m</option>
+              </select>
+            </label>
             <div class="flex justify-end">
               <UButton
                 type="submit"
@@ -362,6 +394,13 @@ function submitCustomSnooze(reminderId: string): void {
                     class="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted"
                   >
                     <span v-if="item.effective_at">{{ formatReminderTime(item.effective_at) }}</span>
+                    <span
+                      v-if="item.alert_mode === 'alarm'"
+                      :data-testid="`reminder-alarm-badge-${item.id}`"
+                      class="rounded bg-error/15 px-1.5 py-0.5 text-[10px] font-semibold text-error"
+                    >
+                      Alarm · every {{ item.escalate_every_minutes ?? 5 }}m
+                    </span>
                     <span
                       v-if="item.snoozed_until"
                       class="rounded bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning"

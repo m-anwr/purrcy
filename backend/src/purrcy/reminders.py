@@ -14,6 +14,10 @@ from zoneinfo import ZoneInfo
 from aiosqlite import Row
 
 from purrcy.contracts import (
+    AlarmSyncItem,
+    ReminderAlarmStopEvent,
+    ReminderAlarmSyncEvent,
+    ReminderAlertMode,
     ReminderDeletedEvent,
     ReminderFiredEvent,
     ReminderListResponse,
@@ -103,6 +107,18 @@ def _row_to_record(row: Row) -> ReminderRecord:
     remind_at = str(row["remind_at"]) if row["remind_at"] is not None else None
     snoozed_until = str(row["snoozed_until"]) if row["snoozed_until"] is not None else None
     effective_at = snoozed_until or remind_at
+    row_keys = set(row.keys())
+    alert_mode_raw = row["alert_mode"] if "alert_mode" in row_keys else "notification"
+    escalate_every_raw = (
+        row["escalate_every_minutes"] if "escalate_every_minutes" in row_keys else 5
+    )
+    max_escalation_raw = (
+        row["max_escalation_minutes"] if "max_escalation_minutes" in row_keys else 60
+    )
+    escalation_started_raw = (
+        row["escalation_started_at"] if "escalation_started_at" in row_keys else None
+    )
+    escalation_count_raw = row["escalation_count"] if "escalation_count" in row_keys else 0
     return ReminderRecord(
         id=str(row["id"]),
         title=str(row["title"]),
@@ -113,6 +129,13 @@ def _row_to_record(row: Row) -> ReminderRecord:
         effective_at=effective_at,
         recurrence=str(row["recurrence"]) if row["recurrence"] is not None else None,  # type: ignore[arg-type]
         priority=str(row["priority"]),  # type: ignore[arg-type]
+        alert_mode=str(alert_mode_raw or "notification"),  # type: ignore[arg-type]
+        escalate_every_minutes=int(escalate_every_raw or 5),
+        max_escalation_minutes=int(max_escalation_raw or 60),
+        escalation_started_at=(
+            str(escalation_started_raw) if escalation_started_raw is not None else None
+        ),
+        escalation_count=int(escalation_count_raw or 0),
         source=str(row["source"]),  # type: ignore[arg-type]
         source_ref=str(row["source_ref"]) if row["source_ref"] is not None else None,
         last_fired_at=str(row["last_fired_at"]) if row["last_fired_at"] is not None else None,
@@ -120,6 +143,24 @@ def _row_to_record(row: Row) -> ReminderRecord:
         updated_at=str(row["updated_at"]),
         completed_at=str(row["completed_at"]) if row["completed_at"] is not None else None,
     )
+
+
+def _validate_escalation_params(
+    alert_mode: ReminderAlertMode,
+    escalate_every_minutes: int,
+    max_escalation_minutes: int,
+    remind_at_present: bool,
+) -> None:
+    if alert_mode not in ("notification", "alarm"):
+        raise ReminderValidationError(
+            f"alert_mode must be 'notification' or 'alarm', got {alert_mode!r}"
+        )
+    if alert_mode == "alarm" and not remind_at_present:
+        raise ReminderValidationError("Alarm reminders require a remind_at timestamp.")
+    if escalate_every_minutes < 1 or escalate_every_minutes > 60:
+        raise ReminderValidationError("escalate_every_minutes must be between 1 and 60.")
+    if max_escalation_minutes < 5 or max_escalation_minutes > 240:
+        raise ReminderValidationError("max_escalation_minutes must be between 5 and 240.")
 
 
 class ReminderService:
@@ -190,6 +231,67 @@ class ReminderService:
         if row is None:
             raise ReminderNotFoundError(f"Reminder not found: {reminder_id}")
         return _row_to_record(row)
+
+    async def list_active_alarms(self) -> list[ReminderRecord]:
+        """Return open Alarm Reminders that are currently firing/escalating."""
+        cursor = await self._db.connection.execute(
+            """
+            SELECT * FROM reminders
+            WHERE status = 'open'
+              AND alert_mode = 'alarm'
+              AND escalation_started_at IS NOT NULL
+            ORDER BY escalation_started_at ASC
+            """
+        )
+        rows = await cursor.fetchall()
+        await cursor.close()
+        return [_row_to_record(row) for row in rows]
+
+    async def list_scheduled_alarms(self) -> list[AlarmSyncItem]:
+        """Return open scheduled Alarm Reminders for Android local AlarmManager sync."""
+        cursor = await self._db.connection.execute(
+            """
+            SELECT * FROM reminders
+            WHERE status = 'open'
+              AND alert_mode = 'alarm'
+              AND COALESCE(snoozed_until, remind_at) IS NOT NULL
+            ORDER BY COALESCE(snoozed_until, remind_at) ASC
+            """
+        )
+        rows = await cursor.fetchall()
+        await cursor.close()
+        items: list[AlarmSyncItem] = []
+        for row in rows:
+            rec = _row_to_record(row)
+            if rec.effective_at is None:
+                continue
+            items.append(
+                AlarmSyncItem(
+                    id=rec.id,
+                    title=rec.title,
+                    notes=rec.notes,
+                    effective_at=rec.effective_at,
+                    escalate_every_minutes=rec.escalate_every_minutes,
+                    max_escalation_minutes=rec.max_escalation_minutes,
+                )
+            )
+        return items
+
+    async def build_alarm_sync_payload(self) -> dict[str, Any]:
+        alarms = await self.list_scheduled_alarms()
+        return ReminderAlarmSyncEvent(type="reminder.alarm_sync", alarms=alarms).model_dump(
+            mode="json"
+        )
+
+    async def _emit_alarm_sync(self) -> None:
+        await self._emit(await self.build_alarm_sync_payload())
+
+    async def _emit_alarm_stop(self, reminder_id: str) -> None:
+        await self._emit(
+            ReminderAlarmStopEvent(type="reminder.alarm_stop", reminder_id=reminder_id).model_dump(
+                mode="json"
+            )
+        )
 
     async def list_due(self) -> list[ReminderRecord]:
         now_iso = _format_utc(self._current_utc())
@@ -263,6 +365,9 @@ class ReminderService:
         remind_at: str | None = None,
         recurrence: ReminderRecurrence | None = None,
         priority: ReminderPriority = "urgent",
+        alert_mode: ReminderAlertMode = "notification",
+        escalate_every_minutes: int = 5,
+        max_escalation_minutes: int = 60,
         source: ReminderSource = "user",
         source_ref: str | None = None,
     ) -> ReminderRecord:
@@ -272,6 +377,13 @@ class ReminderService:
         parsed_remind_at = _parse_iso_utc(remind_at, field_name="remind_at")
         if recurrence is not None and parsed_remind_at is None:
             raise ReminderValidationError("Recurring reminders require a remind_at timestamp.")
+        _validate_escalation_params(
+            alert_mode,
+            escalate_every_minutes,
+            max_escalation_minutes,
+            remind_at_present=parsed_remind_at is not None,
+        )
+        effective_priority: ReminderPriority = "urgent" if alert_mode == "alarm" else priority
         remind_iso = _format_utc(parsed_remind_at) if parsed_remind_at is not None else None
         now_iso = _format_utc(self._current_utc())
         reminder_id = f"rem_{uuid4().hex[:12]}"
@@ -282,9 +394,11 @@ class ReminderService:
                 """
                 INSERT INTO reminders (
                     id, title, notes, status, remind_at, snoozed_until, recurrence,
-                    priority, source, source_ref, last_fired_at,
+                    priority, alert_mode, escalate_every_minutes, max_escalation_minutes,
+                    escalation_started_at, escalation_count,
+                    source, source_ref, last_fired_at,
                     created_at, updated_at, completed_at
-                ) VALUES (?, ?, ?, 'open', ?, NULL, ?, ?, ?, ?, NULL, ?, ?, NULL)
+                ) VALUES (?, ?, ?, 'open', ?, NULL, ?, ?, ?, ?, ?, NULL, 0, ?, ?, NULL, ?, ?, NULL)
                 """,
                 (
                     reminder_id,
@@ -292,7 +406,10 @@ class ReminderService:
                     notes.strip(),
                     remind_iso,
                     recurrence,
-                    priority,
+                    effective_priority,
+                    alert_mode,
+                    escalate_every_minutes,
+                    max_escalation_minutes,
                     source,
                     cleaned_ref,
                     now_iso,
@@ -305,6 +422,8 @@ class ReminderService:
         await self._emit(
             ReminderUpdatedEvent(type="reminder.updated", reminder=record).model_dump(mode="json")
         )
+        if record.alert_mode == "alarm":
+            await self._emit_alarm_sync()
         return record
 
     async def upsert_from_routine(
@@ -316,6 +435,9 @@ class ReminderService:
         remind_at: str | None = None,
         recurrence: ReminderRecurrence | None = None,
         priority: ReminderPriority = "normal",
+        alert_mode: ReminderAlertMode = "notification",
+        escalate_every_minutes: int = 5,
+        max_escalation_minutes: int = 60,
     ) -> tuple[ReminderRecord, bool]:
         """Idempotently create or update a Routine-sourced Reminder keyed by ``source_ref``.
 
@@ -330,8 +452,16 @@ class ReminderService:
         parsed_remind_at = _parse_iso_utc(remind_at, field_name="remind_at")
         if recurrence is not None and parsed_remind_at is None:
             raise ReminderValidationError("Recurring reminders require a remind_at timestamp.")
+        _validate_escalation_params(
+            alert_mode,
+            escalate_every_minutes,
+            max_escalation_minutes,
+            remind_at_present=parsed_remind_at is not None,
+        )
+        effective_priority: ReminderPriority = "urgent" if alert_mode == "alarm" else priority
         remind_iso = _format_utc(parsed_remind_at) if parsed_remind_at is not None else None
         now_iso = _format_utc(self._current_utc())
+        was_alarm = False
 
         async with self._lock:
             cursor = await self._db.connection.execute(
@@ -347,9 +477,14 @@ class ReminderService:
                     """
                     INSERT INTO reminders (
                         id, title, notes, status, remind_at, snoozed_until, recurrence,
-                        priority, source, source_ref, last_fired_at,
+                        priority, alert_mode, escalate_every_minutes, max_escalation_minutes,
+                        escalation_started_at, escalation_count,
+                        source, source_ref, last_fired_at,
                         created_at, updated_at, completed_at
-                    ) VALUES (?, ?, ?, 'open', ?, NULL, ?, ?, 'routine', ?, NULL, ?, ?, NULL)
+                    ) VALUES (
+                        ?, ?, ?, 'open', ?, NULL, ?, ?, ?, ?, ?, NULL, 0,
+                        'routine', ?, NULL, ?, ?, NULL
+                    )
                     """,
                     (
                         reminder_id,
@@ -357,7 +492,10 @@ class ReminderService:
                         notes.strip(),
                         remind_iso,
                         recurrence,
-                        priority,
+                        effective_priority,
+                        alert_mode,
+                        escalate_every_minutes,
+                        max_escalation_minutes,
                         cleaned_ref,
                         now_iso,
                         now_iso,
@@ -368,17 +506,23 @@ class ReminderService:
                 created = True
             else:
                 reminder_id = str(existing["id"])
+                was_alarm = str(existing["alert_mode"]) == "alarm"
                 old_remind = (
                     str(existing["remind_at"]) if existing["remind_at"] is not None else None
                 )
                 reset_fired = old_remind != remind_iso
                 last_fired = None if reset_fired else existing["last_fired_at"]
                 snoozed = None if reset_fired else existing["snoozed_until"]
+                esc_started = None if reset_fired else existing["escalation_started_at"]
+                esc_count = 0 if reset_fired else int(existing["escalation_count"] or 0)
                 await self._db.connection.execute(
                     """
                     UPDATE reminders
                     SET title = ?, notes = ?, remind_at = ?, snoozed_until = ?,
-                        recurrence = ?, priority = ?, last_fired_at = ?, updated_at = ?
+                        recurrence = ?, priority = ?, alert_mode = ?,
+                        escalate_every_minutes = ?, max_escalation_minutes = ?,
+                        escalation_started_at = ?, escalation_count = ?,
+                        last_fired_at = ?, updated_at = ?
                     WHERE id = ?
                     """,
                     (
@@ -387,7 +531,12 @@ class ReminderService:
                         remind_iso,
                         snoozed,
                         recurrence,
-                        priority,
+                        effective_priority,
+                        alert_mode,
+                        escalate_every_minutes,
+                        max_escalation_minutes,
+                        esc_started,
+                        esc_count,
                         last_fired,
                         now_iso,
                         reminder_id,
@@ -400,6 +549,10 @@ class ReminderService:
         await self._emit(
             ReminderUpdatedEvent(type="reminder.updated", reminder=record).model_dump(mode="json")
         )
+        if was_alarm and record.alert_mode != "alarm":
+            await self._emit_alarm_stop(record.id)
+        if was_alarm or record.alert_mode == "alarm":
+            await self._emit_alarm_sync()
         return record, created
 
     async def update(
@@ -413,6 +566,9 @@ class ReminderService:
         recurrence: ReminderRecurrence | None = None,
         clear_recurrence: bool = False,
         priority: ReminderPriority | None = None,
+        alert_mode: ReminderAlertMode | None = None,
+        escalate_every_minutes: int | None = None,
+        max_escalation_minutes: int | None = None,
     ) -> ReminderRecord:
         async with self._lock:
             existing = await self.get(reminder_id)
@@ -438,17 +594,47 @@ class ReminderService:
             if new_recurrence is not None and new_remind_at is None:
                 raise ReminderValidationError("Recurring reminders require a remind_at timestamp.")
 
-            new_priority: ReminderPriority = existing.priority if priority is None else priority
+            new_alert_mode: ReminderAlertMode = (
+                existing.alert_mode if alert_mode is None else alert_mode
+            )
+            new_escalate_every = (
+                existing.escalate_every_minutes
+                if escalate_every_minutes is None
+                else escalate_every_minutes
+            )
+            new_max_escalation = (
+                existing.max_escalation_minutes
+                if max_escalation_minutes is None
+                else max_escalation_minutes
+            )
+            _validate_escalation_params(
+                new_alert_mode,
+                new_escalate_every,
+                new_max_escalation,
+                remind_at_present=new_remind_at is not None,
+            )
+
+            new_priority: ReminderPriority = (
+                "urgent"
+                if new_alert_mode == "alarm"
+                else (existing.priority if priority is None else priority)
+            )
             schedule_changed = new_remind_at != existing.remind_at
             new_snoozed = None if schedule_changed else existing.snoozed_until
             new_last_fired = None if schedule_changed else existing.last_fired_at
+            reset_escalation = schedule_changed or new_alert_mode != "alarm"
+            new_esc_started = None if reset_escalation else existing.escalation_started_at
+            new_esc_count = 0 if reset_escalation else existing.escalation_count
             now_iso = _format_utc(self._current_utc())
 
             await self._db.connection.execute(
                 """
                 UPDATE reminders
                 SET title = ?, notes = ?, remind_at = ?, snoozed_until = ?,
-                    recurrence = ?, priority = ?, last_fired_at = ?, updated_at = ?
+                    recurrence = ?, priority = ?, alert_mode = ?,
+                    escalate_every_minutes = ?, max_escalation_minutes = ?,
+                    escalation_started_at = ?, escalation_count = ?,
+                    last_fired_at = ?, updated_at = ?
                 WHERE id = ?
                 """,
                 (
@@ -458,6 +644,11 @@ class ReminderService:
                     new_snoozed,
                     new_recurrence,
                     new_priority,
+                    new_alert_mode,
+                    new_escalate_every,
+                    new_max_escalation,
+                    new_esc_started,
+                    new_esc_count,
                     new_last_fired,
                     now_iso,
                     reminder_id,
@@ -469,6 +660,12 @@ class ReminderService:
         await self._emit(
             ReminderUpdatedEvent(type="reminder.updated", reminder=record).model_dump(mode="json")
         )
+        if existing.alert_mode == "alarm" and (
+            record.alert_mode != "alarm" or schedule_changed
+        ):
+            await self._emit_alarm_stop(record.id)
+        if existing.alert_mode == "alarm" or record.alert_mode == "alarm":
+            await self._emit_alarm_sync()
         return record
 
     async def complete(
@@ -496,7 +693,8 @@ class ReminderService:
                     """
                     UPDATE reminders
                     SET status = 'open', remind_at = ?, snoozed_until = NULL,
-                        last_fired_at = NULL, completed_at = NULL, updated_at = ?
+                        last_fired_at = NULL, escalation_started_at = NULL,
+                        escalation_count = 0, completed_at = NULL, updated_at = ?
                     WHERE id = ?
                     """,
                     (next_remind_at, now_iso, reminder_id),
@@ -505,7 +703,8 @@ class ReminderService:
                 await self._db.connection.execute(
                     """
                     UPDATE reminders
-                    SET status = ?, snoozed_until = NULL, completed_at = ?, updated_at = ?
+                    SET status = ?, snoozed_until = NULL, escalation_started_at = NULL,
+                        escalation_count = 0, completed_at = ?, updated_at = ?
                     WHERE id = ?
                     """,
                     (status, now_iso, now_iso, reminder_id),
@@ -516,6 +715,9 @@ class ReminderService:
         await self._emit(
             ReminderUpdatedEvent(type="reminder.updated", reminder=record).model_dump(mode="json")
         )
+        if existing.alert_mode == "alarm":
+            await self._emit_alarm_stop(record.id)
+            await self._emit_alarm_sync()
         return record
 
     async def snooze(
@@ -539,11 +741,12 @@ class ReminderService:
         now_iso = _format_utc(now_utc)
 
         async with self._lock:
-            await self.get(reminder_id)
+            existing = await self.get(reminder_id)
             await self._db.connection.execute(
                 """
                 UPDATE reminders
                 SET status = 'open', snoozed_until = ?, last_fired_at = NULL,
+                    escalation_started_at = NULL, escalation_count = 0,
                     completed_at = NULL, updated_at = ?
                 WHERE id = ?
                 """,
@@ -555,6 +758,9 @@ class ReminderService:
         await self._emit(
             ReminderUpdatedEvent(type="reminder.updated", reminder=record).model_dump(mode="json")
         )
+        if existing.alert_mode == "alarm":
+            await self._emit_alarm_stop(record.id)
+            await self._emit_alarm_sync()
         return record
 
     async def reopen(self, reminder_id: str) -> ReminderRecord:
@@ -564,7 +770,8 @@ class ReminderService:
             await self._db.connection.execute(
                 """
                 UPDATE reminders
-                SET status = 'open', completed_at = NULL, updated_at = ?
+                SET status = 'open', escalation_started_at = NULL,
+                    escalation_count = 0, completed_at = NULL, updated_at = ?
                 WHERE id = ?
                 """,
                 (now_iso, reminder_id),
@@ -575,11 +782,13 @@ class ReminderService:
         await self._emit(
             ReminderUpdatedEvent(type="reminder.updated", reminder=record).model_dump(mode="json")
         )
+        if record.alert_mode == "alarm":
+            await self._emit_alarm_sync()
         return record
 
     async def delete(self, reminder_id: str) -> None:
         async with self._lock:
-            await self.get(reminder_id)
+            existing = await self.get(reminder_id)
             await self._db.connection.execute("DELETE FROM reminders WHERE id = ?", (reminder_id,))
             await self._db.connection.commit()
 
@@ -588,9 +797,12 @@ class ReminderService:
                 mode="json"
             )
         )
+        if existing.alert_mode == "alarm":
+            await self._emit_alarm_stop(reminder_id)
+            await self._emit_alarm_sync()
 
     async def tick(self) -> list[ReminderRecord]:
-        """Fire all newly-due reminders deterministically without an LLM."""
+        """Fire all newly-due reminders and due Alarm Reminder escalations deterministically."""
         now_utc = self._current_utc()
         now_iso = _format_utc(now_utc)
         fired: list[ReminderRecord] = []
@@ -602,7 +814,6 @@ class ReminderService:
                 WHERE status = 'open'
                   AND COALESCE(snoozed_until, remind_at) IS NOT NULL
                   AND COALESCE(snoozed_until, remind_at) <= ?
-                  AND (last_fired_at IS NULL OR last_fired_at < COALESCE(snoozed_until, remind_at))
                 ORDER BY COALESCE(snoozed_until, remind_at) ASC
                 """,
                 (now_iso,),
@@ -611,12 +822,48 @@ class ReminderService:
             await cursor.close()
 
             for row in rows:
-                rem_id = str(row["id"])
-                await self._db.connection.execute(
-                    "UPDATE reminders SET last_fired_at = ?, updated_at = ? WHERE id = ?",
-                    (now_iso, now_iso, rem_id),
-                )
-                fired.append(await self.get(rem_id))
+                record = _row_to_record(row)
+                effective_at = record.effective_at
+                if effective_at is None:
+                    continue
+                first_fire = record.last_fired_at is None or record.last_fired_at < effective_at
+                if first_fire:
+                    if record.alert_mode == "alarm":
+                        await self._db.connection.execute(
+                            """
+                            UPDATE reminders
+                            SET last_fired_at = ?, escalation_started_at = ?,
+                                escalation_count = 1, updated_at = ?
+                            WHERE id = ?
+                            """,
+                            (now_iso, now_iso, now_iso, record.id),
+                        )
+                    else:
+                        await self._db.connection.execute(
+                            "UPDATE reminders SET last_fired_at = ?, updated_at = ? WHERE id = ?",
+                            (now_iso, now_iso, record.id),
+                        )
+                    fired.append(await self.get(record.id))
+                elif record.alert_mode == "alarm" and record.escalation_started_at is not None:
+                    started_dt = _parse_iso_utc(record.escalation_started_at)
+                    last_dt = _parse_iso_utc(record.last_fired_at)
+                    if started_dt is None or last_dt is None:
+                        continue
+                    elapsed_total = now_utc - started_dt
+                    elapsed_since_last = now_utc - last_dt
+                    if elapsed_total < timedelta(
+                        minutes=record.max_escalation_minutes
+                    ) and elapsed_since_last >= timedelta(minutes=record.escalate_every_minutes):
+                        await self._db.connection.execute(
+                            """
+                            UPDATE reminders
+                            SET last_fired_at = ?, escalation_count = escalation_count + 1,
+                                updated_at = ?
+                            WHERE id = ?
+                            """,
+                            (now_iso, now_iso, record.id),
+                        )
+                        fired.append(await self.get(record.id))
             if fired:
                 await self._db.connection.commit()
 

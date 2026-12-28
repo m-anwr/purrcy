@@ -639,7 +639,7 @@ class TurnOrchestrator:
             else []
         )
         reminders = reminder_tool_schemas() if interactive and self._reminders is not None else []
-        mini_apps = mini_app_tool_schemas() if interactive and self._mini_apps is not None else []
+        mini_apps = mini_app_tool_schemas() if self._mini_apps is not None else []
         if self._background_tasks is not None:
             return [
                 *self._tool_runner.get_foreground_tool_schemas(),
@@ -2226,12 +2226,14 @@ class TurnOrchestrator:
                         )
 
             active_tool_schemas = self._active_tool_schemas(interactive=active.interactive)
+            active_alarms_block = await self._active_alarms_prompt_block()
             assembled = await self._context_assembler.assemble(
                 active_turn_id=turn_id,
                 system_prompt=(
                     _SYSTEM_PROMPT
                     + self._tool_runner.scratch_prompt_block()
                     + self._tool_runner.skill_catalog_block()
+                    + active_alarms_block
                 ),
                 tool_schemas=active_tool_schemas,
                 retrieved_entries=retrieved_entries,
@@ -2540,9 +2542,9 @@ class TurnOrchestrator:
                                 await self._tool_runner.refresh_autonomy_level()
                             decision = "approve"
                         elif decision == "approve_task":
-                            grant_key = self._tool_runner.turn_grant_key(tc.name, parsed_args)
-                            if grant_key is not None:
-                                active.browser_context.local_turn_grants.add(grant_key)
+                            grant_keys = self._tool_runner.turn_grant_keys(tc.name, parsed_args)
+                            if grant_keys:
+                                active.browser_context.local_turn_grants.update(grant_keys)
                             decision = "approve"
                         if (
                             active.backgrounded
@@ -3082,6 +3084,26 @@ class TurnOrchestrator:
         if self._active is not None and self._active.turn_id == turn_id:
             self._active = None
 
+    async def _active_alarms_prompt_block(self) -> str:
+        if self._reminders is None:
+            return ""
+        active_alarms = await self._reminders.list_active_alarms()
+        if not active_alarms:
+            return ""
+        alarm_lines = [
+            f"- {item.id}: {item.title}"
+            + (f" ({item.notes})" if item.notes else "")
+            + f" [escalation #{item.escalation_count}, every {item.escalate_every_minutes}m]"
+            for item in active_alarms
+        ]
+        return (
+            "\n\nActive Alarm Reminders currently ringing/escalating:\n"
+            + "\n".join(alarm_lines)
+            + "\nIf the user's message naturally confirms they are awake/checked in, "
+            "call reminder_complete immediately to stop the alarm. "
+            "If they ask for more time (e.g. '5 more minutes'), call reminder_snooze."
+        )
+
     async def _execute_reminder_tool(
         self,
         active: _ActiveTurn,
@@ -3108,6 +3130,17 @@ class TurnOrchestrator:
                     ),
                     recurrence=args.get("recurrence"),
                     priority=args.get("priority") or "urgent",
+                    alert_mode=args.get("alert_mode") or "notification",
+                    escalate_every_minutes=(
+                        int(args["escalate_every_minutes"])
+                        if args.get("escalate_every_minutes") is not None
+                        else 5
+                    ),
+                    max_escalation_minutes=(
+                        int(args["max_escalation_minutes"])
+                        if args.get("max_escalation_minutes") is not None
+                        else 60
+                    ),
                     source="assistant",
                 )
                 active.assistant_reminder_cards.append(
@@ -3135,6 +3168,17 @@ class TurnOrchestrator:
                     recurrence=args.get("recurrence"),
                     clear_recurrence=bool(args.get("clear_recurrence", False)),
                     priority=args.get("priority"),
+                    alert_mode=args.get("alert_mode"),
+                    escalate_every_minutes=(
+                        int(args["escalate_every_minutes"])
+                        if args.get("escalate_every_minutes") is not None
+                        else None
+                    ),
+                    max_escalation_minutes=(
+                        int(args["max_escalation_minutes"])
+                        if args.get("max_escalation_minutes") is not None
+                        else None
+                    ),
                 )
                 active.assistant_reminder_cards.append(
                     ReminderCardItem(

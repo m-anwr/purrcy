@@ -1,6 +1,9 @@
 package ai.purrcy.companion.service
 
 import ai.purrcy.companion.PurrcyApplication
+import ai.purrcy.companion.alarm.AlarmRingerService
+import ai.purrcy.companion.alarm.AlarmSyncCoordinator
+import ai.purrcy.companion.alarm.AndroidLocalAlarmScheduler
 import ai.purrcy.companion.notifications.NotificationChannels
 import ai.purrcy.companion.notifications.PurrcyNotificationChannels
 import ai.purrcy.companion.notifications.PurrcyNotificationPoster
@@ -108,17 +111,37 @@ class PurrcyDeviceService : Service() {
     private fun ensureConnectionStarted(app: PurrcyApplication) {
         if (connection != null) return
 
+        val alarmSyncCoordinator = AlarmSyncCoordinator(
+            scheduler = AndroidLocalAlarmScheduler(this),
+            loadTrackedIds = { app.companionPreferences.getSyncedAlarmIds() },
+            saveTrackedIds = { ids -> app.companionPreferences.setSyncedAlarmIds(ids) },
+        )
+
         val conn = DeviceServiceConnection(
             authRepository = app.authRepository,
             httpClient = app.httpClient,
             onNotification = { payload ->
                 notificationPoster.post(payload)
+                if (payload.source == "reminder" && payload.alertMode == "alarm") {
+                    AlarmRingerService.start(
+                        context = this,
+                        label = payload.body,
+                        reminderId = payload.ref,
+                        durationSeconds = AlarmRingerService.DEFAULT_DURATION_SECONDS,
+                    )
+                }
                 serviceScope.launch {
                     floatingBubbleController?.onNotificationReceived(payload.source)
                 }
             },
             onDeviceToolCall = { call ->
                 app.deviceToolExecutor.execute(call)
+            },
+            onAlarmSync = { alarms ->
+                alarmSyncCoordinator.sync(alarms)
+            },
+            onAlarmStop = { reminderId ->
+                AlarmRingerService.stop(this, reminderId)
             },
             onUnpaired = {
                 serviceScope.launch {

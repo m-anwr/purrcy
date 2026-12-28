@@ -29,6 +29,29 @@ function makeReminder(overrides: Partial<ReminderRecord> = {}): ReminderRecord {
 
 const uiStubs = {
   UIcon: { template: '<span />' },
+  UAlert: {
+    props: ['title', 'description', 'actions', 'close', 'color', 'variant', 'orientation', 'icon', 'ui'],
+    emits: ['update:open'],
+    template: `
+      <div>
+        <p v-if="title">{{ title }}</p>
+        <p v-if="description">{{ description }}</p>
+        <button
+          v-for="(act, idx) in (actions || [])"
+          :key="idx"
+          type="button"
+          :data-testid="act['data-testid']"
+          @click="act.onClick && act.onClick()"
+        >{{ act.label }}</button>
+        <button
+          v-if="close"
+          type="button"
+          :data-testid="typeof close === 'object' ? close['data-testid'] : undefined"
+          @click="$emit('update:open', false)"
+        >Close</button>
+      </div>
+    `,
+  },
   UButton: {
     props: ['disabled', 'type'],
     template: '<button :type="type || \'button\'" :disabled="disabled"><slot /></button>',
@@ -111,23 +134,46 @@ describe('Reminders helpers & composable', () => {
 })
 
 describe('ReminderAlertBanner', () => {
-  it('emits done, snooze, discuss, and dismiss actions', async () => {
+  it('syncs floating Nuxt UI toasts and emits done, snooze, discuss, and dismiss actions', async () => {
+    const added: Array<Record<string, unknown>> = []
+    const removed: Array<string | number> = []
+    const fakeToast = {
+      add(t: Record<string, unknown>) {
+        added.push(t)
+        return t
+      },
+      remove(id: string | number) {
+        removed.push(id)
+      },
+    }
+
     const alert = makeReminder({ id: 'rem_banner1', title: 'Take meds' })
     const wrapper = mount(ReminderAlertBanner, {
-      props: { alerts: [alert] },
+      props: { alerts: [alert], toast: fakeToast as never },
       global: { stubs: uiStubs },
     })
 
-    expect(wrapper.text()).toContain('Take meds')
-    await wrapper.get('[data-testid="reminder-alert-done"]').trigger('click')
-    await wrapper.get('[data-testid="reminder-alert-snooze"]').trigger('click')
-    await wrapper.get('[data-testid="reminder-alert-discuss"]').trigger('click')
-    await wrapper.get('[data-testid="reminder-alert-dismiss"]').trigger('click')
+    expect(added).toHaveLength(1)
+    const toastObj = added[0]!
+    expect(toastObj.title).toBe('Take meds')
+    expect(toastObj.duration).toBe(0)
+    expect(toastObj.progress).toBe(false)
+
+    const actions = toastObj.actions as Array<{ label: string; onClick?: () => void }>
+    actions.find(a => a.label === 'Done')?.onClick?.()
+    actions.find(a => a.label === 'Snooze 15m')?.onClick?.()
+    actions.find(a => a.label === 'Discuss')?.onClick?.()
+
+    const onUpdateOpen = toastObj['onUpdate:open'] as ((open: boolean) => void) | undefined
+    onUpdateOpen?.(false)
 
     expect(wrapper.emitted('done')?.[0]).toEqual(['rem_banner1'])
     expect(wrapper.emitted('snooze')?.[0]).toEqual(['rem_banner1', 15])
     expect(wrapper.emitted('discuss')?.[0]).toEqual([alert])
     expect(wrapper.emitted('dismiss')?.[0]).toEqual(['rem_banner1'])
+
+    await wrapper.setProps({ alerts: [] })
+    wrapper.unmount()
   })
 })
 
@@ -215,5 +261,53 @@ describe('TimelineBubble inline reminder cards', () => {
     expect(wrapper.emitted('editReminder')?.[0]).toEqual(['rem_created1'])
     expect(wrapper.emitted('acceptReminderOffer')?.[0]).toEqual([cards[1]])
     expect(wrapper.find('[data-testid="reminder-offer-added"]').exists()).toBe(true)
+  })
+})
+
+describe('Alarm Reminder UI', () => {
+  it('supports creating and displaying Alarm Reminders in RemindersDrawer and ReminderAlertBanner', async () => {
+    const alarmItem = makeReminder({
+      id: 'rem_alarm_ui',
+      title: 'Wake up — Odai exam',
+      alert_mode: 'alarm',
+      escalate_every_minutes: 5,
+      max_escalation_minutes: 60,
+      escalation_count: 2,
+    })
+
+    const drawer = mount(RemindersDrawer, {
+      props: {
+        open: true,
+        openReminders: [alarmItem],
+        recentCompleted: [],
+      },
+      global: { stubs: uiStubs },
+    })
+
+    expect(drawer.find('[data-testid="reminder-alarm-badge-rem_alarm_ui"]').exists()).toBe(true)
+
+    await drawer.get('[data-testid="reminders-add-toggle"]').trigger('click')
+    await drawer.get('[data-testid="reminders-add-title"]').setValue('Morning wake-up')
+    await drawer.get('[data-testid="reminders-add-time"]').setValue('2026-12-28T05:45')
+    await drawer.get('[data-testid="reminders-add-alarm-toggle"]').setValue(true)
+    await drawer.get('[data-testid="reminders-add-form"]').trigger('submit')
+
+    const created = drawer.emitted('create')?.[0]?.[0] as Record<string, unknown> | undefined
+    expect(created?.alert_mode).toBe('alarm')
+
+    // ReminderAlertBanner uses error color and 5m snooze for Alarm Reminders
+    const added: Array<{ color?: string, actions?: Array<{ label?: string }> }> = []
+    mount(ReminderAlertBanner, {
+      props: {
+        alerts: [alarmItem],
+        toast: {
+          add: (t) => added.push(t),
+          remove: () => {},
+        },
+      },
+    })
+    expect(added).toHaveLength(1)
+    expect(added[0]?.color).toBe('error')
+    expect(added[0]?.actions?.map((a) => a.label)).toContain('Snooze 5m')
   })
 })

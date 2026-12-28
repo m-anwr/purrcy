@@ -640,6 +640,7 @@ class PushService:
         urgency: str,
         ttl_seconds: int,
         dedupe_key: str,
+        alert_mode: str = "notification",
     ) -> Notification | None:
         try:
             keys = await self.ensure_vapid_keys()
@@ -660,6 +661,7 @@ class PushService:
                 "host_id": keys.host_id,
                 "tag": tag,
                 "urgency": urgency,
+                "alert_mode": alert_mode,
                 "ttl_seconds": ttl_seconds,
                 "dedupe_key": dedupe_key,
                 "created_at": _utc_now_iso(),
@@ -767,15 +769,20 @@ class PushService:
             await self.deliver(notification)
 
     async def notify_reminder_due(self, reminder: ReminderRecord) -> None:
+        is_alarm = reminder.alert_mode == "alarm"
+        dedupe_suffix = (
+            f":{reminder.escalation_count}" if is_alarm and reminder.escalation_count > 0 else ""
+        )
         notification = await self._build(
             source="reminder",
-            title="Reminder",
+            title="Alarm" if is_alarm else "Reminder",
             body=reminder.title,
             ref=reminder.id,
             tag=f"reminder:{reminder.id}",
-            urgency=reminder.priority,
+            urgency="urgent" if is_alarm else reminder.priority,
+            alert_mode=reminder.alert_mode,
             ttl_seconds=86400,
-            dedupe_key=f"reminder:{reminder.id}:{reminder.effective_at or ''}",
+            dedupe_key=f"reminder:{reminder.id}:{reminder.effective_at or ''}{dedupe_suffix}",
         )
         if notification is not None:
             await self.deliver(notification)

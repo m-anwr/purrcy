@@ -42,6 +42,8 @@ class DeviceToolExecutor(
                 "android_set_alarm" -> handleSetAlarm(call.callId, call.arguments)
                 "android_set_timer" -> handleSetTimer(call.callId, call.arguments)
                 "android_set_dnd" -> handleSetDnd(call.callId, call.arguments)
+                "android_ring_alarm" -> handleRingAlarm(call.callId, call.arguments)
+                "android_stop_alarm" -> handleStopAlarm(call.callId, call.arguments)
                 else -> errorResult(call.callId, "Unknown or unsupported Device Tool: '$toolName'.")
             }
         } catch (e: Exception) {
@@ -183,6 +185,47 @@ class DeviceToolExecutor(
         }
     }
 
+    private fun handleRingAlarm(callId: String, args: JsonObject): DeviceToolResultEvent {
+        val label = args.stringArg("label")?.trim()?.takeIf { it.isNotEmpty() }
+        val duration = args.intArg("duration_seconds") ?: DEFAULT_RING_DURATION_SECONDS
+        if (duration !in MIN_RING_DURATION_SECONDS..MAX_RING_DURATION_SECONDS) {
+            return errorResult(
+                callId,
+                "Invalid 'duration_seconds': must be between $MIN_RING_DURATION_SECONDS and $MAX_RING_DURATION_SECONDS.",
+            )
+        }
+        val rawSound = args.stringArg("sound")?.trim()?.lowercase()
+        val sound = when (rawSound) {
+            null, "", "default" -> null
+            "meow", "system" -> rawSound
+            else -> return errorResult(
+                callId,
+                "Invalid 'sound': must be one of default, meow, system.",
+            )
+        }
+        val reminderId = args.stringArg("reminder_id")?.trim()?.takeIf { it.isNotEmpty() }
+        return platform.ringAlarm(
+            label = label,
+            durationSeconds = duration,
+            sound = sound,
+            reminderId = reminderId,
+        ).toToolResult(callId, "Failed to ring alarm.") {
+            put("ringing", true)
+            put("duration_seconds", duration)
+            if (label != null) put("label", label)
+            if (sound != null) put("sound", sound)
+            if (reminderId != null) put("reminder_id", reminderId)
+        }
+    }
+
+    private fun handleStopAlarm(callId: String, args: JsonObject): DeviceToolResultEvent {
+        val reminderId = args.stringArg("reminder_id")?.trim()?.takeIf { it.isNotEmpty() }
+        return platform.stopAlarm(reminderId).toToolResult(callId, "Failed to stop alarm.") {
+            put("stopped", true)
+            if (reminderId != null) put("reminder_id", reminderId)
+        }
+    }
+
     private fun Result<Unit>.toToolResult(
         callId: String,
         fallbackError: String,
@@ -222,5 +265,8 @@ class DeviceToolExecutor(
 
     companion object {
         const val MAX_REPLY_TEXT_CHARS: Int = 2000
+        private const val DEFAULT_RING_DURATION_SECONDS = 60
+        private const val MIN_RING_DURATION_SECONDS = 5
+        private const val MAX_RING_DURATION_SECONDS = 300
     }
 }

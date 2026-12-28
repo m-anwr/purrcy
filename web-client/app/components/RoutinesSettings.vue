@@ -140,67 +140,150 @@ onMounted(() => {
 </script>
 
 <template>
-  <section class="space-y-2 border-t border-default pt-4">
-    <div class="flex items-start justify-between gap-2">
-      <div class="space-y-1">
-        <h3 class="text-sm font-semibold">
-          Routines
-        </h3>
-        <p class="text-xs text-muted">
-          Ask Purrcy in chat to set up recurring checks using your files, installed Skills,
-          public web sources, or any pre-approved commands and read-only MCP tools.
-        </p>
+  <UCard
+    variant="subtle"
+    :ui="{ body: 'space-y-3' }"
+  >
+    <template #header>
+      <div class="flex items-start justify-between gap-3">
+        <div class="space-y-0.5">
+          <h3 class="text-sm font-semibold text-highlighted">
+            Routines
+          </h3>
+          <p class="text-xs text-muted">
+            Ask Purrcy in chat to set up recurring checks using your files, installed Skills,
+            public web sources, or pre-approved commands and read-only MCP tools.
+          </p>
+        </div>
+        <UButton
+          size="xs"
+          color="neutral"
+          variant="soft"
+          icon="i-lucide-refresh-cw"
+          :loading="loading"
+          :disabled="busy"
+          class="shrink-0"
+          @click="load"
+        >
+          Refresh
+        </UButton>
       </div>
-      <UButton
-        size="xs"
-        color="neutral"
-        variant="soft"
-        :loading="loading"
-        :disabled="busy"
-        @click="load"
-      >
-        Refresh
-      </UButton>
-    </div>
+    </template>
+
+    <UAlert
+      v-if="errorMessage"
+      color="error"
+      variant="subtle"
+      role="alert"
+      :description="errorMessage"
+    />
 
     <p
-      v-if="errorMessage"
-      role="alert"
-      class="rounded-lg border border-error/40 bg-error/10 px-3 py-2 text-xs text-error"
+      v-if="loading && !routines"
+      class="text-xs text-muted"
+      role="status"
     >
-      {{ errorMessage }}
-    </p>
-    <p v-if="loading && !routines" class="text-xs text-muted" role="status">
       Loading Routines…
     </p>
-    <p v-else-if="routines?.length === 0" class="text-xs text-muted">
-      No Routines yet.
-    </p>
 
-    <ul v-if="routines?.length" class="space-y-2">
+    <UEmpty
+      v-else-if="routines?.length === 0"
+      icon="i-lucide-calendar-clock"
+      title="No Routines yet"
+      description="Ask Purrcy in chat to schedule a recurring check."
+      variant="naked"
+      size="sm"
+    />
+
+    <ul
+      v-if="routines?.length"
+      class="divide-y divide-default overflow-hidden rounded-lg border border-default bg-default"
+    >
       <li
         v-for="routine in routines"
         :key="routine.id"
-        class="space-y-2 rounded-lg border border-default p-3"
+        class="space-y-2.5 p-3.5"
       >
-        <div class="flex flex-wrap items-center gap-2">
-          <h4 class="min-w-0 break-words text-sm font-medium text-highlighted">
-            {{ routine.name }}
-          </h4>
-          <UBadge color="neutral" variant="subtle" size="xs">
-            {{ routine.enabled ? 'Active' : 'Paused' }}
-          </UBadge>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex min-w-0 flex-wrap items-center gap-2">
+            <h4 class="min-w-0 break-words text-sm font-medium text-highlighted">
+              {{ routine.name }}
+            </h4>
+            <UBadge
+              :color="routine.enabled ? 'success' : 'neutral'"
+              variant="subtle"
+              size="xs"
+            >
+              {{ routine.enabled ? 'Active' : 'Paused' }}
+            </UBadge>
+          </div>
+
+          <div class="flex shrink-0 items-center gap-1">
+            <UButton
+              size="xs"
+              color="neutral"
+              variant="soft"
+              :disabled="busy || loading || routine.last_outcome === 'running'"
+              :aria-label="`Run now: ${routine.name}`"
+              @click="changeRoutine(routine, 'run')"
+            >
+              Run now
+            </UButton>
+            <UButton
+              size="xs"
+              color="neutral"
+              variant="ghost"
+              :disabled="busy || loading"
+              :aria-label="`${routine.enabled ? 'Pause' : 'Resume'} ${routine.name}`"
+              @click="changeRoutine(routine, 'toggle')"
+            >
+              {{ routine.enabled ? 'Pause' : 'Resume' }}
+            </UButton>
+            <UButton
+              size="xs"
+              :color="confirmingDelete === routine.id ? 'error' : 'neutral'"
+              variant="ghost"
+              :disabled="busy || loading"
+              :aria-label="`${confirmingDelete === routine.id ? 'Confirm delete' : 'Delete'} ${routine.name}`"
+              @click="deleteRoutine(routine)"
+            >
+              {{ confirmingDelete === routine.id ? 'Confirm' : 'Delete' }}
+            </UButton>
+          </div>
         </div>
-        <div class="space-y-0.5 text-xs text-muted">
+
+        <div class="space-y-1 text-xs text-muted">
           <p v-if="routine.notification_trigger">
             Trigger: {{ formatNotificationTrigger(routine) }}
           </p>
           <p v-if="routine.allowed_commands?.length">
-            Allowed commands: {{ routine.allowed_commands.join(', ') }}
+            Allowed commands: <span class="font-mono text-default">{{ routine.allowed_commands.join(', ') }}</span>
           </p>
           <p v-if="routine.allowed_mcp_servers?.length">
-            Allowed MCP servers: {{ routine.allowed_mcp_servers.join(', ') }}
+            Allowed MCP servers: <span class="font-mono text-default">{{ routine.allowed_mcp_servers.join(', ') }}</span>
           </p>
+          <div
+            v-if="routine.allow_reminders || routine.allow_alarm_reminders"
+            class="flex flex-wrap items-center gap-1 pt-0.5"
+          >
+            <span>Reminders:</span>
+            <UBadge
+              v-if="routine.allow_reminders"
+              color="neutral"
+              variant="subtle"
+              size="xs"
+            >
+              Reminders
+            </UBadge>
+            <UBadge
+              v-if="routine.allow_alarm_reminders"
+              color="error"
+              variant="subtle"
+              size="xs"
+            >
+              Alarm Reminders
+            </UBadge>
+          </div>
           <div
             v-if="routine.allowed_reply_rules?.length"
             class="flex flex-wrap items-center gap-1 pt-0.5"
@@ -226,43 +309,14 @@ onMounted(() => {
               · {{ formatRunTime(routine.last_run_at, routine.timezone ?? 'UTC') }}
             </template>
           </p>
-          <p v-if="routine.last_error" class="text-error">
+          <p
+            v-if="routine.last_error"
+            class="text-error"
+          >
             {{ routine.last_error }}
           </p>
         </div>
-        <div class="flex flex-wrap gap-2">
-          <UButton
-            size="xs"
-            color="neutral"
-            variant="soft"
-            :disabled="busy || loading || routine.last_outcome === 'running'"
-            :aria-label="`Run now: ${routine.name}`"
-            @click="changeRoutine(routine, 'run')"
-          >
-            Run now
-          </UButton>
-          <UButton
-            size="xs"
-            color="neutral"
-            variant="ghost"
-            :disabled="busy || loading"
-            :aria-label="`${routine.enabled ? 'Pause' : 'Resume'} ${routine.name}`"
-            @click="changeRoutine(routine, 'toggle')"
-          >
-            {{ routine.enabled ? 'Pause' : 'Resume' }}
-          </UButton>
-          <UButton
-            size="xs"
-            :color="confirmingDelete === routine.id ? 'error' : 'neutral'"
-            variant="ghost"
-            :disabled="busy || loading"
-            :aria-label="`${confirmingDelete === routine.id ? 'Confirm delete' : 'Delete'} ${routine.name}`"
-            @click="deleteRoutine(routine)"
-          >
-            {{ confirmingDelete === routine.id ? 'Confirm' : 'Delete' }}
-          </UButton>
-        </div>
       </li>
     </ul>
-  </section>
+  </UCard>
 </template>

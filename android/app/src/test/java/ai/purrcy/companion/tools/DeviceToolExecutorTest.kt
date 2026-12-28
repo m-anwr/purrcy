@@ -37,6 +37,10 @@ private class FakeDeviceToolPlatform : DeviceToolPlatform {
     var dndError: String? = null
     var lastReply: Triple<String, String, String>? = null
     var replyError: String? = null
+    var lastRingAlarm: Triple<String?, Int, String?>? = null
+    var lastRingReminderId: String? = null
+    var lastStoppedReminderId: String? = null
+    var stopAlarmCalled: Boolean = false
 
     override fun getDeviceStatus(): DeviceStatusSnapshot = statusSnapshot
 
@@ -78,6 +82,23 @@ private class FakeDeviceToolPlatform : DeviceToolPlatform {
     ): Result<Unit> {
         replyError?.let { return Result.failure(IllegalStateException(it)) }
         lastReply = Triple(notificationKey, expectedPackageName, replyText)
+        return Result.success(Unit)
+    }
+
+    override fun ringAlarm(
+        label: String?,
+        durationSeconds: Int,
+        sound: String?,
+        reminderId: String?,
+    ): Result<Unit> {
+        lastRingAlarm = Triple(label, durationSeconds, sound)
+        lastRingReminderId = reminderId
+        return Result.success(Unit)
+    }
+
+    override fun stopAlarm(reminderId: String?): Result<Unit> {
+        stopAlarmCalled = true
+        lastStoppedReminderId = reminderId
         return Result.success(Unit)
     }
 }
@@ -348,5 +369,58 @@ class DeviceToolExecutorTest {
             Triple("0|com.whatsapp|1|null|1001", "com.whatsapp", "On my way!"),
             platform.lastReply,
         )
+    }
+
+    @Test
+    fun `ringAlarm validates duration and sound and dispatches stopAlarm`() {
+        val platform = FakeDeviceToolPlatform()
+        val executor = DeviceToolExecutor(platform = platform, isToolEnabled = { true })
+
+        val badDuration = executor.execute(
+            DeviceToolCallEvent(
+                callId = "c_ring_bad_dur",
+                toolName = "android_ring_alarm",
+                arguments = buildJsonObject { put("duration_seconds", 2) },
+            ),
+        )
+        assertFalse(badDuration.ok)
+        assertNull(platform.lastRingAlarm)
+
+        val badSound = executor.execute(
+            DeviceToolCallEvent(
+                callId = "c_ring_bad_snd",
+                toolName = "android_ring_alarm",
+                arguments = buildJsonObject { put("sound", "airhorn") },
+            ),
+        )
+        assertFalse(badSound.ok)
+        assertNull(platform.lastRingAlarm)
+
+        val okRing = executor.execute(
+            DeviceToolCallEvent(
+                callId = "c_ring_ok",
+                toolName = "android_ring_alarm",
+                arguments = buildJsonObject {
+                    put("label", "Wake up")
+                    put("duration_seconds", 45)
+                    put("sound", "meow")
+                    put("reminder_id", "rem_123")
+                },
+            ),
+        )
+        assertTrue(okRing.ok)
+        assertEquals(Triple("Wake up", 45, "meow"), platform.lastRingAlarm)
+        assertEquals("rem_123", platform.lastRingReminderId)
+
+        val okStop = executor.execute(
+            DeviceToolCallEvent(
+                callId = "c_stop_ok",
+                toolName = "android_stop_alarm",
+                arguments = buildJsonObject { put("reminder_id", "rem_123") },
+            ),
+        )
+        assertTrue(okStop.ok)
+        assertTrue(platform.stopAlarmCalled)
+        assertEquals("rem_123", platform.lastStoppedReminderId)
     }
 }

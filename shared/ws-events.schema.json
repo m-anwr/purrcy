@@ -1,5 +1,47 @@
 {
   "$defs": {
+    "AlarmSyncItem": {
+      "properties": {
+        "effective_at": {
+          "title": "Effective At",
+          "type": "string"
+        },
+        "escalate_every_minutes": {
+          "default": 5,
+          "maximum": 60,
+          "minimum": 1,
+          "title": "Escalate Every Minutes",
+          "type": "integer"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "max_escalation_minutes": {
+          "default": 60,
+          "maximum": 240,
+          "minimum": 5,
+          "title": "Max Escalation Minutes",
+          "type": "integer"
+        },
+        "notes": {
+          "default": "",
+          "title": "Notes",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "effective_at"
+      ],
+      "title": "AlarmSyncItem",
+      "type": "object"
+    },
     "ApprovalRequestEvent": {
       "properties": {
         "action_summary": {
@@ -837,6 +879,15 @@
     "Notification": {
       "description": "Transport-agnostic outbound alert; the Web Push payload is this JSON verbatim.\n\nA Notification is a wake-up hint pointing at Timeline/snapshot state via ``ref``\n(a Timeline ``seq`` as string, an ``approval_id``, or a Background Task id),\nnever a durable event log.",
       "properties": {
+        "alert_mode": {
+          "default": "notification",
+          "enum": [
+            "notification",
+            "alarm"
+          ],
+          "title": "Alert Mode",
+          "type": "string"
+        },
         "body": {
           "maxLength": 200,
           "title": "Body",
@@ -1174,6 +1225,53 @@
       "title": "PromptSendEvent",
       "type": "object"
     },
+    "ReminderAlarmStopEvent": {
+      "properties": {
+        "reminder_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reminder Id"
+        },
+        "type": {
+          "const": "reminder.alarm_stop",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "ReminderAlarmStopEvent",
+      "type": "object"
+    },
+    "ReminderAlarmSyncEvent": {
+      "properties": {
+        "alarms": {
+          "items": {
+            "$ref": "#/$defs/AlarmSyncItem"
+          },
+          "title": "Alarms",
+          "type": "array"
+        },
+        "type": {
+          "const": "reminder.alarm_sync",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "ReminderAlarmSyncEvent",
+      "type": "object"
+    },
     "ReminderCardItem": {
       "properties": {
         "action": {
@@ -1303,6 +1401,15 @@
     },
     "ReminderRecord": {
       "properties": {
+        "alert_mode": {
+          "default": "notification",
+          "enum": [
+            "notification",
+            "alarm"
+          ],
+          "title": "Alert Mode",
+          "type": "string"
+        },
         "completed_at": {
           "anyOf": [
             {
@@ -1331,6 +1438,31 @@
           "default": null,
           "title": "Effective At"
         },
+        "escalate_every_minutes": {
+          "default": 5,
+          "maximum": 60,
+          "minimum": 1,
+          "title": "Escalate Every Minutes",
+          "type": "integer"
+        },
+        "escalation_count": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Escalation Count",
+          "type": "integer"
+        },
+        "escalation_started_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Escalation Started At"
+        },
         "id": {
           "title": "Id",
           "type": "string"
@@ -1346,6 +1478,13 @@
           ],
           "default": null,
           "title": "Last Fired At"
+        },
+        "max_escalation_minutes": {
+          "default": 60,
+          "maximum": 240,
+          "minimum": 5,
+          "title": "Max Escalation Minutes",
+          "type": "integer"
         },
         "notes": {
           "default": "",
@@ -1889,6 +2028,8 @@
           "mini_app.updated": "#/$defs/MiniAppUpdatedEvent",
           "notification.deliver": "#/$defs/NotificationDeliverEvent",
           "pong": "#/$defs/PongEvent",
+          "reminder.alarm_stop": "#/$defs/ReminderAlarmStopEvent",
+          "reminder.alarm_sync": "#/$defs/ReminderAlarmSyncEvent",
           "reminder.deleted": "#/$defs/ReminderDeletedEvent",
           "reminder.fired": "#/$defs/ReminderFiredEvent",
           "reminder.updated": "#/$defs/ReminderUpdatedEvent",
@@ -1940,6 +2081,12 @@
         },
         {
           "$ref": "#/$defs/ReminderFiredEvent"
+        },
+        {
+          "$ref": "#/$defs/ReminderAlarmSyncEvent"
+        },
+        {
+          "$ref": "#/$defs/ReminderAlarmStopEvent"
         },
         {
           "$ref": "#/$defs/MiniAppUpdatedEvent"

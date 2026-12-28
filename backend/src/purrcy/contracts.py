@@ -27,14 +27,22 @@ class HealthResponse(BaseModel):
     protocol_version: int
 
 
-class TunnelDiagnostics(BaseModel):
-    provider: Literal["none", "cloudflared_named", "cloudflared_quick", "tailscale_funnel"]
-    status: Literal["disabled", "starting", "ready", "degraded", "stopped"]
-    ready: bool
+class HostEndpoint(BaseModel):
+    url: str
+    label: str
+    source: Literal["config", "tailscale_funnel", "tailscale_serve", "lan", "tailnet_http", "local"]
+    scope: Literal["public", "tailnet", "lan", "local"]
+
+
+class IngressDiagnostics(BaseModel):
+    bind_host: str
+    bind_port: int
     public_url: str | None = None
-    startup_latency_ms: int | None = None
-    restart_count: int = 0
-    error: str | None = None
+    tailscale_status: Literal["not_installed", "stopped", "running", "serving", "funneling"] = (
+        "not_installed"
+    )
+    tailscale_dns_name: str | None = None
+    endpoints: list[HostEndpoint] = Field(default_factory=list)
 
 
 class DatabaseDiagnostics(BaseModel):
@@ -113,7 +121,7 @@ class DiagnosticsResponse(BaseModel):
     version: str
     protocol_version: int
     uptime_seconds: int
-    tunnel: TunnelDiagnostics
+    ingress: IngressDiagnostics
     sqlite: DatabaseDiagnostics
     qdrant: QdrantDiagnostics
     embedder: EmbedderDiagnostics
@@ -607,6 +615,7 @@ class MiniAppDeleteResponse(BaseModel):
 ReminderStatus = Literal["open", "done", "dismissed"]
 ReminderRecurrence = Literal["daily", "weekly", "monthly"]
 ReminderPriority = Literal["urgent", "normal"]
+ReminderAlertMode = Literal["notification", "alarm"]
 ReminderSource = Literal["user", "assistant", "routine"]
 
 
@@ -620,6 +629,11 @@ class ReminderRecord(BaseModel):
     effective_at: str | None = None
     recurrence: ReminderRecurrence | None = None
     priority: ReminderPriority = "urgent"
+    alert_mode: ReminderAlertMode = "notification"
+    escalate_every_minutes: int = Field(default=5, ge=1, le=60)
+    max_escalation_minutes: int = Field(default=60, ge=5, le=240)
+    escalation_started_at: str | None = None
+    escalation_count: int = Field(default=0, ge=0)
     source: ReminderSource = "user"
     source_ref: str | None = None
     last_fired_at: str | None = None
@@ -644,6 +658,9 @@ class ReminderCreateRequest(BaseModel):
     remind_at: str | None = None
     recurrence: ReminderRecurrence | None = None
     priority: ReminderPriority = "urgent"
+    alert_mode: ReminderAlertMode = "notification"
+    escalate_every_minutes: int = Field(default=5, ge=1, le=60)
+    max_escalation_minutes: int = Field(default=60, ge=5, le=240)
     source: ReminderSource = "user"
 
 
@@ -655,6 +672,9 @@ class ReminderUpdateRequest(BaseModel):
     recurrence: ReminderRecurrence | None = None
     clear_recurrence: bool = False
     priority: ReminderPriority | None = None
+    alert_mode: ReminderAlertMode | None = None
+    escalate_every_minutes: int | None = Field(default=None, ge=1, le=60)
+    max_escalation_minutes: int | None = Field(default=None, ge=5, le=240)
 
 
 class ReminderCompleteRequest(BaseModel):
@@ -692,6 +712,7 @@ class Notification(BaseModel):
     host_id: str
     tag: str
     urgency: NotificationUrgency = "normal"
+    alert_mode: ReminderAlertMode = "notification"
     ttl_seconds: int = Field(default=86400, ge=0, le=86400)
     dedupe_key: str
     created_at: str
@@ -1031,6 +1052,29 @@ class ReminderFiredEvent(BaseModel):
     reminder: ReminderRecord
 
 
+class AlarmSyncItem(BaseModel):
+    id: str
+    title: str
+    notes: str = ""
+    effective_at: str
+    escalate_every_minutes: int = Field(default=5, ge=1, le=60)
+    max_escalation_minutes: int = Field(default=60, ge=5, le=240)
+
+
+def _empty_alarm_sync_list() -> list[AlarmSyncItem]:
+    return []
+
+
+class ReminderAlarmSyncEvent(BaseModel):
+    type: Literal["reminder.alarm_sync"]
+    alarms: list[AlarmSyncItem] = Field(default_factory=_empty_alarm_sync_list)
+
+
+class ReminderAlarmStopEvent(BaseModel):
+    type: Literal["reminder.alarm_stop"]
+    reminder_id: str | None = None
+
+
 class MiniAppUpdatedEvent(BaseModel):
     type: Literal["mini_app.updated"]
     mini_app: MiniAppSummary
@@ -1069,6 +1113,8 @@ ServerEvent = Annotated[
     | ReminderUpdatedEvent
     | ReminderDeletedEvent
     | ReminderFiredEvent
+    | ReminderAlarmSyncEvent
+    | ReminderAlarmStopEvent
     | MiniAppUpdatedEvent
     | MiniAppDeletedEvent
     | NotificationDeliverEvent

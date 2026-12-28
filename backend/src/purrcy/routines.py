@@ -163,6 +163,12 @@ class RoutineDefinition(BaseModel):
         description="Optional opt-in granting this Routine permission to call reminder_upsert "
         "to schedule or update idempotent Purrcy Reminders.",
     )
+    allow_alarm_reminders: bool = Field(
+        default=False,
+        description="Optional opt-in granting this Routine permission to schedule escalating "
+        "Alarm Reminders (alert_mode='alarm') that ring on the phone's alarm audio stream "
+        "and bypass Quiet Hours/DND.",
+    )
     allowed_reply_rules: list[RoutineReplyRule] = Field(
         default_factory=list[RoutineReplyRule],
         max_length=16,
@@ -459,6 +465,7 @@ class RoutineService:
                 existing.allowed_mcp_servers,
                 existing.report_mode,
                 existing.allow_reminders,
+                existing.allow_alarm_reminders,
                 existing.allowed_reply_rules,
                 existing.reply_cooldown_seconds,
                 existing.max_replies_per_run,
@@ -468,6 +475,7 @@ class RoutineService:
                 definition.allowed_mcp_servers,
                 definition.report_mode,
                 definition.allow_reminders,
+                definition.allow_alarm_reminders,
                 definition.allowed_reply_rules,
                 definition.reply_cooldown_seconds,
                 definition.max_replies_per_run,
@@ -740,6 +748,7 @@ class RoutineService:
                 routine_allowed_commands=routine.allowed_commands,
                 routine_allowed_mcp_servers=routine.allowed_mcp_servers,
                 routine_allow_reminders=routine.allow_reminders,
+                routine_allow_alarm_reminders=routine.allow_alarm_reminders,
                 routine_allowed_reply_rules=[
                     (rule.package_name, rule.title_regex) for rule in routine.allowed_reply_rules
                 ],

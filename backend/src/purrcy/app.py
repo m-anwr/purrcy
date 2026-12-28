@@ -61,6 +61,7 @@ from purrcy.contracts import (
     ExtensionOperationResponse,
     ExtensionsListResponse,
     HealthResponse,
+    IngressDiagnostics,
     McpAutoApproveRequest,
     McpEnabledRequest,
     McpEnvVarStatus,
@@ -117,6 +118,7 @@ from purrcy.db import Database
 from purrcy.deps import HostNodeDeps, build_production_deps
 from purrcy.device_tools import DeviceToolDispatcher
 from purrcy.diagnostics import collect_diagnostics
+from purrcy.ingress import discover_ingress
 from purrcy.lock import InstanceLock
 from purrcy.mcp_client import (
     PLAYWRIGHT_SERVER_NAME,
@@ -147,7 +149,6 @@ from purrcy.timestamps import (
 )
 from purrcy.tools import LocalToolRunner
 from purrcy.traces import StructuredTraceLogger, TurnTraceService
-from purrcy.tunnels import TunnelSupervisor
 from purrcy.turns import TurnOrchestrator
 from purrcy.web_access import McpWebRenderer, WebAccess
 from purrcy.ws import ConnectionManager, handle_agent_websocket
@@ -195,7 +196,6 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
         started_monotonic = time.monotonic()
         db = Database(paths.db_file)
         admin_server: AdminSocketServer | None = None
-        tunnel_supervisor: TunnelSupervisor | None = None
         turns: TurnOrchestrator | None = None
         approvals: ApprovalCoordinator | None = None
         push_service: PushService | None = None
@@ -438,6 +438,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             background_tasks.set_reminders(reminders)
             mini_apps = MiniAppService(db, broadcast=ws_manager.broadcast_json)
             turns.set_mini_apps(mini_apps)
+            background_tasks.set_mini_apps(mini_apps)
             app.state.routines = routines
             app.state.reminders = reminders
             app.state.mini_apps = mini_apps
@@ -456,15 +457,11 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             )
             await providers.initialize()
             rate_limiter = SlidingWindowRateLimiter()
-            tunnel_supervisor = TunnelSupervisor(
-                provider=resolved_deps.tunnel_provider,
-                provider_name=config.tunnel.provider,
-                readiness_timeout_seconds=config.tunnel.readiness_timeout_seconds,
-                trace_logger=trace_logger,
-            )
-            tunnel_supervisor.start_background()
-            if config.tunnel.provider == "none":
-                await tunnel_supervisor.wait_until_ready(timeout=2.0)
+
+            async def _get_ingress() -> IngressDiagnostics:
+                if resolved_deps.ingress_probe is not None:
+                    return await resolved_deps.ingress_probe(config)
+                return await discover_ingress(config, env=resolved_deps.env)
 
             async def _get_diagnostics() -> DiagnosticsResponse:
                 return await collect_diagnostics(
@@ -478,7 +475,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                     embedder=resolved_deps.embedder,
                     secret_store=resolved_deps.secret_store,
                     providers=providers,
-                    tunnel_supervisor=tunnel_supervisor,
+                    ingress_probe=resolved_deps.ingress_probe,
                     env=resolved_deps.env,
                     browser_active_lease_owner=browser_lease.active_owner,
                     browser_live_status=(
@@ -521,7 +518,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 sock_path=paths.admin_sock,
                 auth=auth,
                 config=config,
-                tunnel_provider=resolved_deps.tunnel_provider,
+                get_ingress=_get_ingress,
                 get_diagnostics=_get_diagnostics,
                 acquire_browser_lease=_acquire_browser_lease,
                 release_browser_lease=_release_browser_lease,
@@ -548,14 +545,12 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             app.state.ws_manager = ws_manager
             app.state.admin_server = admin_server
             app.state.rate_limiter = rate_limiter
-            app.state.tunnel_supervisor = tunnel_supervisor
             app.state.get_diagnostics = _get_diagnostics
             app.state.started_monotonic = started_monotonic
             trace_logger.emit(
                 "host.started",
                 host=config.server.host,
                 port=config.server.port,
-                tunnel_provider=config.tunnel.provider,
             )
             await routines.start()
             await reminders.start()
@@ -598,21 +593,15 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                             await admin_server.stop()
                     finally:
                         try:
-                            if tunnel_supervisor is not None:
-                                await tunnel_supervisor.stop()
-                            else:
-                                await resolved_deps.tunnel_provider.stop()
+                            if tier2_store is not None:
+                                await tier2_store.close()
                         finally:
                             try:
-                                if tier2_store is not None:
-                                    await tier2_store.close()
+                                await db.close()
                             finally:
-                                try:
-                                    await db.close()
-                                finally:
-                                    if trace_logger is not None:
-                                        trace_logger.close()
-                                    lock.release()
+                                if trace_logger is not None:
+                                    trace_logger.close()
+                                lock.release()
 
     app = FastAPI(
         title="Purrcy Host Node API",
@@ -1002,6 +991,9 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 remind_at=body.remind_at,
                 recurrence=body.recurrence,
                 priority=body.priority,
+                alert_mode=body.alert_mode,
+                escalate_every_minutes=body.escalate_every_minutes,
+                max_escalation_minutes=body.max_escalation_minutes,
                 source=body.source,
             )
         except ReminderValidationError as exc:
@@ -1030,6 +1022,9 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 recurrence=body.recurrence,
                 clear_recurrence=body.clear_recurrence,
                 priority=body.priority,
+                alert_mode=body.alert_mode,
+                escalate_every_minutes=body.escalate_every_minutes,
+                max_escalation_minutes=body.max_escalation_minutes,
             )
         except ReminderNotFoundError as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc

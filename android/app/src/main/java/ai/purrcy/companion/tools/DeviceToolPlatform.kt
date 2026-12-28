@@ -1,5 +1,6 @@
 package ai.purrcy.companion.tools
 
+import ai.purrcy.companion.alarm.AlarmRingerService
 import ai.purrcy.companion.notifications.PurrcyNotificationListenerService
 import android.app.NotificationManager
 import android.content.Context
@@ -55,6 +56,13 @@ interface DeviceToolPlatform {
         expectedPackageName: String,
         replyText: String,
     ): Result<Unit>
+    fun ringAlarm(
+        label: String?,
+        durationSeconds: Int,
+        sound: String?,
+        reminderId: String?,
+    ): Result<Unit>
+    fun stopAlarm(reminderId: String?): Result<Unit>
 }
 
 class AndroidDeviceToolPlatform(
@@ -208,5 +216,24 @@ class AndroidDeviceToolPlatform(
             expectedPackageName = expectedPackageName,
             replyText = replyText,
         )
+    }
+
+    override fun ringAlarm(
+        label: String?,
+        durationSeconds: Int,
+        sound: String?,
+        reminderId: String?,
+    ): Result<Unit> = runCatching {
+        AlarmRingerService.start(
+            context = appContext,
+            label = label,
+            reminderId = reminderId,
+            durationSeconds = durationSeconds,
+            soundOverride = sound,
+        )
+    }
+
+    override fun stopAlarm(reminderId: String?): Result<Unit> = runCatching {
+        AlarmRingerService.stop(context = appContext, reminderId = reminderId)
     }
 }

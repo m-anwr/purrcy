@@ -80,6 +80,7 @@ data class NotificationPayload(
     @SerialName("created_at") val createdAt: String,
     val ref: String? = null,
     val urgency: String = "normal",
+    @SerialName("alert_mode") val alertMode: String = "notification",
     @SerialName("ttl_seconds") val ttlSeconds: Int = 86400,
 )
 
@@ -87,6 +88,28 @@ data class NotificationPayload(
 data class NotificationDeliverEvent(
     val type: String = "notification.deliver",
     val notification: NotificationPayload,
+)
+
+@Serializable
+data class AlarmSyncItem(
+    val id: String,
+    val title: String,
+    val notes: String = "",
+    @SerialName("effective_at") val effectiveAt: String,
+    @SerialName("escalate_every_minutes") val escalateEveryMinutes: Int = 5,
+    @SerialName("max_escalation_minutes") val maxEscalationMinutes: Int = 60,
+)
+
+@Serializable
+data class ReminderAlarmSyncEvent(
+    val type: String = "reminder.alarm_sync",
+    val alarms: List<AlarmSyncItem> = emptyList(),
+)
+
+@Serializable
+data class ReminderAlarmStopEvent(
+    val type: String = "reminder.alarm_stop",
+    @SerialName("reminder_id") val reminderId: String? = null,
 )
 
 @Serializable

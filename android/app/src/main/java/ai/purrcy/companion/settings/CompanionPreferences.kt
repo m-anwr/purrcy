@@ -27,6 +27,20 @@ class CompanionPreferences(context: Context) {
             prefs.edit().putBoolean(KEY_FLOATING_BUBBLE, value).apply()
         }
 
+    var alarmSoundMode: String
+        get() = prefs.getString(KEY_ALARM_SOUND_MODE, ALARM_SOUND_MEOW) ?: ALARM_SOUND_MEOW
+        set(value) {
+            val normalized = if (value == ALARM_SOUND_SYSTEM) ALARM_SOUND_SYSTEM else ALARM_SOUND_MEOW
+            prefs.edit().putString(KEY_ALARM_SOUND_MODE, normalized).apply()
+        }
+
+    fun getSyncedAlarmIds(): Set<String> =
+        prefs.getStringSet(KEY_SYNCED_ALARM_IDS, emptySet()).orEmpty().toSet()
+
+    fun setSyncedAlarmIds(ids: Set<String>) {
+        prefs.edit().putStringSet(KEY_SYNCED_ALARM_IDS, ids.toSet()).apply()
+    }
+
     fun getFloatingBubblePosition(): BubbleRestingPosition {
         val edgeName = prefs.getString(KEY_FLOATING_BUBBLE_EDGE, BubbleHorizontalEdge.RIGHT.name)
         val edge = runCatching { BubbleHorizontalEdge.valueOf(edgeName.orEmpty()) }
@@ -77,6 +91,11 @@ class CompanionPreferences(context: Context) {
         private const val KEY_FLOATING_BUBBLE_Y_FRACTION = "floating_bubble_y_fraction"
         private const val KEY_NOTIFICATION_ALLOWLIST = "notification_allowlist"
         private const val KEY_TOOL_PREFIX = "device_tool_"
+        private const val KEY_ALARM_SOUND_MODE = "alarm_sound_mode"
+        private const val KEY_SYNCED_ALARM_IDS = "synced_alarm_ids"
+
+        const val ALARM_SOUND_MEOW = "meow"
+        const val ALARM_SOUND_SYSTEM = "system"
 
         val OPT_IN_DEVICE_TOOLS: Set<String> = setOf(
             "android_reply_notification",
@@ -91,6 +110,8 @@ class CompanionPreferences(context: Context) {
             "android_set_alarm",
             "android_set_timer",
             "android_set_dnd",
+            "android_ring_alarm",
+            "android_stop_alarm",
         )
     }
 }

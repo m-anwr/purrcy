@@ -273,6 +273,10 @@ async def handle_agent_websocket(websocket: WebSocket) -> None:
         if first_event.client_role != "device_service":
             snapshot = await turns.build_snapshot()
             await websocket.send_json(snapshot.model_dump(mode="json"))
+        elif "alarm_sync" in first_event.capabilities:
+            reminders = getattr(websocket.app.state, "reminders", None)
+            if reminders is not None:
+                await websocket.send_json(await reminders.build_alarm_sync_payload())
 
         while True:
             raw_msg = await websocket.receive_json()

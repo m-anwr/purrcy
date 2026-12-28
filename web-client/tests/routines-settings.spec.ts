@@ -31,7 +31,13 @@ it('shows the result of a check and lets the user pause and run the Routine', as
   const wrapper = mount(RoutinesSettings, {
     props: { activeHostUrl: 'http://localhost:8787', authorizedFetch },
     global: {
-      stubs: { UButton: { template: '<button><slot /></button>' }, UBadge: true },
+      stubs: {
+        UButton: { template: '<button><slot /></button>' },
+        UBadge: true,
+        UCard: { template: '<div><slot name="header" /><slot /><slot name="footer" /></div>' },
+        UAlert: { props: ['description'], template: '<div role="alert">{{ description }}</div>' },
+        UEmpty: { props: ['title', 'description'], template: '<div>{{ title }} {{ description }}</div>' },
+      },
     },
   })
   await vi.waitFor(() => expect(wrapper.text()).toContain('Nothing to report'))
@@ -41,4 +47,35 @@ it('shows the result of a check and lets the user pause and run the Routine', as
   expect(wrapper.text()).not.toContain('Next run:')
   await wrapper.get('[aria-label="Run now: Calendar conflicts"]').trigger('click')
   await vi.waitFor(() => expect(wrapper.get('[role="alert"]').text()).toBe('Background Tasks are busy.'))
+})
+
+it('shows Alarm Reminders permission badge when allow_alarm_reminders is enabled', async () => {
+  const routine: RoutineSnapshot = {
+    id: 'routine_alarm',
+    name: 'Wake escalation',
+    brief: 'Check wake-up.',
+    timezone: 'Africa/Cairo',
+    enabled: true,
+    allow_reminders: true,
+    allow_alarm_reminders: true,
+    next_run_at: '2026-12-28T03:45:00Z',
+    last_run_at: null,
+    last_outcome: null,
+    last_error: null,
+  }
+  const authorizedFetch = vi.fn(async () => new Response(JSON.stringify([routine])))
+  const wrapper = mount(RoutinesSettings, {
+    props: { activeHostUrl: 'http://localhost:8787', authorizedFetch },
+    global: {
+      stubs: {
+        UButton: { template: '<button><slot /></button>' },
+        UBadge: { template: '<span><slot /></span>' },
+        UCard: { template: '<div><slot name="header" /><slot /><slot name="footer" /></div>' },
+        UAlert: { props: ['description'], template: '<div role="alert">{{ description }}</div>' },
+        UEmpty: { props: ['title', 'description'], template: '<div>{{ title }} {{ description }}</div>' },
+      },
+    },
+  })
+  await vi.waitFor(() => expect(wrapper.text()).toContain('Wake escalation'))
+  expect(wrapper.text()).toContain('Alarm Reminders')
 })

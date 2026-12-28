@@ -118,7 +118,11 @@ _Avoid_: Cron job, scheduled task, timer task
 
 **Reminder**:
 A Host-owned attention item—a timed one-off, a simple recurring prompt, or an undated open loop—that fires deterministically at its scheduled time rather than running an LLM **Turn**, and that an opted-in **Routine** may also schedule on the user's behalf.
-_Avoid_: Task, to-do, alarm, timer, event
+_Avoid_: Task, to-do, timer, event
+
+**Alarm Reminder**:
+A **Reminder** configured to ring continuously on a **Paired Device**'s alarm audio stream and re-escalate on a cadence until the user explicitly checks in through the **Timeline** or app, rather than dismissing with a single **Notification** tap.
+_Avoid_: Wake-up alarm, nagging reminder, persistent alert
 
 **Mini-App**:
 A user-pulled, self-contained HTML/CSS/JS interactive tool built and iterated on by Purrcy on the **Timeline**, executed inside an opaque-origin sandboxed iframe with Host-persisted scoped JSON state synced across **Paired Devices**.

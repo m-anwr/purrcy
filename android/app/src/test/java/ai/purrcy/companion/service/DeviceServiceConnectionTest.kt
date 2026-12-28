@@ -160,7 +160,7 @@ class DeviceServiceConnectionTest {
         assertEquals("at_hello_1", helloObj["token"]?.jsonPrimitive?.content)
         assertEquals("device_service", helloObj["client_role"]?.jsonPrimitive?.content)
         val caps = helloObj["capabilities"]!!.jsonArray.map { it.jsonPrimitive.content }
-        assertEquals(listOf("native_notifications", "device_tools"), caps)
+        assertEquals(listOf("native_notifications", "device_tools", "alarm_sync"), caps)
 
         val delivered = withTimeout(5_000L) { receivedNotification.await() }
         assertEquals("approval", delivered.source)

@@ -31,26 +31,11 @@ class _FakeEmbedder:
     async def embed(self, texts: list[str]) -> list[list[float]]:
         return [[0.0] for _ in texts]
 
-
-class _FakeTunnelProvider:
-    public_url: str | None = "https://purrcy.example.com"
-
-    async def start(self) -> None:
-        pass
-
-    async def stop(self) -> None:
-        pass
-
-    async def ready(self) -> bool:
-        return True
-
-
 def _deps(home: Path) -> HostNodeDeps:
     return HostNodeDeps(
         llm_router=_FakeLLMRouter(),
         embedder=_FakeEmbedder(),
         secret_store=InMemorySecretStore(),
-        tunnel_provider=_FakeTunnelProvider(),
         env={"PURRCY_HOME": str(home)},
     )
 
@@ -353,6 +338,8 @@ class TestDeviceToolRegistrationAndPolicy:
                 ("android_set_alarm", {"hour": 7, "minute": 30}),
                 ("android_set_timer", {"length_seconds": 300}),
                 ("android_set_dnd", {"mode": "priority"}),
+                ("android_ring_alarm", {"label": "Wake up", "duration_seconds": 60}),
+                ("android_stop_alarm", {}),
             ]
 
             for level in ("careful", "balanced", "auto"):
@@ -437,7 +424,6 @@ class TestDeviceToolRegistrationAndPolicy:
             llm_router=_ScriptedDeviceToolRouter(),
             embedder=_FakeEmbedder(),
             secret_store=InMemorySecretStore(),
-            tunnel_provider=_FakeTunnelProvider(),
             env={"PURRCY_HOME": str(tmp_path / "home")},
         )
         app = create_app(deps=deps)
@@ -564,7 +550,6 @@ class TestDeviceToolRegistrationAndPolicy:
             llm_router=_TaintedRouter(),
             embedder=_FakeEmbedder(),
             secret_store=InMemorySecretStore(),
-            tunnel_provider=_FakeTunnelProvider(),
             env={"PURRCY_HOME": str(tmp_path / "home")},
         )
         app = create_app(deps=deps)

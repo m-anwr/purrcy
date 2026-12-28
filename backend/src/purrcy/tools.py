@@ -83,7 +83,11 @@ from purrcy.mcp_servers import (
     parse_namespaced_tool_name,
 )
 from purrcy.paths import HostPaths
-from purrcy.shell_policy import command_prefix, shell_matches_floor, shell_needs_gate
+from purrcy.shell_policy import (
+    shell_gated_prefixes,
+    shell_matches_floor,
+    shell_needs_gate,
+)
 from purrcy.skills import (
     PreparedSkillInstall,
     SkillInstallError,
@@ -142,6 +146,8 @@ DEVICE_TOOL_MUTATING_NAMES: frozenset[str] = frozenset(
         "android_set_alarm",
         "android_set_timer",
         "android_set_dnd",
+        "android_ring_alarm",
+        "android_stop_alarm",
     }
 )
 DEVICE_TOOL_NAMES: frozenset[str] = DEVICE_TOOL_READ_ONLY_NAMES | DEVICE_TOOL_MUTATING_NAMES
@@ -1444,8 +1450,11 @@ def reminder_tool_schemas() -> list[dict[str, Any]]:
                 "name": "reminder_create",
                 "description": (
                     "Create a native Purrcy Reminder (timed one-off, simple recurring prompt, "
-                    "or undated open loop) when the user explicitly asks to be reminded or to "
-                    "track a follow-up. Use ISO-8601 timestamps (with timezone offset or UTC)."
+                    "undated open loop, or escalating Alarm Reminder) when the user explicitly "
+                    "asks to be reminded, woken up, or persistently pinged until they check in. "
+                    "Use alert_mode='alarm' for wake-ups and high-priority check-ins that must "
+                    "ring on the phone's alarm stream and re-escalate until acknowledged. "
+                    "Use ISO-8601 timestamps (with timezone offset or UTC)."
                 ),
                 "parameters": {
                     "type": "object",
@@ -1454,13 +1463,37 @@ def reminder_tool_schemas() -> list[dict[str, Any]]:
                         "remind_at": {
                             "type": ["string", "null"],
                             "description": (
-                                "ISO-8601 timestamp when the reminder should fire, "
-                                "or null for an undated open loop."
+                                "ISO-8601 timestamp when the reminder should fire, or null "
+                                "for an undated open loop (required for alert_mode='alarm')."
                             ),
                         },
                         "recurrence": recurrence_schema,
                         "notes": {"type": "string", "maxLength": 2000},
                         "priority": {"type": "string", "enum": ["urgent", "normal"]},
+                        "alert_mode": {
+                            "type": "string",
+                            "enum": ["notification", "alarm"],
+                            "description": (
+                                "'notification' (default) sends a standard alert; 'alarm' rings "
+                                "on the phone's alarm audio stream and re-escalates until check-in."
+                            ),
+                        },
+                        "escalate_every_minutes": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 60,
+                            "description": (
+                                "Minutes between escalation rings for Alarm Reminders (default 5)."
+                            ),
+                        },
+                        "max_escalation_minutes": {
+                            "type": "integer",
+                            "minimum": 5,
+                            "maximum": 240,
+                            "description": (
+                                "Safety cap in minutes for Alarm Reminder escalation (default 60)."
+                            ),
+                        },
                     },
                     "required": ["title"],
                     "additionalProperties": False,
@@ -1503,6 +1536,9 @@ def reminder_tool_schemas() -> list[dict[str, Any]]:
                         "recurrence": recurrence_schema,
                         "clear_recurrence": {"type": "boolean"},
                         "priority": {"type": "string", "enum": ["urgent", "normal"]},
+                        "alert_mode": {"type": "string", "enum": ["notification", "alarm"]},
+                        "escalate_every_minutes": {"type": "integer", "minimum": 1, "maximum": 60},
+                        "max_escalation_minutes": {"type": "integer", "minimum": 5, "maximum": 240},
                     },
                     "required": ["reminder_id"],
                     "additionalProperties": False,
@@ -1626,6 +1662,15 @@ REMINDER_ROUTINE_UPSERT_SCHEMA: dict[str, Any] = {
                 },
                 "notes": {"type": "string", "maxLength": 2000},
                 "priority": {"type": "string", "enum": ["normal", "urgent"]},
+                "alert_mode": {
+                    "type": "string",
+                    "enum": ["notification", "alarm"],
+                    "description": (
+                        "Use 'alarm' only when this Routine has allow_alarm_reminders opted in."
+                    ),
+                },
+                "escalate_every_minutes": {"type": "integer", "minimum": 1, "maximum": 60},
+                "max_escalation_minutes": {"type": "integer", "minimum": 5, "maximum": 240},
             },
             "required": ["source_ref", "title"],
             "additionalProperties": False,
@@ -1924,6 +1969,65 @@ DEVICE_TOOL_SCHEMAS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "android_ring_alarm",
+            "description": (
+                "Immediately ring the Purrcy alarm sound on a paired Android device using "
+                "the alarm audio stream (bypasses vibrate and Do Not Disturb)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "label": {
+                        "type": "string",
+                        "maxLength": 200,
+                        "description": "Short label displayed on the full-screen alarm UI.",
+                    },
+                    "duration_seconds": {
+                        "type": "integer",
+                        "minimum": 5,
+                        "maximum": 300,
+                        "description": "How long to ring before auto-stopping (default 60s).",
+                    },
+                    "sound": {
+                        "type": "string",
+                        "enum": ["default", "meow", "system"],
+                        "description": "Alarm sound override (default uses device setting).",
+                    },
+                    "reminder_id": {
+                        "type": "string",
+                        "description": "Optional associated Alarm Reminder ID.",
+                    },
+                    **_DEVICE_TARGET_PROPERTIES,
+                },
+                "required": [],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "android_stop_alarm",
+            "description": "Stop any currently ringing Purrcy alarm on a paired Android device.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "reminder_id": {
+                        "type": "string",
+                        "description": (
+                            "Optional Reminder ID to stop; omit to stop any active ring."
+                        ),
+                    },
+                    **_DEVICE_TARGET_PROPERTIES,
+                },
+                "required": [],
+                "additionalProperties": False,
+            },
+        },
+    },
 ]
 
 
@@ -2114,6 +2218,8 @@ _TOOL_STAGE_LABELS: dict[str, str] = {
     "android_set_alarm": "Setting alarm on Android…",
     "android_set_timer": "Setting timer on Android…",
     "android_set_dnd": "Updating Do Not Disturb on Android…",
+    "android_ring_alarm": "Ringing alarm on Android…",
+    "android_stop_alarm": "Stopping alarm on Android…",
 }
 
 _BROWSER_STAGE_TEMPLATES: dict[str, str] = {
@@ -2493,6 +2599,17 @@ def build_approval_preview(tool_name: str, args: dict[str, Any]) -> tuple[str, s
         detail, _ = truncate_head_tail(json.dumps(args, indent=2, sort_keys=True), 4096)
         return summary, detail
 
+    if tool_name == "android_ring_alarm":
+        label = str(args.get("label", "")).strip()
+        summary = f"Ring Android alarm ({label})" if label else "Ring Android alarm"
+        detail, _ = truncate_head_tail(json.dumps(args, indent=2, sort_keys=True), 4096)
+        return summary, detail
+
+    if tool_name == "android_stop_alarm":
+        summary = "Stop Android alarm"
+        detail, _ = truncate_head_tail(json.dumps(args, indent=2, sort_keys=True), 4096)
+        return summary, detail
+
     if tool_name == "android_dismiss_notification":
         summary = "Dismiss Android notification"
         detail, _ = truncate_head_tail(json.dumps(args, indent=2, sort_keys=True), 4096)
@@ -2804,6 +2921,7 @@ class LocalToolRunner:
         allowed_mcp_servers: Sequence[str],
         web_tainted: bool,
         allow_reminders: bool = False,
+        allow_alarm_reminders: bool = False,
         allow_notification_reply: bool = False,
     ) -> tuple[bool, str | None]:
         """Return (allowed, error_message) for a Routine tool call under ADR-0015."""
@@ -2815,10 +2933,16 @@ class LocalToolRunner:
                 )
             return True, None
         if tool_name == "reminder_upsert":
-            if not allow_reminders:
+            if not allow_reminders and not allow_alarm_reminders:
                 return (
                     False,
                     "Error: This Routine is not authorized to create or update Reminders.",
+                )
+            if args.get("alert_mode") == "alarm" and not allow_alarm_reminders:
+                return (
+                    False,
+                    "Error: This Routine is not authorized to schedule Alarm Reminders "
+                    "(requires allow_alarm_reminders opt-in).",
                 )
             if web_tainted:
                 return (
@@ -3360,24 +3484,25 @@ class LocalToolRunner:
             return origin == "user"
         return requires_approval(tool_name, args, self._config)
 
+    def _shell_missing_prefixes(self, args: dict[str, Any]) -> list[str] | None:
+        standing_prefixes = [i.value for i in self._standing_approvals if i.kind == "shell_prefix"]
+        return shell_gated_prefixes(
+            str(args.get("command", "")),
+            allowlist_prefixes=self._config.shell_allowlist_prefixes,
+            scratch_dir=self._scratch_dir,
+            working_dir=self._shell_working_dir(args),
+            extra_prefixes=standing_prefixes,
+        )
+
     def standing_grant_for(
         self, tool_name: str, args: dict[str, Any]
     ) -> StandingApprovalItem | None:
         """Return the Standing Approval a gate's 'Always allow' action would save, if useful."""
         if tool_name in ("shell_run", "background_shell_spawn"):
-            command = str(args.get("command", ""))
-            prefix = command_prefix(command)
-            if prefix is None:
+            missing = self._shell_missing_prefixes(args)
+            if missing is None or len(missing) != 1:
                 return None
-            # A grant that the floor or redirect policy would still gate is not offered.
-            if shell_needs_gate(
-                command,
-                allowlist_prefixes=[prefix],
-                scratch_dir=self._scratch_dir,
-                working_dir=self._shell_working_dir(args),
-            ):
-                return None
-            return StandingApprovalItem(kind="shell_prefix", value=prefix)
+            return StandingApprovalItem(kind="shell_prefix", value=missing[0])
         if tool_name == "file_write":
             raw = str(args.get("path", ""))
             if self._path_zone(raw) != "other":
@@ -3387,23 +3512,35 @@ class LocalToolRunner:
             )
         return None
 
-    def turn_grant_key(self, tool_name: str, args: dict[str, Any]) -> str | None:
-        """Return the per-Turn/task grant key a gate's 'Allow for this task' action would add."""
+    def turn_grant_keys(self, tool_name: str, args: dict[str, Any]) -> list[str]:
+        """Return per-Turn/task grant keys a gate's 'Allow for this task' action would add."""
+        if tool_name in ("shell_run", "background_shell_spawn"):
+            missing = self._shell_missing_prefixes(args)
+            if not missing:
+                return []
+            return [f"shell:{prefix}" for prefix in missing]
         item = self.standing_grant_for(tool_name, args)
         if item is None:
-            return None
-        if item.kind == "shell_prefix":
-            return f"shell:{item.value}"
-        return f"write:{item.value}"
+            return []
+        return [f"write:{item.value}"]
+
+    def turn_grant_key(self, tool_name: str, args: dict[str, Any]) -> str | None:
+        """Return the first per-Turn/task grant key for backwards compatibility."""
+        keys = self.turn_grant_keys(tool_name, args)
+        return keys[0] if keys else None
 
     def grant_labels(self, tool_name: str, args: dict[str, Any]) -> tuple[str | None, str | None]:
         """Return (standing_grant_label, task_grant_label) for the Approval Gate card."""
-        item = self.standing_grant_for(tool_name, args)
-        if item is None:
-            return None, None
-        if item.kind == "shell_prefix":
-            return f"Always allow `{item.value}`", "Allow for this task"
-        return f"Always allow writes in {item.value}", "Allow for this task"
+        standing = self.standing_grant_for(tool_name, args)
+        turn_keys = self.turn_grant_keys(tool_name, args)
+        standing_label: str | None = None
+        if standing is not None:
+            if standing.kind == "shell_prefix":
+                standing_label = f"Always allow `{standing.value}`"
+            else:
+                standing_label = f"Always allow writes in {standing.value}"
+        task_label = "Allow for this task" if turn_keys else None
+        return standing_label, task_label
 
     def is_hard_floor(
         self,

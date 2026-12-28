@@ -29,6 +29,7 @@ data class MappedNotification(
     val highPriority: Boolean,
     val deepLinkRef: String?,
     val actions: List<NotificationActionSpec>,
+    val isAlarm: Boolean = false,
 )
 
 /**
@@ -47,17 +48,28 @@ object NotificationMapper {
             else -> NotificationChannels.CHANNEL_UPDATES
         }
 
-        val highPriority = payload.urgency == "urgent" || payload.source == "approval"
+        val isAlarm = payload.source == "reminder" && payload.alertMode == "alarm"
+        val highPriority = isAlarm || payload.urgency == "urgent" || payload.source == "approval"
         val cleanRef = payload.ref?.trim()?.takeIf { it.isNotEmpty() }
 
         val actions: List<NotificationActionSpec> = if (payload.source == "reminder" && cleanRef != null) {
-            listOf(
-                NotificationActionSpec.ReminderDone(reminderId = cleanRef),
-                NotificationActionSpec.ReminderSnooze(
-                    reminderId = cleanRef,
-                    minutes = NotificationChannels.DEFAULT_REMINDER_SNOOZE_MINUTES,
-                ),
-            )
+            if (isAlarm) {
+                // Alarm Reminders never offer a sleepy one-tap Done button on the notification.
+                listOf(
+                    NotificationActionSpec.ReminderSnooze(
+                        reminderId = cleanRef,
+                        minutes = 5,
+                    ),
+                )
+            } else {
+                listOf(
+                    NotificationActionSpec.ReminderDone(reminderId = cleanRef),
+                    NotificationActionSpec.ReminderSnooze(
+                        reminderId = cleanRef,
+                        minutes = NotificationChannels.DEFAULT_REMINDER_SNOOZE_MINUTES,
+                    ),
+                )
+            }
         } else {
             emptyList()
         }
@@ -71,6 +83,7 @@ object NotificationMapper {
             highPriority = highPriority,
             deepLinkRef = cleanRef,
             actions = actions,
+            isAlarm = isAlarm,
         )
     }
 

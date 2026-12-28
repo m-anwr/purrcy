@@ -1,8 +1,34 @@
 <script setup lang="ts">
+import { onBeforeUnmount, watch } from 'vue'
+import type { ButtonProps } from '@nuxt/ui'
 import type { ReminderRecord } from '../types/generated/types.gen'
+
+export interface ReminderToastAction extends ButtonProps {
+  onClick?: (event?: MouseEvent) => void
+}
+
+export interface ReminderToastOptions {
+  id: string
+  title: string
+  description?: string
+  icon?: string
+  color?: 'error' | 'primary' | 'secondary' | 'success' | 'info' | 'warning' | 'neutral'
+  duration?: number
+  progress?: boolean
+  close?: boolean | Record<string, unknown>
+  actions?: ReminderToastAction[]
+  'onUpdate:open'?: (open: boolean) => void
+}
+
+export interface ReminderToastController {
+  add: (toast: ReminderToastOptions) => unknown
+  remove: (id: string | number) => void
+}
 
 const props = defineProps<{
   alerts: ReminderRecord[]
+  /** Optional injection seam for unit tests; defaults to Nuxt UI's auto-imported `useToast()`. */
+  toast?: ReminderToastController
 }>()
 
 const emit = defineEmits<{
@@ -12,88 +38,123 @@ const emit = defineEmits<{
   dismiss: [reminderId: string]
 }>()
 
+const toast: ReminderToastController = props.toast ?? (useToast() as unknown as ReminderToastController)
+const activeToastIds = new Set<string>()
+
+function toastIdFor(reminderId: string): string {
+  return `reminder:${reminderId}`
+}
+
 function formatTime(iso: string | null | undefined): string {
   if (!iso) return ''
   const dt = new Date(iso)
   if (Number.isNaN(dt.getTime())) return ''
   return dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
+
+function formatDescription(item: ReminderRecord): string | undefined {
+  const parts = [formatTime(item.effective_at), item.notes?.trim() || ''].filter(Boolean)
+  return parts.length > 0 ? parts.join(' · ') : undefined
+}
+
+function buildToast(item: ReminderRecord): ReminderToastOptions {
+  const id = toastIdFor(item.id)
+  const isAlarm = item.alert_mode === 'alarm'
+  const snoozeMinutes = isAlarm ? 5 : 15
+  return {
+    id,
+    title: item.title,
+    description: formatDescription(item),
+    icon: isAlarm ? 'i-lucide-alarm-clock' : 'i-lucide-bell-ring',
+    color: isAlarm ? 'error' : 'warning',
+    duration: 0,
+    progress: false,
+    close: {
+      color: 'neutral',
+      variant: 'ghost',
+      'aria-label': 'Dismiss alert',
+    },
+    actions: [
+      {
+        label: 'Done',
+        icon: 'i-lucide-check',
+        color: 'primary',
+        variant: 'solid',
+        size: 'xs',
+        onClick: (e?: MouseEvent) => {
+          e?.stopPropagation()
+          emit('done', item.id)
+        },
+      },
+      {
+        label: `Snooze ${snoozeMinutes}m`,
+        icon: 'i-lucide-clock',
+        color: 'neutral',
+        variant: 'subtle',
+        size: 'xs',
+        onClick: (e?: MouseEvent) => {
+          e?.stopPropagation()
+          emit('snooze', item.id, snoozeMinutes)
+        },
+      },
+      {
+        label: 'Discuss',
+        icon: 'i-lucide-message-circle',
+        color: 'neutral',
+        variant: 'ghost',
+        size: 'xs',
+        onClick: (e?: MouseEvent) => {
+          e?.stopPropagation()
+          emit('discuss', item)
+        },
+      },
+    ],
+    'onUpdate:open': (open: boolean) => {
+      if (!open && activeToastIds.has(id)) {
+        activeToastIds.delete(id)
+        emit('dismiss', item.id)
+      }
+    },
+  }
+}
+
+watch(
+  () => props.alerts,
+  (nextAlerts) => {
+    const nextIds = new Set(nextAlerts.map(item => toastIdFor(item.id)))
+
+    // Remove toasts for alerts that are no longer active
+    for (const id of [...activeToastIds]) {
+      if (!nextIds.has(id)) {
+        activeToastIds.delete(id)
+        toast.remove(id)
+      }
+    }
+
+    // Show floating toasts for newly firing alerts
+    for (const item of nextAlerts) {
+      const id = toastIdFor(item.id)
+      if (!activeToastIds.has(id)) {
+        activeToastIds.add(id)
+        toast.add(buildToast(item))
+      }
+    }
+  },
+  { immediate: true, deep: true },
+)
+
+onBeforeUnmount(() => {
+  for (const id of [...activeToastIds]) {
+    activeToastIds.delete(id)
+    toast.remove(id)
+  }
+})
 </script>
 
 <template>
-  <div
-    v-if="props.alerts.length > 0"
+  <!-- Floating reminder alerts are rendered by Nuxt UI's UApp toaster via useToast() -->
+  <span
+    v-if="false"
     data-testid="reminder-alert-banner"
-    role="alert"
-    class="z-30 flex flex-col gap-1.5 border-b border-warning/40 bg-warning/10 px-3 py-2 backdrop-blur-sm"
-  >
-    <div
-      v-for="item in props.alerts"
-      :key="item.id"
-      data-testid="reminder-alert-row"
-      class="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/30 bg-default/95 px-3 py-2 shadow-xs"
-    >
-      <div class="flex min-w-0 items-center gap-2">
-        <UIcon
-          name="i-lucide-bell-ring"
-          class="size-4 shrink-0 text-warning"
-        />
-        <div class="min-w-0">
-          <p class="truncate text-sm font-semibold text-highlighted">
-            {{ item.title }}
-          </p>
-          <p
-            v-if="item.effective_at || item.notes"
-            class="truncate text-xs text-muted"
-          >
-            <span v-if="item.effective_at">{{ formatTime(item.effective_at) }}</span>
-            <span v-if="item.effective_at && item.notes"> · </span>
-            <span v-if="item.notes">{{ item.notes }}</span>
-          </p>
-        </div>
-      </div>
-
-      <div class="flex shrink-0 items-center gap-1.5">
-        <UButton
-          size="xs"
-          color="primary"
-          variant="soft"
-          data-testid="reminder-alert-done"
-          @click="emit('done', item.id)"
-        >
-          Done
-        </UButton>
-        <UButton
-          size="xs"
-          color="neutral"
-          variant="soft"
-          data-testid="reminder-alert-snooze"
-          @click="emit('snooze', item.id, 15)"
-        >
-          Snooze 15m
-        </UButton>
-        <UButton
-          size="xs"
-          color="neutral"
-          variant="ghost"
-          data-testid="reminder-alert-discuss"
-          @click="emit('discuss', item)"
-        >
-          Discuss
-        </UButton>
-        <button
-          type="button"
-          class="flex size-6 items-center justify-center rounded-md text-muted transition hover:bg-elevated hover:text-highlighted"
-          aria-label="Dismiss alert"
-          data-testid="reminder-alert-dismiss"
-          @click="emit('dismiss', item.id)"
-        >
-          <UIcon
-            name="i-lucide-x"
-            class="size-3.5"
-          />
-        </button>
-      </div>
-    </div>
-  </div>
+  />
 </template>

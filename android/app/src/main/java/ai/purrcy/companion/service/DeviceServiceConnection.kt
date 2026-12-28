@@ -1,6 +1,7 @@
 package ai.purrcy.companion.service
 
 import ai.purrcy.companion.auth.AuthRepository
+import ai.purrcy.companion.wire.AlarmSyncItem
 import ai.purrcy.companion.wire.AuthHelloEvent
 import ai.purrcy.companion.wire.DeviceToolCallEvent
 import ai.purrcy.companion.wire.DeviceToolResultEvent
@@ -8,6 +9,8 @@ import ai.purrcy.companion.wire.NotificationDeliverEvent
 import ai.purrcy.companion.wire.NotificationPayload
 import ai.purrcy.companion.wire.PingEvent
 import ai.purrcy.companion.wire.PurrcyJson
+import ai.purrcy.companion.wire.ReminderAlarmStopEvent
+import ai.purrcy.companion.wire.ReminderAlarmSyncEvent
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -55,6 +58,8 @@ class DeviceServiceConnection(
     private val httpClient: OkHttpClient,
     private val onNotification: (NotificationPayload) -> Unit,
     private val onDeviceToolCall: (suspend (DeviceToolCallEvent) -> DeviceToolResultEvent)? = null,
+    private val onAlarmSync: ((List<AlarmSyncItem>) -> Unit)? = null,
+    private val onAlarmStop: ((String?) -> Unit)? = null,
     private val onUnpaired: () -> Unit = {},
     private val backoff: ReconnectBackoff = ReconnectBackoff(),
     private val pingIntervalMs: Long = DEFAULT_PING_INTERVAL_MS,
@@ -284,6 +289,18 @@ class DeviceServiceConnection(
                     }
                 }
             }
+            "reminder.alarm_sync" -> {
+                val event = runCatching {
+                    json.decodeFromString(ReminderAlarmSyncEvent.serializer(), raw)
+                }.getOrNull() ?: return
+                runCatching { onAlarmSync?.invoke(event.alarms) }
+            }
+            "reminder.alarm_stop" -> {
+                val event = runCatching {
+                    json.decodeFromString(ReminderAlarmStopEvent.serializer(), raw)
+                }.getOrNull() ?: return
+                runCatching { onAlarmStop?.invoke(event.reminderId) }
+            }
             "pong" -> Unit
             else -> Unit
         }
@@ -299,7 +316,7 @@ class DeviceServiceConnection(
 
     companion object {
         const val CLIENT_ROLE_DEVICE_SERVICE = "device_service"
-        val CAPABILITIES: List<String> = listOf("native_notifications", "device_tools")
+        val CAPABILITIES: List<String> = listOf("native_notifications", "device_tools", "alarm_sync")
         const val WS_CLOSE_NORMAL = 1000
         const val WS_CLOSE_UNAUTHORIZED = 4401
         private const val WS_CLOSE_NETWORK_CHANGE = 4000

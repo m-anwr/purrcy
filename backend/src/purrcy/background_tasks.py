@@ -54,6 +54,7 @@ from purrcy.tier2_memory import (
     Tier2MemoryStore,
     format_memory_for_prompt,
 )
+from purrcy.mini_apps import MiniAppNotFoundError, MiniAppService, MiniAppValidationError
 from purrcy.timestamps import format_local_timestamp, stamp_message
 from purrcy.tools import (
     ANDROID_REPLY_NOTIFICATION_TOOL_NAME,
@@ -61,10 +62,12 @@ from purrcy.tools import (
     BROWSER_HANDOFF_TOOL_NAME,
     DB_OUTPUT_MAX_BYTES,
     LLM_OUTPUT_MAX_BYTES,
+    MINI_APP_TOOL_NAMES,
     REMINDER_ROUTINE_TOOL_NAMES,
     LocalToolRunner,
     ToolExecutionResult,
     build_screenshot_user_message,
+    mini_app_tool_schemas,
     prune_stale_browser_screenshots,
     prune_stale_browser_snapshots,
     tool_stage_label,
@@ -159,6 +162,7 @@ class _RunningBackgroundTask:
     routine_allowed_commands: tuple[str, ...] = ()
     routine_allowed_mcp_servers: tuple[str, ...] = ()
     routine_allow_reminders: bool = False
+    routine_allow_alarm_reminders: bool = False
     routine_allowed_reply_rules: tuple[tuple[str, str | None], ...] = ()
     routine_reply_cooldown_seconds: int = 300
     routine_max_replies_per_run: int = 1
@@ -323,12 +327,16 @@ class BackgroundTaskManager:
         self._on_task_finished = on_task_finished
         self._on_task_failed: Callable[[str, str, str, str | None], Awaitable[None]] | None = None
         self._reminders: ReminderService | None = None
+        self._mini_apps: MiniAppService | None = None
         self._active: dict[str, _RunningBackgroundTask] = {}
         self._routine_sent_replies: dict[str, list[dict[str, str]]] = {}
         self._shutting_down = False
 
     def set_reminders(self, reminders: ReminderService | None) -> None:
         self._reminders = reminders
+
+    def set_mini_apps(self, mini_apps: MiniAppService | None) -> None:
+        self._mini_apps = mini_apps
 
     def set_on_task_finished(self, callback: Callable[[], Awaitable[None]] | None) -> None:
         self._on_task_finished = callback
@@ -398,6 +406,17 @@ class BackgroundTaskManager:
                     ),
                     recurrence=args.get("recurrence"),
                     priority=args.get("priority") or "normal",
+                    alert_mode=args.get("alert_mode") or "notification",
+                    escalate_every_minutes=(
+                        int(args["escalate_every_minutes"])
+                        if args.get("escalate_every_minutes") is not None
+                        else 5
+                    ),
+                    max_escalation_minutes=(
+                        int(args["max_escalation_minutes"])
+                        if args.get("max_escalation_minutes") is not None
+                        else 60
+                    ),
                 )
                 payload = json.dumps(
                     {"created": created, "reminder": record.model_dump(mode="json")},
@@ -406,6 +425,112 @@ class BackgroundTaskManager:
             else:
                 raise ReminderValidationError(f"Unsupported routine reminder tool: {tool_name}")
         except (ReminderValidationError, ValueError) as exc:
+            duration_ms = int((time.monotonic() - started) * 1000)
+            msg = f"Error: {exc}"
+            return ToolExecutionResult(
+                ok=False,
+                exit_code=1,
+                llm_output=msg,
+                db_output=msg,
+                truncated=False,
+                duration_ms=duration_ms,
+            )
+        duration_ms = int((time.monotonic() - started) * 1000)
+        return ToolExecutionResult(
+            ok=True,
+            exit_code=0,
+            llm_output=payload,
+            db_output=payload,
+            truncated=False,
+            duration_ms=duration_ms,
+        )
+
+    async def _execute_mini_app_tool(
+        self, tool_name: str, args: dict[str, Any]
+    ) -> ToolExecutionResult:
+        started = time.monotonic()
+        if self._mini_apps is None:
+            msg = "Error: Mini-Apps service is unavailable."
+            return ToolExecutionResult(
+                ok=False, exit_code=1, llm_output=msg, db_output=msg, truncated=False, duration_ms=0
+            )
+        try:
+            if tool_name == "mini_app_list":
+                listed = await self._mini_apps.list_all()
+                payload = json.dumps(
+                    [item.model_dump(mode="json") for item in listed.apps], indent=2
+                )
+            elif tool_name == "mini_app_get":
+                record = await self._mini_apps.get(str(args.get("app_id", "")))
+                include_html = bool(args.get("include_html", True))
+                data = record.model_dump(mode="json", exclude={"html"})
+                ordered: dict[str, Any] = {
+                    "id": data["id"],
+                    "title": data["title"],
+                    "version": data["version"],
+                    "pinned": data["pinned"],
+                    "state": data["state"],
+                }
+                if include_html:
+                    ordered["html"] = record.html
+                payload = json.dumps(ordered, indent=2)
+            elif tool_name == "mini_app_create":
+                record = await self._mini_apps.create(
+                    title=str(args.get("title", "")),
+                    html=str(args.get("html", "")),
+                    description=str(args.get("description", "")),
+                    icon=str(args.get("icon", "sparkles")),
+                    state=args.get("initial_state"),
+                    pinned=bool(args.get("pinned", False)),
+                )
+                payload = json.dumps(
+                    {
+                        "saved": True,
+                        "html_bytes": len(record.html.encode("utf-8")),
+                        **record.model_dump(mode="json", exclude={"html"}),
+                    },
+                    indent=2,
+                )
+            elif tool_name == "mini_app_update":
+                record = await self._mini_apps.update(
+                    str(args.get("app_id", "")),
+                    title=str(args["title"]) if args.get("title") is not None else None,
+                    description=(
+                        str(args["description"]) if args.get("description") is not None else None
+                    ),
+                    icon=str(args["icon"]) if args.get("icon") is not None else None,
+                    html=str(args["html"]) if args.get("html") is not None else None,
+                    pinned=bool(args["pinned"]) if args.get("pinned") is not None else None,
+                )
+                payload = json.dumps(
+                    {
+                        "saved": True,
+                        "html_bytes": len(record.html.encode("utf-8")),
+                        **record.model_dump(mode="json", exclude={"html"}),
+                    },
+                    indent=2,
+                )
+            elif tool_name == "mini_app_patch_state":
+                record = await self._mini_apps.patch_state(
+                    str(args.get("app_id", "")),
+                    patch=args.get("patch"),
+                    replace_state=args.get("replace_state"),
+                )
+                payload = json.dumps(
+                    {
+                        "saved": True,
+                        "html_bytes": len(record.html.encode("utf-8")),
+                        **record.model_dump(mode="json", exclude={"html"}),
+                    },
+                    indent=2,
+                )
+            elif tool_name == "mini_app_delete":
+                app_id = str(args.get("app_id", ""))
+                await self._mini_apps.delete(app_id)
+                payload = json.dumps({"deleted": True, "id": app_id})
+            else:
+                raise MiniAppValidationError(f"Unknown mini-app tool: {tool_name}")
+        except (MiniAppNotFoundError, MiniAppValidationError, ValueError) as exc:
             duration_ms = int((time.monotonic() - started) * 1000)
             msg = f"Error: {exc}"
             return ToolExecutionResult(
@@ -436,7 +561,9 @@ class BackgroundTaskManager:
             return []
         return self._tool_runner.get_routine_tool_schemas(
             allowed_mcp_servers=running.routine_allowed_mcp_servers,
-            allow_reminders=running.routine_allow_reminders,
+            allow_reminders=(
+                running.routine_allow_reminders or running.routine_allow_alarm_reminders
+            ),
             allow_notification_reply=bool(running.routine_allowed_reply_rules),
         )
 
@@ -602,6 +729,7 @@ class BackgroundTaskManager:
         routine_allowed_commands: Sequence[str] = (),
         routine_allowed_mcp_servers: Sequence[str] = (),
         routine_allow_reminders: bool = False,
+        routine_allow_alarm_reminders: bool = False,
         routine_allowed_reply_rules: Sequence[tuple[str, str | None]] = (),
         routine_reply_cooldown_seconds: int = 300,
         routine_max_replies_per_run: int = 1,
@@ -662,6 +790,7 @@ class BackgroundTaskManager:
             routine_allowed_commands=tuple(routine_allowed_commands),
             routine_allowed_mcp_servers=tuple(routine_allowed_mcp_servers),
             routine_allow_reminders=routine_allow_reminders,
+            routine_allow_alarm_reminders=routine_allow_alarm_reminders,
             routine_allowed_reply_rules=tuple(routine_allowed_reply_rules),
             routine_reply_cooldown_seconds=routine_reply_cooldown_seconds,
             routine_max_replies_per_run=routine_max_replies_per_run,
@@ -1546,6 +1675,11 @@ class BackgroundTaskManager:
                         if running_routine is not None
                         else False
                     ),
+                    allow_alarm_reminders=(
+                        running_routine.routine_allow_alarm_reminders
+                        if running_routine is not None
+                        else False
+                    ),
                     allow_notification_reply=(
                         bool(running_routine.routine_allowed_reply_rules)
                         if running_routine is not None
@@ -1663,9 +1797,9 @@ class BackgroundTaskManager:
                         await self._tool_runner.refresh_autonomy_level()
                     decision = "approve"
                 elif decision == "approve_task":
-                    grant_key = self._tool_runner.turn_grant_key(tc.name, parsed_args)
-                    if grant_key is not None:
-                        browser_context.local_turn_grants.add(grant_key)
+                    grant_keys = self._tool_runner.turn_grant_keys(tc.name, parsed_args)
+                    if grant_keys:
+                        browser_context.local_turn_grants.update(grant_keys)
                     decision = "approve"
                 await self._update_task_snapshot(
                     task_id,
@@ -1777,6 +1911,8 @@ class BackgroundTaskManager:
                 result = await self.execute_read_tool(tc.name, parsed_args)
             elif tc.name in REMINDER_ROUTINE_TOOL_NAMES:
                 result = await self._execute_routine_reminder_tool(tc.name, parsed_args)
+            elif not is_routine and tc.name in MINI_APP_TOOL_NAMES:
+                result = await self._execute_mini_app_tool(tc.name, parsed_args)
             else:
                 was_tainted = browser_context.web_tainted
                 result = await self._tool_runner.execute(
@@ -1920,6 +2056,8 @@ class BackgroundTaskManager:
                     tool_schemas = routine_tool_schemas or []
                 else:
                     tool_schemas = self._tool_runner.get_agent_task_tool_schemas()
+                    if self._mini_apps is not None:
+                        tool_schemas = [*tool_schemas, *mini_app_tool_schemas()]
                 step_text, tool_calls, step_model = await self._agent_llm_step(
                     messages=messages,
                     tools=tool_schemas,

@@ -15,6 +15,7 @@ class NotificationMapperTest {
         tag: String = "tag:1",
         ref: String? = "ref_1",
         urgency: String = "normal",
+        alertMode: String = "notification",
     ) = NotificationPayload(
         source = source,
         title = title,
@@ -25,6 +26,7 @@ class NotificationMapperTest {
         createdAt = "2026-12-26T10:00:00Z",
         ref = ref,
         urgency = urgency,
+        alertMode = alertMode,
     )
 
     @Test
@@ -92,5 +94,26 @@ class NotificationMapperTest {
         assertNotEquals(a1.notificationId, b.notificationId)
         assertNotEquals(NotificationChannels.FOREGROUND_SERVICE_NOTIFICATION_ID, a1.notificationId)
         assertNotEquals(NotificationChannels.FOREGROUND_SERVICE_NOTIFICATION_ID, b.notificationId)
+    }
+
+    @Test
+    fun `alarm reminder notification omits one-tap Done action and offers 5m Snooze only`() {
+        val spec = NotificationMapper.map(
+            payload(
+                source = "reminder",
+                tag = "reminder:rem_alarm_1",
+                ref = "rem_alarm_1",
+                urgency = "urgent",
+                alertMode = "alarm",
+            ),
+        )
+
+        assertEquals(NotificationChannels.CHANNEL_REMINDERS, spec.channelId)
+        assertTrue(spec.highPriority)
+        assertTrue(spec.isAlarm)
+        assertEquals(
+            listOf(NotificationActionSpec.ReminderSnooze(reminderId = "rem_alarm_1", minutes = 5)),
+            spec.actions,
+        )
     }
 }
