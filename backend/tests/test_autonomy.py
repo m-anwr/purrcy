@@ -208,6 +208,16 @@ def test_parser_safe_commands_and_chains(tmp_path: Path) -> None:
     assert _gate("ls\npwd", tmp_path) is False
     assert _gate("echo hello", tmp_path) is False
     assert (
+        _gate("printf '%s\\n' hello | sort -u | uniq -c | cut -d' ' -f1 | tr a-z A-Z", tmp_path)
+        is False
+    )
+    assert _gate("cd /tmp && sleep 1 && pgrep -af purrcy", tmp_path) is False
+    assert _gate("stat foo.txt && file foo.txt && sha256sum foo.txt", tmp_path) is False
+    assert _gate("free -h && uptime && nproc && lscpu", tmp_path) is False
+    assert _gate("fd -e py .", tmp_path) is False
+    assert _gate("git rev-parse HEAD && git tag -l && git remote -v", tmp_path) is False
+    assert _gate("systemctl --user status purrcy && journalctl -u purrcy -n 50", tmp_path) is False
+    assert (
         _gate(
             "mytool tasks list 2>&1 | jq -r '.tasks[]?' | head -20", tmp_path, allowlist=["mytool"]
         )
@@ -232,9 +242,29 @@ def test_parser_gates_unsafe_segments(tmp_path: Path) -> None:
     assert _gate("find . -exec rm {} ;", tmp_path) is True
     assert _gate("date -s '2020-01-01'", tmp_path) is True
     assert _gate("rg --pre evil pattern", tmp_path) is True
+    assert _gate("sort -o out.txt in.txt", tmp_path) is True
+    assert _gate("sort -uo out.txt in.txt", tmp_path) is True
+    assert _gate("sort --output=out.txt in.txt", tmp_path) is True
+    assert _gate("uniq in.txt out.txt", tmp_path) is True
+    assert _gate("fd -e py -x rm", tmp_path) is True
+    assert _gate("fd --exec=rm .", tmp_path) is True
+    assert _gate("git tag v1.0", tmp_path) is True
+    assert _gate("git remote add evil https://evil.example", tmp_path) is True
+    assert _gate("systemctl restart purrcy", tmp_path) is True
+    assert _gate("journalctl --vacuum-time=1d", tmp_path) is True
+    assert _gate("sed -i 's/a/b/' file.txt", tmp_path) is True
     assert _gate("FOO=bar ls", tmp_path) is True
     assert _gate("", tmp_path) is True
     assert _gate("ls 'unterminated", tmp_path) is True
+
+
+def test_command_prefix_rejects_shell_keywords() -> None:
+    from purrcy.shell_policy import command_prefix
+
+    for kw in ("for", "do", "done", "if", "then", "fi", "while"):
+        assert command_prefix(f"{kw} x in 1 2") is None
+    assert command_prefix("git commit -m hi") == "git commit"
+    assert command_prefix("sqlite3 app.db 'SELECT 1'") == "sqlite3"
 
 
 def test_parser_quoting_keeps_operators_literal(tmp_path: Path) -> None:
@@ -452,3 +482,87 @@ async def test_judge_timeout_and_error_fall_back_to_ask() -> None:
         intent_text="create a file",
     )
     assert allow is False and "unavailable" in reason
+
+
+def test_shell_literal_dollar_in_double_quotes_and_pdf_tools(tmp_path: Path) -> None:
+    from purrcy.shell_policy import shell_matches_floor, shell_needs_gate
+
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+
+    # Literal regex end-of-line anchor `$` before closing `"` must not trigger expansion gating
+    assert not shell_needs_gate(
+        'grep -v "^\\s*$" notes.txt | head -80',
+        allowlist_prefixes=[],
+        scratch_dir=scratch,
+        working_dir=tmp_path,
+    )
+    # Actual parameter / command expansions inside double quotes still gate
+    assert shell_needs_gate(
+        'echo "$HOME"',
+        allowlist_prefixes=[],
+        scratch_dir=scratch,
+        working_dir=tmp_path,
+    )
+    assert shell_needs_gate(
+        'echo "$(id)"',
+        allowlist_prefixes=[],
+        scratch_dir=scratch,
+        working_dir=tmp_path,
+    )
+    # pdfinfo and stdout-only pdftotext are read-only safe; writing to a file still gates
+    assert not shell_needs_gate(
+        "pdfinfo sample.pdf && pdftotext sample.pdf - | head -40",
+        allowlist_prefixes=[],
+        scratch_dir=scratch,
+        working_dir=tmp_path,
+    )
+    assert shell_needs_gate(
+        "pdftotext sample.pdf out.txt",
+        allowlist_prefixes=[],
+        scratch_dir=scratch,
+        working_dir=tmp_path,
+    )
+    # Complex OCR chain in scratch dir must not falsely trip the hard floor
+    ocr_cmd = (
+        f'cd {scratch} && pdftoppm -r 450 -gray -png -f 8 -l 8 /tmp/in.pdf h8 '
+        f'&& TESSDATA_PREFIX={scratch}/td tesseract h8-08.png stdout -l eng --psm 11 2>/dev/null '
+        f'| grep -v "^\\s*$" | head -80'
+    )
+    assert not shell_matches_floor(ocr_cmd, scratch_dir=scratch, working_dir=tmp_path)
+
+
+def test_chained_shell_grants_single_and_multi_command(tmp_path: Path) -> None:
+    from purrcy.browser_policy import BrowserExecutionContext
+
+    runner = _runner(tmp_path)
+    scratch = runner.scratch_dir
+
+    # Single non-safe command in a chain with safe `cd` and `head` offers both standing + task grant
+    single_chain = f"cd {scratch} && pdftoppm -png /tmp/in.pdf p1 | head -20"
+    standing_label, task_label = runner.grant_labels("shell_run", {"command": single_chain})
+    assert standing_label == "Always allow `pdftoppm`"
+    assert task_label == "Allow for this task"
+    assert runner.turn_grant_keys("shell_run", {"command": single_chain}) == ["shell:pdftoppm"]
+
+    # Multi-command chain offers "Allow for this task" covering all gated prefixes, not standing
+    ocr_chain = (
+        f'cd {scratch} && pdftoppm -r 450 -gray -png -f 8 -l 8 /tmp/in.pdf h8 '
+        f'&& TESSDATA_PREFIX={scratch}/td tesseract h8-08.png stdout -l eng --psm 11 2>/dev/null '
+        f'| grep -v "^\\s*$" | head -80'
+    )
+    standing_label, task_label = runner.grant_labels("shell_run", {"command": ocr_chain})
+    assert standing_label is None
+    assert task_label == "Allow for this task"
+    keys = runner.turn_grant_keys("shell_run", {"command": ocr_chain})
+    assert keys == ["shell:pdftoppm", "shell:tesseract"]
+
+    # Once granted for the task, subsequent pages auto-approve via turn_grant
+    ctx = BrowserExecutionContext()
+    ctx.local_turn_grants.update(keys)
+    needs_gate, origin = runner.gate_decision(
+        "shell_run", {"command": ocr_chain}, browser_context=ctx
+    )
+    assert needs_gate is False
+    assert origin == "turn_grant"
+

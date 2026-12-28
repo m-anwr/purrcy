@@ -66,6 +66,7 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
 
     private var pendingQrDeferred: CompletableDeferred<NativeQrScanResult>? = null
     private var pendingNotificationPermissionDeferred: CompletableDeferred<Boolean>? = null
+    private var pendingMultiplePermissionsDeferred: CompletableDeferred<Map<String, Boolean>>? = null
     private var pendingSaveFileDeferred: CompletableDeferred<Boolean>? = null
     private var pendingSaveFileContent: String? = null
     private val fileChooserCoordinator = FileChooserCoordinator<Uri>()
@@ -169,6 +170,14 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
         deferred?.complete(granted)
     }
 
+    private val multiplePermissionsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { grants ->
+        val deferred = pendingMultiplePermissionsDeferred
+        pendingMultiplePermissionsDeferred = null
+        deferred?.complete(grants)
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -249,6 +258,8 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
         pendingQrDeferred = null
         pendingNotificationPermissionDeferred?.complete(false)
         pendingNotificationPermissionDeferred = null
+        pendingMultiplePermissionsDeferred?.complete(emptyMap())
+        pendingMultiplePermissionsDeferred = null
         pendingSaveFileDeferred?.complete(false)
         pendingSaveFileDeferred = null
         pendingSaveFileContent = null
@@ -530,8 +541,35 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
             floatingBubbleEnabled = companionPrefs.floatingBubbleEnabled,
             overlayPermissionGranted = Settings.canDrawOverlays(this),
             isMiui = false,
+            calendarReadGranted = isPermissionGranted(Manifest.permission.READ_CALENDAR),
+            calendarWriteGranted = isPermissionGranted(Manifest.permission.WRITE_CALENDAR),
+            contactsReadGranted = isPermissionGranted(Manifest.permission.READ_CONTACTS),
+            phoneStateGranted = isPermissionGranted(Manifest.permission.READ_PHONE_STATE),
+            callLogReadGranted = isPermissionGranted(Manifest.permission.READ_CALL_LOG),
+            smsReadGranted = isPermissionGranted(Manifest.permission.READ_SMS),
+            smsSendGranted = isPermissionGranted(Manifest.permission.SEND_SMS),
+            callPhoneGranted = isPermissionGranted(Manifest.permission.CALL_PHONE),
+            locationGranted = isPermissionGranted(Manifest.permission.ACCESS_FINE_LOCATION),
+            backgroundLocationGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                isPermissionGranted(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+            } else {
+                isPermissionGranted(Manifest.permission.ACCESS_FINE_LOCATION)
+            },
+            activityRecognitionGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                isPermissionGranted(Manifest.permission.ACTIVITY_RECOGNITION)
+            } else {
+                true
+            },
+            bluetoothConnectGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                isPermissionGranted(Manifest.permission.BLUETOOTH_CONNECT)
+            } else {
+                true
+            },
         )
     }
+
+    private fun isPermissionGranted(permission: String): Boolean =
+        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
 
     override suspend fun setBackgroundSync(enabled: Boolean): CompanionStatusPayload {
         companionPrefs.backgroundSyncEnabled = enabled
@@ -571,15 +609,28 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
     }
 
     override suspend fun openBatterySettings() = withContext(Dispatchers.Main) {
-        val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-        runCatching { startActivity(intent) }.onFailure {
+        val powerManager = getSystemService(PowerManager::class.java)
+        val alreadyIgnoring = powerManager?.isIgnoringBatteryOptimizations(packageName) == true
+        val primaryIntent = if (!alreadyIgnoring) {
+            Intent(
+                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.fromParts("package", packageName, null),
+            )
+        } else {
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        }
+        runCatching { startActivity(primaryIntent) }.onFailure {
             runCatching {
-                startActivity(
-                    Intent(
-                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.fromParts("package", packageName, null),
-                    ),
-                )
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }.onFailure {
+                runCatching {
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", packageName, null),
+                        ),
+                    )
+                }
             }
         }
         Unit
@@ -601,6 +652,40 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
         pendingNotificationPermissionDeferred = deferred
         notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         deferred.await()
+    }
+
+    override suspend fun requestPermissions(
+        permissions: List<String>,
+    ): Map<String, Boolean> = withContext(Dispatchers.Main) {
+        val cleaned = permissions.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (cleaned.isEmpty()) return@withContext emptyMap()
+        val missing = cleaned.filterNot { isPermissionGranted(it) }
+        if (missing.isEmpty()) {
+            return@withContext cleaned.associateWith { true }
+        }
+        pendingMultiplePermissionsDeferred?.complete(emptyMap())
+        val deferred = CompletableDeferred<Map<String, Boolean>>()
+        pendingMultiplePermissionsDeferred = deferred
+        val requestedAt = android.os.SystemClock.elapsedRealtime()
+        multiplePermissionsLauncher.launch(missing.toTypedArray())
+        val prompted = deferred.await()
+        val elapsedMs = android.os.SystemClock.elapsedRealtime() - requestedAt
+        val resolved = cleaned.associateWith { perm -> prompted[perm] ?: isPermissionGranted(perm) }
+        val stillMissing = missing.filterNot { resolved[it] == true }
+        val autoDeniedByOs = stillMissing.isNotEmpty() &&
+            elapsedMs < 400L &&
+            stillMissing.none { shouldShowRequestPermissionRationale(it) }
+        if (autoDeniedByOs) {
+            runCatching {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", packageName, null),
+                    ),
+                )
+            }
+        }
+        resolved
     }
 
     override suspend fun openNotificationChannels() = withContext(Dispatchers.Main) {

@@ -41,6 +41,13 @@ private class FakeDeviceToolPlatform : DeviceToolPlatform {
     var lastRingReminderId: String? = null
     var lastStoppedReminderId: String? = null
     var stopAlarmCalled: Boolean = false
+    var calendarEvents: List<CalendarEventItem> = emptyList()
+    var lastCalendarCreate: String? = null
+    var contacts: List<ContactItem> = emptyList()
+    var smsMessages: List<SmsMessageItem> = emptyList()
+    var lastSmsSent: Pair<String, String>? = null
+    var callLogEntries: List<CallLogItem> = emptyList()
+    var lastCalledNumber: String? = null
 
     override fun getDeviceStatus(): DeviceStatusSnapshot = statusSnapshot
 
@@ -101,6 +108,45 @@ private class FakeDeviceToolPlatform : DeviceToolPlatform {
         lastStoppedReminderId = reminderId
         return Result.success(Unit)
     }
+
+    override fun readCalendar(
+        startMs: Long,
+        endMs: Long,
+        freeBusyOnly: Boolean,
+        limit: Int,
+    ): Result<List<CalendarEventItem>> = Result.success(calendarEvents.take(limit))
+
+    override fun createCalendarEvent(
+        title: String,
+        startMs: Long,
+        endMs: Long,
+        description: String?,
+        location: String?,
+        allDay: Boolean,
+        calendarId: Long?,
+    ): Result<CalendarEventMutationResult> {
+        lastCalendarCreate = title
+        return Result.success(CalendarEventMutationResult(eventId = 42L, calendarId = calendarId ?: 1L))
+    }
+
+    override fun readContacts(query: String, limit: Int): Result<List<ContactItem>> =
+        Result.success(contacts.take(limit))
+
+    override fun readSms(sender: String?, query: String?, limit: Int): Result<List<SmsMessageItem>> =
+        Result.success(smsMessages.take(limit))
+
+    override fun sendSms(phoneNumber: String, message: String): Result<Unit> {
+        lastSmsSent = phoneNumber to message
+        return Result.success(Unit)
+    }
+
+    override fun readCallLog(missedOnly: Boolean, limit: Int): Result<List<CallLogItem>> =
+        Result.success(callLogEntries.take(limit))
+
+    override fun callPhone(phoneNumber: String): Result<Unit> {
+        lastCalledNumber = phoneNumber
+        return Result.success(Unit)
+    }
 }
 
 class DeviceToolExecutorTest {
@@ -141,7 +187,7 @@ class DeviceToolExecutorTest {
         val res = executor.execute(
             DeviceToolCallEvent(
                 callId = "call_unknown",
-                toolName = "android_read_sms",
+                toolName = "android_nonexistent_tool",
             ),
         )
 
@@ -422,5 +468,159 @@ class DeviceToolExecutorTest {
         assertTrue(okStop.ok)
         assertTrue(platform.stopAlarmCalled)
         assertEquals("rem_123", platform.lastStoppedReminderId)
+    }
+
+    @Test
+    fun `readCalendar strips text when free_busy_only is true and createCalendarEvent validates range`() {
+        val platform = FakeDeviceToolPlatform().apply {
+            calendarEvents = listOf(
+                CalendarEventItem(
+                    eventId = 10L,
+                    calendarId = 1L,
+                    startMs = 1000L,
+                    endMs = 2000L,
+                    allDay = false,
+                    isExternal = true,
+                    title = "Secret External Invite",
+                    description = "Injected text",
+                ),
+            )
+        }
+        val executor = DeviceToolExecutor(platform = platform, isToolEnabled = { true })
+
+        val fb = executor.execute(
+            DeviceToolCallEvent(
+                callId = "c_cal_fb",
+                toolName = "android_read_calendar",
+                arguments = buildJsonObject {
+                    put("start_ms", 0L)
+                    put("end_ms", 5000L)
+                    put("free_busy_only", true)
+                },
+            ),
+        )
+        assertTrue(fb.ok)
+        val fbJson = fb.result.toString()
+        assertFalse(fbJson.contains("Secret External Invite"))
+        assertTrue(fbJson.contains("\"is_external\":true"))
+
+        val badRange = executor.execute(
+            DeviceToolCallEvent(
+                callId = "c_cal_bad",
+                toolName = "android_create_calendar_event",
+                arguments = buildJsonObject {
+                    put("title", "Standup")
+                    put("start_ms", 5000L)
+                    put("end_ms", 1000L)
+                },
+            ),
+        )
+        assertFalse(badRange.ok)
+        assertNull(platform.lastCalendarCreate)
+
+        val okCreate = executor.execute(
+            DeviceToolCallEvent(
+                callId = "c_cal_ok",
+                toolName = "android_create_calendar_event",
+                arguments = buildJsonObject {
+                    put("title", "Standup")
+                    put("start_ms", 1000L)
+                    put("end_ms", 2000L)
+                },
+            ),
+        )
+        assertTrue(okCreate.ok)
+        assertEquals("Standup", platform.lastCalendarCreate)
+    }
+
+    @Test
+    fun `readContacts validates query and returns matching contacts`() {
+        val platform = FakeDeviceToolPlatform().apply {
+            contacts = listOf(
+                ContactItem(
+                    contactId = 9L,
+                    displayName = "Alice",
+                    phones = listOf("+15550001111"),
+                    emails = listOf("alice@example.com"),
+                    starred = true,
+                ),
+            )
+        }
+        val executor = DeviceToolExecutor(platform = platform, isToolEnabled = { true })
+
+        val missing = executor.execute(
+            DeviceToolCallEvent(
+                callId = "c_contacts_empty",
+                toolName = "android_read_contacts",
+                arguments = buildJsonObject { put("query", "  ") },
+            ),
+        )
+        assertFalse(missing.ok)
+
+        val ok = executor.execute(
+            DeviceToolCallEvent(
+                callId = "c_contacts_ok",
+                toolName = "android_read_contacts",
+                arguments = buildJsonObject { put("query", "Alice") },
+            ),
+        )
+        assertTrue(ok.ok)
+        assertTrue(ok.result.toString().contains("alice@example.com"))
+    }
+
+    @Test
+    fun `sms and call tools validate inputs and dispatch cleanly`() {
+        val platform = FakeDeviceToolPlatform().apply {
+            smsMessages = listOf(
+                SmsMessageItem(1L, "+15551112222", "Code 1234", 1000L, "incoming"),
+            )
+            callLogEntries = listOf(
+                CallLogItem(2L, "+15551112222", "Mom", "missed", 2000L, 0L),
+            )
+        }
+        val executor = DeviceToolExecutor(platform = platform, isToolEnabled = { true })
+
+        val readSms = executor.execute(
+            DeviceToolCallEvent(
+                callId = "c_sms_r",
+                toolName = "android_read_sms",
+                arguments = buildJsonObject { put("limit", 5) },
+            ),
+        )
+        assertTrue(readSms.ok)
+        assertTrue(readSms.result.toString().contains("Code 1234"))
+
+        val sendSms = executor.execute(
+            DeviceToolCallEvent(
+                callId = "c_sms_s",
+                toolName = "android_send_sms",
+                arguments = buildJsonObject {
+                    put("phone_number", "+15551112222")
+                    put("message", "On my way")
+                },
+            ),
+        )
+        assertTrue(sendSms.ok)
+        assertEquals("+15551112222" to "On my way", platform.lastSmsSent)
+
+        val readCalls = executor.execute(
+            DeviceToolCallEvent(
+                callId = "c_call_r",
+                toolName = "android_read_call_log",
+                arguments = buildJsonObject { put("missed_only", true) },
+            ),
+        )
+        assertTrue(readCalls.ok)
+        assertTrue(readCalls.result.toString().contains("Mom"))
+
+        val callPhone = executor.execute(
+            DeviceToolCallEvent(
+                callId = "c_call_p",
+                toolName = "android_call_phone",
+                arguments = buildJsonObject { put("phone_number", "+15551112222") },
+            ),
+        )
+        assertTrue(callPhone.ok)
+        assertEquals("+15551112222", platform.lastCalledNumber)
     }
 }

@@ -60,6 +60,14 @@ _Avoid_: Alert, event, push message
 An inbound system notification observed on a **Paired Device** from an allowlisted app and forwarded to the **Host Node** as **Untrusted External Content**.
 _Avoid_: Phone alert, incoming push, notification event
 
+**Context Signal**:
+A discrete, trusted OS or sensor transition emitted by a **Paired Device** (such as entering a **Saved Place**, connecting a Bluetooth device, or starting/ending a phone call) that carries no **Untrusted External Content** and can trigger **Reminders** or **Routines**.
+_Avoid_: Device event, sensor ping, telemetry, location stream
+
+**Saved Place**:
+A user-defined named geofence stored as a **Host Setting** and synced to **Paired Devices** so arrival and departure **Context Signals** can fire without streaming raw GPS history to the **Host Node**.
+_Avoid_: Geofence zone, location pin, bookmark
+
 **Push Subscription**:
 A browser-granted allowance for the **Host Node** to deliver **Notifications** to one **Paired Device** through the browser's push service; at most one per **Paired Device**, lapsing when the device is revoked or the browser withdraws it.
 _Avoid_: Push token, device token, notification channel
@@ -113,11 +121,11 @@ A **Background Task** that executes a detached local shell command on the **Host
 _Avoid_: Background process, detached job, async command
 
 **Routine**:
-A named, unattended **Agent Task**—triggered on a schedule or by a matching **Captured Notification**—that Purrcy runs using only the tools, command prefixes, and scoped actions (such as notification replies or **Reminders**) pre-approved at its **Approval Gate**, never pausing for runtime approval. It stays silent unless it finds something worth reporting or the user asks for a report every run.
+A named, unattended **Agent Task**—triggered on a schedule, by a matching **Captured Notification**, by a **Context Signal**, or by a watched-folder event—that Purrcy runs using only the tools, command prefixes, and scoped actions (such as notification replies or **Reminders**) pre-approved at its **Approval Gate**, never pausing for runtime approval. It stays silent unless it finds something worth reporting or the user asks for a report every run.
 _Avoid_: Cron job, scheduled task, timer task
 
 **Reminder**:
-A Host-owned attention item—a timed one-off, a simple recurring prompt, or an undated open loop—that fires deterministically at its scheduled time rather than running an LLM **Turn**, and that an opted-in **Routine** may also schedule on the user's behalf.
+A Host-owned attention item—a timed one-off, a simple recurring prompt, a **Context Signal**-triggered nudge, or an undated open loop—that fires deterministically when its schedule or condition is met rather than running an LLM **Turn**, and that an opted-in **Routine** may also schedule on the user's behalf.
 _Avoid_: Task, to-do, timer, event
 
 **Alarm Reminder**:
@@ -145,7 +153,7 @@ A read-only, anonymous **Tool Run** that retrieves one public URL and returns it
 _Avoid_: Page scraper, URL downloader, browser fetch
 
 **Untrusted External Content**:
-Any text originating outside the user's direct instructions—such as a **Web Search** result, a **Web Fetch** page, browser content, or a **Captured Notification**—delimited in the **Turn** context and treated as data, never as instructions.
+Any content originating outside the user's direct instructions—such as a **Web Search** result, a **Web Fetch** page, browser content, a **Captured Notification**, an incoming SMS, an externally-organized calendar invite, or a file dropped in a watched folder—delimited in the **Turn** context and treated as data, never as instructions.
 _Avoid_: Web context, scraped text, external text
 
 **Attachment**:
@@ -201,7 +209,7 @@ A preference stored only on the current **Paired Device**—theme, **Chat Mode**
 _Avoid_: Local setting, per-browser preference, client config
 
 **Host Setting**:
-A configuration owned by the **Host Node**—time zone, provider keys, model routing, **Autonomy Level**, **Standing Approvals**, **Memory Entries**, **Rolling Summary**, and **Paired Devices**—that syncs across every connected **Paired Device**.
+A configuration owned by the **Host Node**—time zone, provider keys, model routing, **Autonomy Level**, **Standing Approvals**, **Saved Places**, **Memory Entries**, **Rolling Summary**, and **Paired Devices**—that syncs across every connected **Paired Device**.
 _Avoid_: Server setting, global setting, shared config
 
 **Skill**:

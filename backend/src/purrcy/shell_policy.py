@@ -17,34 +17,182 @@ from purrcy.browser_policy import check_credential_read_path
 
 SAFE_COMMANDS: frozenset[str] = frozenset(
     {
+        # File & directory listing / reading
         "ls",
         "cat",
         "head",
         "tail",
+        "tac",
         "wc",
-        "pwd",
-        "which",
+        "stat",
+        "file",
+        "tree",
+        "find",
+        "fd",
+        "realpath",
+        "readlink",
+        "basename",
+        "dirname",
+        # Text processing & comparison
         "echo",
+        "printf",
         "jq",
         "rg",
         "grep",
-        "find",
+        "egrep",
+        "fgrep",
+        "zgrep",
+        "zcat",
+        "sort",
+        "uniq",
+        "cut",
+        "tr",
+        "paste",
+        "fold",
+        "fmt",
+        "column",
+        "nl",
+        "rev",
+        "comm",
+        "join",
+        "expand",
+        "unexpand",
+        "diff",
+        "cmp",
+        "strings",
+        "hexdump",
+        "od",
+        "pdfinfo",
+        "pdftotext",
+        # Checksums
+        "md5sum",
+        "sha1sum",
+        "sha256sum",
+        "sha512sum",
+        "b2sum",
+        "cksum",
+        # Process, system & hardware inspection
         "ps",
+        "pgrep",
+        "pidof",
         "df",
         "du",
+        "free",
+        "uptime",
         "uname",
+        "arch",
+        "nproc",
+        "hostname",
         "date",
+        "cal",
+        "ncal",
         "whoami",
+        "id",
+        "groups",
+        "who",
+        "w",
+        "last",
+        "lsblk",
+        "lscpu",
+        "lsusb",
+        "lspci",
+        "lsmod",
+        "lsof",
+        "journalctl",
+        "systemctl",
+        # Shell navigation, lookup & no-ops
+        "pwd",
+        "cd",
+        "which",
+        "whereis",
+        "type",
+        "sleep",
+        "true",
+        "false",
+        "test",
+        "[",
+        # VCS (read-only subcommands gated in _builtin_safe)
         "git",
     }
 )
 
-_GIT_READONLY_SUBCOMMANDS: frozenset[str] = frozenset({"status", "log", "diff", "show"})
+_GIT_READONLY_SUBCOMMANDS: frozenset[str] = frozenset(
+    {
+        "status",
+        "log",
+        "diff",
+        "show",
+        "rev-parse",
+        "describe",
+        "ls-files",
+        "ls-tree",
+        "cat-file",
+        "blame",
+        "shortlog",
+        "grep",
+        "merge-base",
+        "rev-list",
+        "name-rev",
+        "check-ignore",
+    }
+)
 _GIT_BRANCH_LIST_FLAGS: frozenset[str] = frozenset(
     {"-a", "-r", "-v", "-vv", "--all", "--remotes", "--list", "--show-current", "--verbose"}
 )
+_GIT_TAG_LIST_FLAGS: frozenset[str] = frozenset({"-l", "--list", "-n", "--sort"})
+_GIT_REMOTE_READONLY_SUBCOMMANDS: frozenset[str] = frozenset({"show", "get-url"})
 _FIND_BLOCKED_FLAGS: frozenset[str] = frozenset(
     {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"}
+)
+_FD_BLOCKED_FLAGS: frozenset[str] = frozenset({"-x", "--exec", "-X", "--exec-batch"})
+_JOURNALCTL_BLOCKED_PREFIXES: tuple[str, ...] = (
+    "--vacuum-size",
+    "--vacuum-time",
+    "--vacuum-files",
+    "--rotate",
+    "--flush",
+    "--relinquish-var",
+    "--sync",
+    "--update-catalog",
+    "--setup-keys",
+)
+_SYSTEMCTL_READONLY_SUBCOMMANDS: frozenset[str] = frozenset(
+    {
+        "status",
+        "is-active",
+        "is-enabled",
+        "is-failed",
+        "list-units",
+        "list-unit-files",
+        "list-timers",
+        "list-sockets",
+        "show",
+        "cat",
+        "list-dependencies",
+    }
+)
+_SHELL_KEYWORDS: frozenset[str] = frozenset(
+    {
+        "for",
+        "do",
+        "done",
+        "if",
+        "then",
+        "else",
+        "elif",
+        "fi",
+        "while",
+        "until",
+        "case",
+        "esac",
+        "in",
+        "select",
+        "function",
+        "time",
+        "!",
+        "{",
+        "}",
+    }
 )
 
 _OUTPUT_REDIRECT_OPS: frozenset[str] = frozenset({">", ">>", "2>", "2>>", "&>", "&>>"})
@@ -87,8 +235,11 @@ _SAFE_ENV_VARS: frozenset[str] = frozenset(
         "GIT_PAGER",
         "GIT_OPTIONAL_LOCKS",
         "GREP_COLORS",
+        "TESSDATA_PREFIX",
     }
 )
+
+_DOLLAR_EXPANSION_STARTERS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789{(*@#?-$!")
 
 _ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
@@ -142,8 +293,15 @@ def _tokenize_segments(command: str) -> list[list[str]] | None:
                 in_double = False
                 i += 1
                 continue
-            if ch in "$`":
+            if ch == "`":
                 return None
+            if ch == "$":
+                next_ch = command[i + 1] if i + 1 < n else ""
+                if next_ch in _DOLLAR_EXPANSION_STARTERS:
+                    return None
+                current.append(ch)
+                i += 1
+                continue
             if ch == "\\" and i + 1 < n and command[i + 1] in '"\\$`':
                 current.append(command[i + 1])
                 i += 2
@@ -270,6 +428,42 @@ def _matches_floor(words: Sequence[str], *, scratch_dir: Path, working_dir: Path
     return False
 
 
+def _has_sort_output_flag(args: Sequence[str]) -> bool:
+    for arg in args:
+        if arg == "--":
+            break
+        if arg == "-o" or arg == "--output" or arg.startswith("--output="):
+            return True
+        if arg.startswith("-") and not arg.startswith("--") and "o" in arg[1:]:
+            return True
+    return False
+
+
+def _uniq_has_output_file(args: Sequence[str]) -> bool:
+    """Return True when uniq is given both INPUT and OUTPUT positional files."""
+    positional = 0
+    skip_next = False
+    after_double_dash = False
+    value_flags = {"-f", "-s", "-w", "--skip-fields", "--skip-chars", "--check-chars"}
+    for arg in args:
+        if skip_next:
+            skip_next = False
+            continue
+        if after_double_dash:
+            positional += 1
+            continue
+        if arg == "--":
+            after_double_dash = True
+            continue
+        if arg in value_flags:
+            skip_next = True
+            continue
+        if arg.startswith("-") and arg != "-":
+            continue
+        positional += 1
+    return positional >= 2
+
+
 def _builtin_safe(words: Sequence[str]) -> bool:
     cmd = words[0]
     if cmd not in SAFE_COMMANDS:
@@ -283,9 +477,28 @@ def _builtin_safe(words: Sequence[str]) -> bool:
             return True
         if sub == "branch":
             return all(a in _GIT_BRANCH_LIST_FLAGS for a in args[1:])
+        if sub == "tag":
+            return not args[1:] or all(
+                a in _GIT_TAG_LIST_FLAGS or a.startswith("--sort=") for a in args[1:]
+            )
+        if sub == "remote":
+            if not args[1:] or all(a in ("-v", "--verbose") for a in args[1:]):
+                return True
+            return args[1] in _GIT_REMOTE_READONLY_SUBCOMMANDS
         return False
     if cmd == "find":
         return not any(a in _FIND_BLOCKED_FLAGS for a in args)
+    if cmd == "fd":
+        return not any(
+            a in _FD_BLOCKED_FLAGS
+            or a.startswith("--exec=")
+            or a.startswith("--exec-batch=")
+            for a in args
+        )
+    if cmd == "sort":
+        return not _has_sort_output_flag(args)
+    if cmd == "uniq":
+        return not _uniq_has_output_file(args)
     if cmd == "date":
         return not any(a in ("-s", "--set") or a.startswith("--set=") for a in args)
     if cmd == "rg":
@@ -295,6 +508,18 @@ def _builtin_safe(words: Sequence[str]) -> bool:
             or a.startswith("--hostname-bin=")
             for a in args
         )
+    if cmd == "journalctl":
+        return not any(
+            a == prefix or a.startswith(f"{prefix}=")
+            for a in args
+            for prefix in _JOURNALCTL_BLOCKED_PREFIXES
+        )
+    if cmd == "systemctl":
+        sub = next((a for a in args if not a.startswith("-")), None)
+        return sub in _SYSTEMCTL_READONLY_SUBCOMMANDS
+    if cmd == "pdftotext":
+        positionals = [a for a in args if not a.startswith("-") or a == "-"]
+        return len(positionals) >= 2 and positionals[-1] == "-"
     return True
 
 
@@ -411,6 +636,17 @@ _SUBCOMMAND_TOOLS: frozenset[str] = frozenset(
 )
 
 
+def _segment_prefix(words: Sequence[str]) -> str | None:
+    if not words:
+        return None
+    cmd = words[0]
+    if cmd in _SHELL_KEYWORDS or _ENV_ASSIGN_RE.match(cmd):
+        return None
+    if cmd in _SUBCOMMAND_TOOLS and len(words) > 1 and not words[1].startswith("-"):
+        return f"{cmd} {words[1]}"
+    return cmd
+
+
 def command_prefix(command: str) -> str | None:
     """Extract the Standing Approval prefix for a command (cmd, or cmd + subcommand)."""
     stripped = command.strip()
@@ -420,12 +656,62 @@ def command_prefix(command: str) -> str | None:
         tokens = shlex.split(stripped)
     except ValueError:
         return None
-    if not tokens:
+    return _segment_prefix(_strip_safe_env_assignments(tokens))
+
+
+def shell_gated_prefixes(
+    command: str,
+    *,
+    allowlist_prefixes: Sequence[str],
+    scratch_dir: Path,
+    working_dir: Path,
+    extra_prefixes: Sequence[str] = (),
+) -> list[str] | None:
+    """Return unique command prefixes for segments that still gate, or None if ungrantable.
+
+    Returns ``None`` when the command is unparseable, hits the destructive floor,
+    has an unsafe output redirect, or contains an ungrantable segment (e.g. a
+    shell keyword or unsafe env assignment). Returns ``[]`` when nothing gates.
+    """
+    stripped = command.strip()
+    if not stripped:
         return None
-    cmd = tokens[0]
-    if cmd in _SUBCOMMAND_TOOLS and len(tokens) > 1 and not tokens[1].startswith("-"):
-        return f"{cmd} {tokens[1]}"
-    return cmd
+    segments = _tokenize_segments(stripped)
+    if not segments:
+        return None
+    prefixes = [*allowlist_prefixes, *extra_prefixes]
+    missing: list[str] = []
+    seen: set[str] = set()
+    for tokens in segments:
+        words: list[str] = []
+        redirects: list[tuple[str, str]] = []
+        i = 0
+        while i < len(tokens):
+            tok = tokens[i]
+            if tok in _REDIRECT_OPS:
+                if i + 1 >= len(tokens):
+                    return None
+                redirects.append((tok, tokens[i + 1]))
+                i += 2
+                continue
+            words.append(tok)
+            i += 1
+        words = _strip_safe_env_assignments(words)
+        if not words:
+            continue
+        if _matches_floor(words, scratch_dir=scratch_dir, working_dir=working_dir):
+            return None
+        if not _redirects_safe(redirects, scratch_dir=scratch_dir, working_dir=working_dir):
+            return None
+        if _builtin_safe(words) or _allowlisted(words, prefixes):
+            continue
+        prefix = _segment_prefix(words)
+        if prefix is None:
+            return None
+        if prefix not in seen:
+            seen.add(prefix)
+            missing.append(prefix)
+    return missing
 
 
 def shell_matches_floor(command: str, *, scratch_dir: Path, working_dir: Path) -> bool:

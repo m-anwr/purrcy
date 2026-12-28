@@ -99,6 +99,10 @@ class CompanionPreferences(context: Context) {
 
         val OPT_IN_DEVICE_TOOLS: Set<String> = setOf(
             "android_reply_notification",
+            "android_create_calendar_event",
+            "android_update_calendar_event",
+            "android_send_sms",
+            "android_call_phone",
         )
 
         val DEFAULT_DEVICE_TOOLS: List<String> = listOf(
@@ -112,6 +116,15 @@ class CompanionPreferences(context: Context) {
             "android_set_dnd",
             "android_ring_alarm",
             "android_stop_alarm",
+            "android_read_calendar",
+            "android_create_calendar_event",
+            "android_update_calendar_event",
+            "android_read_contacts",
+            "android_read_sms",
+            "android_send_sms",
+            "android_read_call_log",
+            "android_call_phone",
+            "android_get_location",
         )
     }
 }

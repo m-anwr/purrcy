@@ -4,12 +4,15 @@ import ai.purrcy.companion.alarm.AlarmRingerService
 import ai.purrcy.companion.settings.CompanionPreferences
 import ai.purrcy.companion.wire.DeviceToolCallEvent
 import ai.purrcy.companion.wire.DeviceToolResultEvent
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.net.URI
 
@@ -45,6 +48,15 @@ class DeviceToolExecutor(
                 "android_set_dnd" -> handleSetDnd(call.callId, call.arguments)
                 "android_ring_alarm" -> handleRingAlarm(call.callId, call.arguments)
                 "android_stop_alarm" -> handleStopAlarm(call.callId, call.arguments)
+                "android_read_calendar" -> handleReadCalendar(call.callId, call.arguments)
+                "android_create_calendar_event" -> handleCreateCalendarEvent(call.callId, call.arguments)
+                "android_update_calendar_event" -> handleUpdateCalendarEvent(call.callId, call.arguments)
+                "android_read_contacts" -> handleReadContacts(call.callId, call.arguments)
+                "android_read_sms" -> handleReadSms(call.callId, call.arguments)
+                "android_send_sms" -> handleSendSms(call.callId, call.arguments)
+                "android_read_call_log" -> handleReadCallLog(call.callId, call.arguments)
+                "android_call_phone" -> handleCallPhone(call.callId, call.arguments)
+                "android_get_location" -> handleGetLocation(call.callId)
                 else -> errorResult(call.callId, "Unknown or unsupported Device Tool: '$toolName'.")
             }
         } catch (e: Exception) {
@@ -227,6 +239,281 @@ class DeviceToolExecutor(
         }
     }
 
+    private fun handleReadCalendar(callId: String, args: JsonObject): DeviceToolResultEvent {
+        val startMs = args.longArg("start_ms")
+            ?: return errorResult(callId, "Missing or invalid 'start_ms' integer.")
+        val endMs = args.longArg("end_ms")
+            ?: return errorResult(callId, "Missing or invalid 'end_ms' integer.")
+        if (endMs <= startMs) {
+            return errorResult(callId, "Invalid time range: 'end_ms' must be greater than 'start_ms'.")
+        }
+        val freeBusyOnly = args.boolArg("free_busy_only") ?: false
+        val limit = (args.intArg("limit") ?: 50).coerceIn(1, 100)
+        return platform.readCalendar(startMs, endMs, freeBusyOnly, limit).fold(
+            onSuccess = { events ->
+                val payload = buildJsonObject {
+                    put("free_busy_only", freeBusyOnly)
+                    put("count", events.size)
+                    put(
+                        "events",
+                        buildJsonArray {
+                            for (ev in events) {
+                                add(
+                                    buildJsonObject {
+                                        put("event_id", ev.eventId)
+                                        put("calendar_id", ev.calendarId)
+                                        put("start_ms", ev.startMs)
+                                        put("end_ms", ev.endMs)
+                                        put("all_day", ev.allDay)
+                                        put("is_external", ev.isExternal)
+                                        if (!freeBusyOnly) {
+                                            if (ev.title != null) put("title", ev.title)
+                                            if (ev.description != null) put("description", ev.description)
+                                            if (ev.location != null) put("location", ev.location)
+                                            if (ev.organizer != null) put("organizer", ev.organizer)
+                                        }
+                                    },
+                                )
+                            }
+                        },
+                    )
+                }
+                DeviceToolResultEvent(callId = callId, ok = true, result = payload)
+            },
+            onFailure = { err -> errorResult(callId, err.message ?: "Failed to read calendar.") },
+        )
+    }
+
+    private fun handleCreateCalendarEvent(callId: String, args: JsonObject): DeviceToolResultEvent {
+        val title = args.stringArg("title")?.trim().orEmpty()
+        if (title.isEmpty()) {
+            return errorResult(callId, "Missing required 'title' argument.")
+        }
+        val startMs = args.longArg("start_ms")
+            ?: return errorResult(callId, "Missing or invalid 'start_ms' integer.")
+        val endMs = args.longArg("end_ms")
+            ?: return errorResult(callId, "Missing or invalid 'end_ms' integer.")
+        if (endMs <= startMs) {
+            return errorResult(callId, "Invalid time range: 'end_ms' must be greater than 'start_ms'.")
+        }
+        val description = args.stringArg("description")?.trim()?.takeIf { it.isNotEmpty() }
+        val location = args.stringArg("location")?.trim()?.takeIf { it.isNotEmpty() }
+        val allDay = args.boolArg("all_day") ?: false
+        val calendarId = args.longArg("calendar_id")
+        return platform.createCalendarEvent(
+            title = title,
+            startMs = startMs,
+            endMs = endMs,
+            description = description,
+            location = location,
+            allDay = allDay,
+            calendarId = calendarId,
+        ).fold(
+            onSuccess = { res ->
+                DeviceToolResultEvent(
+                    callId = callId,
+                    ok = true,
+                    result = buildJsonObject {
+                        put("created", true)
+                        put("event_id", res.eventId)
+                        if (res.calendarId != null) put("calendar_id", res.calendarId)
+                    },
+                )
+            },
+            onFailure = { err ->
+                errorResult(callId, err.message ?: "Failed to create calendar event.")
+            },
+        )
+    }
+
+    private fun handleUpdateCalendarEvent(callId: String, args: JsonObject): DeviceToolResultEvent {
+        val eventId = args.longArg("event_id")
+            ?: return errorResult(callId, "Missing or invalid 'event_id' integer.")
+        val title = args.stringArg("title")?.trim()?.takeIf { it.isNotEmpty() }
+        val startMs = args.longArg("start_ms")
+        val endMs = args.longArg("end_ms")
+        if (startMs != null && endMs != null && endMs <= startMs) {
+            return errorResult(callId, "Invalid time range: 'end_ms' must be greater than 'start_ms'.")
+        }
+        val description = args.stringArg("description")?.trim()
+        val location = args.stringArg("location")?.trim()
+        val allDay = args.boolArg("all_day")
+        return platform.updateCalendarEvent(
+            eventId = eventId,
+            title = title,
+            startMs = startMs,
+            endMs = endMs,
+            description = description,
+            location = location,
+            allDay = allDay,
+        ).fold(
+            onSuccess = { res ->
+                DeviceToolResultEvent(
+                    callId = callId,
+                    ok = true,
+                    result = buildJsonObject {
+                        put("updated", true)
+                        put("event_id", res.eventId)
+                    },
+                )
+            },
+            onFailure = { err ->
+                errorResult(callId, err.message ?: "Failed to update calendar event.")
+            },
+        )
+    }
+
+    private fun handleReadContacts(callId: String, args: JsonObject): DeviceToolResultEvent {
+        val query = args.stringArg("query")?.trim().orEmpty()
+        if (query.isEmpty()) {
+            return errorResult(callId, "Missing required 'query' argument.")
+        }
+        val limit = (args.intArg("limit") ?: 15).coerceIn(1, 50)
+        return platform.readContacts(query, limit).fold(
+            onSuccess = { contacts ->
+                val payload = buildJsonObject {
+                    put("count", contacts.size)
+                    put(
+                        "contacts",
+                        buildJsonArray {
+                            for (c in contacts) {
+                                add(
+                                    buildJsonObject {
+                                        put("contact_id", c.contactId)
+                                        put("display_name", c.displayName)
+                                        put("starred", c.starred)
+                                        put(
+                                            "phones",
+                                            buildJsonArray { c.phones.forEach { add(JsonPrimitive(it)) } },
+                                        )
+                                        put(
+                                            "emails",
+                                            buildJsonArray { c.emails.forEach { add(JsonPrimitive(it)) } },
+                                        )
+                                    },
+                                )
+                            }
+                        },
+                    )
+                }
+                DeviceToolResultEvent(callId = callId, ok = true, result = payload)
+            },
+            onFailure = { err -> errorResult(callId, err.message ?: "Failed to read contacts.") },
+        )
+    }
+
+    private fun handleReadSms(callId: String, args: JsonObject): DeviceToolResultEvent {
+        val sender = args.stringArg("sender")?.trim()?.takeIf { it.isNotEmpty() }
+        val query = args.stringArg("query")?.trim()?.takeIf { it.isNotEmpty() }
+        val limit = (args.intArg("limit") ?: 15).coerceIn(1, 50)
+        return platform.readSms(sender, query, limit).fold(
+            onSuccess = { items ->
+                val payload = buildJsonObject {
+                    put("count", items.size)
+                    put(
+                        "messages",
+                        buildJsonArray {
+                            for (msg in items) {
+                                add(
+                                    buildJsonObject {
+                                        put("message_id", msg.messageId)
+                                        put("address", msg.address)
+                                        put("body", msg.body)
+                                        put("date_ms", msg.dateMs)
+                                        put("direction", msg.direction)
+                                    },
+                                )
+                            }
+                        },
+                    )
+                }
+                DeviceToolResultEvent(callId = callId, ok = true, result = payload)
+            },
+            onFailure = { err -> errorResult(callId, err.message ?: "Failed to read SMS.") },
+        )
+    }
+
+    private fun handleSendSms(callId: String, args: JsonObject): DeviceToolResultEvent {
+        val phoneNumber = args.stringArg("phone_number")?.trim().orEmpty()
+        if (phoneNumber.isEmpty()) {
+            return errorResult(callId, "Missing required 'phone_number' argument.")
+        }
+        val message = args.stringArg("message")?.trim().orEmpty()
+        if (message.isEmpty()) {
+            return errorResult(callId, "Missing required 'message' argument.")
+        }
+        if (message.length > MAX_REPLY_TEXT_CHARS) {
+            return errorResult(
+                callId,
+                "Invalid 'message': must be at most $MAX_REPLY_TEXT_CHARS characters.",
+            )
+        }
+        return platform.sendSms(phoneNumber, message).toToolResult(callId, "Failed to send SMS.") {
+            put("sent", true)
+            put("phone_number", phoneNumber)
+        }
+    }
+
+    private fun handleReadCallLog(callId: String, args: JsonObject): DeviceToolResultEvent {
+        val missedOnly = args.boolArg("missed_only") ?: false
+        val limit = (args.intArg("limit") ?: 20).coerceIn(1, 50)
+        return platform.readCallLog(missedOnly, limit).fold(
+            onSuccess = { calls ->
+                val payload = buildJsonObject {
+                    put("count", calls.size)
+                    put(
+                        "calls",
+                        buildJsonArray {
+                            for (c in calls) {
+                                add(
+                                    buildJsonObject {
+                                        put("call_id", c.callId)
+                                        put("number", c.number)
+                                        if (c.cachedName != null) put("cached_name", c.cachedName)
+                                        put("call_type", c.callType)
+                                        put("date_ms", c.dateMs)
+                                        put("duration_seconds", c.durationSeconds)
+                                    },
+                                )
+                            }
+                        },
+                    )
+                }
+                DeviceToolResultEvent(callId = callId, ok = true, result = payload)
+            },
+            onFailure = { err -> errorResult(callId, err.message ?: "Failed to read call log.") },
+        )
+    }
+
+    private fun handleCallPhone(callId: String, args: JsonObject): DeviceToolResultEvent {
+        val phoneNumber = args.stringArg("phone_number")?.trim().orEmpty()
+        if (phoneNumber.isEmpty()) {
+            return errorResult(callId, "Missing required 'phone_number' argument.")
+        }
+        return platform.callPhone(phoneNumber).toToolResult(callId, "Failed to place phone call.") {
+            put("calling", true)
+            put("phone_number", phoneNumber)
+        }
+    }
+
+    private fun handleGetLocation(callId: String): DeviceToolResultEvent {
+        return platform.getLocation().fold(
+            onSuccess = { fix ->
+                DeviceToolResultEvent(
+                    callId = callId,
+                    ok = true,
+                    result = buildJsonObject {
+                        put("latitude", fix.latitude)
+                        put("longitude", fix.longitude)
+                        put("accuracy_meters", fix.accuracyMeters)
+                        put("timestamp_ms", fix.timestampMs)
+                    },
+                )
+            },
+            onFailure = { err -> errorResult(callId, err.message ?: "Failed to get location.") },
+        )
+    }
+
     private fun Result<Unit>.toToolResult(
         callId: String,
         fallbackError: String,
@@ -256,6 +543,12 @@ class DeviceToolExecutor(
         val prim = this[key] as? JsonPrimitive ?: return null
         if (prim.isString) return null
         return prim.intOrNull
+    }
+
+    private fun JsonObject.longArg(key: String): Long? {
+        val prim = this[key] as? JsonPrimitive ?: return null
+        if (prim.isString) return null
+        return prim.longOrNull
     }
 
     private fun JsonObject.boolArg(key: String): Boolean? {

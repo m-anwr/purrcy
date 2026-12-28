@@ -42,6 +42,12 @@ from purrcy.browser_screenshots import (
     resolve_screenshot_file,
 )
 from purrcy.captured_notifications import CapturedNotificationStore
+from purrcy.saved_places import (
+    SavedPlaceNotFoundError,
+    SavedPlaceService,
+    SavedPlaceValidationError,
+)
+from purrcy.watched_folders import WatchedFolderService
 from purrcy.config import HostConfig, load_config_readonly, load_or_create_config
 from purrcy.contracts import (
     AttachmentItem,
@@ -54,6 +60,13 @@ from purrcy.contracts import (
     BackgroundTaskTraceResponse,
     CapturedNotificationIngestRequest,
     CapturedNotificationIngestResponse,
+    ContextSignalIngestRequest,
+    DeviceEventIngestResponse,
+    DeviceMissedCallEventRequest,
+    DeviceSmsEventRequest,
+    SavedPlaceCreateRequest,
+    SavedPlaceRecord,
+    SavedPlaceUpdateRequest,
     DeviceListResponse,
     DevicePruneResponse,
     DeviceRevokeResponse,
@@ -348,6 +361,8 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             app.state.skill_manager = skill_manager
             captured_notifications = CapturedNotificationStore(db)
             app.state.captured_notifications = captured_notifications
+            saved_places = SavedPlaceService(db)
+            app.state.saved_places = saved_places
             device_tool_dispatcher = DeviceToolDispatcher(db, ws_manager)
             app.state.device_tool_dispatcher = device_tool_dispatcher
             tool_runner = LocalToolRunner(
@@ -553,10 +568,15 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 port=config.server.port,
             )
             await routines.start()
+            watched_folders = WatchedFolderService(routines)
+            app.state.watched_folders = watched_folders
+            await watched_folders.start()
             await reminders.start()
             await turns.notify_background_completion()
             yield
         finally:
+            if getattr(app.state, "watched_folders", None) is not None:
+                await app.state.watched_folders.stop()
             if reminders is not None:
                 await reminders.shutdown()
             if routines is not None:
@@ -780,6 +800,187 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             if routines_svc is not None:
                 await routines_svc.on_notifications_ingested(accepted_records)
         return result
+
+    @app.post(
+        "/api/device/events/sms",
+        response_model=DeviceEventIngestResponse,
+        operation_id="ingestDeviceSmsEvent",
+        tags=["device"],
+    )
+    async def ingest_device_sms_event(
+        body: DeviceSmsEventRequest,
+        request: Request,
+        device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> DeviceEventIngestResponse:
+        routines_svc = getattr(request.app.state, "routines", None)
+        triggered = 0
+        if routines_svc is not None:
+            parsed_at = None
+            if body.received_at:
+                try:
+                    parsed_at = datetime.fromisoformat(body.received_at.replace("Z", "+00:00"))
+                except ValueError:
+                    parsed_at = None
+            triggered = await routines_svc.on_sms_received(
+                device_id=device_id,
+                sender=body.sender,
+                body=body.body,
+                received_at=parsed_at,
+            )
+        return DeviceEventIngestResponse(accepted=True, triggered_routines=triggered)
+
+    @app.post(
+        "/api/device/events/missed-call",
+        response_model=DeviceEventIngestResponse,
+        operation_id="ingestDeviceMissedCallEvent",
+        tags=["device"],
+    )
+    async def ingest_device_missed_call_event(
+        body: DeviceMissedCallEventRequest,
+        request: Request,
+        device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> DeviceEventIngestResponse:
+        routines_svc = getattr(request.app.state, "routines", None)
+        triggered = 0
+        if routines_svc is not None:
+            parsed_at = None
+            if body.occurred_at:
+                try:
+                    parsed_at = datetime.fromisoformat(body.occurred_at.replace("Z", "+00:00"))
+                except ValueError:
+                    parsed_at = None
+            triggered = await routines_svc.on_missed_call(
+                device_id=device_id,
+                number=body.number,
+                caller_name=body.caller_name,
+                occurred_at=parsed_at,
+            )
+        return DeviceEventIngestResponse(accepted=True, triggered_routines=triggered)
+
+    @app.post(
+        "/api/device/events/context-signal",
+        response_model=DeviceEventIngestResponse,
+        operation_id="ingestDeviceContextSignal",
+        tags=["device"],
+    )
+    async def ingest_device_context_signal(
+        body: ContextSignalIngestRequest,
+        request: Request,
+        device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> DeviceEventIngestResponse:
+        parsed_at = None
+        if body.occurred_at:
+            try:
+                parsed_at = datetime.fromisoformat(body.occurred_at.replace("Z", "+00:00"))
+            except ValueError:
+                parsed_at = None
+        triggered_reminders = 0
+        reminders_svc = getattr(request.app.state, "reminders", None)
+        if reminders_svc is not None:
+            fired = await reminders_svc.on_context_signal(
+                signal_type=body.signal_type,
+                target=body.target,
+            )
+            triggered_reminders = len(fired)
+        triggered_routines = 0
+        routines_svc = getattr(request.app.state, "routines", None)
+        if routines_svc is not None:
+            triggered_routines = await routines_svc.on_context_signal(
+                device_id=device_id,
+                signal_type=body.signal_type,
+                target=body.target,
+                occurred_at=parsed_at,
+            )
+        return DeviceEventIngestResponse(
+            accepted=True,
+            triggered_routines=triggered_routines,
+            triggered_reminders=triggered_reminders,
+        )
+
+    @app.get(
+        "/api/saved-places",
+        response_model=list[SavedPlaceRecord],
+        operation_id="listSavedPlaces",
+        tags=["settings"],
+    )
+    async def list_saved_places(
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> list[SavedPlaceRecord]:
+        svc: SavedPlaceService = request.app.state.saved_places
+        return await svc.list_places()
+
+    @app.post(
+        "/api/saved-places",
+        response_model=SavedPlaceRecord,
+        status_code=status.HTTP_201_CREATED,
+        operation_id="createSavedPlace",
+        tags=["settings"],
+    )
+    async def create_saved_place(
+        body: SavedPlaceCreateRequest,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> SavedPlaceRecord:
+        svc: SavedPlaceService = request.app.state.saved_places
+        try:
+            return await svc.create_place(
+                name=body.name,
+                latitude=body.latitude,
+                longitude=body.longitude,
+                radius_meters=body.radius_meters,
+            )
+        except SavedPlaceValidationError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(exc),
+            ) from exc
+
+    @app.patch(
+        "/api/saved-places/{place_id}",
+        response_model=SavedPlaceRecord,
+        operation_id="updateSavedPlace",
+        tags=["settings"],
+    )
+    async def update_saved_place(
+        place_id: str,
+        body: SavedPlaceUpdateRequest,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> SavedPlaceRecord:
+        svc: SavedPlaceService = request.app.state.saved_places
+        try:
+            return await svc.update_place(
+                place_id,
+                name=body.name,
+                latitude=body.latitude,
+                longitude=body.longitude,
+                radius_meters=body.radius_meters,
+            )
+        except SavedPlaceNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        except SavedPlaceValidationError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(exc),
+            ) from exc
+
+    @app.delete(
+        "/api/saved-places/{place_id}",
+        status_code=status.HTTP_204_NO_CONTENT,
+        operation_id="deleteSavedPlace",
+        tags=["settings"],
+    )
+    async def delete_saved_place(
+        place_id: str,
+        request: Request,
+        _device_id: Annotated[str, Depends(require_paired_device)],
+    ) -> None:
+        svc: SavedPlaceService = request.app.state.saved_places
+        try:
+            await svc.delete_place(place_id)
+        except SavedPlaceNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
     @app.get(
         "/api/timeline",
@@ -1670,15 +1871,17 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
         category: Annotated[MemoryCategory | None, Query()] = None,
         include_invalidated: Annotated[bool, Query()] = False,
         limit: Annotated[int, Query(ge=1, le=500)] = 100,
+        offset: Annotated[int, Query(ge=0)] = 0,
     ) -> MemoryListResponse:
         store: Tier2MemoryStore = request.app.state.tier2_store
-        entries = await store.list_entries(
+        entries, total = await store.list_entries(
             query=q,
             category=category,
             include_invalidated=include_invalidated,
             limit=limit,
+            offset=offset,
         )
-        return MemoryListResponse(entries=entries, total=len(entries))
+        return MemoryListResponse(entries=entries, total=total)
 
     @app.get(
         "/api/memories/summary",

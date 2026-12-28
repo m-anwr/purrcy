@@ -58,12 +58,14 @@ from purrcy.mini_apps import MiniAppNotFoundError, MiniAppService, MiniAppValida
 from purrcy.timestamps import format_local_timestamp, stamp_message
 from purrcy.tools import (
     ANDROID_REPLY_NOTIFICATION_TOOL_NAME,
+    ANDROID_RING_ALARM_TOOL_NAME,
     BACKGROUND_SPAWN_TOOL_NAMES,
     BROWSER_HANDOFF_TOOL_NAME,
     DB_OUTPUT_MAX_BYTES,
     LLM_OUTPUT_MAX_BYTES,
     MINI_APP_TOOL_NAMES,
     REMINDER_ROUTINE_TOOL_NAMES,
+    ROUTINE_EMERGENCY_RING_MAX_DURATION_SECONDS,
     LocalToolRunner,
     ToolExecutionResult,
     build_screenshot_user_message,
@@ -163,6 +165,8 @@ class _RunningBackgroundTask:
     routine_allowed_mcp_servers: tuple[str, ...] = ()
     routine_allow_reminders: bool = False
     routine_allow_alarm_reminders: bool = False
+    routine_allow_emergency_ring: bool = False
+    routine_emergency_ring_cooldown_seconds: int = 600
     routine_allowed_reply_rules: tuple[tuple[str, str | None], ...] = ()
     routine_reply_cooldown_seconds: int = 300
     routine_max_replies_per_run: int = 1
@@ -170,6 +174,9 @@ class _RunningBackgroundTask:
     routine_trigger_notification_key: str | None = None
     routine_initial_web_tainted: bool = False
     routine_replies_sent: list[dict[str, str]] = field(default_factory=list[dict[str, str]])
+    routine_emergency_rings_sent: list[dict[str, str]] = field(
+        default_factory=list[dict[str, str]]
+    )
 
 
 def _utc_now_iso() -> str:
@@ -330,6 +337,7 @@ class BackgroundTaskManager:
         self._mini_apps: MiniAppService | None = None
         self._active: dict[str, _RunningBackgroundTask] = {}
         self._routine_sent_replies: dict[str, list[dict[str, str]]] = {}
+        self._routine_emergency_rings: dict[str, list[dict[str, str]]] = {}
         self._shutting_down = False
 
     def set_reminders(self, reminders: ReminderService | None) -> None:
@@ -565,6 +573,7 @@ class BackgroundTaskManager:
                 running.routine_allow_reminders or running.routine_allow_alarm_reminders
             ),
             allow_notification_reply=bool(running.routine_allowed_reply_rules),
+            allow_emergency_ring=running.routine_allow_emergency_ring,
         )
 
     def _routine_tool_offered(self, task_id: str, tool_name: str) -> bool:
@@ -730,6 +739,8 @@ class BackgroundTaskManager:
         routine_allowed_mcp_servers: Sequence[str] = (),
         routine_allow_reminders: bool = False,
         routine_allow_alarm_reminders: bool = False,
+        routine_allow_emergency_ring: bool = False,
+        routine_emergency_ring_cooldown_seconds: int = 600,
         routine_allowed_reply_rules: Sequence[tuple[str, str | None]] = (),
         routine_reply_cooldown_seconds: int = 300,
         routine_max_replies_per_run: int = 1,
@@ -791,6 +802,8 @@ class BackgroundTaskManager:
             routine_allowed_mcp_servers=tuple(routine_allowed_mcp_servers),
             routine_allow_reminders=routine_allow_reminders,
             routine_allow_alarm_reminders=routine_allow_alarm_reminders,
+            routine_allow_emergency_ring=routine_allow_emergency_ring,
+            routine_emergency_ring_cooldown_seconds=routine_emergency_ring_cooldown_seconds,
             routine_allowed_reply_rules=tuple(routine_allowed_reply_rules),
             routine_reply_cooldown_seconds=routine_reply_cooldown_seconds,
             routine_max_replies_per_run=routine_max_replies_per_run,
@@ -1685,6 +1698,11 @@ class BackgroundTaskManager:
                         if running_routine is not None
                         else False
                     ),
+                    allow_emergency_ring=(
+                        running_routine.routine_allow_emergency_ring
+                        if running_routine is not None
+                        else False
+                    ),
                 )
                 if not allowed:
                     await reject_routine_call(
@@ -1693,6 +1711,32 @@ class BackgroundTaskManager:
                         args_json=canonical_args_json,
                     )
                     continue
+                if tc.name == ANDROID_RING_ALARM_TOOL_NAME and running_routine is not None:
+                    ring_err = await self._validate_routine_emergency_ring_call(
+                        running_routine, parsed_args
+                    )
+                    if ring_err is not None:
+                        await reject_routine_call(
+                            tc,
+                            ring_err,
+                            args_json=canonical_args_json,
+                        )
+                        continue
+                    # Enforce single-ring duration cap for unattended Routine rings (ADR-0024).
+                    raw_duration = parsed_args.get("duration_seconds")
+                    if isinstance(raw_duration, int) and not isinstance(raw_duration, bool):
+                        parsed_args = {
+                            **parsed_args,
+                            "duration_seconds": min(
+                                raw_duration, ROUTINE_EMERGENCY_RING_MAX_DURATION_SECONDS
+                            ),
+                        }
+                    else:
+                        parsed_args = {
+                            **parsed_args,
+                            "duration_seconds": ROUTINE_EMERGENCY_RING_MAX_DURATION_SECONDS,
+                        }
+                    canonical_args_json = json.dumps(parsed_args, sort_keys=True)
                 if tc.name == ANDROID_REPLY_NOTIFICATION_TOOL_NAME and running_routine is not None:
                     reply_rec, reply_text, reply_err = await self._validate_routine_reply_call(
                         running_routine, parsed_args
@@ -1952,6 +1996,27 @@ class BackgroundTaskManager:
                                 "app_label": rec.app_label or rec.package_name,
                                 "title": rec.title,
                                 "reply_text": sent_text,
+                            }
+                        )
+                if (
+                    is_routine
+                    and tc.name == ANDROID_RING_ALARM_TOOL_NAME
+                    and result.ok
+                ):
+                    running_after = self._active.get(task_id)
+                    if running_after is not None and running_after.routine_id is not None:
+                        await self._record_routine_emergency_ring(running_after.routine_id)
+                        running_after.routine_emergency_rings_sent.append(
+                            {
+                                "label": str(parsed_args.get("label") or "").strip()
+                                or "Emergency alert",
+                                "duration_seconds": str(
+                                    parsed_args.get(
+                                        "duration_seconds",
+                                        ROUTINE_EMERGENCY_RING_MAX_DURATION_SECONDS,
+                                    )
+                                ),
+                                "device_id": str(result.device_id or ""),
                             }
                         )
             browser_meta_json = (
@@ -2254,6 +2319,10 @@ class BackgroundTaskManager:
         running_entry = self._active.pop(task_id, None)
         if running_entry is not None and running_entry.routine_replies_sent:
             self._routine_sent_replies[task_id] = list(running_entry.routine_replies_sent)
+        if running_entry is not None and running_entry.routine_emergency_rings_sent:
+            self._routine_emergency_rings[task_id] = list(
+                running_entry.routine_emergency_rings_sent
+            )
         if running_entry is not None:
             snapshot_update: dict[str, Any] = {
                 "status": status,
@@ -2417,9 +2486,58 @@ class BackgroundTaskManager:
                 )
         return record, reply_text, None
 
+    async def _validate_routine_emergency_ring_call(
+        self,
+        running: _RunningBackgroundTask,
+        args: dict[str, Any],
+    ) -> str | None:
+        """Enforce single-ring-per-run cap and durable per-routine cooldown (ADR-0024)."""
+        if not running.routine_allow_emergency_ring:
+            return (
+                "Error: This Routine is not authorized to ring the emergency alarm "
+                "(requires allow_emergency_ring opt-in)."
+            )
+        if len(running.routine_emergency_rings_sent) >= 1:
+            return "Error: This Routine has already rung the emergency alarm during this run."
+        if running.routine_id is not None:
+            cursor = await self._db.connection.execute(
+                "SELECT rang_at FROM routine_emergency_rings WHERE routine_id = ?",
+                (running.routine_id,),
+            )
+            row = await cursor.fetchone()
+            await cursor.close()
+            if row is not None and row["rang_at"]:
+                last_rang = datetime.fromisoformat(str(row["rang_at"]))
+                if last_rang.tzinfo is None:
+                    last_rang = last_rang.replace(tzinfo=UTC)
+                elapsed = (datetime.now(UTC) - last_rang).total_seconds()
+                remaining = int(running.routine_emergency_ring_cooldown_seconds - elapsed)
+                if remaining > 0:
+                    return (
+                        f"Error: Emergency ring cooldown active for this Routine "
+                        f"({remaining}s remaining)."
+                    )
+        return None
+
+    async def _record_routine_emergency_ring(self, routine_id: str) -> None:
+        now = _utc_now_iso()
+        await self._db.connection.execute(
+            """
+            INSERT INTO routine_emergency_rings (routine_id, rang_at)
+            VALUES (?, ?)
+            ON CONFLICT(routine_id) DO UPDATE SET rang_at = excluded.rang_at
+            """,
+            (routine_id, now),
+        )
+        await self._db.connection.commit()
+
     def consume_routine_sent_replies(self, task_id: str) -> list[dict[str, str]]:
         """Return and clear the list of automated notification replies sent during ``task_id``."""
         return self._routine_sent_replies.pop(task_id, [])
+
+    def consume_routine_emergency_rings(self, task_id: str) -> list[dict[str, str]]:
+        """Return and clear the list of emergency alarm rings triggered during ``task_id``."""
+        return self._routine_emergency_rings.pop(task_id, [])
 
     async def wait_for_routine_task(self, task_id: str) -> tuple[BackgroundTaskStatus, str]:
         """Await a routine without cancelling it if the scheduler stops waiting."""

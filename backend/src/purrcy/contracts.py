@@ -636,6 +636,8 @@ class ReminderRecord(BaseModel):
     escalation_count: int = Field(default=0, ge=0)
     source: ReminderSource = "user"
     source_ref: str | None = None
+    context_signal_type: str | None = None
+    context_signal_target: str | None = None
     last_fired_at: str | None = None
     created_at: str
     updated_at: str
@@ -661,6 +663,8 @@ class ReminderCreateRequest(BaseModel):
     alert_mode: ReminderAlertMode = "notification"
     escalate_every_minutes: int = Field(default=5, ge=1, le=60)
     max_escalation_minutes: int = Field(default=60, ge=5, le=240)
+    context_signal_type: str | None = Field(default=None, max_length=64)
+    context_signal_target: str | None = Field(default=None, max_length=128)
     source: ReminderSource = "user"
 
 
@@ -1128,6 +1132,65 @@ class WebSocketEventEnvelope(BaseModel):
 
     client_event: ClientEvent
     server_event: ServerEvent
+
+
+class DeviceSmsEventRequest(BaseModel):
+    sender: str = Field(min_length=1, max_length=120)
+    body: str = Field(min_length=1, max_length=4000)
+    received_at: str | None = None
+
+
+class DeviceMissedCallEventRequest(BaseModel):
+    number: str = Field(min_length=1, max_length=64)
+    caller_name: str | None = Field(default=None, max_length=120)
+    occurred_at: str | None = None
+
+
+class DeviceEventIngestResponse(BaseModel):
+    accepted: bool = True
+    triggered_routines: int = 0
+    triggered_reminders: int = 0
+
+
+ContextSignalType = Literal[
+    "entered_place",
+    "left_place",
+    "bluetooth_connected",
+    "bluetooth_disconnected",
+    "activity_changed",
+    "call_started",
+    "call_ended",
+]
+
+
+class ContextSignalIngestRequest(BaseModel):
+    signal_type: ContextSignalType
+    target: str = Field(default="", max_length=128)
+    occurred_at: str | None = None
+
+
+class SavedPlaceRecord(BaseModel):
+    id: str
+    name: str
+    latitude: float
+    longitude: float
+    radius_meters: int
+    created_at: str
+    updated_at: str
+
+
+class SavedPlaceCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    latitude: float = Field(ge=-90.0, le=90.0)
+    longitude: float = Field(ge=-180.0, le=180.0)
+    radius_meters: int = Field(default=150, ge=50, le=5000)
+
+
+class SavedPlaceUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    latitude: float | None = Field(default=None, ge=-90.0, le=90.0)
+    longitude: float | None = Field(default=None, ge=-180.0, le=180.0)
+    radius_meters: int | None = Field(default=None, ge=50, le=5000)
 
 
 class MascotAssetEntry(BaseModel):

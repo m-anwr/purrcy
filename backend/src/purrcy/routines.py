@@ -93,6 +93,114 @@ class NotificationTrigger(BaseModel):
         )
 
 
+class SmsTrigger(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid", frozen=True)
+
+    sender_regex: str | None = Field(default=None, max_length=256)
+    text_regex: str | None = Field(default=None, max_length=256)
+    device_id: str | None = Field(default=None, max_length=128)
+    stale_after_minutes: int = Field(default=15, ge=1, le=1440, strict=True)
+
+    @field_validator("sender_regex", "text_regex")
+    @classmethod
+    def validate_regex_field(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        try:
+            re.compile(cleaned, re.IGNORECASE)
+        except re.error as exc:
+            raise ValueError(f"Invalid regex {cleaned!r}: {exc}") from exc
+        return cleaned
+
+    def matches(self, device_id: str, sender: str, body: str) -> bool:
+        if self.device_id is not None and device_id != self.device_id:
+            return False
+        if self.sender_regex is not None and re.search(self.sender_regex, sender, re.IGNORECASE) is None:
+            return False
+        if self.text_regex is not None and re.search(self.text_regex, body, re.IGNORECASE) is None:
+            return False
+        return True
+
+
+class MissedCallTrigger(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid", frozen=True)
+
+    number_regex: str | None = Field(default=None, max_length=256)
+    device_id: str | None = Field(default=None, max_length=128)
+    stale_after_minutes: int = Field(default=15, ge=1, le=1440, strict=True)
+
+    @field_validator("number_regex")
+    @classmethod
+    def validate_regex_field(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        try:
+            re.compile(cleaned, re.IGNORECASE)
+        except re.error as exc:
+            raise ValueError(f"Invalid regex {cleaned!r}: {exc}") from exc
+        return cleaned
+
+    def matches(self, device_id: str, number: str, caller_name: str | None) -> bool:
+        if self.device_id is not None and device_id != self.device_id:
+            return False
+        if self.number_regex is None:
+            return True
+        haystack = f"{number} {caller_name or ''}".strip()
+        return re.search(self.number_regex, haystack, re.IGNORECASE) is not None
+
+
+class ContextSignalTrigger(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid", frozen=True)
+
+    signal_type: Literal[
+        "entered_place",
+        "left_place",
+        "bluetooth_connected",
+        "bluetooth_disconnected",
+        "activity_changed",
+        "call_started",
+        "call_ended",
+    ]
+    target: str = Field(default="", max_length=128)
+    device_id: str | None = Field(default=None, max_length=128)
+    cooldown_seconds: int = Field(default=300, ge=0, le=86400, strict=True)
+    stale_after_minutes: int = Field(default=15, ge=1, le=1440, strict=True)
+
+    def matches(self, device_id: str, signal_type: str, target: str) -> bool:
+        if self.device_id is not None and device_id != self.device_id:
+            return False
+        if self.signal_type != signal_type:
+            return False
+        if self.target and self.target.lower() != target.strip().lower():
+            return False
+        return True
+
+
+class WatchedFolderTrigger(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid", frozen=True)
+
+    path: str = Field(min_length=1, max_length=512)
+    glob_pattern: str = Field(default="*", min_length=1, max_length=128)
+    debounce_seconds: int = Field(default=5, ge=0, le=300, strict=True)
+
+    @field_validator("path")
+    @classmethod
+    def validate_path(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned or any(ch in cleaned for ch in ("\x00", "\n", "\r")):
+            raise ValueError("path must be a valid directory path.")
+        expanded = Path(cleaned).expanduser()
+        if not expanded.is_absolute():
+            raise ValueError("Watched folder path must be an absolute path (or start with ~).")
+        return cleaned
+
+
 class RoutineReplyRule(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid", frozen=True)
 
@@ -144,6 +252,27 @@ class RoutineDefinition(BaseModel):
         description="Optional event trigger firing this Routine when a matching Android "
         "Captured Notification arrives. Mutually exclusive with cron and interval_minutes.",
     )
+    sms_trigger: SmsTrigger | None = Field(
+        default=None,
+        description="Optional event trigger firing this Routine (tainted as Untrusted External "
+        "Content) when a matching incoming Android SMS arrives.",
+    )
+    missed_call_trigger: MissedCallTrigger | None = Field(
+        default=None,
+        description="Optional event trigger firing this Routine when a matching missed call "
+        "occurs on a paired Android device.",
+    )
+    context_signal_trigger: ContextSignalTrigger | None = Field(
+        default=None,
+        description="Optional untainted Context Signal trigger firing this Routine when a "
+        "matching Saved Place, Bluetooth, activity, or call-state transition occurs.",
+    )
+    watched_folder_trigger: WatchedFolderTrigger | None = Field(
+        default=None,
+        description="Optional Linux Host Node watched-folder trigger firing this Routine "
+        "(tainted as Untrusted External Content; read/extract/report only) when a new file "
+        "lands in an allowlisted directory.",
+    )
     report_mode: Literal["attention", "always"] = "attention"
     allowed_commands: list[str] = Field(
         default_factory=list,
@@ -168,6 +297,19 @@ class RoutineDefinition(BaseModel):
         description="Optional opt-in granting this Routine permission to schedule escalating "
         "Alarm Reminders (alert_mode='alarm') that ring on the phone's alarm audio stream "
         "and bypass Quiet Hours/DND.",
+    )
+    allow_emergency_ring: bool = Field(
+        default=False,
+        description="Optional opt-in granting this Routine permission to ring the Android "
+        "alarm immediately via android_ring_alarm for critical emergencies (bounded by a "
+        "cooldown and single-ring cap), even under Untrusted External Content taint.",
+    )
+    emergency_ring_cooldown_seconds: int = Field(
+        default=600,
+        ge=60,
+        le=86400,
+        strict=True,
+        description="Minimum seconds between unattended emergency alarm rings from this Routine.",
     )
     allowed_reply_rules: list[RoutineReplyRule] = Field(
         default_factory=list[RoutineReplyRule],
@@ -231,11 +373,21 @@ class RoutineDefinition(BaseModel):
     @model_validator(mode="after")
     def validate_schedule(self) -> Self:
         trigger_count = sum(
-            x is not None for x in (self.cron, self.interval_minutes, self.notification_trigger)
+            x is not None
+            for x in (
+                self.cron,
+                self.interval_minutes,
+                self.notification_trigger,
+                self.sms_trigger,
+                self.missed_call_trigger,
+                self.context_signal_trigger,
+                self.watched_folder_trigger,
+            )
         )
         if trigger_count != 1:
             raise ValueError(
-                "Choose exactly one of cron, interval_minutes, or notification_trigger."
+                "Choose exactly one trigger: cron, interval_minutes, notification_trigger, "
+                "sms_trigger, missed_call_trigger, context_signal_trigger, or watched_folder_trigger."
             )
         try:
             ZoneInfo(self.timezone)
@@ -419,7 +571,13 @@ class RoutineService:
         return _snapshot(await self._row(routine_id))
 
     def preview(self, definition: RoutineDefinition) -> datetime | None:
-        if definition.notification_trigger is not None:
+        if (
+            definition.notification_trigger is not None
+            or definition.sms_trigger is not None
+            or definition.missed_call_trigger is not None
+            or definition.context_signal_trigger is not None
+            or definition.watched_folder_trigger is not None
+        ):
             return None
         try:
             return _next(definition, self._now())
@@ -448,11 +606,19 @@ class RoutineService:
                 existing.interval_minutes,
                 existing.timezone,
                 existing.notification_trigger,
+                existing.sms_trigger,
+                existing.missed_call_trigger,
+                existing.context_signal_trigger,
+                existing.watched_folder_trigger,
             ) != (
                 definition.cron,
                 definition.interval_minutes,
                 definition.timezone,
                 definition.notification_trigger,
+                definition.sms_trigger,
+                definition.missed_call_trigger,
+                definition.context_signal_trigger,
+                definition.watched_folder_trigger,
             )
             next_at = existing.next_run_at
             if schedule_changed and existing.enabled:
@@ -466,6 +632,8 @@ class RoutineService:
                 existing.report_mode,
                 existing.allow_reminders,
                 existing.allow_alarm_reminders,
+                existing.allow_emergency_ring,
+                existing.emergency_ring_cooldown_seconds,
                 existing.allowed_reply_rules,
                 existing.reply_cooldown_seconds,
                 existing.max_replies_per_run,
@@ -476,6 +644,8 @@ class RoutineService:
                 definition.report_mode,
                 definition.allow_reminders,
                 definition.allow_alarm_reminders,
+                definition.allow_emergency_ring,
+                definition.emergency_ring_cooldown_seconds,
                 definition.allowed_reply_rules,
                 definition.reply_cooldown_seconds,
                 definition.max_replies_per_run,
@@ -517,7 +687,180 @@ class RoutineService:
             await self._row(routine_id)
             self._cancel_routine_debounce_timers(routine_id)
             await self._write("DELETE FROM routines WHERE id = ?", routine_id)
+            await self._write(
+                "DELETE FROM routine_emergency_rings WHERE routine_id = ?", routine_id
+            )
             await delete_routine_replies(self._db, routine_id)
+
+    async def _rows(self) -> list[Row]:
+        cursor = await self._db.connection.execute(
+            "SELECT * FROM routines ORDER BY id ASC"
+        )
+        rows = list(await cursor.fetchall())
+        await cursor.close()
+        return rows
+
+    async def on_sms_received(
+        self,
+        *,
+        device_id: str,
+        sender: str,
+        body: str,
+        received_at: datetime | None = None,
+    ) -> int:
+        """Fire enabled Routines with a matching sms_trigger (starts tainted)."""
+        now = self._now()
+        event_at = received_at or now
+        triggered = 0
+        async with self._lock:
+            rows = await self._rows()
+            for row in rows:
+                if not row["enabled"]:
+                    continue
+                routine = _snapshot(row)
+                trig = routine.sms_trigger
+                if trig is None or not trig.matches(device_id, sender, body):
+                    continue
+                age_minutes = (now - event_at).total_seconds() / 60.0
+                if age_minutes > trig.stale_after_minutes:
+                    continue
+                if routine.id in self._runs:
+                    continue
+                wrapped = wrap_untrusted_external_content(
+                    f"From: {sanitize_text(sender)}\nMessage: {sanitize_text(body)}",
+                    source="android_sms",
+                )
+                await self._launch(
+                    row,
+                    now,
+                    None,
+                    trigger_notifications_block=wrapped,
+                    trigger_device_id=device_id,
+                    initial_web_tainted=True,
+                )
+                triggered += 1
+        return triggered
+
+    async def on_missed_call(
+        self,
+        *,
+        device_id: str,
+        number: str,
+        caller_name: str | None = None,
+        occurred_at: datetime | None = None,
+    ) -> int:
+        """Fire enabled Routines with a matching missed_call_trigger."""
+        now = self._now()
+        event_at = occurred_at or now
+        triggered = 0
+        async with self._lock:
+            rows = await self._rows()
+            for row in rows:
+                if not row["enabled"]:
+                    continue
+                routine = _snapshot(row)
+                trig = routine.missed_call_trigger
+                if trig is None or not trig.matches(device_id, number, caller_name):
+                    continue
+                age_minutes = (now - event_at).total_seconds() / 60.0
+                if age_minutes > trig.stale_after_minutes:
+                    continue
+                if routine.id in self._runs:
+                    continue
+                caller_str = f"{caller_name} ({number})" if caller_name else number
+                block = f"Missed call on Android device `{device_id}` from {sanitize_text(caller_str)} at {event_at.isoformat()}."
+                await self._launch(
+                    row,
+                    now,
+                    None,
+                    trigger_notifications_block=block,
+                    trigger_device_id=device_id,
+                    initial_web_tainted=False,
+                )
+                triggered += 1
+        return triggered
+
+    async def on_context_signal(
+        self,
+        *,
+        device_id: str,
+        signal_type: str,
+        target: str = "",
+        occurred_at: datetime | None = None,
+    ) -> int:
+        """Fire enabled Routines matching an untainted Context Signal (with cooldown)."""
+        now = self._now()
+        event_at = occurred_at or now
+        triggered = 0
+        async with self._lock:
+            rows = await self._rows()
+            for row in rows:
+                if not row["enabled"]:
+                    continue
+                routine = _snapshot(row)
+                trig = routine.context_signal_trigger
+                if trig is None or not trig.matches(device_id, signal_type, target):
+                    continue
+                age_minutes = (now - event_at).total_seconds() / 60.0
+                if age_minutes > trig.stale_after_minutes:
+                    continue
+                if routine.id in self._runs:
+                    continue
+                if routine.last_run_at is not None and trig.cooldown_seconds > 0:
+                    elapsed = (now - routine.last_run_at).total_seconds()
+                    if elapsed < trig.cooldown_seconds:
+                        continue
+                target_part = f" ({sanitize_text(target)})" if target.strip() else ""
+                block = (
+                    f"Trusted Context Signal from Android device `{device_id}`: "
+                    f"`{signal_type}`{target_part} at {event_at.isoformat()}."
+                )
+                await self._launch(
+                    row,
+                    now,
+                    None,
+                    trigger_notifications_block=block,
+                    trigger_device_id=device_id,
+                    initial_web_tainted=False,
+                )
+                triggered += 1
+        return triggered
+
+    async def on_watched_folder_file(
+        self,
+        *,
+        routine_id: str,
+        file_path: Path,
+    ) -> bool:
+        """Fire a watched-folder Routine tainted as Untrusted External Content."""
+        now = self._now()
+        async with self._lock:
+            try:
+                row = await self._row(routine_id)
+            except KeyError:
+                return False
+            if not row["enabled"]:
+                return False
+            routine = _snapshot(row)
+            if routine.watched_folder_trigger is None or routine.id in self._runs:
+                return False
+            try:
+                raw_bytes = file_path.read_bytes()[:16384]
+                preview = raw_bytes.decode("utf-8", errors="replace")
+            except OSError as exc:
+                preview = f"(Could not read file bytes: {exc})"
+            wrapped = wrap_untrusted_external_content(
+                f"File: {file_path.name}\nPath: {file_path}\nContent preview:\n{preview}",
+                source="watched_folder_file",
+            )
+            await self._launch(
+                row,
+                now,
+                None,
+                trigger_notifications_block=wrapped,
+                initial_web_tainted=True,
+            )
+            return True
 
     async def run_now(self, routine_id: str) -> RoutineSnapshot:
         async with self._lock:
@@ -749,6 +1092,8 @@ class RoutineService:
                 routine_allowed_mcp_servers=routine.allowed_mcp_servers,
                 routine_allow_reminders=routine.allow_reminders,
                 routine_allow_alarm_reminders=routine.allow_alarm_reminders,
+                routine_allow_emergency_ring=routine.allow_emergency_ring,
+                routine_emergency_ring_cooldown_seconds=routine.emergency_ring_cooldown_seconds,
                 routine_allowed_reply_rules=[
                     (rule.package_name, rule.title_regex) for rule in routine.allowed_reply_rules
                 ],
@@ -779,9 +1124,11 @@ class RoutineService:
 
     async def _finish(self, routine: RoutineSnapshot, task_id: str) -> None:
         sent_replies: list[dict[str, str]] = []
+        emergency_rings: list[dict[str, str]] = []
         try:
             status, output = await self._tasks.wait_for_routine_task(task_id)
             sent_replies = self._tasks.consume_routine_sent_replies(task_id)
+            emergency_rings = self._tasks.consume_routine_emergency_rings(task_id)
             if status != "completed":
                 raise ValueError("The Agent Task failed.")
             result = _parse_routine_result(output)
@@ -791,14 +1138,19 @@ class RoutineService:
                     or "The check reported that it could not finish."
                 )
             raw_report = sanitize_text(result.report)
+            audit_sections: list[str] = []
+            if emergency_rings:
+                audit_sections.append(_format_emergency_ring_audit_section(emergency_rings))
             if sent_replies:
-                audit_section = _format_reply_audit_section(sent_replies)[:4000]
+                audit_sections.append(_format_reply_audit_section(sent_replies))
+            if audit_sections:
+                combined_audit = "\n\n".join(audit_sections)[:4000]
                 if raw_report:
-                    budget = max(0, 4000 - len(audit_section) - 2)
+                    budget = max(0, 4000 - len(combined_audit) - 2)
                     prefix = raw_report[:budget].rstrip()
-                    report_text = f"{prefix}\n\n{audit_section}" if prefix else audit_section
+                    report_text = f"{prefix}\n\n{combined_audit}" if prefix else combined_audit
                 else:
-                    report_text = audit_section
+                    report_text = combined_audit
             else:
                 report_text = raw_report[:4000]
                 if (result.outcome == "nothing" and routine.report_mode == "always") or (
@@ -809,15 +1161,18 @@ class RoutineService:
             async with self._lock:
                 row = await self._row(routine.id)
                 key = (result.dedupe_key or report_text)[:200]
-                report = bool(sent_replies) or (
+                report = bool(sent_replies) or bool(emergency_rings) or (
                     result.outcome == "report"
                     and (routine.report_mode == "always" or key != row["dedupe_key"])
                 )
                 if report:
+                    urgency: NotificationUrgency = (
+                        "urgent" if emergency_rings else _normalize_urgency(result.urgency)
+                    )
                     await self._tasks.queue_routine_report(
                         task_id,
                         report_text,
-                        _normalize_urgency(result.urgency),
+                        urgency,
                     )
                 await self._write(
                     """UPDATE routines SET last_outcome = ?, last_error = NULL,
@@ -831,26 +1186,36 @@ class RoutineService:
             pass  # Deleted during the run; do not publish a result.
         except _RoutineFailure as exc:
             logger.info("Routine %s reported failure: %s", routine.id, exc)
+            audit_sections = []
+            if emergency_rings:
+                audit_sections.append(_format_emergency_ring_audit_section(emergency_rings))
             if sent_replies:
-                audit_section = _format_reply_audit_section(sent_replies)[:4000]
+                audit_sections.append(_format_reply_audit_section(sent_replies))
+            if audit_sections:
+                combined_audit = "\n\n".join(audit_sections)[:4000]
                 await self._tasks.queue_routine_report(
                     task_id,
-                    f"Routine failed after sending replies ({exc}).\n\n{audit_section}"[:4000],
-                    "normal",
+                    f"Routine failed after taking action ({exc}).\n\n{combined_audit}"[:4000],
+                    "urgent" if emergency_rings else "normal",
                     allow_non_completed=True,
                 )
             async with self._lock:
                 await self._fail(routine.id, routine.name, str(exc)[:500])
         except Exception:
             logger.exception("Routine %s failed to complete", routine.id)
+            audit_sections = []
+            if emergency_rings:
+                audit_sections.append(_format_emergency_ring_audit_section(emergency_rings))
             if sent_replies:
-                audit_section = _format_reply_audit_section(sent_replies)[:4000]
+                audit_sections.append(_format_reply_audit_section(sent_replies))
+            if audit_sections:
+                combined_audit = "\n\n".join(audit_sections)[:4000]
                 await self._tasks.queue_routine_report(
                     task_id,
-                    f"Routine encountered an error after sending replies.\n\n{audit_section}"[
+                    f"Routine encountered an error after taking action.\n\n{combined_audit}"[
                         :4000
                     ],
-                    "normal",
+                    "urgent" if emergency_rings else "normal",
                     allow_non_completed=True,
                 )
             async with self._lock:
@@ -894,6 +1259,17 @@ def _format_reply_audit_section(sent_replies: Sequence[dict[str, str]]) -> str:
         reply = sanitize_text(item.get("reply_text") or "")
         pkg_part = f" (`{pkg}`)" if pkg else ""
         lines.append(f'- **{label}**{pkg_part} — {title}: "{reply}"')
+    return "\n".join(lines)
+
+
+def _format_emergency_ring_audit_section(emergency_rings: Sequence[dict[str, str]]) -> str:
+    lines = ["**Emergency alarm rang:**"]
+    for item in emergency_rings:
+        label = sanitize_text(item.get("label") or "Emergency alert")
+        duration = sanitize_text(item.get("duration_seconds") or "60")
+        device = sanitize_text(item.get("device_id") or "")
+        dev_part = f" on `{device}`" if device else ""
+        lines.append(f"- **{label}** ({duration}s{dev_part})")
     return "\n".join(lines)
 
 

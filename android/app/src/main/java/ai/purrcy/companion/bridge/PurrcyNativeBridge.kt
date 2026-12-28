@@ -44,6 +44,18 @@ data class CompanionStatusPayload(
     val floatingBubbleEnabled: Boolean = false,
     val overlayPermissionGranted: Boolean = false,
     val isMiui: Boolean = false,
+    val calendarReadGranted: Boolean = false,
+    val calendarWriteGranted: Boolean = false,
+    val contactsReadGranted: Boolean = false,
+    val phoneStateGranted: Boolean = false,
+    val callLogReadGranted: Boolean = false,
+    val smsReadGranted: Boolean = false,
+    val smsSendGranted: Boolean = false,
+    val callPhoneGranted: Boolean = false,
+    val locationGranted: Boolean = false,
+    val backgroundLocationGranted: Boolean = false,
+    val activityRecognitionGranted: Boolean = false,
+    val bluetoothConnectGranted: Boolean = false,
 )
 
 @Serializable
@@ -63,6 +75,7 @@ interface NativeBridgeHost {
     suspend fun setFloatingBubbleEnabled(enabled: Boolean): CompanionStatusPayload = getCompanionStatus()
     suspend fun openOverlayPermissionSettings() {}
     suspend fun requestNotificationPermission(): Boolean
+    suspend fun requestPermissions(permissions: List<String>): Map<String, Boolean> = emptyMap()
     suspend fun openNotificationChannels()
     suspend fun openNotificationListenerSettings()
     suspend fun getInstalledApps(): List<InstalledAppPayload>
@@ -172,6 +185,12 @@ class PurrcyBridgeDispatcher(
                 }
                 "requestNotificationPermission" -> buildJsonObject {
                     put("granted", host.requestNotificationPermission())
+                }
+                "requestPermissions" -> {
+                    val permissions = params?.get("permissions")?.jsonArray
+                        ?.mapNotNull { it.jsonPrimitive.content.takeIf(String::isNotBlank) }
+                        ?: emptyList()
+                    json.encodeToJsonElement(host.requestPermissions(permissions))
                 }
                 "openNotificationChannels" -> {
                     host.openNotificationChannels()

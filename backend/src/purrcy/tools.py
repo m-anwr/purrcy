@@ -136,7 +136,27 @@ CAPTURED_NOTIFICATION_TOOL_NAMES: frozenset[str] = frozenset(
 )
 ANDROID_REPLY_NOTIFICATION_TOOL_NAME = "android_reply_notification"
 ANDROID_REPLY_NOTIFICATION_MAX_CHARS = 2000
-DEVICE_TOOL_READ_ONLY_NAMES: frozenset[str] = frozenset({"android_device_status"})
+ANDROID_RING_ALARM_TOOL_NAME = "android_ring_alarm"
+ANDROID_READ_CALENDAR_TOOL_NAME = "android_read_calendar"
+ANDROID_CREATE_CALENDAR_EVENT_TOOL_NAME = "android_create_calendar_event"
+ANDROID_UPDATE_CALENDAR_EVENT_TOOL_NAME = "android_update_calendar_event"
+ANDROID_READ_CONTACTS_TOOL_NAME = "android_read_contacts"
+ANDROID_READ_SMS_TOOL_NAME = "android_read_sms"
+ANDROID_SEND_SMS_TOOL_NAME = "android_send_sms"
+ANDROID_READ_CALL_LOG_TOOL_NAME = "android_read_call_log"
+ANDROID_CALL_PHONE_TOOL_NAME = "android_call_phone"
+ANDROID_GET_LOCATION_TOOL_NAME = "android_get_location"
+ROUTINE_EMERGENCY_RING_MAX_DURATION_SECONDS = 60
+DEVICE_TOOL_READ_ONLY_NAMES: frozenset[str] = frozenset(
+    {
+        "android_device_status",
+        ANDROID_READ_CALENDAR_TOOL_NAME,
+        ANDROID_READ_CONTACTS_TOOL_NAME,
+        ANDROID_READ_SMS_TOOL_NAME,
+        ANDROID_READ_CALL_LOG_TOOL_NAME,
+        ANDROID_GET_LOCATION_TOOL_NAME,
+    }
+)
 DEVICE_TOOL_MUTATING_NAMES: frozenset[str] = frozenset(
     {
         "android_dismiss_notification",
@@ -146,8 +166,12 @@ DEVICE_TOOL_MUTATING_NAMES: frozenset[str] = frozenset(
         "android_set_alarm",
         "android_set_timer",
         "android_set_dnd",
-        "android_ring_alarm",
+        ANDROID_RING_ALARM_TOOL_NAME,
         "android_stop_alarm",
+        ANDROID_CREATE_CALENDAR_EVENT_TOOL_NAME,
+        ANDROID_UPDATE_CALENDAR_EVENT_TOOL_NAME,
+        ANDROID_SEND_SMS_TOOL_NAME,
+        ANDROID_CALL_PHONE_TOOL_NAME,
     }
 )
 DEVICE_TOOL_NAMES: frozenset[str] = DEVICE_TOOL_READ_ONLY_NAMES | DEVICE_TOOL_MUTATING_NAMES
@@ -208,7 +232,7 @@ READ_ONLY_TOOLS: frozenset[str] = frozenset(
         "routine_list",
         "captured_notifications_list",
         "captured_notifications_search",
-        "android_device_status",
+        *DEVICE_TOOL_READ_ONLY_NAMES,
     }
 )
 WEB_TAINT_ESCALATED_READ_TOOLS: frozenset[str] = frozenset(
@@ -2028,6 +2052,257 @@ DEVICE_TOOL_SCHEMAS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": ANDROID_READ_CALENDAR_TOOL_NAME,
+            "description": (
+                "Read upcoming or past calendar events synced on a paired Android device across "
+                "all local and cloud calendars. Set free_busy_only=true to return only busy time "
+                "slots without reading untrusted external invite text."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "start_ms": {
+                        "type": "integer",
+                        "description": "Range start as Unix epoch milliseconds.",
+                    },
+                    "end_ms": {
+                        "type": "integer",
+                        "description": "Range end as Unix epoch milliseconds.",
+                    },
+                    "free_busy_only": {
+                        "type": "boolean",
+                        "description": "When true, return only timestamps and all_day flags without event text.",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 100,
+                        "description": "Maximum number of events to return (default 50).",
+                    },
+                    **_DEVICE_TARGET_PROPERTIES,
+                },
+                "required": ["start_ms", "end_ms"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": ANDROID_CREATE_CALENDAR_EVENT_TOOL_NAME,
+            "description": (
+                "Create a new calendar event on a paired Android device (requires WRITE_CALENDAR "
+                "and opt-in Device Setting)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "minLength": 1, "maxLength": 200},
+                    "start_ms": {"type": "integer"},
+                    "end_ms": {"type": "integer"},
+                    "description": {"type": "string", "maxLength": 2000},
+                    "location": {"type": "string", "maxLength": 300},
+                    "all_day": {"type": "boolean"},
+                    "calendar_id": {"type": "integer"},
+                    **_DEVICE_TARGET_PROPERTIES,
+                },
+                "required": ["title", "start_ms", "end_ms"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": ANDROID_UPDATE_CALENDAR_EVENT_TOOL_NAME,
+            "description": (
+                "Update an existing calendar event on a paired Android device by event_id "
+                "(requires WRITE_CALENDAR and opt-in Device Setting)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "event_id": {"type": "integer"},
+                    "title": {"type": "string", "minLength": 1, "maxLength": 200},
+                    "start_ms": {"type": "integer"},
+                    "end_ms": {"type": "integer"},
+                    "description": {"type": "string", "maxLength": 2000},
+                    "location": {"type": "string", "maxLength": 300},
+                    "all_day": {"type": "boolean"},
+                    **_DEVICE_TARGET_PROPERTIES,
+                },
+                "required": ["event_id"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": ANDROID_READ_CONTACTS_TOOL_NAME,
+            "description": (
+                "Search Android contacts (read-only) by display name, phone number, or email "
+                "to resolve senders, VIPs, and contact details."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120,
+                        "description": "Name, phone number, or email substring to search.",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 50,
+                        "description": "Maximum number of contacts to return (default 15).",
+                    },
+                    **_DEVICE_TARGET_PROPERTIES,
+                },
+                "required": ["query"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": ANDROID_READ_SMS_TOOL_NAME,
+            "description": (
+                "Read recent SMS messages on-device from a paired Android phone (pull-on-demand). "
+                "Returned message bodies are treated as Untrusted External Content."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "sender": {
+                        "type": "string",
+                        "maxLength": 100,
+                        "description": "Optional sender phone number or address filter.",
+                    },
+                    "query": {
+                        "type": "string",
+                        "maxLength": 120,
+                        "description": "Optional substring to filter SMS bodies.",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 50,
+                        "description": "Maximum number of SMS messages to return (default 15).",
+                    },
+                    **_DEVICE_TARGET_PROPERTIES,
+                },
+                "required": [],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": ANDROID_SEND_SMS_TOOL_NAME,
+            "description": (
+                "Send an SMS message from a paired Android phone (requires SEND_SMS, opt-in "
+                "Device Setting, and explicit hard-floor Approval Gate)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "phone_number": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 40,
+                        "description": "Recipient phone number.",
+                    },
+                    "message": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2000,
+                        "description": "Exact SMS text to send.",
+                    },
+                    **_DEVICE_TARGET_PROPERTIES,
+                },
+                "required": ["phone_number", "message"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": ANDROID_READ_CALL_LOG_TOOL_NAME,
+            "description": (
+                "Read recent call log entries (incoming, outgoing, missed) on-device from a "
+                "paired Android phone."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "missed_only": {
+                        "type": "boolean",
+                        "description": "When true, return only missed calls.",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 50,
+                        "description": "Maximum number of call log entries to return (default 20).",
+                    },
+                    **_DEVICE_TARGET_PROPERTIES,
+                },
+                "required": [],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": ANDROID_CALL_PHONE_TOOL_NAME,
+            "description": (
+                "Place an immediate phone call from a paired Android phone via CALL_PHONE "
+                "(interactive-only hard-floor Approval Gate; never allowed in unattended Routines)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "phone_number": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 40,
+                        "description": "Phone number to dial.",
+                    },
+                    **_DEVICE_TARGET_PROPERTIES,
+                },
+                "required": ["phone_number"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": ANDROID_GET_LOCATION_TOOL_NAME,
+            "description": (
+                "Return an explicit on-demand location fix (latitude, longitude, accuracy_meters) "
+                "from a paired Android device when the user asks location-specific questions."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    **_DEVICE_TARGET_PROPERTIES,
+                },
+                "required": [],
+                "additionalProperties": False,
+            },
+        },
+    },
 ]
 
 
@@ -2045,9 +2320,10 @@ def routine_tool_schemas(definition_schema: dict[str, Any]) -> list[dict[str, An
             "run built-in safe shell commands, run any shell command prefixes listed in "
             "allowed_commands or read-only tools from enabled MCP Servers listed in "
             "allowed_mcp_servers, and optionally reply to matching Android notifications when "
-            "allowed_reply_rules is configured. Include only the specific command prefixes, MCP "
-            "servers, or reply rules needed for the brief so the user can review and approve "
-            "them on the creation card."
+            "allowed_reply_rules is configured, and optionally ring the Android alarm immediately "
+            "for critical emergencies when allow_emergency_ring is enabled. Include only the "
+            "specific command prefixes, MCP servers, reply rules, or opt-ins needed for the brief "
+            "so the user can review and approve them on the creation card."
         ),
         "routine_edit": (
             "Propose replacement settings for an existing Routine. Look up its ID and current "
@@ -2220,6 +2496,15 @@ _TOOL_STAGE_LABELS: dict[str, str] = {
     "android_set_dnd": "Updating Do Not Disturb on Android…",
     "android_ring_alarm": "Ringing alarm on Android…",
     "android_stop_alarm": "Stopping alarm on Android…",
+    ANDROID_READ_CALENDAR_TOOL_NAME: "Reading Android calendar…",
+    ANDROID_CREATE_CALENDAR_EVENT_TOOL_NAME: "Creating Android calendar event…",
+    ANDROID_UPDATE_CALENDAR_EVENT_TOOL_NAME: "Updating Android calendar event…",
+    ANDROID_READ_CONTACTS_TOOL_NAME: "Searching Android contacts…",
+    ANDROID_READ_SMS_TOOL_NAME: "Reading Android SMS…",
+    ANDROID_SEND_SMS_TOOL_NAME: "Sending Android SMS…",
+    ANDROID_READ_CALL_LOG_TOOL_NAME: "Reading Android call log…",
+    ANDROID_CALL_PHONE_TOOL_NAME: "Placing Android phone call…",
+    ANDROID_GET_LOCATION_TOOL_NAME: "Checking Android location…",
 }
 
 _BROWSER_STAGE_TEMPLATES: dict[str, str] = {
@@ -2625,6 +2910,30 @@ def build_approval_preview(tool_name: str, args: dict[str, Any]) -> tuple[str, s
         detail, _ = truncate_head_tail(json.dumps(args, indent=2, sort_keys=True), 4096)
         return summary, detail
 
+    if tool_name == ANDROID_CREATE_CALENDAR_EVENT_TOOL_NAME:
+        title = str(args.get("title", "")).strip()
+        summary = f"Create Android calendar event ({title})" if title else "Create Android calendar event"
+        detail, _ = truncate_head_tail(json.dumps(args, indent=2, sort_keys=True), 4096)
+        return summary, detail
+
+    if tool_name == ANDROID_UPDATE_CALENDAR_EVENT_TOOL_NAME:
+        title = str(args.get("title", "")).strip()
+        summary = f"Update Android calendar event ({title})" if title else "Update Android calendar event"
+        detail, _ = truncate_head_tail(json.dumps(args, indent=2, sort_keys=True), 4096)
+        return summary, detail
+
+    if tool_name == ANDROID_SEND_SMS_TOOL_NAME:
+        recipient = str(args.get("phone_number", "")).strip() or "recipient"
+        summary = f"Send SMS to {recipient}"
+        detail, _ = truncate_head_tail(json.dumps(args, indent=2, sort_keys=True), 4096)
+        return summary, detail
+
+    if tool_name == ANDROID_CALL_PHONE_TOOL_NAME:
+        recipient = str(args.get("phone_number", "")).strip() or "number"
+        summary = f"Call {recipient} on Android"
+        detail, _ = truncate_head_tail(json.dumps(args, indent=2, sort_keys=True), 4096)
+        return summary, detail
+
     summary = f"Run tool {tool_name}"
     detail, _ = truncate_head_tail(json.dumps(args, indent=2, sort_keys=True), 4096)
     return summary, detail
@@ -2878,6 +3187,7 @@ class LocalToolRunner:
         allowed_mcp_servers: Sequence[str] = (),
         allow_reminders: bool = False,
         allow_notification_reply: bool = False,
+        allow_emergency_ring: bool = False,
     ) -> list[dict[str, Any]]:
         base = [
             schema
@@ -2891,9 +3201,24 @@ class LocalToolRunner:
         )
         extra_device: list[dict[str, Any]] = []
         if self.device_tools_enabled:
-            extra_device.append(ANDROID_DEVICE_STATUS_SCHEMA)
+            extra_device.extend(
+                s
+                for s in DEVICE_TOOL_SCHEMAS
+                if s.get("function", {}).get("name") in DEVICE_TOOL_READ_ONLY_NAMES
+            )
             if allow_notification_reply:
                 extra_device.append(ANDROID_REPLY_NOTIFICATION_SCHEMA)
+            if allow_emergency_ring:
+                ring_schema = next(
+                    (
+                        s
+                        for s in DEVICE_TOOL_SCHEMAS
+                        if s.get("function", {}).get("name") == ANDROID_RING_ALARM_TOOL_NAME
+                    ),
+                    None,
+                )
+                if ring_schema is not None:
+                    extra_device.append(ring_schema)
         extra_mcp = (
             self._mcp_servers.readonly_tool_schemas(allowed_mcp_servers)
             if self._mcp_servers is not None and allowed_mcp_servers
@@ -2923,6 +3248,7 @@ class LocalToolRunner:
         allow_reminders: bool = False,
         allow_alarm_reminders: bool = False,
         allow_notification_reply: bool = False,
+        allow_emergency_ring: bool = False,
     ) -> tuple[bool, str | None]:
         """Return (allowed, error_message) for a Routine tool call under ADR-0015."""
         if tool_name == "reminder_list":
@@ -2981,6 +3307,21 @@ class LocalToolRunner:
                 )
             # Explicitly permitted even when web_tainted == True; per-rule scope, cap,
             # and cooldown checks are enforced by the Host before execution (ADR-0020).
+            return True, None
+        if tool_name == ANDROID_RING_ALARM_TOOL_NAME:
+            if not self.device_tools_enabled:
+                return (
+                    False,
+                    "Error: Android Device Tools require a paired Android device.",
+                )
+            if not allow_emergency_ring:
+                return (
+                    False,
+                    "Error: This Routine is not authorized to ring the emergency alarm "
+                    "(requires allow_emergency_ring opt-in).",
+                )
+            # Explicitly permitted even when web_tainted == True (ADR-0024); single-ring
+            # cap and cooldown checks are enforced by the Host before execution.
             return True, None
         if tool_name in DEVICE_TOOL_MUTATING_NAMES:
             return (
@@ -3553,6 +3894,8 @@ class LocalToolRunner:
             SKILL_INSTALL_TOOL_NAME,
             MCP_INSTALL_TOOL_NAME,
             ANDROID_REPLY_NOTIFICATION_TOOL_NAME,
+            ANDROID_SEND_SMS_TOOL_NAME,
+            ANDROID_CALL_PHONE_TOOL_NAME,
         ):
             return True
         if browser_context is not None and browser_context.web_tainted:
@@ -3746,7 +4089,12 @@ class LocalToolRunner:
                 browser_context=browser_context,
             )
         if tool_name in DEVICE_TOOL_NAMES:
-            return await self._execute_device_tool(tool_name, args, started=started)
+            return await self._execute_device_tool(
+                tool_name,
+                args,
+                started=started,
+                browser_context=browser_context,
+            )
         if tool_name == "browser_take_screenshot":
             return await self._execute_browser_take_screenshot(
                 args,
@@ -5433,6 +5781,7 @@ class LocalToolRunner:
         args: dict[str, Any],
         *,
         started: float,
+        browser_context: BrowserExecutionContext | None = None,
     ) -> ToolExecutionResult:
         await self.refresh_android_paired_status()
         if not self.device_tools_enabled or self._device_tool_dispatcher is None:
@@ -5468,8 +5817,31 @@ class LocalToolRunner:
             device_id=target_device_id,
             device_name=target_device_name,
         )
+        rendered = outcome.to_tool_output()
+        if outcome.ok and tool_name == ANDROID_READ_SMS_TOOL_NAME:
+            if browser_context is not None:
+                browser_context.mark_web_tainted()
+            rendered = wrap_untrusted_external_content(
+                rendered,
+                source="android_sms",
+            )
+        elif outcome.ok and tool_name == ANDROID_READ_CALENDAR_TOOL_NAME:
+            free_busy_only = bool(tool_args.get("free_busy_only", False))
+            events = (outcome.result or {}).get("events")
+            has_external = (
+                not free_busy_only
+                and isinstance(events, list)
+                and any(isinstance(ev, dict) and bool(ev.get("is_external")) for ev in events)
+            )
+            if has_external:
+                if browser_context is not None:
+                    browser_context.mark_web_tainted()
+                rendered = wrap_untrusted_external_content(
+                    rendered,
+                    source="android_calendar_external_invite",
+                )
         return self._package_output(
-            outcome.to_tool_output(),
+            rendered,
             ok=outcome.ok,
             exit_code=0 if outcome.ok else 1,
             started=started,

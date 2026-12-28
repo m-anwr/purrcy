@@ -128,6 +128,16 @@ def _row_to_record(row: Row) -> ReminderRecord:
         escalation_count=int(row["escalation_count"] or 0),
         source=str(row["source"]),  # type: ignore[arg-type]
         source_ref=str(row["source_ref"]) if row["source_ref"] is not None else None,
+        context_signal_type=(
+            str(row["context_signal_type"])
+            if "context_signal_type" in row.keys() and row["context_signal_type"] is not None
+            else None
+        ),
+        context_signal_target=(
+            str(row["context_signal_target"])
+            if "context_signal_target" in row.keys() and row["context_signal_target"] is not None
+            else None
+        ),
         last_fired_at=str(row["last_fired_at"]) if row["last_fired_at"] is not None else None,
         created_at=str(row["created_at"]),
         updated_at=str(row["updated_at"]),
@@ -371,6 +381,8 @@ class ReminderService:
         alert_mode: ReminderAlertMode = "notification",
         escalate_every_minutes: int = 5,
         max_escalation_minutes: int = 60,
+        context_signal_type: str | None = None,
+        context_signal_target: str | None = None,
         source: ReminderSource = "user",
         source_ref: str | None = None,
     ) -> ReminderRecord:
@@ -391,6 +403,16 @@ class ReminderService:
         now_iso = _format_utc(self._current_utc())
         reminder_id = f"rem_{uuid4().hex[:12]}"
         cleaned_ref = source_ref.strip() if source_ref and source_ref.strip() else None
+        cleaned_sig_type = (
+            context_signal_type.strip()
+            if context_signal_type and context_signal_type.strip()
+            else None
+        )
+        cleaned_sig_target = (
+            context_signal_target.strip()
+            if context_signal_target and context_signal_target.strip()
+            else None
+        )
 
         async with self._lock:
             await self._db.connection.execute(
@@ -399,9 +421,9 @@ class ReminderService:
                     id, title, notes, status, remind_at, snoozed_until, recurrence,
                     priority, alert_mode, escalate_every_minutes, max_escalation_minutes,
                     escalation_started_at, escalation_count,
-                    source, source_ref, last_fired_at,
-                    created_at, updated_at, completed_at
-                ) VALUES (?, ?, ?, 'open', ?, NULL, ?, ?, ?, ?, ?, NULL, 0, ?, ?, NULL, ?, ?, NULL)
+                    source, source_ref, context_signal_type, context_signal_target,
+                    last_fired_at, created_at, updated_at, completed_at
+                ) VALUES (?, ?, ?, 'open', ?, NULL, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?, ?, NULL, ?, ?, NULL)
                 """,
                 (
                     reminder_id,
@@ -415,6 +437,8 @@ class ReminderService:
                     max_escalation_minutes,
                     source,
                     cleaned_ref,
+                    cleaned_sig_type,
+                    cleaned_sig_target,
                     now_iso,
                     now_iso,
                 ),
@@ -877,4 +901,51 @@ class ReminderService:
                 except Exception:
                     logger.exception("Failed to send push notification for reminder %s", record.id)
 
+        return fired
+
+    async def on_context_signal(
+        self,
+        *,
+        signal_type: str,
+        target: str = "",
+    ) -> list[ReminderRecord]:
+        """Deterministically fire open Reminders waiting on a matching Context Signal."""
+        now_iso = _format_utc(self._current_utc())
+        cleaned_type = signal_type.strip()
+        cleaned_target = target.strip()
+        fired: list[ReminderRecord] = []
+
+        async with self._lock:
+            cursor = await self._db.connection.execute(
+                """
+                SELECT * FROM reminders
+                WHERE status = 'open'
+                  AND last_fired_at IS NULL
+                  AND context_signal_type = ?
+                  AND LOWER(COALESCE(context_signal_target, '')) = LOWER(?)
+                ORDER BY created_at ASC
+                """,
+                (cleaned_type, cleaned_target),
+            )
+            rows = await cursor.fetchall()
+            await cursor.close()
+            for row in rows:
+                rem_id = str(row["id"])
+                await self._db.connection.execute(
+                    "UPDATE reminders SET last_fired_at = ?, updated_at = ? WHERE id = ?",
+                    (now_iso, now_iso, rem_id),
+                )
+                fired.append(await self.get(rem_id))
+            if fired:
+                await self._db.connection.commit()
+
+        for record in fired:
+            await self._emit(
+                ReminderFiredEvent(type="reminder.fired", reminder=record).model_dump(mode="json")
+            )
+            if self._notify_due is not None:
+                try:
+                    await self._notify_due(record)
+                except Exception:
+                    logger.exception("Failed to notify for context reminder %s", record.id)
         return fired
