@@ -360,7 +360,8 @@ class Tier2MemoryStore(Protocol):
         category: MemoryCategory | None = None,
         include_invalidated: bool = False,
         limit: int = 100,
-    ) -> list[MemoryEntryItem]: ...
+        offset: int = 0,
+    ) -> tuple[list[MemoryEntryItem], int]: ...
 
 
 def _payload_to_entry(
@@ -831,12 +832,14 @@ class QdrantTier2MemoryStore:
         category: MemoryCategory | None = None,
         include_invalidated: bool = False,
         limit: int = 100,
-    ) -> list[MemoryEntryItem]:
+        offset: int = 0,
+    ) -> tuple[list[MemoryEntryItem], int]:
         client = self._require_client()
         if not await client.collection_exists(self._collection_name):
-            return []
+            return [], 0
 
         bounded_limit = max(1, min(500, limit))
+        bounded_offset = max(0, offset)
         cleaned_query = (query or "").strip()
 
         if not cleaned_query:
@@ -849,13 +852,15 @@ class QdrantTier2MemoryStore:
                 _payload_to_entry(pt.id, cast(dict[str, Any] | None, pt.payload)) for pt in points
             ]
             entries.sort(key=lambda item: item.updated_at, reverse=True)
-            return entries[:bounded_limit]
+            total = len(entries)
+            return entries[bounded_offset : bounded_offset + bounded_limit], total
 
         # Combine semantic matches with case-insensitive substring matches so Settings search
         # works reliably for both semantic queries and exact keywords.
+        semantic_limit = max(500, bounded_offset + bounded_limit)
         semantic_hits = await self.search(
             cleaned_query,
-            limit=bounded_limit,
+            limit=semantic_limit,
             score_threshold=0.25,
             include_invalidated=include_invalidated,
             category=category,
@@ -880,7 +885,8 @@ class QdrantTier2MemoryStore:
                 substring_matches.append(entry)
         substring_matches.sort(key=lambda item: item.updated_at, reverse=True)
         combined.extend(substring_matches)
-        return combined[:bounded_limit]
+        total = len(combined)
+        return combined[bounded_offset : bounded_offset + bounded_limit], total
 
 
 @dataclass(frozen=True, slots=True)

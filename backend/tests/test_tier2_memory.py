@@ -153,10 +153,12 @@ async def test_qdrant_store_crud_soft_invalidation_and_secret_scrubbing(tmp_path
         active_hits = await store.search("Helix editor dark mode", limit=8, score_threshold=0.35)
         assert all(h.id != entry.id for h in active_hits)
 
-        active_list = await store.list_entries(include_invalidated=False)
+        active_list, active_total = await store.list_entries(include_invalidated=False)
+        assert active_total == len(active_list)
         assert all(item.id != entry.id for item in active_list)
 
-        all_list = await store.list_entries(include_invalidated=True)
+        all_list, all_total = await store.list_entries(include_invalidated=True)
+        assert all_total == len(all_list)
         found = next(item for item in all_list if item.id == entry.id)
         assert found.active is False
         assert found.invalidated_reason == "User asked to forget editor"
@@ -201,7 +203,8 @@ async def test_qdrant_store_reindexes_on_embedding_model_or_dimension_change(
         assert reindexed_again is False
 
         # Both active and invalidated entries survived re-index with exact IDs and payloads
-        all_entries = await store_v2.list_entries(include_invalidated=True)
+        all_entries, total_entries = await store_v2.list_entries(include_invalidated=True)
+        assert total_entries == len(all_entries)
         by_id = {item.id: item for item in all_entries}
         assert e1.id in by_id
         assert by_id[e1.id].text == "User lives in Helsinki."
@@ -265,26 +268,11 @@ class _ScriptedMemoryLLMRouter:
         yield LLMTextDelta(delta=self._default_reply)
         yield LLMStepMetadata(model_provider="openai", model_id="openai/gpt-4o")
 
-
-class _FakeTunnelProvider:
-    public_url: str | None = None
-
-    async def start(self) -> None:
-        pass
-
-    async def stop(self) -> None:
-        pass
-
-    async def ready(self) -> bool:
-        return True
-
-
 def _build_deps(home: Path, llm_router: Any, embedder: Any) -> HostNodeDeps:
     return HostNodeDeps(
         llm_router=llm_router,
         embedder=embedder,
         secret_store=InMemorySecretStore(),
-        tunnel_provider=_FakeTunnelProvider(),
         env={"PURRCY_HOME": str(home)},
     )
 
@@ -626,7 +614,8 @@ async def test_reindex_failure_preserves_existing_entries(tmp_path: Path) -> Non
     store_verify = QdrantTier2MemoryStore(qdrant_dir=qdrant_dir, embedder=embedder_v1)
     await store_verify.open()
     try:
-        entries = await store_verify.list_entries(include_invalidated=True)
+        entries, total = await store_verify.list_entries(include_invalidated=True)
+        assert total == 1
         assert len(entries) == 1
         assert entries[0].id == e1.id
         assert entries[0].text == "User keeps backups on Borg."
@@ -674,3 +663,68 @@ def test_failed_turn_does_not_leave_extraction_pending(tmp_path: Path) -> None:
         assert trace["status"] == "error"
         assert trace["memory_trace"] is not None
         assert "extraction" not in trace["memory_trace"]
+
+
+def test_list_memories_pagination_and_true_total(tmp_path: Path) -> None:
+    app = create_app(
+        deps=_build_deps(
+            tmp_path / "home_page",
+            _ScriptedMemoryLLMRouter(),
+            DeterministicHashEmbedder(),
+        )
+    )
+    with TestClient(app) as raw_client:
+        client: Any = cast(Any, raw_client)
+        token = _pair_device(client, app)
+        headers = {"Authorization": f"Bearer {token}"}
+        store = app.state.tier2_store
+
+        # Seed 5 active entries
+        import asyncio
+
+        async def _seed() -> None:
+            for idx in range(5):
+                await store.add_entry(
+                    text=f"User note number {idx} about coffee.",
+                    category="fact",
+                    source_turn_id=f"turn_{idx}",
+                )
+
+        asyncio.run(_seed())
+
+        # Page 1: limit=2, offset=0 -> 2 entries, total=5
+        page1 = client.get("/api/memories?limit=2", headers=headers)
+        assert page1.status_code == 200
+        body1 = page1.json()
+        assert body1["total"] == 5
+        assert len(body1["entries"]) == 2
+
+        # Page 2: limit=2, offset=2 -> 2 different entries, total=5
+        page2 = client.get("/api/memories?limit=2&offset=2", headers=headers)
+        assert page2.status_code == 200
+        body2 = page2.json()
+        assert body2["total"] == 5
+        assert len(body2["entries"]) == 2
+
+        # Page 3: limit=2, offset=4 -> 1 remaining entry, total=5
+        page3 = client.get("/api/memories?limit=2&offset=4", headers=headers)
+        assert page3.status_code == 200
+        body3 = page3.json()
+        assert body3["total"] == 5
+        assert len(body3["entries"]) == 1
+
+        all_ids = [
+            e["id"]
+            for e in (body1["entries"] + body2["entries"] + body3["entries"])
+        ]
+        assert len(set(all_ids)) == 5
+
+        # Search also returns true total across pages
+        search_p1 = client.get("/api/memories?q=coffee&limit=2&offset=0", headers=headers)
+        search_p2 = client.get("/api/memories?q=coffee&limit=2&offset=2", headers=headers)
+        assert search_p1.status_code == 200
+        assert search_p2.status_code == 200
+        assert search_p1.json()["total"] == 5
+        assert len(search_p1.json()["entries"]) == 2
+        assert search_p2.json()["total"] == 5
+        assert len(search_p2.json()["entries"]) == 2

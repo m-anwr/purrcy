@@ -66,26 +66,11 @@ class _FakeEmbedder:
     async def embed(self, texts: list[str]) -> list[list[float]]:
         return [[0.0] for _ in texts]
 
-
-class _FakeTunnelProvider:
-    public_url: str | None = None
-
-    async def start(self) -> None:
-        pass
-
-    async def stop(self) -> None:
-        pass
-
-    async def ready(self) -> bool:
-        return True
-
-
 def _deps(home: Path, llm_router: Any) -> HostNodeDeps:
     return HostNodeDeps(
         llm_router=llm_router,
         embedder=_FakeEmbedder(),
         secret_store=InMemorySecretStore(),
-        tunnel_provider=_FakeTunnelProvider(),
         env={"PURRCY_HOME": str(home)},
     )
 
@@ -186,6 +171,27 @@ def test_caption_stream_filter_and_extract_caption_strip_echoed_timestamps_safel
     streamed5 = "".join(flt5.feed(mid[i : i + 6]) for i in range(0, len(mid), 6)) + flt5.finish()
     assert streamed5 == mid
     assert _extract_caption(mid) == (mid, None)
+
+
+def test_caption_parser_handles_square_bracket_caption_tags() -> None:
+    # Caption-only square-bracket response (no body after [/caption])
+    only = "[caption]Noted — Menna it is. Want me to try the call again?[/caption]"
+    flt = _CaptionStreamFilter()
+    streamed = "".join(flt.feed(ch) for ch in only) + flt.finish()
+    assert streamed == ""
+    assert flt.caption == "Noted — Menna it is. Want me to try the call again?"
+    assert _extract_caption(only) == (
+        "Noted — Menna it is. Want me to try the call again?",
+        "Noted — Menna it is. Want me to try the call again?",
+    )
+
+    # Square-bracket caption followed by full markdown body
+    with_body = "[caption]Short preview[/caption]\nHere is the **full** answer."
+    flt2 = _CaptionStreamFilter()
+    streamed2 = "".join(flt2.feed(ch) for ch in with_body) + flt2.finish()
+    assert streamed2 == "Here is the **full** answer."
+    assert flt2.caption == "Short preview"
+    assert _extract_caption(with_body) == ("Here is the **full** answer.", "Short preview")
 
 
 def test_multi_segment_turn_stamps_each_assistant_segment_and_rolling_summary_transcript() -> None:

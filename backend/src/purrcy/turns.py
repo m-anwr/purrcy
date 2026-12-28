@@ -178,10 +178,14 @@ _SYSTEM_PROMPT = (
     "answer. Omit the caption for short conversational replies."
 )
 
-_CAPTION_OPEN_RE = re.compile(r"<caption(?:\s[^>]*)?>", re.IGNORECASE)
-_CAPTION_BLOCK_RE = re.compile(r"<caption(?:\s[^>]*)?>(.*?)</caption>", re.IGNORECASE | re.DOTALL)
-_CAPTION_CLOSE = "</caption>"
-_CAPTION_OPEN_PREFIX = "<caption"
+_CAPTION_OPEN_RE = re.compile(
+    r"<caption(?:\s[^>]*)?>|\[caption(?:\s[^\]]*)?\]", re.IGNORECASE
+)
+_CAPTION_BLOCK_RE = re.compile(
+    r"<caption(?:\s[^>]*)?>(.*?)</caption>|\[caption(?:\s[^\]]*)?\](.*?)\[/caption\]",
+    re.IGNORECASE | re.DOTALL,
+)
+_CAPTION_OPEN_PREFIXES = ("<caption>", "[caption]")
 _MAX_CAPTION_CHARS = 320
 
 
@@ -201,6 +205,8 @@ class _CaptionStreamFilter:
     def __init__(self) -> None:
         self._pending = ""
         self._in_caption = False
+        self._open_tag = "<caption>"
+        self._close_marker = "</caption>"
         self._done = False
         self._emitted_any = False
         self._parts: list[str] = []
@@ -244,24 +250,31 @@ class _CaptionStreamFilter:
                 match = _CAPTION_OPEN_RE.search(self._pending)
                 if match is not None:
                     out.append(self._pending[: match.start()])
+                    self._open_tag = match.group(0)
+                    self._close_marker = (
+                        "[/caption]" if self._open_tag.startswith("[") else "</caption>"
+                    )
                     self._pending = self._pending[match.end() :]
                     self._in_caption = True
                     continue
-                hold = _partial_marker_suffix_len(self._pending, _CAPTION_OPEN_PREFIX)
+                hold = max(
+                    _partial_marker_suffix_len(self._pending, prefix)
+                    for prefix in _CAPTION_OPEN_PREFIXES
+                )
                 cut = len(self._pending) - hold
                 if cut > 0:
                     out.append(self._pending[:cut])
                     self._pending = self._pending[cut:]
                 break
-            close_idx = self._pending.lower().find(_CAPTION_CLOSE)
+            close_idx = self._pending.lower().find(self._close_marker)
             if close_idx >= 0:
                 self._parts.append(self._pending[:close_idx])
-                self._pending = self._pending[close_idx + len(_CAPTION_CLOSE) :]
+                self._pending = self._pending[close_idx + len(self._close_marker) :]
                 self._in_caption = False
                 self._done = True
                 self.caption = strip_leading_timestamp(" ".join("".join(self._parts).split()))
                 continue
-            hold = _partial_marker_suffix_len(self._pending, _CAPTION_CLOSE)
+            hold = _partial_marker_suffix_len(self._pending, self._close_marker)
             cut = len(self._pending) - hold
             if cut > 0:
                 self._parts.append(self._pending[:cut])
@@ -277,7 +290,7 @@ class _CaptionStreamFilter:
     def finish(self) -> str:
         rest = self._pending
         if self._in_caption:
-            rest = "<caption>" + "".join(self._parts) + rest
+            rest = self._open_tag + "".join(self._parts) + rest
         elif not self._emitted_any:
             rest = strip_leading_timestamp(rest)
         self._pending = ""
@@ -287,12 +300,13 @@ class _CaptionStreamFilter:
 
 
 def _extract_caption(raw: str) -> tuple[str, str | None]:
-    """Split a leading <caption>...</caption> block into (content, caption)."""
+    """Split a leading <caption>...</caption> or [caption]...[/caption] block into (content, caption)."""
     cleaned_raw = strip_leading_timestamp(raw)
     match = _CAPTION_BLOCK_RE.search(cleaned_raw)
     if match is None:
         return cleaned_raw, None
-    caption = strip_leading_timestamp(" ".join(match.group(1).split()).strip()).strip()
+    raw_caption = match.group(1) if match.group(1) is not None else (match.group(2) or "")
+    caption = strip_leading_timestamp(" ".join(raw_caption.split()).strip()).strip()
     content = strip_leading_timestamp(
         (cleaned_raw[: match.start()] + cleaned_raw[match.end() :]).strip()
     ).strip()

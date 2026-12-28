@@ -17,7 +17,6 @@ from purrcy.deps import HostNodeDeps
 from purrcy.llm import LLMStepMetadata, LLMTextDelta, LLMToolCall
 from purrcy.mini_apps import MAX_HTML_BYTES, MAX_STATE_BYTES
 from purrcy.secrets import InMemorySecretStore
-from purrcy.tunnels import NoneTunnelProvider
 
 
 class _DummyEmbedder:
@@ -78,7 +77,6 @@ async def test_mini_apps_rest_crud_state_update_undo_and_caps(tmp_path: Path) ->
         llm_router=_ScriptedToolRouter([]),
         embedder=_DummyEmbedder(),
         secret_store=InMemorySecretStore(),
-        tunnel_provider=NoneTunnelProvider(),
         env=_isolated_env(tmp_path),
     )
     app = create_app(deps=deps)
@@ -191,7 +189,6 @@ def test_interactive_mini_app_tools_no_gate_and_timeline_cards(tmp_path: Path) -
         llm_router=router,
         embedder=_DummyEmbedder(),
         secret_store=InMemorySecretStore(),
-        tunnel_provider=NoneTunnelProvider(),
         env=_isolated_env(tmp_path),
     )
     app = create_app(deps=deps)
@@ -237,3 +234,70 @@ def test_interactive_mini_app_tools_no_gate_and_timeline_cards(tmp_path: Path) -
 
         fetched = client.get(f"/api/mini-apps/{app_id}", headers=headers).json()
         assert fetched["state"] == {"tipPercent": 18}
+
+
+def test_background_agent_task_and_reactive_wakeup_expose_mini_app_tools(tmp_path: Path) -> None:
+    """Promoted/background Agent Tasks and reactive wakeup Turns can create Mini-Apps."""
+    router = _ScriptedToolRouter(
+        steps=[
+            [
+                LLMToolCall(
+                    call_id="bg_ma_1",
+                    name="mini_app_create",
+                    arguments=json.dumps(
+                        {
+                            "title": "German Vocab Trainer",
+                            "html": "<html><body>Hallo!</body></html>",
+                            "initial_state": {"score": 0},
+                            "pinned": True,
+                        }
+                    ),
+                )
+            ],
+            "Created the German Vocab Trainer mini-app in the background.",
+            "Your German Vocab Trainer mini-app is ready!",
+        ]
+    )
+    deps = HostNodeDeps(
+        llm_router=router,
+        embedder=_DummyEmbedder(),
+        secret_store=InMemorySecretStore(),
+        env=_isolated_env(tmp_path),
+    )
+    app = create_app(deps=deps)
+    with TestClient(app) as client:
+        code = app.state.auth.create_pairing_code()
+        pair = client.post(
+            "/api/auth/pair",
+            json={"code": code.code, "device_name": "bg-device"},
+        ).json()
+        headers = {"Authorization": f"Bearer {pair['access_token']}"}
+
+        # Reactive wakeup Turns (interactive=False) still expose mini_app_* schemas
+        wakeup_tool_names = {
+            s["function"]["name"]
+            for s in app.state.turns._active_tool_schemas(interactive=False)  # noqa: SLF001
+        }
+        assert "mini_app_create" in wakeup_tool_names
+        assert "mini_app_update" in wakeup_tool_names
+
+        # Spawn a non-routine background Agent Task on TestClient's event loop and verify Mini-App creation
+        import time
+
+        assert client.portal is not None
+        snap = client.portal.call(
+            lambda: app.state.background_tasks.spawn_agent_task(
+                title="Build German exam trainer",
+                brief="Create a German vocab trainer mini-app.",
+                origin_turn_id=None,
+            )
+        )
+        found = False
+        for _ in range(100):
+            listed = client.get("/api/mini-apps", headers=headers).json()
+            if any(a["title"] == "German Vocab Trainer" for a in listed["apps"]):
+                found = True
+                break
+            time.sleep(0.05)
+        assert found, "Background Agent Task did not create the Mini-App"
+
