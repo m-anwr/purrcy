@@ -21,6 +21,8 @@ const TOOL_LABELS: Record<string, string> = {
   android_set_alarm: 'Set alarms',
   android_set_timer: 'Set timers',
   android_set_dnd: 'Change Do Not Disturb',
+  android_ring_alarm: 'Ring Purrcy alarm',
+  android_stop_alarm: 'Stop Purrcy alarm',
 }
 
 const loading = ref(true)

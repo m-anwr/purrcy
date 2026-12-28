@@ -40,6 +40,7 @@ from purrcy.contracts import (
     PushSettingsResponse,
     PushSettingsUpdateRequest,
     PushVapidKeyResponse,
+    ReminderAlertMode,
     ReminderRecord,
     TimelineMessageItem,
 )
@@ -487,7 +488,12 @@ class PushService:
         if only_device_id is None:
             visible = self._ws_manager.visible_device_ids()
             rows = [row for row in rows if str(row["device_id"]) not in visible]
-            ws_device_ids = [device_id for device_id in ws_device_ids if device_id not in visible]
+            # Alarm Reminders must still reach Android device_service sockets to ring
+            # even if the user left the Purrcy WebView visible/open.
+            if notification.alert_mode != "alarm":
+                ws_device_ids = [
+                    device_id for device_id in ws_device_ids if device_id not in visible
+                ]
             if not rows and not ws_device_ids:
                 return 0
 
@@ -640,7 +646,7 @@ class PushService:
         urgency: str,
         ttl_seconds: int,
         dedupe_key: str,
-        alert_mode: str = "notification",
+        alert_mode: ReminderAlertMode = "notification",
     ) -> Notification | None:
         try:
             keys = await self.ensure_vapid_keys()

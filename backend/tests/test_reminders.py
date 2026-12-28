@@ -640,9 +640,11 @@ async def test_alarm_reminder_escalation_snooze_complete_and_sync(tmp_path: Path
         assert len(fired3) == 1
         assert fired3[0].escalation_count == 3
 
-        # At 04:00 (15m later = max_escalation_minutes) -> safety cap reached, no 4th fire
+        # At 04:00 (15m later = max_escalation_minutes) -> safety cap reached, no 4th fire,
+        # and no longer injected as an active escalating alarm
         clock[0] = datetime(2026, 12, 28, 4, 0, tzinfo=UTC)
         assert await svc.tick() == []
+        assert await svc.list_active_alarms() == []
 
         # Snooze resets escalation and emits reminder.alarm_stop
         broadcasts.clear()

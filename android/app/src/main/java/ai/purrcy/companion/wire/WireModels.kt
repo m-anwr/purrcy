@@ -82,7 +82,10 @@ data class NotificationPayload(
     val urgency: String = "normal",
     @SerialName("alert_mode") val alertMode: String = "notification",
     @SerialName("ttl_seconds") val ttlSeconds: Int = 86400,
-)
+) {
+    val isAlarmReminder: Boolean
+        get() = source == "reminder" && alertMode == "alarm"
+}
 
 @Serializable
 data class NotificationDeliverEvent(

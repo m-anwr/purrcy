@@ -61,6 +61,44 @@ function buildToast(item: ReminderRecord): ReminderToastOptions {
   const id = toastIdFor(item.id)
   const isAlarm = item.alert_mode === 'alarm'
   const snoozeMinutes = isAlarm ? 5 : 15
+  const actions: ReminderToastAction[] = []
+  if (!isAlarm) {
+    actions.push({
+      label: 'Done',
+      icon: 'i-lucide-check',
+      color: 'primary',
+      variant: 'solid',
+      size: 'xs',
+      onClick: (e?: MouseEvent) => {
+        e?.stopPropagation()
+        emit('done', item.id)
+      },
+    })
+  }
+  actions.push(
+    {
+      label: `Snooze ${snoozeMinutes}m`,
+      icon: 'i-lucide-clock',
+      color: 'neutral',
+      variant: 'subtle',
+      size: 'xs',
+      onClick: (e?: MouseEvent) => {
+        e?.stopPropagation()
+        emit('snooze', item.id, snoozeMinutes)
+      },
+    },
+    {
+      label: 'Discuss',
+      icon: 'i-lucide-message-circle',
+      color: 'neutral',
+      variant: 'ghost',
+      size: 'xs',
+      onClick: (e?: MouseEvent) => {
+        e?.stopPropagation()
+        emit('discuss', item)
+      },
+    },
+  )
   return {
     id,
     title: item.title,
@@ -69,46 +107,14 @@ function buildToast(item: ReminderRecord): ReminderToastOptions {
     color: isAlarm ? 'error' : 'warning',
     duration: 0,
     progress: false,
-    close: {
-      color: 'neutral',
-      variant: 'ghost',
-      'aria-label': 'Dismiss alert',
-    },
-    actions: [
-      {
-        label: 'Done',
-        icon: 'i-lucide-check',
-        color: 'primary',
-        variant: 'solid',
-        size: 'xs',
-        onClick: (e?: MouseEvent) => {
-          e?.stopPropagation()
-          emit('done', item.id)
+    close: isAlarm
+      ? false
+      : {
+          color: 'neutral',
+          variant: 'ghost',
+          'aria-label': 'Dismiss alert',
         },
-      },
-      {
-        label: `Snooze ${snoozeMinutes}m`,
-        icon: 'i-lucide-clock',
-        color: 'neutral',
-        variant: 'subtle',
-        size: 'xs',
-        onClick: (e?: MouseEvent) => {
-          e?.stopPropagation()
-          emit('snooze', item.id, snoozeMinutes)
-        },
-      },
-      {
-        label: 'Discuss',
-        icon: 'i-lucide-message-circle',
-        color: 'neutral',
-        variant: 'ghost',
-        size: 'xs',
-        onClick: (e?: MouseEvent) => {
-          e?.stopPropagation()
-          emit('discuss', item)
-        },
-      },
-    ],
+    actions,
     'onUpdate:open': (open: boolean) => {
       if (!open && activeToastIds.has(id)) {
         activeToastIds.delete(id)

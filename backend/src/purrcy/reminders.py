@@ -107,18 +107,6 @@ def _row_to_record(row: Row) -> ReminderRecord:
     remind_at = str(row["remind_at"]) if row["remind_at"] is not None else None
     snoozed_until = str(row["snoozed_until"]) if row["snoozed_until"] is not None else None
     effective_at = snoozed_until or remind_at
-    row_keys = set(row.keys())
-    alert_mode_raw = row["alert_mode"] if "alert_mode" in row_keys else "notification"
-    escalate_every_raw = (
-        row["escalate_every_minutes"] if "escalate_every_minutes" in row_keys else 5
-    )
-    max_escalation_raw = (
-        row["max_escalation_minutes"] if "max_escalation_minutes" in row_keys else 60
-    )
-    escalation_started_raw = (
-        row["escalation_started_at"] if "escalation_started_at" in row_keys else None
-    )
-    escalation_count_raw = row["escalation_count"] if "escalation_count" in row_keys else 0
     return ReminderRecord(
         id=str(row["id"]),
         title=str(row["title"]),
@@ -129,13 +117,15 @@ def _row_to_record(row: Row) -> ReminderRecord:
         effective_at=effective_at,
         recurrence=str(row["recurrence"]) if row["recurrence"] is not None else None,  # type: ignore[arg-type]
         priority=str(row["priority"]),  # type: ignore[arg-type]
-        alert_mode=str(alert_mode_raw or "notification"),  # type: ignore[arg-type]
-        escalate_every_minutes=int(escalate_every_raw or 5),
-        max_escalation_minutes=int(max_escalation_raw or 60),
+        alert_mode=str(row["alert_mode"] or "notification"),  # type: ignore[arg-type]
+        escalate_every_minutes=int(row["escalate_every_minutes"] or 5),
+        max_escalation_minutes=int(row["max_escalation_minutes"] or 60),
         escalation_started_at=(
-            str(escalation_started_raw) if escalation_started_raw is not None else None
+            str(row["escalation_started_at"])
+            if row["escalation_started_at"] is not None
+            else None
         ),
-        escalation_count=int(escalation_count_raw or 0),
+        escalation_count=int(row["escalation_count"] or 0),
         source=str(row["source"]),  # type: ignore[arg-type]
         source_ref=str(row["source_ref"]) if row["source_ref"] is not None else None,
         last_fired_at=str(row["last_fired_at"]) if row["last_fired_at"] is not None else None,
@@ -233,7 +223,8 @@ class ReminderService:
         return _row_to_record(row)
 
     async def list_active_alarms(self) -> list[ReminderRecord]:
-        """Return open Alarm Reminders that are currently firing/escalating."""
+        """Return open Alarm Reminders currently inside their active escalation window."""
+        now_utc = self._current_utc()
         cursor = await self._db.connection.execute(
             """
             SELECT * FROM reminders
@@ -245,7 +236,15 @@ class ReminderService:
         )
         rows = await cursor.fetchall()
         await cursor.close()
-        return [_row_to_record(row) for row in rows]
+        active: list[ReminderRecord] = []
+        for row in rows:
+            record = _row_to_record(row)
+            started_dt = _parse_iso_utc(record.escalation_started_at)
+            if started_dt is None:
+                continue
+            if now_utc - started_dt < timedelta(minutes=record.max_escalation_minutes):
+                active.append(record)
+        return active
 
     async def list_scheduled_alarms(self) -> list[AlarmSyncItem]:
         """Return open scheduled Alarm Reminders for Android local AlarmManager sync."""
@@ -292,6 +291,10 @@ class ReminderService:
                 mode="json"
             )
         )
+
+    async def _emit_alarm_stop_and_sync(self, reminder_id: str) -> None:
+        await self._emit_alarm_stop(reminder_id)
+        await self._emit_alarm_sync()
 
     async def list_due(self) -> list[ReminderRecord]:
         now_iso = _format_utc(self._current_utc())
@@ -716,8 +719,7 @@ class ReminderService:
             ReminderUpdatedEvent(type="reminder.updated", reminder=record).model_dump(mode="json")
         )
         if existing.alert_mode == "alarm":
-            await self._emit_alarm_stop(record.id)
-            await self._emit_alarm_sync()
+            await self._emit_alarm_stop_and_sync(record.id)
         return record
 
     async def snooze(
@@ -759,8 +761,7 @@ class ReminderService:
             ReminderUpdatedEvent(type="reminder.updated", reminder=record).model_dump(mode="json")
         )
         if existing.alert_mode == "alarm":
-            await self._emit_alarm_stop(record.id)
-            await self._emit_alarm_sync()
+            await self._emit_alarm_stop_and_sync(record.id)
         return record
 
     async def reopen(self, reminder_id: str) -> ReminderRecord:
@@ -798,8 +799,7 @@ class ReminderService:
             )
         )
         if existing.alert_mode == "alarm":
-            await self._emit_alarm_stop(reminder_id)
-            await self._emit_alarm_sync()
+            await self._emit_alarm_stop_and_sync(reminder_id)
 
     async def tick(self) -> list[ReminderRecord]:
         """Fire all newly-due reminders and due Alarm Reminder escalations deterministically."""

@@ -10,6 +10,7 @@ object NotificationChannels {
 
     const val FOREGROUND_SERVICE_NOTIFICATION_ID = 1
     const val DEFAULT_REMINDER_SNOOZE_MINUTES = 15
+    const val DEFAULT_ALARM_SNOOZE_MINUTES = 5
 }
 
 sealed interface NotificationActionSpec {
@@ -48,7 +49,7 @@ object NotificationMapper {
             else -> NotificationChannels.CHANNEL_UPDATES
         }
 
-        val isAlarm = payload.source == "reminder" && payload.alertMode == "alarm"
+        val isAlarm = payload.isAlarmReminder
         val highPriority = isAlarm || payload.urgency == "urgent" || payload.source == "approval"
         val cleanRef = payload.ref?.trim()?.takeIf { it.isNotEmpty() }
 
@@ -58,7 +59,7 @@ object NotificationMapper {
                 listOf(
                     NotificationActionSpec.ReminderSnooze(
                         reminderId = cleanRef,
-                        minutes = 5,
+                        minutes = NotificationChannels.DEFAULT_ALARM_SNOOZE_MINUTES,
                     ),
                 )
             } else {

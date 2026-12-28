@@ -122,7 +122,7 @@ class PurrcyDeviceService : Service() {
             httpClient = app.httpClient,
             onNotification = { payload ->
                 notificationPoster.post(payload)
-                if (payload.source == "reminder" && payload.alertMode == "alarm") {
+                if (payload.isAlarmReminder) {
                     AlarmRingerService.start(
                         context = this,
                         label = payload.body,

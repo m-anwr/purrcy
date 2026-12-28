@@ -99,7 +99,8 @@ class PurrcyNotificationPoster(private val context: Context) {
             .setContentTitle(mapped.title)
             .setContentText(mapped.body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(mapped.body))
-            .setAutoCancel(true)
+            .setAutoCancel(!mapped.isAlarm)
+            .setOngoing(mapped.isAlarm)
             .setPriority(
                 if (mapped.highPriority) {
                     NotificationCompat.PRIORITY_HIGH

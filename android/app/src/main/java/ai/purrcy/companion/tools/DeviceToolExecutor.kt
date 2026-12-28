@@ -1,5 +1,6 @@
 package ai.purrcy.companion.tools
 
+import ai.purrcy.companion.alarm.AlarmRingerService
 import ai.purrcy.companion.settings.CompanionPreferences
 import ai.purrcy.companion.wire.DeviceToolCallEvent
 import ai.purrcy.companion.wire.DeviceToolResultEvent
@@ -187,17 +188,17 @@ class DeviceToolExecutor(
 
     private fun handleRingAlarm(callId: String, args: JsonObject): DeviceToolResultEvent {
         val label = args.stringArg("label")?.trim()?.takeIf { it.isNotEmpty() }
-        val duration = args.intArg("duration_seconds") ?: DEFAULT_RING_DURATION_SECONDS
-        if (duration !in MIN_RING_DURATION_SECONDS..MAX_RING_DURATION_SECONDS) {
+        val duration = args.intArg("duration_seconds") ?: AlarmRingerService.DEFAULT_DURATION_SECONDS
+        if (duration !in AlarmRingerService.MIN_DURATION_SECONDS..AlarmRingerService.MAX_DURATION_SECONDS) {
             return errorResult(
                 callId,
-                "Invalid 'duration_seconds': must be between $MIN_RING_DURATION_SECONDS and $MAX_RING_DURATION_SECONDS.",
+                "Invalid 'duration_seconds': must be between ${AlarmRingerService.MIN_DURATION_SECONDS} and ${AlarmRingerService.MAX_DURATION_SECONDS}.",
             )
         }
         val rawSound = args.stringArg("sound")?.trim()?.lowercase()
         val sound = when (rawSound) {
             null, "", "default" -> null
-            "meow", "system" -> rawSound
+            CompanionPreferences.ALARM_SOUND_MEOW, CompanionPreferences.ALARM_SOUND_SYSTEM -> rawSound
             else -> return errorResult(
                 callId,
                 "Invalid 'sound': must be one of default, meow, system.",
@@ -265,8 +266,5 @@ class DeviceToolExecutor(
 
     companion object {
         const val MAX_REPLY_TEXT_CHARS: Int = 2000
-        private const val DEFAULT_RING_DURATION_SECONDS = 60
-        private const val MIN_RING_DURATION_SECONDS = 5
-        private const val MAX_RING_DURATION_SECONDS = 300
     }
 }

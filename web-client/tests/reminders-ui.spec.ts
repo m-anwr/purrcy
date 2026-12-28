@@ -309,5 +309,6 @@ describe('Alarm Reminder UI', () => {
     expect(added).toHaveLength(1)
     expect(added[0]?.color).toBe('error')
     expect(added[0]?.actions?.map((a) => a.label)).toContain('Snooze 5m')
+    expect(added[0]?.actions?.map((a) => a.label)).not.toContain('Done')
   })
 })

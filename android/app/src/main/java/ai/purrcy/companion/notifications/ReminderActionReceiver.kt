@@ -1,6 +1,7 @@
 package ai.purrcy.companion.notifications
 
 import ai.purrcy.companion.PurrcyApplication
+import ai.purrcy.companion.alarm.AlarmRingerService
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -27,6 +28,9 @@ class ReminderActionReceiver : BroadcastReceiver() {
             EXTRA_SNOOZE_MINUTES,
             NotificationChannels.DEFAULT_REMINDER_SNOOZE_MINUTES,
         )
+
+        // Stop any locally ringing alarm immediately (even if network/WS is slow or offline).
+        AlarmRingerService.stop(context.applicationContext, reminderId)
 
         val app = context.applicationContext as? PurrcyApplication ?: return
         val pendingResult = goAsync()

@@ -61,7 +61,7 @@ class AlarmRingerService : Service() {
                 val durationSeconds = intent.getIntExtra(
                     EXTRA_DURATION_SECONDS,
                     DEFAULT_DURATION_SECONDS,
-                ).coerceIn(5, 300)
+                ).coerceIn(MIN_DURATION_SECONDS, MAX_DURATION_SECONDS)
                 val soundOverride = intent.getStringExtra(EXTRA_SOUND)?.trim()
                     ?.takeIf { it.isNotEmpty() }
 
@@ -225,6 +225,8 @@ class AlarmRingerService : Service() {
         const val EXTRA_DURATION_SECONDS = "alarm_duration_seconds"
         const val EXTRA_SOUND = "alarm_sound"
         const val DEFAULT_DURATION_SECONDS = 60
+        const val MIN_DURATION_SECONDS = 5
+        const val MAX_DURATION_SECONDS = 300
         private const val ALARM_NOTIFICATION_ID = 9001
 
         fun start(
