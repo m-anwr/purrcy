@@ -18,6 +18,7 @@ data class ParsedPairingLink(
 object PairingDeepLink {
 
     const val APP_ASSETS_ORIGIN = "https://appassets.androidplatform.net"
+    const val APP_LINK_HOST = "app.purrcy.ai"
     const val ENTRY_URL = "$APP_ASSETS_ORIGIN/"
 
     fun parse(raw: String?): ParsedPairingLink {
@@ -37,8 +38,15 @@ object PairingDeepLink {
         val trimmed = raw?.trim().orEmpty()
         if (trimmed.isEmpty()) return false
         val uri = runCatching { URI(trimmed) }.getOrNull() ?: return false
-        return uri.scheme.equals("purrcy", ignoreCase = true) &&
+        if (uri.scheme.equals("purrcy", ignoreCase = true) &&
             uri.host.equals("pair", ignoreCase = true)
+        ) {
+            return true
+        }
+        val path = uri.path.orEmpty()
+        return uri.scheme.equals("https", ignoreCase = true) &&
+            uri.host.equals(APP_LINK_HOST, ignoreCase = true) &&
+            (path == "/pair" || path.startsWith("/pair/"))
     }
 
     fun buildWebViewPairUrl(parsed: ParsedPairingLink): String {

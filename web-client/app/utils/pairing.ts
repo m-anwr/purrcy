@@ -87,6 +87,24 @@ export function suggestDeviceName(userAgent?: string): string {
   return os ? `${browser} on ${os}` : browser
 }
 
+export function isAndroidBrowser(userAgent?: string): boolean {
+  const ua = userAgent ?? (typeof navigator !== 'undefined' ? navigator.userAgent : '')
+  return /Android/i.test(ua)
+}
+
+export function buildAndroidPairingDeepLink(hostUrl: string, code: string): string {
+  const parts: string[] = []
+  const trimmedHost = hostUrl.trim()
+  const trimmedCode = code.trim()
+  if (trimmedHost) {
+    parts.push(`host=${encodeURIComponent(trimmedHost)}`)
+  }
+  if (trimmedCode) {
+    parts.push(`code=${encodeURIComponent(trimmedCode)}`)
+  }
+  return parts.length > 0 ? `purrcy://pair#${parts.join('&')}` : 'purrcy://pair'
+}
+
 export function getPairingErrorHint(status: number): string {
   if (status === 401) {
     return 'Invalid Pairing Code. Double-check the code printed by `purrcy pair` on your Host Node.'

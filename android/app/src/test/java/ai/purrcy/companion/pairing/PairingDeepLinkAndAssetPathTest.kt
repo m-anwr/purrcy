@@ -29,6 +29,16 @@ class PairingDeepLinkAndAssetPathTest {
     }
 
     @Test
+    fun `accepts app purrcy ai https App Link pairing URIs`() {
+        val raw = "https://app.purrcy.ai/pair#host=https%3A%2F%2Fmybox.tailnet.ts.net&code=APP-5678"
+        assertTrue(PairingDeepLink.isPairingUri(raw))
+
+        val parsed = PairingDeepLink.parse(raw)
+        assertEquals("https://mybox.tailnet.ts.net", parsed.hostUrl)
+        assertEquals("APP-5678", parsed.code)
+    }
+
+    @Test
     fun `rejects non-pairing URIs`() {
         assertFalse(PairingDeepLink.isPairingUri("https://example.com/pair#code=123"))
         assertFalse(PairingDeepLink.isPairingUri("purrcy://other"))

@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import {
+  buildAndroidPairingDeepLink,
+  isAndroidBrowser,
   parseAndStripPairingFragment,
   parsePairingQrPayload,
   suggestDeviceName,
@@ -10,6 +12,7 @@ const route = useRoute()
 const { client, activeHostUrl } = useAuth()
 
 const androidNative = ref(false)
+const androidWebBrowser = ref(false)
 const scanningQr = ref(false)
 const hostUrl = ref(activeHostUrl.value)
 const code = ref('')
@@ -18,8 +21,13 @@ const submitting = ref(false)
 const errorHint = ref<string | null>(null)
 const fromDeepLink = ref(false)
 
+const androidAppDeepLink = computed(() =>
+  buildAndroidPairingDeepLink(hostUrl.value, code.value),
+)
+
 onMounted(() => {
   androidNative.value = isAndroidNative()
+  androidWebBrowser.value = !androidNative.value && isAndroidBrowser()
   const fragment = parseAndStripPairingFragment(window.location, window.history)
   const queryHost = typeof route.query.host === 'string' ? route.query.host.trim() : ''
 
@@ -123,6 +131,19 @@ async function submitPair() {
         class="space-y-4"
         @submit.prevent="submitPair"
       >
+        <UButton
+          v-if="androidWebBrowser"
+          :to="androidAppDeepLink"
+          external
+          block
+          color="primary"
+          variant="soft"
+          icon="i-lucide-smartphone"
+          data-testid="pair-open-android-app"
+        >
+          Open in Purrcy Android app
+        </UButton>
+
         <UButton
           v-if="androidNative"
           type="button"
