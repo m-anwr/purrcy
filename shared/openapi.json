@@ -1254,6 +1254,100 @@
         "title": "ClientPresenceEvent",
         "type": "object"
       },
+      "ContextSignalIngestRequest": {
+        "properties": {
+          "occurred_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occurred At"
+          },
+          "signal_type": {
+            "enum": [
+              "entered_place",
+              "left_place",
+              "bluetooth_connected",
+              "bluetooth_disconnected",
+              "activity_changed",
+              "call_started",
+              "call_ended"
+            ],
+            "title": "Signal Type",
+            "type": "string"
+          },
+          "target": {
+            "default": "",
+            "maxLength": 128,
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "signal_type"
+        ],
+        "title": "ContextSignalIngestRequest",
+        "type": "object"
+      },
+      "ContextSignalTrigger": {
+        "additionalProperties": false,
+        "properties": {
+          "cooldown_seconds": {
+            "default": 300,
+            "maximum": 86400.0,
+            "minimum": 0.0,
+            "title": "Cooldown Seconds",
+            "type": "integer"
+          },
+          "device_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Id"
+          },
+          "signal_type": {
+            "enum": [
+              "entered_place",
+              "left_place",
+              "bluetooth_connected",
+              "bluetooth_disconnected",
+              "activity_changed",
+              "call_started",
+              "call_ended"
+            ],
+            "title": "Signal Type",
+            "type": "string"
+          },
+          "stale_after_minutes": {
+            "default": 15,
+            "maximum": 1440.0,
+            "minimum": 1.0,
+            "title": "Stale After Minutes",
+            "type": "integer"
+          },
+          "target": {
+            "default": "",
+            "maxLength": 128,
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "signal_type"
+        ],
+        "title": "ContextSignalTrigger",
+        "type": "object"
+      },
       "DatabaseDiagnostics": {
         "properties": {
           "error": {
@@ -1283,6 +1377,27 @@
         "title": "DatabaseDiagnostics",
         "type": "object"
       },
+      "DeviceEventIngestResponse": {
+        "properties": {
+          "accepted": {
+            "default": true,
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "triggered_reminders": {
+            "default": 0,
+            "title": "Triggered Reminders",
+            "type": "integer"
+          },
+          "triggered_routines": {
+            "default": 0,
+            "title": "Triggered Routines",
+            "type": "integer"
+          }
+        },
+        "title": "DeviceEventIngestResponse",
+        "type": "object"
+      },
       "DeviceListResponse": {
         "properties": {
           "devices": {
@@ -1297,6 +1412,44 @@
           "devices"
         ],
         "title": "DeviceListResponse",
+        "type": "object"
+      },
+      "DeviceMissedCallEventRequest": {
+        "properties": {
+          "caller_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caller Name"
+          },
+          "number": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Number",
+            "type": "string"
+          },
+          "occurred_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occurred At"
+          }
+        },
+        "required": [
+          "number"
+        ],
+        "title": "DeviceMissedCallEventRequest",
         "type": "object"
       },
       "DevicePruneResponse": {
@@ -1328,6 +1481,39 @@
           "revoked"
         ],
         "title": "DeviceRevokeResponse",
+        "type": "object"
+      },
+      "DeviceSmsEventRequest": {
+        "properties": {
+          "body": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Body",
+            "type": "string"
+          },
+          "received_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Received At"
+          },
+          "sender": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Sender",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sender",
+          "body"
+        ],
+        "title": "DeviceSmsEventRequest",
         "type": "object"
       },
       "DeviceToolCallEvent": {
@@ -2460,6 +2646,44 @@
           "mini_app"
         ],
         "title": "MiniAppUpdatedEvent",
+        "type": "object"
+      },
+      "MissedCallTrigger": {
+        "additionalProperties": false,
+        "properties": {
+          "device_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Id"
+          },
+          "number_regex": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number Regex"
+          },
+          "stale_after_minutes": {
+            "default": 15,
+            "maximum": 1440.0,
+            "minimum": 1.0,
+            "title": "Stale After Minutes",
+            "type": "integer"
+          }
+        },
+        "title": "MissedCallTrigger",
         "type": "object"
       },
       "ModelDiagnostics": {
@@ -3935,6 +4159,30 @@
             "title": "Alert Mode",
             "type": "string"
           },
+          "context_signal_target": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Signal Target"
+          },
+          "context_signal_type": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Signal Type"
+          },
           "escalate_every_minutes": {
             "default": 5,
             "maximum": 60.0,
@@ -4116,6 +4364,30 @@
             ],
             "default": null,
             "title": "Completed At"
+          },
+          "context_signal_target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Context Signal Target"
+          },
+          "context_signal_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Context Signal Type"
           },
           "created_at": {
             "title": "Created At",
@@ -4542,11 +4814,41 @@
             "title": "Allow Alarm Reminders",
             "type": "boolean"
           },
+          "allow_emergency_ring": {
+            "default": false,
+            "description": "Optional opt-in granting this Routine permission to ring the Android alarm immediately via android_ring_alarm for critical emergencies (bounded by a cooldown and single-ring cap), even under Untrusted External Content taint.",
+            "title": "Allow Emergency Ring",
+            "type": "boolean"
+          },
+          "allow_memory_context": {
+            "default": false,
+            "description": "Optional opt-in injecting the Rolling Summary and compact recent Timeline digest and exposing read-only memory_search to this Routine.",
+            "title": "Allow Memory Context",
+            "type": "boolean"
+          },
           "allow_reminders": {
             "default": false,
             "description": "Optional opt-in granting this Routine permission to call reminder_upsert to schedule or update idempotent Purrcy Reminders.",
             "title": "Allow Reminders",
             "type": "boolean"
+          },
+          "allowed_android_capabilities": {
+            "description": "Optional explicit Android read capabilities pre-approved for this Routine (notifications, device_status, location, calendar, contacts, sms, call_log). Defaults to empty (no Android tool access).",
+            "items": {
+              "enum": [
+                "notifications",
+                "device_status",
+                "location",
+                "calendar",
+                "contacts",
+                "sms",
+                "call_log"
+              ],
+              "type": "string"
+            },
+            "maxItems": 7,
+            "title": "Allowed Android Capabilities",
+            "type": "array"
           },
           "allowed_commands": {
             "description": "Optional shell command prefixes pre-approved for this Routine alone (for example ['gh pr list']). Evaluated per pipeline or chain segment alongside built-in safe commands and ADR-0011's hard floor.",
@@ -4581,6 +4883,17 @@
             "title": "Brief",
             "type": "string"
           },
+          "context_signal_trigger": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContextSignalTrigger"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional untainted Context Signal trigger firing this Routine when a matching Saved Place, Bluetooth, activity, or call-state transition occurs."
+          },
           "cron": {
             "anyOf": [
               {
@@ -4592,6 +4905,27 @@
               }
             ],
             "title": "Cron"
+          },
+          "device_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional Android Paired Device ID to pin this Routine's Android tool calls to. Omit to auto-target when exactly one Android device is paired.",
+            "title": "Device Id"
+          },
+          "emergency_ring_cooldown_seconds": {
+            "default": 600,
+            "description": "Minimum seconds between unattended emergency alarm rings from this Routine.",
+            "maximum": 86400.0,
+            "minimum": 60.0,
+            "title": "Emergency Ring Cooldown Seconds",
+            "type": "integer"
           },
           "enabled": {
             "title": "Enabled",
@@ -4663,6 +4997,17 @@
             "title": "Max Replies Per Run",
             "type": "integer"
           },
+          "missed_call_trigger": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MissedCallTrigger"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional event trigger firing this Routine when a matching missed call occurs on a paired Android device."
+          },
           "name": {
             "maxLength": 80,
             "minLength": 1,
@@ -4709,11 +5054,33 @@
             "title": "Report Mode",
             "type": "string"
           },
+          "sms_trigger": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SmsTrigger"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional event trigger firing this Routine (tainted as Untrusted External Content) when a matching incoming Android SMS arrives."
+          },
           "timezone": {
             "maxLength": 100,
             "minLength": 1,
             "title": "Timezone",
             "type": "string"
+          },
+          "watched_folder_trigger": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WatchedFolderTrigger"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional Linux Host Node watched-folder trigger firing this Routine (tainted as Untrusted External Content; read/extract/report only) when a new file lands in an allowlisted directory."
           }
         },
         "required": [
@@ -4727,6 +5094,143 @@
           "last_error"
         ],
         "title": "RoutineSnapshot",
+        "type": "object"
+      },
+      "SavedPlaceCreateRequest": {
+        "properties": {
+          "latitude": {
+            "maximum": 90.0,
+            "minimum": -90.0,
+            "title": "Latitude",
+            "type": "number"
+          },
+          "longitude": {
+            "maximum": 180.0,
+            "minimum": -180.0,
+            "title": "Longitude",
+            "type": "number"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "radius_meters": {
+            "default": 150,
+            "maximum": 5000.0,
+            "minimum": 50.0,
+            "title": "Radius Meters",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "latitude",
+          "longitude"
+        ],
+        "title": "SavedPlaceCreateRequest",
+        "type": "object"
+      },
+      "SavedPlaceRecord": {
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "latitude": {
+            "title": "Latitude",
+            "type": "number"
+          },
+          "longitude": {
+            "title": "Longitude",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "radius_meters": {
+            "title": "Radius Meters",
+            "type": "integer"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "latitude",
+          "longitude",
+          "radius_meters",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "SavedPlaceRecord",
+        "type": "object"
+      },
+      "SavedPlaceUpdateRequest": {
+        "properties": {
+          "latitude": {
+            "anyOf": [
+              {
+                "maximum": 90.0,
+                "minimum": -90.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latitude"
+          },
+          "longitude": {
+            "anyOf": [
+              {
+                "maximum": 180.0,
+                "minimum": -180.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Longitude"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "radius_meters": {
+            "anyOf": [
+              {
+                "maximum": 5000.0,
+                "minimum": 50.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Radius Meters"
+          }
+        },
+        "title": "SavedPlaceUpdateRequest",
         "type": "object"
       },
       "ScreenshotTraceMeta": {
@@ -5038,6 +5542,56 @@
           "name"
         ],
         "title": "SkillExtensionItem",
+        "type": "object"
+      },
+      "SmsTrigger": {
+        "additionalProperties": false,
+        "properties": {
+          "device_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Id"
+          },
+          "sender_regex": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender Regex"
+          },
+          "stale_after_minutes": {
+            "default": 15,
+            "maximum": 1440.0,
+            "minimum": 1.0,
+            "title": "Stale After Minutes",
+            "type": "integer"
+          },
+          "text_regex": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text Regex"
+          }
+        },
+        "title": "SmsTrigger",
         "type": "object"
       },
       "StandingApprovalItem": {
@@ -5876,6 +6430,36 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "WatchedFolderTrigger": {
+        "additionalProperties": false,
+        "properties": {
+          "debounce_seconds": {
+            "default": 5,
+            "maximum": 300.0,
+            "minimum": 0.0,
+            "title": "Debounce Seconds",
+            "type": "integer"
+          },
+          "glob_pattern": {
+            "default": "*",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Glob Pattern",
+            "type": "string"
+          },
+          "path": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "WatchedFolderTrigger",
+        "type": "object"
+      },
       "WebDiagnostics": {
         "properties": {
           "enabled": {
@@ -6529,6 +7113,144 @@
         ]
       }
     },
+    "/api/device/events/context-signal": {
+      "post": {
+        "operationId": "ingestDeviceContextSignal",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContextSignalIngestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceEventIngestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ingest Device Context Signal",
+        "tags": [
+          "device"
+        ]
+      }
+    },
+    "/api/device/events/missed-call": {
+      "post": {
+        "operationId": "ingestDeviceMissedCallEvent",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceMissedCallEventRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceEventIngestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ingest Device Missed Call Event",
+        "tags": [
+          "device"
+        ]
+      }
+    },
+    "/api/device/events/sms": {
+      "post": {
+        "operationId": "ingestDeviceSmsEvent",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceSmsEventRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceEventIngestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ingest Device Sms Event",
+        "tags": [
+          "device"
+        ]
+      }
+    },
     "/api/device/notifications/ingest": {
       "post": {
         "operationId": "ingestCapturedNotifications",
@@ -7065,6 +7787,17 @@
               "maximum": 500,
               "minimum": 1,
               "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
               "type": "integer"
             }
           }
@@ -8624,6 +9357,175 @@
         "summary": "Run Routine",
         "tags": [
           "routines"
+        ]
+      }
+    },
+    "/api/saved-places": {
+      "get": {
+        "operationId": "listSavedPlaces",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SavedPlaceRecord"
+                  },
+                  "title": "Response Listsavedplaces",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Saved Places",
+        "tags": [
+          "settings"
+        ]
+      },
+      "post": {
+        "operationId": "createSavedPlace",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SavedPlaceCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedPlaceRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Saved Place",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/saved-places/{place_id}": {
+      "delete": {
+        "operationId": "deleteSavedPlace",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "place_id",
+            "required": true,
+            "schema": {
+              "title": "Place Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Saved Place",
+        "tags": [
+          "settings"
+        ]
+      },
+      "patch": {
+        "operationId": "updateSavedPlace",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "place_id",
+            "required": true,
+            "schema": {
+              "title": "Place Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SavedPlaceUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedPlaceRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Saved Place",
+        "tags": [
+          "settings"
         ]
       }
     },

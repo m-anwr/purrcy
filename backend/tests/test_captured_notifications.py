@@ -252,8 +252,16 @@ class TestCapturedNotificationToolsAndTaint:
                 agent_names_android = {
                     s["function"]["name"] for s in runner.get_agent_task_tool_schemas()
                 }
-                rt_names_android = {
+                rt_names_default = {
                     s["function"]["name"] for s in runner.get_routine_tool_schemas()
+                }
+                assert "captured_notifications_list" not in rt_names_default
+                assert "captured_notifications_search" not in rt_names_default
+                rt_names_android = {
+                    s["function"]["name"]
+                    for s in runner.get_routine_tool_schemas(
+                        allowed_android_capabilities=("notifications",)
+                    )
                 }
                 for names in (fg_names_android, agent_names_android, rt_names_android):
                     assert "captured_notifications_list" in names
@@ -382,12 +390,13 @@ class TestCapturedNotificationToolsAndTaint:
                 assert search_res.llm_output.count("</untrusted_external_content>") == 1
                 assert search_ctx.web_tainted is True
 
-                # Routine allows captured_notifications_search when Android device is paired
+                # Routine allows captured_notifications_search when Android device is paired and capability granted
                 rt_ok, rt_err = runner.routine_tool_allowed(
                     "captured_notifications_search",
                     {"query": "Deploy"},
                     allowed_commands=(),
                     allowed_mcp_servers=(),
+                    allowed_android_capabilities=("notifications",),
                     web_tainted=False,
                 )
                 assert rt_ok is True

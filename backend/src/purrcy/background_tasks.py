@@ -61,7 +61,9 @@ from purrcy.tools import (
     ANDROID_RING_ALARM_TOOL_NAME,
     BACKGROUND_SPAWN_TOOL_NAMES,
     BROWSER_HANDOFF_TOOL_NAME,
+    CAPTURED_NOTIFICATION_TOOL_NAMES,
     DB_OUTPUT_MAX_BYTES,
+    DEVICE_TOOL_NAMES,
     LLM_OUTPUT_MAX_BYTES,
     MINI_APP_TOOL_NAMES,
     REMINDER_ROUTINE_TOOL_NAMES,
@@ -163,6 +165,9 @@ class _RunningBackgroundTask:
     routine_id: str | None = None
     routine_allowed_commands: tuple[str, ...] = ()
     routine_allowed_mcp_servers: tuple[str, ...] = ()
+    routine_allowed_android_capabilities: tuple[str, ...] = ()
+    routine_allow_memory_context: bool = False
+    routine_device_id: str | None = None
     routine_allow_reminders: bool = False
     routine_allow_alarm_reminders: bool = False
     routine_allow_emergency_ring: bool = False
@@ -569,6 +574,7 @@ class BackgroundTaskManager:
             return []
         return self._tool_runner.get_routine_tool_schemas(
             allowed_mcp_servers=running.routine_allowed_mcp_servers,
+            allowed_android_capabilities=running.routine_allowed_android_capabilities,
             allow_reminders=(
                 running.routine_allow_reminders or running.routine_allow_alarm_reminders
             ),
@@ -737,6 +743,9 @@ class BackgroundTaskManager:
         routine_source_text: str = "",
         routine_allowed_commands: Sequence[str] = (),
         routine_allowed_mcp_servers: Sequence[str] = (),
+        routine_allowed_android_capabilities: Sequence[str] = (),
+        routine_allow_memory_context: bool = False,
+        routine_device_id: str | None = None,
         routine_allow_reminders: bool = False,
         routine_allow_alarm_reminders: bool = False,
         routine_allow_emergency_ring: bool = False,
@@ -800,6 +809,9 @@ class BackgroundTaskManager:
             routine_id=routine_id,
             routine_allowed_commands=tuple(routine_allowed_commands),
             routine_allowed_mcp_servers=tuple(routine_allowed_mcp_servers),
+            routine_allowed_android_capabilities=tuple(routine_allowed_android_capabilities),
+            routine_allow_memory_context=routine_allow_memory_context,
+            routine_device_id=routine_device_id,
             routine_allow_reminders=routine_allow_reminders,
             routine_allow_alarm_reminders=routine_allow_alarm_reminders,
             routine_allow_emergency_ring=routine_allow_emergency_ring,
@@ -1683,6 +1695,11 @@ class BackgroundTaskManager:
                         else ()
                     ),
                     web_tainted=browser_context.web_tainted,
+                    allowed_android_capabilities=(
+                        running_routine.routine_allowed_android_capabilities
+                        if running_routine is not None
+                        else ()
+                    ),
                     allow_reminders=(
                         running_routine.routine_allow_reminders
                         if running_routine is not None
@@ -1711,6 +1728,31 @@ class BackgroundTaskManager:
                         args_json=canonical_args_json,
                     )
                     continue
+                if (
+                    running_routine is not None
+                    and running_routine.routine_device_id is not None
+                    and tc.name in (DEVICE_TOOL_NAMES | CAPTURED_NOTIFICATION_TOOL_NAMES)
+                ):
+                    raw_target_dev = parsed_args.get("device_id")
+                    requested_dev = (
+                        raw_target_dev.strip()
+                        if isinstance(raw_target_dev, str) and raw_target_dev.strip()
+                        else None
+                    )
+                    if (
+                        requested_dev is not None
+                        and requested_dev != running_routine.routine_device_id
+                    ):
+                        await reject_routine_call(
+                            tc,
+                            f"Error: This Routine is pinned to Android device "
+                            f"'{running_routine.routine_device_id}' and cannot target "
+                            f"'{requested_dev}'.",
+                            args_json=canonical_args_json,
+                        )
+                        continue
+                    parsed_args = {**parsed_args, "device_id": running_routine.routine_device_id}
+                    canonical_args_json = json.dumps(parsed_args, sort_keys=True)
                 if tc.name == ANDROID_RING_ALARM_TOOL_NAME and running_routine is not None:
                     ring_err = await self._validate_routine_emergency_ring_call(
                         running_routine, parsed_args

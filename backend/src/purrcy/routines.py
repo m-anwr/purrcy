@@ -37,6 +37,15 @@ _MISSED_AFTER = timedelta(hours=1)
 _MIN_INTERVAL_MINUTES = 15
 _OBSOLETE_DEFINITION_KEYS = frozenset({"workspace_read", "source_file"})
 Outcome = Literal["running", "nothing", "report", "failed", "missed"]
+AndroidCapability = Literal[
+    "notifications",
+    "device_status",
+    "location",
+    "calendar",
+    "contacts",
+    "sms",
+    "call_log",
+]
 
 
 class NotificationTrigger(BaseModel):
@@ -287,6 +296,24 @@ class RoutineDefinition(BaseModel):
         description="Optional enabled MCP Server names whose read-only tools "
         "(readOnlyHint: true) this Routine may call.",
     )
+    allowed_android_capabilities: list[AndroidCapability] = Field(
+        default_factory=list,
+        max_length=7,
+        description="Optional explicit Android read capabilities pre-approved for this Routine "
+        "(notifications, device_status, location, calendar, contacts, sms, call_log). "
+        "Defaults to empty (no Android tool access).",
+    )
+    allow_memory_context: bool = Field(
+        default=False,
+        description="Optional opt-in injecting the Rolling Summary and compact recent Timeline "
+        "digest and exposing read-only memory_search to this Routine.",
+    )
+    device_id: str | None = Field(
+        default=None,
+        max_length=128,
+        description="Optional Android Paired Device ID to pin this Routine's Android tool calls to. "
+        "Omit to auto-target when exactly one Android device is paired.",
+    )
     allow_reminders: bool = Field(
         default=False,
         description="Optional opt-in granting this Routine permission to call reminder_upsert "
@@ -368,6 +395,31 @@ class RoutineDefinition(BaseModel):
             if name not in seen:
                 seen.add(name)
                 cleaned.append(name)
+        return cleaned
+
+    @field_validator("allowed_android_capabilities")
+    @classmethod
+    def validate_allowed_android_capabilities(
+        cls, value: list[AndroidCapability]
+    ) -> list[AndroidCapability]:
+        cleaned: list[AndroidCapability] = []
+        seen: set[str] = set()
+        for cap in value:
+            if cap not in seen:
+                seen.add(cap)
+                cleaned.append(cap)
+        return cleaned
+
+    @field_validator("device_id")
+    @classmethod
+    def validate_device_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        if "\x00" in cleaned or "\n" in cleaned or "\r" in cleaned:
+            raise ValueError("device_id cannot contain control characters.")
         return cleaned
 
     @model_validator(mode="after")
@@ -515,9 +567,28 @@ def _load_definition(raw_json: str) -> RoutineDefinition:
 
 
 def _snapshot(row: Row) -> RoutineSnapshot:
+    raw_payload: Any = json.loads(str(row["definition"]))
+    if isinstance(raw_payload, dict):
+        raw_dict = cast(dict[str, Any], raw_payload)
+        raw_dict = {k: v for k, v in raw_dict.items() if k not in _OBSOLETE_DEFINITION_KEYS}
+        row_keys = set(row.keys())
+        if (
+            "allowed_android_capabilities" not in raw_dict
+            and "allowed_android_capabilities_json" in row_keys
+        ):
+            raw_dict["allowed_android_capabilities"] = json.loads(
+                str(row["allowed_android_capabilities_json"] or "[]")
+            )
+        if "allow_memory_context" not in raw_dict and "allow_memory_context" in row_keys:
+            raw_dict["allow_memory_context"] = bool(row["allow_memory_context"])
+        if "device_id" not in raw_dict and "device_id" in row_keys:
+            raw_dict["device_id"] = row["device_id"]
+        definition = RoutineDefinition.model_validate(raw_dict)
+    else:
+        definition = _load_definition(str(row["definition"]))
     return RoutineSnapshot.model_validate(
         {
-            **_load_definition(str(row["definition"])).model_dump(),
+            **definition.model_dump(),
             "id": row["id"],
             "enabled": bool(row["enabled"]),
             "next_run_at": row["next_run_at"],
@@ -589,10 +660,16 @@ class RoutineService:
             routine_id = f"routine_{uuid4().hex[:16]}"
             next_at = self.preview(definition)
             await self._write(
-                "INSERT INTO routines (id, definition, next_run_at) VALUES (?, ?, ?)",
+                """INSERT INTO routines (
+                       id, definition, next_run_at,
+                       allowed_android_capabilities_json, allow_memory_context, device_id
+                   ) VALUES (?, ?, ?, ?, ?, ?)""",
                 routine_id,
                 definition.model_dump_json(),
                 next_at.isoformat() if next_at is not None else None,
+                json.dumps(definition.allowed_android_capabilities),
+                int(definition.allow_memory_context),
+                definition.device_id,
             )
             return await self.get(routine_id)
 
@@ -629,6 +706,9 @@ class RoutineService:
                 existing.brief,
                 existing.allowed_commands,
                 existing.allowed_mcp_servers,
+                existing.allowed_android_capabilities,
+                existing.allow_memory_context,
+                existing.device_id,
                 existing.report_mode,
                 existing.allow_reminders,
                 existing.allow_alarm_reminders,
@@ -641,6 +721,9 @@ class RoutineService:
                 definition.brief,
                 definition.allowed_commands,
                 definition.allowed_mcp_servers,
+                definition.allowed_android_capabilities,
+                definition.allow_memory_context,
+                definition.device_id,
                 definition.report_mode,
                 definition.allow_reminders,
                 definition.allow_alarm_reminders,
@@ -652,12 +735,18 @@ class RoutineService:
             )
             await self._write(
                 """UPDATE routines SET definition = ?, next_run_at = ?,
+                   allowed_android_capabilities_json = ?,
+                   allow_memory_context = ?,
+                   device_id = ?,
                    carry_over = CASE WHEN ? THEN '' ELSE carry_over END,
                    dedupe_key = CASE WHEN ? THEN NULL ELSE dedupe_key END,
                    consecutive_errors = CASE WHEN ? THEN 0 ELSE consecutive_errors END
                    WHERE id = ?""",
                 definition.model_dump_json(),
                 next_at.isoformat() if next_at is not None else None,
+                json.dumps(definition.allowed_android_capabilities),
+                int(definition.allow_memory_context),
+                definition.device_id,
                 checks_changed,
                 checks_changed,
                 checks_changed,
@@ -1090,6 +1179,9 @@ class RoutineService:
                 routine_source_text=routine.brief,
                 routine_allowed_commands=routine.allowed_commands,
                 routine_allowed_mcp_servers=routine.allowed_mcp_servers,
+                routine_allowed_android_capabilities=routine.allowed_android_capabilities,
+                routine_allow_memory_context=routine.allow_memory_context,
+                routine_device_id=routine.device_id,
                 routine_allow_reminders=routine.allow_reminders,
                 routine_allow_alarm_reminders=routine.allow_alarm_reminders,
                 routine_allow_emergency_ring=routine.allow_emergency_ring,
