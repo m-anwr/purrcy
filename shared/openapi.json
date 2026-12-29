@@ -4989,6 +4989,17 @@
             ],
             "title": "Last Run At"
           },
+          "last_task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Task Id"
+          },
           "max_replies_per_run": {
             "default": 1,
             "description": "Maximum number of notification replies this Routine may send per run.",

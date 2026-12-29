@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 from purrcy.deps import LLMRouter
 
 QUARANTINED_READER_ROLE = "utility"
-QUARANTINED_READER_TIMEOUT_SECONDS = 15.0
+QUARANTINED_READER_TIMEOUT_SECONDS = 45.0
 MAX_FACTUAL_SUMMARY_CHARS = 500
 MAX_SAFE_QUOTE_CHARS = 160
 MAX_RAW_TEXT_CHARS = 12_000

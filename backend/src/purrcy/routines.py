@@ -471,6 +471,7 @@ class RoutineSnapshot(RoutineDefinition):
     last_run_at: datetime | None
     last_outcome: Outcome | None
     last_error: str | None
+    last_task_id: str | None = None
 
 
 class RoutineEnabledRequest(BaseModel):
@@ -586,6 +587,7 @@ def _snapshot(row: Row) -> RoutineSnapshot:
         definition = RoutineDefinition.model_validate(raw_dict)
     else:
         definition = _load_definition(str(row["definition"]))
+    row_keys = set(row.keys())
     return RoutineSnapshot.model_validate(
         {
             **definition.model_dump(),
@@ -595,6 +597,7 @@ def _snapshot(row: Row) -> RoutineSnapshot:
             "last_run_at": row["last_run_at"],
             "last_outcome": row["last_outcome"],
             "last_error": row["last_error"],
+            "last_task_id": row["last_task_id"] if "last_task_id" in row_keys else None,
         }
     )
 
@@ -627,7 +630,12 @@ class RoutineService:
 
     async def _row(self, routine_id: str) -> Row:
         async with self._db.connection.execute(
-            "SELECT * FROM routines WHERE id = ?", (routine_id,)
+            """SELECT routines.*,
+                      (SELECT id FROM background_tasks
+                       WHERE routine_id = routines.id
+                       ORDER BY rowid DESC LIMIT 1) AS last_task_id
+               FROM routines WHERE id = ?""",
+            (routine_id,),
         ) as cursor:
             row = await cursor.fetchone()
         if row is None:
@@ -635,7 +643,13 @@ class RoutineService:
         return row
 
     async def list(self) -> list[RoutineSnapshot]:
-        async with self._db.connection.execute("SELECT * FROM routines ORDER BY rowid") as cursor:
+        async with self._db.connection.execute(
+            """SELECT routines.*,
+                      (SELECT id FROM background_tasks
+                       WHERE routine_id = routines.id
+                       ORDER BY rowid DESC LIMIT 1) AS last_task_id
+               FROM routines ORDER BY routines.rowid"""
+        ) as cursor:
             return [_snapshot(row) for row in await cursor.fetchall()]
 
     async def get(self, routine_id: str) -> RoutineSnapshot:

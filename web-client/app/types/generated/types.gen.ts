@@ -2742,6 +2742,10 @@ export type RoutineSnapshot = {
      */
     last_run_at: string | null;
     /**
+     * Last Task Id
+     */
+    last_task_id?: string | null;
+    /**
      * Max Replies Per Run
      * Maximum number of notification replies this Routine may send per run.
      */

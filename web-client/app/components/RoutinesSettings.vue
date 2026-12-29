@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import BackgroundTaskTraceDrawer from './BackgroundTaskTraceDrawer.vue'
 import type { RoutineSnapshot } from '../types/generated/types.gen'
 import type { AuthorizedFetchFn } from '../utils/providersClient'
 import { formatAndroidCapability, MEMORY_CONTEXT_LABEL } from '../utils/routineAccess'
+import { fetchBackgroundTaskTrace, fetchTraceScreenshot } from '../utils/tracesClient'
 
 const props = defineProps<{
   activeHostUrl: string
@@ -23,6 +25,21 @@ const loading = ref(false)
 const busy = ref(false)
 const errorMessage = ref<string | null>(null)
 const confirmingDelete = ref<string | null>(null)
+const traceDrawerOpen = ref(false)
+const activeTraceTaskId = ref<string | null>(null)
+
+function openRoutineTrace(taskId: string) {
+  activeTraceTaskId.value = taskId
+  traceDrawerOpen.value = true
+}
+
+function fetchRoutineTrace(taskId: string) {
+  return fetchBackgroundTaskTrace(props.authorizedFetch, props.activeHostUrl, taskId)
+}
+
+function fetchRoutineTraceScreenshot(toolRunId: string) {
+  return fetchTraceScreenshot(props.authorizedFetch, props.activeHostUrl, toolRunId)
+}
 
 async function load() {
   loading.value = true
@@ -221,6 +238,18 @@ onMounted(() => {
 
           <div class="flex shrink-0 items-center gap-1">
             <UButton
+              v-if="routine.last_task_id"
+              size="xs"
+              color="neutral"
+              variant="ghost"
+              icon="i-lucide-activity"
+              data-testid="routine-trace-btn"
+              :aria-label="`Inspect last run trace: ${routine.name}`"
+              @click="openRoutineTrace(routine.last_task_id)"
+            >
+              Trace
+            </UButton>
+            <UButton
               size="xs"
               color="neutral"
               variant="soft"
@@ -376,5 +405,12 @@ onMounted(() => {
         </div>
       </li>
     </ul>
+
+    <BackgroundTaskTraceDrawer
+      v-model:open="traceDrawerOpen"
+      :task-id="activeTraceTaskId"
+      :fetch-trace="fetchRoutineTrace"
+      :fetch-screenshot="fetchRoutineTraceScreenshot"
+    />
   </UCard>
 </template>
