@@ -67,14 +67,60 @@ async function errorDetail(response: Response, fallback: string): Promise<string
   }
 }
 
+export const MAX_ATTACHMENT_IMAGE_EDGE_PX = 1600
+const CLIENT_COMPRESS_MIN_BYTES = 350 * 1024
+
+async function maybeCompressImageForUpload(file: Blob): Promise<Blob> {
+  const mime = (file.type || '').toLowerCase()
+  if (
+    file.size < CLIENT_COMPRESS_MIN_BYTES
+    || !mime.startsWith('image/')
+    || mime === 'image/gif'
+    || typeof document === 'undefined'
+    || typeof createImageBitmap !== 'function'
+  ) {
+    return file
+  }
+  try {
+    const bitmap = await createImageBitmap(file)
+    try {
+      const longest = Math.max(bitmap.width, bitmap.height)
+      if (longest <= 0) return file
+      const scale = longest > MAX_ATTACHMENT_IMAGE_EDGE_PX
+        ? MAX_ATTACHMENT_IMAGE_EDGE_PX / longest
+        : 1
+      const targetW = Math.max(1, Math.round(bitmap.width * scale))
+      const targetH = Math.max(1, Math.round(bitmap.height * scale))
+      const canvas = document.createElement('canvas')
+      canvas.width = targetW
+      canvas.height = targetH
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return file
+      ctx.drawImage(bitmap, 0, 0, targetW, targetH)
+      const compressed = await new Promise<Blob | null>(resolve =>
+        canvas.toBlob(resolve, 'image/jpeg', 0.85),
+      )
+      if (compressed && compressed.size > 0 && compressed.size < file.size) {
+        return compressed
+      }
+      return file
+    } finally {
+      bitmap.close()
+    }
+  } catch {
+    return file
+  }
+}
+
 export async function uploadAttachment(
   authorizedFetch: AuthorizedFetchFn,
   hostUrl: string,
   file: Blob,
   filename?: string,
 ): Promise<AttachmentItem> {
+  const prepared = await maybeCompressImageForUpload(file)
   const headers: Record<string, string> = {
-    'Content-Type': file.type || 'application/octet-stream',
+    'Content-Type': prepared.type || file.type || 'application/octet-stream',
   }
   const resolvedName = filename ?? (file instanceof File ? file.name : '')
   if (resolvedName) {
@@ -82,7 +128,7 @@ export async function uploadAttachment(
   }
   // Buffer into memory before POST so Android WebView content:// URIs never fail
   // with ERR_UPLOAD_FILE_CHANGED / ERR_ACCESS_DENIED and 401 retries stay replayable.
-  const body = await file.arrayBuffer()
+  const body = await prepared.arrayBuffer()
   const response = await authorizedFetch(hostUrl, '/api/attachments', {
     method: 'POST',
     headers,

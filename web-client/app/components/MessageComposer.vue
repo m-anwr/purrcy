@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { ComposerAttachment } from '../composables/useAttachments'
 import { attachmentIconName, formatAttachmentSize } from '../utils/attachmentsClient'
 
@@ -41,6 +41,10 @@ const attachContainerEl = ref<HTMLElement | null>(null)
 const dragActive = ref(false)
 const attachMenuOpen = ref(false)
 const isTouchDevice = ref(false)
+
+const hasUploadingAttachment = computed(() =>
+  props.composerImages.some(item => item.status === 'uploading'),
+)
 
 const MAX_TEXTAREA_HEIGHT = 152
 
@@ -219,6 +223,16 @@ function onDrop(event: DragEvent): void {
             class="size-full object-cover"
             :class="item.status === 'uploading' ? 'opacity-50' : ''"
           >
+          <div
+            v-if="item.status === 'uploading'"
+            class="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/25 text-white"
+            aria-label="Uploading attachment"
+          >
+            <UIcon
+              name="i-lucide-loader-circle"
+              class="size-5 animate-spin"
+            />
+          </div>
           <button
             type="button"
             class="absolute right-0.5 top-0.5 flex size-5 items-center justify-center rounded-full bg-black/70 text-xs text-white"
@@ -443,13 +457,14 @@ function onDrop(event: DragEvent): void {
         v-else
         type="submit"
         class="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary text-inverted shadow-sm transition hover:brightness-105 active:scale-95 disabled:pointer-events-none disabled:opacity-40"
-        aria-label="Send"
+        :aria-label="hasUploadingAttachment ? 'Uploading attachment' : 'Send'"
         data-testid="composer-send-button"
         :disabled="!canSend || disabled"
       >
         <UIcon
-          name="i-lucide-arrow-up"
+          :name="hasUploadingAttachment ? 'i-lucide-loader-circle' : 'i-lucide-arrow-up'"
           class="size-5"
+          :class="hasUploadingAttachment ? 'animate-spin' : ''"
         />
       </button>
     </div>
