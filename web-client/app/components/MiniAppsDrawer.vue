@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { AttachmentLibraryItem, MiniAppSummary } from '../types/generated/types.gen'
-import AttachmentFileCard from './AttachmentFileCard.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -48,12 +47,27 @@ const loadingAttachments = ref(false)
 const attachmentsError = ref<string | null>(null)
 const imageThumbUrls = ref<Record<string, string>>({})
 
-const imageAttachments = computed(() =>
-  attachmentItems.value.filter((item) => (item.kind ?? 'image') === 'image'),
-)
-const fileAttachments = computed(() =>
-  attachmentItems.value.filter((item) => (item.kind ?? 'image') !== 'image'),
-)
+function isPdfAttachment(att: AttachmentLibraryItem): boolean {
+  if ((att.mime_type ?? '').toLowerCase() === 'application/pdf') return true
+  return (att.filename ?? '').toLowerCase().endsWith('.pdf')
+}
+
+function fileExtensionBadge(att: AttachmentLibraryItem): string {
+  if (isPdfAttachment(att)) return 'PDF'
+  const name = (att.filename ?? '').trim()
+  const dot = name.lastIndexOf('.')
+  if (dot > 0 && dot < name.length - 1) {
+    return name.slice(dot + 1, dot + 6).toUpperCase()
+  }
+  return 'FILE'
+}
+
+function formatByteSize(bytes: number | null | undefined): string {
+  if (!bytes || bytes <= 0) return ''
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
 
 const renamingId = ref<string | null>(null)
 const renameTitle = ref('')
@@ -561,36 +575,74 @@ function iconClass(raw: string | undefined): string {
           >
             <!-- 2-column photo gallery grid for images -->
             <div
-              v-if="imageAttachments.length > 0"
               data-testid="attachments-image-grid"
               class="grid grid-cols-2 gap-2.5"
             >
               <div
-                v-for="att in imageAttachments"
+                v-for="att in attachmentItems"
                 :key="att.attachment_id"
                 class="group overflow-hidden rounded-xl border border-default bg-default shadow-xs"
               >
                 <button
                   type="button"
                   class="relative block aspect-[4/3] w-full overflow-hidden bg-elevated/60"
-                  :aria-label="`Open ${att.filename || 'image'}`"
+                  :aria-label="`Open ${att.filename || ((att.kind ?? 'image') === 'image' ? 'image' : 'file')}`"
                   :data-testid="`attachment-open-${att.attachment_id}`"
                   @click="void openLibraryAttachment(att)"
                 >
-                  <img
-                    v-if="imageThumbUrls[att.attachment_id]"
-                    :src="imageThumbUrls[att.attachment_id]"
-                    :alt="att.filename || 'Attachment'"
-                    class="h-full w-full object-cover transition duration-200 group-hover:scale-[1.03]"
-                  >
+                  <template v-if="(att.kind ?? 'image') === 'image'">
+                    <img
+                      v-if="imageThumbUrls[att.attachment_id]"
+                      :src="imageThumbUrls[att.attachment_id]"
+                      :alt="att.filename || 'Attachment'"
+                      class="h-full w-full object-cover transition duration-200 group-hover:scale-[1.03]"
+                    >
+                    <div
+                      v-else
+                      class="flex h-full w-full items-center justify-center text-muted"
+                    >
+                      <UIcon
+                        name="i-lucide-image"
+                        class="size-6 opacity-50"
+                      />
+                    </div>
+                  </template>
                   <div
                     v-else
-                    class="flex h-full w-full items-center justify-center text-muted"
+                    class="flex h-full w-full flex-col items-center justify-center gap-1.5 px-2.5 text-center transition duration-200 group-hover:bg-elevated"
                   >
-                    <UIcon
-                      name="i-lucide-image"
-                      class="size-6 opacity-50"
-                    />
+                    <div
+                      class="relative flex size-11 items-center justify-center rounded-xl border"
+                      :class="
+                        isPdfAttachment(att)
+                          ? 'border-red-500/25 bg-red-500/10 text-red-500 dark:text-red-400'
+                          : 'border-default bg-default text-muted'
+                      "
+                    >
+                      <UIcon
+                        name="i-lucide-file-text"
+                        class="size-5"
+                      />
+                      <span
+                        class="absolute -bottom-1.5 rounded px-1 py-px text-[9px] font-bold tracking-wide"
+                        :class="
+                          isPdfAttachment(att)
+                            ? 'bg-red-500 text-white'
+                            : 'bg-elevated text-highlighted ring-1 ring-default'
+                        "
+                      >
+                        {{ fileExtensionBadge(att) }}
+                      </span>
+                    </div>
+                    <span class="mt-1 w-full truncate text-[11px] font-medium text-highlighted">
+                      {{ att.filename || 'attachment' }}
+                    </span>
+                    <span
+                      v-if="formatByteSize(att.byte_size)"
+                      class="text-[10px] leading-none text-muted"
+                    >
+                      {{ formatByteSize(att.byte_size) }}
+                    </span>
                   </div>
                 </button>
                 <div class="flex items-center justify-between gap-1 px-2 py-1.5">
@@ -601,7 +653,7 @@ function iconClass(raw: string | undefined): string {
                     <button
                       type="button"
                       class="flex size-6 items-center justify-center rounded-md text-muted transition hover:bg-elevated hover:text-highlighted"
-                      aria-label="Download image"
+                      :aria-label="(att.kind ?? 'image') === 'image' ? 'Download image' : 'Download file'"
                       title="Download"
                       :data-testid="`attachment-download-${att.attachment_id}`"
                       @click="void downloadLibraryAttachment(att)"
@@ -637,68 +689,6 @@ function iconClass(raw: string | undefined): string {
                       />
                     </button>
                   </div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Compact full-width rows for non-image files -->
-            <div
-              v-if="fileAttachments.length > 0"
-              data-testid="attachments-file-list"
-              class="flex flex-col gap-2"
-            >
-              <div
-                v-for="att in fileAttachments"
-                :key="att.attachment_id"
-                class="rounded-xl border border-default bg-default p-3"
-              >
-                <div class="mb-2 flex items-center justify-between gap-2 text-[11px] text-muted">
-                  <span class="truncate font-medium text-highlighted">
-                    {{ att.role === 'assistant' ? 'Purrcy' : 'You' }} · {{ formatAttachmentDate(att.created_at) }}
-                  </span>
-                  <button
-                    type="button"
-                    class="shrink-0 font-medium text-primary hover:underline"
-                    @click="emit('jumpToSeq', att.message_seq); drawerOpen = false"
-                  >
-                    Jump to message
-                  </button>
-                </div>
-                <AttachmentFileCard
-                  v-if="loadAttachmentBlob"
-                  :filename="att.filename || 'attachment'"
-                  :mime-type="att.mime_type"
-                  :byte-size="att.byte_size"
-                  :load="() => loadAttachmentBlob!(att.attachment_id)"
-                  :deletable="true"
-                  :deleting="deletingAttachmentIds.includes(att.attachment_id)"
-                  tone="assistant"
-                  @delete="handleDeleteAttachment(att.attachment_id)"
-                />
-                <div
-                  v-if="loadAttachmentBlob"
-                  class="mt-2 flex flex-wrap items-center gap-1.5"
-                >
-                  <UButton
-                    size="xs"
-                    color="primary"
-                    variant="soft"
-                    icon="i-lucide-external-link"
-                    :data-testid="`attachment-open-${att.attachment_id}`"
-                    @click="void openLibraryAttachment(att)"
-                  >
-                    Open
-                  </UButton>
-                  <UButton
-                    size="xs"
-                    color="neutral"
-                    variant="soft"
-                    icon="i-lucide-download"
-                    :data-testid="`attachment-download-${att.attachment_id}`"
-                    @click="void downloadLibraryAttachment(att)"
-                  >
-                    Download
-                  </UButton>
                 </div>
               </div>
             </div>
