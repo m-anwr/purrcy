@@ -157,6 +157,20 @@ DEVICE_TOOL_READ_ONLY_NAMES: frozenset[str] = frozenset(
         ANDROID_GET_LOCATION_TOOL_NAME,
     }
 )
+ANDROID_CAPABILITY_TOOL_MAP: dict[str, frozenset[str]] = {
+    "notifications": CAPTURED_NOTIFICATION_TOOL_NAMES,
+    "device_status": frozenset({"android_device_status"}),
+    "location": frozenset({ANDROID_GET_LOCATION_TOOL_NAME}),
+    "calendar": frozenset({ANDROID_READ_CALENDAR_TOOL_NAME}),
+    "contacts": frozenset({ANDROID_READ_CONTACTS_TOOL_NAME}),
+    "sms": frozenset({ANDROID_READ_SMS_TOOL_NAME}),
+    "call_log": frozenset({ANDROID_READ_CALL_LOG_TOOL_NAME}),
+}
+ANDROID_TOOL_TO_CAPABILITY: dict[str, str] = {
+    tool_name: capability
+    for capability, tool_names in ANDROID_CAPABILITY_TOOL_MAP.items()
+    for tool_name in tool_names
+}
 DEVICE_TOOL_MUTATING_NAMES: frozenset[str] = frozenset(
     {
         "android_dismiss_notification",
@@ -2311,24 +2325,34 @@ def routine_tool_schemas(definition_schema: dict[str, Any]) -> list[dict[str, An
     descriptions = {
         "routine_list": "List Routines with their settings, status, and next run times.",
         "routine_create": (
-            "Propose a Routine for a recurring check or Android notification-triggered handler, "
-            "not a one-off reminder. Supply exactly one of a five-field cron expression, an "
-            "interval of at least 15 minutes, or a notification_trigger (package_name plus "
-            "optional title_regex/text_regex). Defaults to the Host Node's configured time zone "
-            "if omitted. Use attention mode unless the user requests a report every time. "
-            "Routines can read files, load installed Skills, search or fetch public web pages, "
-            "run built-in safe shell commands, run any shell command prefixes listed in "
-            "allowed_commands or read-only tools from enabled MCP Servers listed in "
-            "allowed_mcp_servers, and optionally reply to matching Android notifications when "
-            "allowed_reply_rules is configured, and optionally ring the Android alarm immediately "
-            "for critical emergencies when allow_emergency_ring is enabled. Include only the "
-            "specific command prefixes, MCP servers, reply rules, or opt-ins needed for the brief "
-            "so the user can review and approve them on the creation card."
+            "Propose a Routine for a recurring check or event-triggered handler, not a one-off "
+            "reminder. Supply exactly one of the 7 triggers: cron (five-field expression), "
+            "interval_minutes (at least 15), notification_trigger, sms_trigger, "
+            "missed_call_trigger, context_signal_trigger, or watched_folder_trigger. Defaults to "
+            "the Host Node's configured time zone if omitted. Use attention mode unless the user "
+            "requests a report every time. Routines can persist short state across runs via "
+            "carry_over, read files, load installed Skills, search or fetch public web pages, "
+            "read Reminders with reminder_list, run built-in safe shell commands, run shell "
+            "command prefixes listed in allowed_commands, and call read-only tools from enabled "
+            "MCP Servers listed in allowed_mcp_servers. Explicit opt-ins let a Routine read "
+            "scoped Android data via allowed_android_capabilities (notifications, device_status, "
+            "location, calendar, contacts, sms, call_log), pin a target Android device via "
+            "device_id, read personal Rolling Summary / recent Timeline / memory_search via "
+            "allow_memory_context, schedule or update Reminders via allow_reminders or "
+            "allow_alarm_reminders, reply to matching Android notifications via "
+            "allowed_reply_rules, or ring the Android alarm immediately for critical emergencies "
+            "via allow_emergency_ring. Include only the specific command prefixes, MCP servers, "
+            "Android capabilities, reply rules, or opt-ins needed for the brief so the user can "
+            "review and approve them on the creation card."
         ),
         "routine_edit": (
             "Propose replacement settings for an existing Routine. Look up its ID and current "
-            "settings with routine_list, and preserve fields the user didn't ask to change. "
-            "Supply exactly one of cron, interval_minutes, or notification_trigger."
+            "settings with routine_list, and preserve fields the user didn't ask to change "
+            "(including allowed_commands, allowed_mcp_servers, allowed_android_capabilities, "
+            "allow_memory_context, device_id, allow_reminders, allow_alarm_reminders, "
+            "allowed_reply_rules, and allow_emergency_ring). Supply exactly one trigger: cron, "
+            "interval_minutes, notification_trigger, sms_trigger, missed_call_trigger, "
+            "context_signal_trigger, or watched_folder_trigger."
         ),
         "routine_pause": "Propose pausing an existing Routine without deleting its settings.",
         "routine_resume": "Propose resuming a paused Routine.",
@@ -3185,10 +3209,12 @@ class LocalToolRunner:
         self,
         *,
         allowed_mcp_servers: Sequence[str] = (),
+        allowed_android_capabilities: Sequence[str] = (),
         allow_reminders: bool = False,
         allow_notification_reply: bool = False,
         allow_emergency_ring: bool = False,
     ) -> list[dict[str, Any]]:
+        allowed_caps = frozenset(allowed_android_capabilities)
         base = [
             schema
             for schema in TOOL_SCHEMAS
@@ -3197,14 +3223,17 @@ class LocalToolRunner:
         extra_web = WEB_TOOL_SCHEMAS if self.web_enabled else []
         extra_skills = SKILL_AGENT_TASK_TOOL_SCHEMAS if self.skills_enabled else []
         extra_captured = (
-            CAPTURED_NOTIFICATION_TOOL_SCHEMAS if self.captured_notifications_enabled else []
+            CAPTURED_NOTIFICATION_TOOL_SCHEMAS
+            if self.captured_notifications_enabled and "notifications" in allowed_caps
+            else []
         )
         extra_device: list[dict[str, Any]] = []
         if self.device_tools_enabled:
             extra_device.extend(
                 s
                 for s in DEVICE_TOOL_SCHEMAS
-                if s.get("function", {}).get("name") in DEVICE_TOOL_READ_ONLY_NAMES
+                if (tool_name := s.get("function", {}).get("name")) in DEVICE_TOOL_READ_ONLY_NAMES
+                and ANDROID_TOOL_TO_CAPABILITY.get(str(tool_name)) in allowed_caps
             )
             if allow_notification_reply:
                 extra_device.append(ANDROID_REPLY_NOTIFICATION_SCHEMA)
@@ -3245,12 +3274,14 @@ class LocalToolRunner:
         allowed_commands: Sequence[str],
         allowed_mcp_servers: Sequence[str],
         web_tainted: bool,
+        allowed_android_capabilities: Sequence[str] = (),
         allow_reminders: bool = False,
         allow_alarm_reminders: bool = False,
         allow_notification_reply: bool = False,
         allow_emergency_ring: bool = False,
     ) -> tuple[bool, str | None]:
-        """Return (allowed, error_message) for a Routine tool call under ADR-0015."""
+        """Return (allowed, error_message) for a Routine tool call under ADR-0015 / ADR-0025."""
+        allowed_caps = frozenset(allowed_android_capabilities)
         if tool_name == "reminder_list":
             if web_tainted:
                 return (
@@ -3286,12 +3317,25 @@ class LocalToolRunner:
                     False,
                     "Error: Captured notification tools require a paired Android device.",
                 )
+            if "notifications" not in allowed_caps:
+                return (
+                    False,
+                    "Error: This Routine is not authorized to read Android Captured Notifications "
+                    "(requires 'notifications' in allowed_android_capabilities).",
+                )
             return True, None
         if tool_name in DEVICE_TOOL_READ_ONLY_NAMES:
             if not self.device_tools_enabled:
                 return (
                     False,
                     "Error: Android Device Tools require a paired Android device.",
+                )
+            required_cap = ANDROID_TOOL_TO_CAPABILITY.get(tool_name)
+            if required_cap not in allowed_caps:
+                return (
+                    False,
+                    f"Error: This Routine is not authorized to use {tool_name} "
+                    f"(requires '{required_cap}' in allowed_android_capabilities).",
                 )
             return True, None
         if tool_name == ANDROID_REPLY_NOTIFICATION_TOOL_NAME:
@@ -5533,6 +5577,7 @@ class LocalToolRunner:
 
         app_filter = str(args.get("app") or "").strip() or None
         package_filter = str(args.get("package_name") or "").strip() or None
+        device_filter = str(args.get("device_id") or "").strip() or None
         since = str(args.get("since") or "").strip() or None
         until = str(args.get("until") or "").strip() or None
         raw_limit = args.get("limit")
@@ -5549,6 +5594,7 @@ class LocalToolRunner:
                 records = await self._captured_notifications.list_notifications(
                     app=app_filter,
                     package_name=package_filter,
+                    device_id=device_filter,
                     since=since,
                     until=until,
                     limit=limit,
@@ -5566,6 +5612,7 @@ class LocalToolRunner:
                     query=query,
                     app=app_filter,
                     package_name=package_filter,
+                    device_id=device_filter,
                     since=since,
                     until=until,
                     limit=limit,

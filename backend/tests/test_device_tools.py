@@ -315,7 +315,17 @@ class TestDeviceToolRegistrationAndPolicy:
             }
             assert expected_all.issubset(fg_names)
 
-            routine_names = {s["function"]["name"] for s in runner.get_routine_tool_schemas()}
+            default_routine_names = {
+                s["function"]["name"] for s in runner.get_routine_tool_schemas()
+            }
+            assert "android_device_status" not in default_routine_names
+
+            routine_names = {
+                s["function"]["name"]
+                for s in runner.get_routine_tool_schemas(
+                    allowed_android_capabilities=("device_status",)
+                )
+            }
             assert "android_device_status" in routine_names
             assert not (routine_names & (expected_all - {"android_device_status"}))
 
@@ -360,12 +370,13 @@ class TestDeviceToolRegistrationAndPolicy:
                     assert runner.is_hard_floor(tool_name, args, untainted) is False
                     assert runner.is_hard_floor(tool_name, args, tainted) is True
 
-            # Routine policy: android_device_status allowed; mutating tools blocked
+            # Routine policy: android_device_status allowed when granted; mutating tools blocked
             ok_status, err_status = runner.routine_tool_allowed(
                 "android_device_status",
                 {},
                 allowed_commands=(),
                 allowed_mcp_servers=(),
+                allowed_android_capabilities=("device_status",),
                 web_tainted=False,
             )
             assert ok_status is True
