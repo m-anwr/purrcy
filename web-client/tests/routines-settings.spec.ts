@@ -109,3 +109,87 @@ it('shows Emergency Ring permission badge when allow_emergency_ring is enabled',
   await vi.waitFor(() => expect(wrapper.text()).toContain('VIP Emergency'))
   expect(wrapper.text()).toContain('Emergency Ring')
 })
+
+it('shows Android capabilities, personal context, and pinned device when configured', async () => {
+  const routine: RoutineSnapshot = {
+    id: 'routine_proactive',
+    name: 'Hourly proactivity sweep',
+    brief: 'Check notifications, calendar, SMS, and recent context.',
+    timezone: 'Africa/Cairo',
+    enabled: true,
+    allowed_android_capabilities: [
+      'notifications',
+      'device_status',
+      'location',
+      'calendar',
+      'contacts',
+      'sms',
+      'call_log',
+    ],
+    allow_memory_context: true,
+    device_id: 'dev_pixel9',
+    next_run_at: '2026-12-29T15:00:00Z',
+    last_run_at: null,
+    last_outcome: null,
+    last_error: null,
+  }
+  const authorizedFetch = vi.fn(async () => new Response(JSON.stringify([routine])))
+  const wrapper = mount(RoutinesSettings, {
+    props: { activeHostUrl: 'http://localhost:8787', authorizedFetch },
+    global: {
+      stubs: {
+        UButton: { template: '<button><slot /></button>' },
+        UBadge: { template: '<span><slot /></span>' },
+        UCard: { template: '<div><slot name="header" /><slot /><slot name="footer" /></div>' },
+        UAlert: { props: ['description'], template: '<div role="alert">{{ description }}</div>' },
+        UEmpty: { props: ['title', 'description'], template: '<div>{{ title }} {{ description }}</div>' },
+      },
+    },
+  })
+  await vi.waitFor(() => expect(wrapper.text()).toContain('Hourly proactivity sweep'))
+
+  const androidSection = wrapper.get('[data-testid="routine-android-capabilities"]')
+  for (const label of ['Notifications', 'Device status', 'Location', 'Calendar', 'Contacts', 'SMS', 'Call log']) {
+    expect(androidSection.text()).toContain(label)
+  }
+
+  expect(wrapper.get('[data-testid="routine-memory-context"]').text()).toContain(
+    'Memory & recent Timeline context',
+  )
+  expect(wrapper.get('[data-testid="routine-pinned-device"]').text()).toContain('dev_pixel9')
+})
+
+it('omits Android access, personal context, and pinned device when empty or default', async () => {
+  const routine: RoutineSnapshot = {
+    id: 'routine_minimal',
+    name: 'Minimal check',
+    brief: 'Check local scratch file.',
+    timezone: 'UTC',
+    enabled: true,
+    allowed_android_capabilities: [],
+    allow_memory_context: false,
+    device_id: null,
+    next_run_at: '2026-12-29T15:00:00Z',
+    last_run_at: null,
+    last_outcome: null,
+    last_error: null,
+  }
+  const authorizedFetch = vi.fn(async () => new Response(JSON.stringify([routine])))
+  const wrapper = mount(RoutinesSettings, {
+    props: { activeHostUrl: 'http://localhost:8787', authorizedFetch },
+    global: {
+      stubs: {
+        UButton: { template: '<button><slot /></button>' },
+        UBadge: { template: '<span><slot /></span>' },
+        UCard: { template: '<div><slot name="header" /><slot /><slot name="footer" /></div>' },
+        UAlert: { props: ['description'], template: '<div role="alert">{{ description }}</div>' },
+        UEmpty: { props: ['title', 'description'], template: '<div>{{ title }} {{ description }}</div>' },
+      },
+    },
+  })
+  await vi.waitFor(() => expect(wrapper.text()).toContain('Minimal check'))
+
+  expect(wrapper.find('[data-testid="routine-android-capabilities"]').exists()).toBe(false)
+  expect(wrapper.find('[data-testid="routine-memory-context"]').exists()).toBe(false)
+  expect(wrapper.find('[data-testid="routine-pinned-device"]').exists()).toBe(false)
+})

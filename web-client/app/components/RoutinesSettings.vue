@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import type { RoutineSnapshot } from '../types/generated/types.gen'
 import type { AuthorizedFetchFn } from '../utils/providersClient'
+import { formatAndroidCapability, MEMORY_CONTEXT_LABEL } from '../utils/routineAccess'
 
 const props = defineProps<{
   activeHostUrl: string
@@ -273,6 +274,42 @@ onMounted(() => {
           </p>
           <p v-if="routine.allowed_mcp_servers?.length">
             Allowed MCP servers: <span class="font-mono text-default">{{ routine.allowed_mcp_servers.join(', ') }}</span>
+          </p>
+          <div
+            v-if="routine.allowed_android_capabilities?.length"
+            data-testid="routine-android-capabilities"
+            class="flex flex-wrap items-center gap-1 pt-0.5"
+          >
+            <span>Android access:</span>
+            <UBadge
+              v-for="capability in routine.allowed_android_capabilities"
+              :key="`${routine.id}-android-${capability}`"
+              color="neutral"
+              variant="subtle"
+              size="xs"
+            >
+              {{ formatAndroidCapability(capability) }}
+            </UBadge>
+          </div>
+          <div
+            v-if="routine.allow_memory_context"
+            data-testid="routine-memory-context"
+            class="flex flex-wrap items-center gap-1 pt-0.5"
+          >
+            <span>Context:</span>
+            <UBadge
+              color="primary"
+              variant="subtle"
+              size="xs"
+            >
+              {{ MEMORY_CONTEXT_LABEL }}
+            </UBadge>
+          </div>
+          <p
+            v-if="routine.device_id"
+            data-testid="routine-pinned-device"
+          >
+            Pinned device: <span class="font-mono text-default">{{ routine.device_id }}</span>
           </p>
           <div
             v-if="routine.allow_reminders || routine.allow_alarm_reminders || routine.allow_emergency_ring"

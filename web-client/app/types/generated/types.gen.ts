@@ -658,6 +658,50 @@ export type ClientPresenceEvent = {
 };
 
 /**
+ * ContextSignalIngestRequest
+ */
+export type ContextSignalIngestRequest = {
+    /**
+     * Occurred At
+     */
+    occurred_at?: string | null;
+    /**
+     * Signal Type
+     */
+    signal_type: 'entered_place' | 'left_place' | 'bluetooth_connected' | 'bluetooth_disconnected' | 'activity_changed' | 'call_started' | 'call_ended';
+    /**
+     * Target
+     */
+    target?: string;
+};
+
+/**
+ * ContextSignalTrigger
+ */
+export type ContextSignalTrigger = {
+    /**
+     * Cooldown Seconds
+     */
+    cooldown_seconds?: number;
+    /**
+     * Device Id
+     */
+    device_id?: string | null;
+    /**
+     * Signal Type
+     */
+    signal_type: 'entered_place' | 'left_place' | 'bluetooth_connected' | 'bluetooth_disconnected' | 'activity_changed' | 'call_started' | 'call_ended';
+    /**
+     * Stale After Minutes
+     */
+    stale_after_minutes?: number;
+    /**
+     * Target
+     */
+    target?: string;
+};
+
+/**
  * DatabaseDiagnostics
  */
 export type DatabaseDiagnostics = {
@@ -676,6 +720,24 @@ export type DatabaseDiagnostics = {
 };
 
 /**
+ * DeviceEventIngestResponse
+ */
+export type DeviceEventIngestResponse = {
+    /**
+     * Accepted
+     */
+    accepted?: boolean;
+    /**
+     * Triggered Reminders
+     */
+    triggered_reminders?: number;
+    /**
+     * Triggered Routines
+     */
+    triggered_routines?: number;
+};
+
+/**
  * DeviceListResponse
  */
 export type DeviceListResponse = {
@@ -683,6 +745,24 @@ export type DeviceListResponse = {
      * Devices
      */
     devices: Array<PairedDeviceInfo>;
+};
+
+/**
+ * DeviceMissedCallEventRequest
+ */
+export type DeviceMissedCallEventRequest = {
+    /**
+     * Caller Name
+     */
+    caller_name?: string | null;
+    /**
+     * Number
+     */
+    number: string;
+    /**
+     * Occurred At
+     */
+    occurred_at?: string | null;
 };
 
 /**
@@ -707,6 +787,24 @@ export type DeviceRevokeResponse = {
      * Revoked
      */
     revoked: boolean;
+};
+
+/**
+ * DeviceSmsEventRequest
+ */
+export type DeviceSmsEventRequest = {
+    /**
+     * Body
+     */
+    body: string;
+    /**
+     * Received At
+     */
+    received_at?: string | null;
+    /**
+     * Sender
+     */
+    sender: string;
 };
 
 /**
@@ -1434,6 +1532,24 @@ export type MiniAppUpdatedEvent = {
      * Type
      */
     type: 'mini_app.updated';
+};
+
+/**
+ * MissedCallTrigger
+ */
+export type MissedCallTrigger = {
+    /**
+     * Device Id
+     */
+    device_id?: string | null;
+    /**
+     * Number Regex
+     */
+    number_regex?: string | null;
+    /**
+     * Stale After Minutes
+     */
+    stale_after_minutes?: number;
 };
 
 /**
@@ -2226,6 +2342,14 @@ export type ReminderCreateRequest = {
      */
     alert_mode?: 'notification' | 'alarm';
     /**
+     * Context Signal Target
+     */
+    context_signal_target?: string | null;
+    /**
+     * Context Signal Type
+     */
+    context_signal_type?: string | null;
+    /**
      * Escalate Every Minutes
      */
     escalate_every_minutes?: number;
@@ -2328,6 +2452,14 @@ export type ReminderRecord = {
      * Completed At
      */
     completed_at?: string | null;
+    /**
+     * Context Signal Target
+     */
+    context_signal_target?: string | null;
+    /**
+     * Context Signal Type
+     */
+    context_signal_type?: string | null;
     /**
      * Created At
      */
@@ -2529,10 +2661,25 @@ export type RoutineSnapshot = {
      */
     allow_alarm_reminders?: boolean;
     /**
+     * Allow Emergency Ring
+     * Optional opt-in granting this Routine permission to ring the Android alarm immediately via android_ring_alarm for critical emergencies (bounded by a cooldown and single-ring cap), even under Untrusted External Content taint.
+     */
+    allow_emergency_ring?: boolean;
+    /**
+     * Allow Memory Context
+     * Optional opt-in injecting the Rolling Summary and compact recent Timeline digest and exposing read-only memory_search to this Routine.
+     */
+    allow_memory_context?: boolean;
+    /**
      * Allow Reminders
      * Optional opt-in granting this Routine permission to call reminder_upsert to schedule or update idempotent Purrcy Reminders.
      */
     allow_reminders?: boolean;
+    /**
+     * Allowed Android Capabilities
+     * Optional explicit Android read capabilities pre-approved for this Routine (notifications, device_status, location, calendar, contacts, sms, call_log). Defaults to empty (no Android tool access).
+     */
+    allowed_android_capabilities?: Array<'notifications' | 'device_status' | 'location' | 'calendar' | 'contacts' | 'sms' | 'call_log'>;
     /**
      * Allowed Commands
      * Optional shell command prefixes pre-approved for this Routine alone (for example ['gh pr list']). Evaluated per pipeline or chain segment alongside built-in safe commands and ADR-0011's hard floor.
@@ -2553,9 +2700,23 @@ export type RoutineSnapshot = {
      */
     brief: string;
     /**
+     * Optional untainted Context Signal trigger firing this Routine when a matching Saved Place, Bluetooth, activity, or call-state transition occurs.
+     */
+    context_signal_trigger?: ContextSignalTrigger | null;
+    /**
      * Cron
      */
     cron?: string | null;
+    /**
+     * Device Id
+     * Optional Android Paired Device ID to pin this Routine's Android tool calls to. Omit to auto-target when exactly one Android device is paired.
+     */
+    device_id?: string | null;
+    /**
+     * Emergency Ring Cooldown Seconds
+     * Minimum seconds between unattended emergency alarm rings from this Routine.
+     */
+    emergency_ring_cooldown_seconds?: number;
     /**
      * Enabled
      */
@@ -2586,6 +2747,10 @@ export type RoutineSnapshot = {
      */
     max_replies_per_run?: number;
     /**
+     * Optional event trigger firing this Routine when a matching missed call occurs on a paired Android device.
+     */
+    missed_call_trigger?: MissedCallTrigger | null;
+    /**
      * Name
      */
     name: string;
@@ -2607,9 +2772,95 @@ export type RoutineSnapshot = {
      */
     report_mode?: 'attention' | 'always';
     /**
+     * Optional event trigger firing this Routine (tainted as Untrusted External Content) when a matching incoming Android SMS arrives.
+     */
+    sms_trigger?: SmsTrigger | null;
+    /**
      * Timezone
      */
     timezone?: string;
+    /**
+     * Optional Linux Host Node watched-folder trigger firing this Routine (tainted as Untrusted External Content; read/extract/report only) when a new file lands in an allowlisted directory.
+     */
+    watched_folder_trigger?: WatchedFolderTrigger | null;
+};
+
+/**
+ * SavedPlaceCreateRequest
+ */
+export type SavedPlaceCreateRequest = {
+    /**
+     * Latitude
+     */
+    latitude: number;
+    /**
+     * Longitude
+     */
+    longitude: number;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Radius Meters
+     */
+    radius_meters?: number;
+};
+
+/**
+ * SavedPlaceRecord
+ */
+export type SavedPlaceRecord = {
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Latitude
+     */
+    latitude: number;
+    /**
+     * Longitude
+     */
+    longitude: number;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Radius Meters
+     */
+    radius_meters: number;
+    /**
+     * Updated At
+     */
+    updated_at: string;
+};
+
+/**
+ * SavedPlaceUpdateRequest
+ */
+export type SavedPlaceUpdateRequest = {
+    /**
+     * Latitude
+     */
+    latitude?: number | null;
+    /**
+     * Longitude
+     */
+    longitude?: number | null;
+    /**
+     * Name
+     */
+    name?: string | null;
+    /**
+     * Radius Meters
+     */
+    radius_meters?: number | null;
 };
 
 /**
@@ -2787,6 +3038,28 @@ export type SkillExtensionItem = {
      * Source
      */
     source?: string;
+};
+
+/**
+ * SmsTrigger
+ */
+export type SmsTrigger = {
+    /**
+     * Device Id
+     */
+    device_id?: string | null;
+    /**
+     * Sender Regex
+     */
+    sender_regex?: string | null;
+    /**
+     * Stale After Minutes
+     */
+    stale_after_minutes?: number;
+    /**
+     * Text Regex
+     */
+    text_regex?: string | null;
 };
 
 /**
@@ -3257,6 +3530,24 @@ export type ValidationError = {
 };
 
 /**
+ * WatchedFolderTrigger
+ */
+export type WatchedFolderTrigger = {
+    /**
+     * Debounce Seconds
+     */
+    debounce_seconds?: number;
+    /**
+     * Glob Pattern
+     */
+    glob_pattern?: string;
+    /**
+     * Path
+     */
+    path: string;
+};
+
+/**
  * WebDiagnostics
  */
 export type WebDiagnostics = {
@@ -3648,6 +3939,81 @@ export type GetBrowserTraceScreenshotResponses = {
     200: unknown;
 };
 
+export type IngestDeviceContextSignalData = {
+    body: ContextSignalIngestRequest;
+    path?: never;
+    query?: never;
+    url: '/api/device/events/context-signal';
+};
+
+export type IngestDeviceContextSignalErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type IngestDeviceContextSignalError = IngestDeviceContextSignalErrors[keyof IngestDeviceContextSignalErrors];
+
+export type IngestDeviceContextSignalResponses = {
+    /**
+     * Successful Response
+     */
+    200: DeviceEventIngestResponse;
+};
+
+export type IngestDeviceContextSignalResponse = IngestDeviceContextSignalResponses[keyof IngestDeviceContextSignalResponses];
+
+export type IngestDeviceMissedCallEventData = {
+    body: DeviceMissedCallEventRequest;
+    path?: never;
+    query?: never;
+    url: '/api/device/events/missed-call';
+};
+
+export type IngestDeviceMissedCallEventErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type IngestDeviceMissedCallEventError = IngestDeviceMissedCallEventErrors[keyof IngestDeviceMissedCallEventErrors];
+
+export type IngestDeviceMissedCallEventResponses = {
+    /**
+     * Successful Response
+     */
+    200: DeviceEventIngestResponse;
+};
+
+export type IngestDeviceMissedCallEventResponse = IngestDeviceMissedCallEventResponses[keyof IngestDeviceMissedCallEventResponses];
+
+export type IngestDeviceSmsEventData = {
+    body: DeviceSmsEventRequest;
+    path?: never;
+    query?: never;
+    url: '/api/device/events/sms';
+};
+
+export type IngestDeviceSmsEventErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type IngestDeviceSmsEventError = IngestDeviceSmsEventErrors[keyof IngestDeviceSmsEventErrors];
+
+export type IngestDeviceSmsEventResponses = {
+    /**
+     * Successful Response
+     */
+    200: DeviceEventIngestResponse;
+};
+
+export type IngestDeviceSmsEventResponse = IngestDeviceSmsEventResponses[keyof IngestDeviceSmsEventResponses];
+
 export type IngestCapturedNotificationsData = {
     body: CapturedNotificationIngestRequest;
     path?: never;
@@ -3951,6 +4317,10 @@ export type ListMemoriesData = {
          * Limit
          */
         limit?: number;
+        /**
+         * Offset
+         */
+        offset?: number;
     };
     url: '/api/memories';
 };
@@ -4866,6 +5236,108 @@ export type RunRoutineResponses = {
 };
 
 export type RunRoutineResponse = RunRoutineResponses[keyof RunRoutineResponses];
+
+export type ListSavedPlacesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/saved-places';
+};
+
+export type ListSavedPlacesResponses = {
+    /**
+     * Response Listsavedplaces
+     * Successful Response
+     */
+    200: Array<SavedPlaceRecord>;
+};
+
+export type ListSavedPlacesResponse = ListSavedPlacesResponses[keyof ListSavedPlacesResponses];
+
+export type CreateSavedPlaceData = {
+    body: SavedPlaceCreateRequest;
+    path?: never;
+    query?: never;
+    url: '/api/saved-places';
+};
+
+export type CreateSavedPlaceErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CreateSavedPlaceError = CreateSavedPlaceErrors[keyof CreateSavedPlaceErrors];
+
+export type CreateSavedPlaceResponses = {
+    /**
+     * Successful Response
+     */
+    201: SavedPlaceRecord;
+};
+
+export type CreateSavedPlaceResponse = CreateSavedPlaceResponses[keyof CreateSavedPlaceResponses];
+
+export type DeleteSavedPlaceData = {
+    body?: never;
+    path: {
+        /**
+         * Place Id
+         */
+        place_id: string;
+    };
+    query?: never;
+    url: '/api/saved-places/{place_id}';
+};
+
+export type DeleteSavedPlaceErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DeleteSavedPlaceError = DeleteSavedPlaceErrors[keyof DeleteSavedPlaceErrors];
+
+export type DeleteSavedPlaceResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type DeleteSavedPlaceResponse = DeleteSavedPlaceResponses[keyof DeleteSavedPlaceResponses];
+
+export type UpdateSavedPlaceData = {
+    body: SavedPlaceUpdateRequest;
+    path: {
+        /**
+         * Place Id
+         */
+        place_id: string;
+    };
+    query?: never;
+    url: '/api/saved-places/{place_id}';
+};
+
+export type UpdateSavedPlaceErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type UpdateSavedPlaceError = UpdateSavedPlaceErrors[keyof UpdateSavedPlaceErrors];
+
+export type UpdateSavedPlaceResponses = {
+    /**
+     * Successful Response
+     */
+    200: SavedPlaceRecord;
+};
+
+export type UpdateSavedPlaceResponse = UpdateSavedPlaceResponses[keyof UpdateSavedPlaceResponses];
 
 export type GetAutonomySettingsData = {
     body?: never;
