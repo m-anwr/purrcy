@@ -47,6 +47,7 @@ from purrcy.db import Database
 from purrcy.deps import LLMRouter, ToolCapableLLMRouter
 from purrcy.llm import LLMStepMetadata, LLMTextDelta, LLMToolCall
 from purrcy.mcp_client import BrowserLeaseManager
+from purrcy.mini_apps import MiniAppNotFoundError, MiniAppService, MiniAppValidationError
 from purrcy.quarantined_reader import QuarantinedReader
 from purrcy.reminders import ReminderService, ReminderValidationError
 from purrcy.tier2_memory import (
@@ -55,7 +56,6 @@ from purrcy.tier2_memory import (
     Tier2MemoryStore,
     format_memory_for_prompt,
 )
-from purrcy.mini_apps import MiniAppNotFoundError, MiniAppService, MiniAppValidationError
 from purrcy.timestamps import format_local_timestamp, stamp_message
 from purrcy.tools import (
     ANDROID_REPLY_NOTIFICATION_TOOL_NAME,
@@ -1128,6 +1128,44 @@ class BackgroundTaskManager:
             web_tainted=web_tainted,
         )
 
+    async def _load_rolling_summary_text(self) -> str:
+        cursor = await self._db.connection.execute(
+            "SELECT summary_text FROM rolling_summary WHERE id = 1"
+        )
+        row = await cursor.fetchone()
+        await cursor.close()
+        return "" if row is None else str(row["summary_text"]).strip()
+
+    async def _load_recent_timeline_lines(
+        self,
+        *,
+        limit: int,
+        max_message_chars: int | None = None,
+    ) -> list[str]:
+        cursor = await self._db.connection.execute(
+            """
+            SELECT role, content, created_at
+            FROM timeline_messages
+            ORDER BY seq DESC
+            LIMIT ?
+            """,
+            (limit,),
+        )
+        recent_rows = list(reversed(list(await cursor.fetchall())))
+        await cursor.close()
+        snippet_lines: list[str] = []
+        for r in recent_rows:
+            content = str(r["content"]).strip()
+            if not content:
+                continue
+            if max_message_chars is not None and len(content) > max_message_chars:
+                content = content[: max_message_chars - 1] + "…"
+            ts = format_local_timestamp(str(r["created_at"]))
+            role_label = str(r["role"]).upper()
+            prefix = f"{role_label} {ts}" if ts else role_label
+            snippet_lines.append(f"{prefix}: {content}")
+        return snippet_lines
+
     async def _build_agent_initial_messages(
         self,
         *,
@@ -1150,12 +1188,7 @@ class BackgroundTaskManager:
             ]
             running_routine = self._active.get(task_id)
             if running_routine is not None and running_routine.routine_allow_memory_context:
-                cursor = await self._db.connection.execute(
-                    "SELECT summary_text FROM rolling_summary WHERE id = 1"
-                )
-                row = await cursor.fetchone()
-                await cursor.close()
-                summary_text = "" if row is None else str(row["summary_text"]).strip()
+                summary_text = await self._load_rolling_summary_text()
                 if summary_text:
                     routine_messages.append(
                         {
@@ -1166,39 +1199,20 @@ class BackgroundTaskManager:
                             ),
                         }
                     )
-                t_cursor = await self._db.connection.execute(
-                    """
-                    SELECT role, content, created_at
-                    FROM timeline_messages
-                    ORDER BY seq DESC
-                    LIMIT ?
-                    """,
-                    (_ROUTINE_TIMELINE_SNIPPET_MESSAGES,),
+                snippet_lines = await self._load_recent_timeline_lines(
+                    limit=_ROUTINE_TIMELINE_SNIPPET_MESSAGES,
+                    max_message_chars=_ROUTINE_TIMELINE_MESSAGE_MAX_CHARS,
                 )
-                recent_rows = list(reversed(list(await t_cursor.fetchall())))
-                await t_cursor.close()
-                if recent_rows:
-                    snippet_lines: list[str] = []
-                    for r in recent_rows:
-                        content = str(r["content"]).strip()
-                        if not content:
-                            continue
-                        if len(content) > _ROUTINE_TIMELINE_MESSAGE_MAX_CHARS:
-                            content = content[: _ROUTINE_TIMELINE_MESSAGE_MAX_CHARS - 1] + "…"
-                        ts = format_local_timestamp(str(r["created_at"]))
-                        role_label = str(r["role"]).upper()
-                        prefix = f"{role_label} {ts}" if ts else role_label
-                        snippet_lines.append(f"{prefix}: {content}")
-                    if snippet_lines:
-                        routine_messages.append(
-                            {
-                                "role": "system",
-                                "content": (
-                                    "Recent Timeline digest (read-only personal context):\n"
-                                    + "\n".join(snippet_lines)
-                                ),
-                            }
-                        )
+                if snippet_lines:
+                    routine_messages.append(
+                        {
+                            "role": "system",
+                            "content": (
+                                "Recent Timeline digest (read-only personal context):\n"
+                                + "\n".join(snippet_lines)
+                            ),
+                        }
+                    )
             routine_messages.append({"role": "user", "content": brief})
             return routine_messages
 
@@ -1214,12 +1228,7 @@ class BackgroundTaskManager:
         ]
 
         if include_rolling_summary:
-            cursor = await self._db.connection.execute(
-                "SELECT summary_text FROM rolling_summary WHERE id = 1"
-            )
-            row = await cursor.fetchone()
-            await cursor.close()
-            summary_text = "" if row is None else str(row["summary_text"]).strip()
+            summary_text = await self._load_rolling_summary_text()
             if summary_text:
                 messages.append(
                     {
@@ -1254,34 +1263,16 @@ class BackgroundTaskManager:
                 )
 
         if include_recent_timeline:
-            cursor = await self._db.connection.execute(
-                """
-                SELECT role, content, created_at
-                FROM timeline_messages
-                ORDER BY seq DESC
-                LIMIT ?
-                """,
-                (_RECENT_TIMELINE_SNIPPET_MESSAGES,),
+            snippet_lines = await self._load_recent_timeline_lines(
+                limit=_RECENT_TIMELINE_SNIPPET_MESSAGES,
             )
-            recent_rows = list(reversed(list(await cursor.fetchall())))
-            await cursor.close()
-            if recent_rows:
-                snippet_lines: list[str] = []
-                for r in recent_rows:
-                    content = str(r["content"]).strip()
-                    if not content:
-                        continue
-                    ts = format_local_timestamp(str(r["created_at"]))
-                    role_label = str(r["role"]).upper()
-                    prefix = f"{role_label} {ts}" if ts else role_label
-                    snippet_lines.append(f"{prefix}: {content}")
-                if snippet_lines:
-                    messages.append(
-                        {
-                            "role": "system",
-                            "content": "Recent Timeline snippet:\n" + "\n".join(snippet_lines),
-                        }
-                    )
+            if snippet_lines:
+                messages.append(
+                    {
+                        "role": "system",
+                        "content": "Recent Timeline snippet:\n" + "\n".join(snippet_lines),
+                    }
+                )
 
         messages.append({"role": "user", "content": stamp_message(brief, None) if brief else brief})
         return messages

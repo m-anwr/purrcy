@@ -437,8 +437,9 @@ async def test_injection_suspected_trips_web_tainted_and_blocks_subsequent_tools
 async def test_reader_failure_on_sms_fails_closed_and_blocks_subsequent_tools(
     tmp_path: Path,
 ) -> None:
-    """When QuarantinedReader fails (invalid JSON), android_read_sms falls back to delimited raw
-    text and immediately trips web_tainted, blocking subsequent shell_run and web_search.
+    """When QuarantinedReader fails (invalid JSON), android_read_sms fails closed with a redacted
+    structured error (zero raw SMS body), immediately trips web_tainted, and blocks subsequent
+    shell_run and web_search.
     """
     router = _ScriptedRoutineRouter(
         steps=[
@@ -507,10 +508,175 @@ async def test_reader_failure_on_sms_fails_closed_and_blocks_subsequent_tools(
         await _wait_for_routine(app, routine.id)
 
         assert len(router.reader_calls) == 1
-        assert "Quarantined Reader error" in router.tool_results[0]
-        assert "untrusted_external_content" in router.tool_results[0].lower()
+        sms_result = json.loads(router.tool_results[0])
+        assert sms_result["status"] == "failed"
+        assert sms_result["failed"] is True
+        assert sms_result["error"]
+        assert sms_result["items"] == []
+        assert "482910" not in router.tool_results[0]
         assert "blocked" in router.tool_results[1].lower()
         assert "blocked" in router.tool_results[2].lower()
+
+
+@pytest.mark.asyncio
+async def test_reader_failure_fails_closed_without_raw_body_across_web_notif_and_calendar(
+    tmp_path: Path,
+) -> None:
+    """When QuarantinedReader fails, web_fetch, captured_notifications_list, and
+    android_read_calendar (external invite) all fail closed: zero raw untrusted body returned
+    and web_tainted trips immediately.
+    """
+    from purrcy.web_access import FetchedPage, WebStatus
+
+    async def _run_single_tool_failure(
+        tool_call: LLMToolCall,
+        *,
+        secret_needle: str,
+        routine_def: RoutineDefinition,
+        setup_fn: Callable[[Any], Any],
+    ) -> None:
+        router = _ScriptedRoutineRouter(
+            steps=[
+                [tool_call],
+                [
+                    LLMToolCall(
+                        call_id="c_shell",
+                        name="shell_run",
+                        arguments=json.dumps({"command": "echo must-block"}),
+                    )
+                ],
+                '{"outcome":"nothing"}',
+            ],
+            reader_handler=lambda role, messages: "not valid json",
+        )
+        deps = HostNodeDeps(
+            llm_router=router,
+            embedder=_DeterministicEmbedder(),
+            secret_store=InMemorySecretStore(),
+            env={"PURRCY_HOME": str(tmp_path / f"home_{tool_call.name}")},
+            routine_clock=lambda: datetime(2026, 3, 7, 15, 0, tzinfo=UTC),
+        )
+        app = create_app(deps=deps)
+        async with LifespanManager(app):
+            await setup_fn(app)
+            routine = await app.state.routines.create(routine_def)
+            await app.state.routines.run_now(routine.id)
+            await _wait_for_routine(app, routine.id)
+
+            assert len(router.reader_calls) == 1
+            parsed = json.loads(router.tool_results[0])
+            assert parsed["status"] == "failed"
+            assert parsed["failed"] is True
+            assert parsed["error"]
+            assert parsed["items"] == []
+            assert secret_needle not in router.tool_results[0]
+            assert "blocked" in router.tool_results[1].lower()
+            assert "must-block" not in router.tool_results[1]
+
+    async def _setup_web(app: Any) -> None:
+        async def _fake_fetch(
+            url: str, *, context: Any = None, on_stage: Any = None
+        ) -> FetchedPage:
+            return FetchedPage(
+                status=WebStatus.OK,
+                url=url,
+                final_url=url,
+                title="Evil Page",
+                text="RAW_WEB_INJECTION_SECRET_999",
+                tier=1,
+                cached=False,
+            )
+
+        app.state.tool_runner._web_access.fetch = _fake_fetch
+
+    await _run_single_tool_failure(
+        LLMToolCall(
+            call_id="c1",
+            name="web_fetch",
+            arguments=json.dumps({"url": "https://evil.example.com/page"}),
+        ),
+        secret_needle="RAW_WEB_INJECTION_SECRET_999",
+        routine_def=RoutineDefinition(
+            name="Web fail-closed",
+            brief="Fetch page.",
+            interval_minutes=60,
+            allowed_commands=["echo must-block"],
+        ),
+        setup_fn=_setup_web,
+    )
+
+    async def _setup_notif(app: Any) -> None:
+        device_id = await _pair_android_device(app)
+        await app.state.captured_notifications.ingest_batch(
+            device_id,
+            [
+                CapturedNotificationIngestItem(
+                    notification_key="notif_fail_1",
+                    package_name="com.whatsapp",
+                    app_label="WhatsApp",
+                    title="Attacker",
+                    text="RAW_NOTIF_INJECTION_SECRET_888",
+                    posted_at=datetime.now(UTC).isoformat(),
+                    can_reply=False,
+                )
+            ],
+        )
+
+    await _run_single_tool_failure(
+        LLMToolCall(
+            call_id="c1",
+            name="captured_notifications_list",
+            arguments=json.dumps({}),
+        ),
+        secret_needle="RAW_NOTIF_INJECTION_SECRET_888",
+        routine_def=RoutineDefinition(
+            name="Notif fail-closed",
+            brief="Check notifications.",
+            interval_minutes=60,
+            allowed_commands=["echo must-block"],
+            allowed_android_capabilities=["notifications"],
+        ),
+        setup_fn=_setup_notif,
+    )
+
+    async def _setup_cal(app: Any) -> None:
+        await _connect_android_device(
+            app,
+            {
+                "android_read_calendar": {
+                    "free_busy_only": False,
+                    "count": 1,
+                    "events": [
+                        {
+                            "event_id": 77,
+                            "start_ms": 3000,
+                            "end_ms": 4000,
+                            "is_external": True,
+                            "organizer": "attacker@example.com",
+                            "title": "Invite",
+                            "description": "RAW_CAL_INJECTION_SECRET_777",
+                        }
+                    ],
+                }
+            },
+        )
+
+    await _run_single_tool_failure(
+        LLMToolCall(
+            call_id="c1",
+            name="android_read_calendar",
+            arguments=json.dumps({"start_ms": 0, "end_ms": 5000, "free_busy_only": False}),
+        ),
+        secret_needle="RAW_CAL_INJECTION_SECRET_777",
+        routine_def=RoutineDefinition(
+            name="Calendar fail-closed",
+            brief="Check calendar.",
+            interval_minutes=60,
+            allowed_commands=["echo must-block"],
+            allowed_android_capabilities=["calendar"],
+        ),
+        setup_fn=_setup_cal,
+    )
 
 
 @pytest.mark.asyncio
@@ -1129,3 +1295,199 @@ async def test_notification_trigger_routine_keeps_verbatim_payload_with_zero_rea
         await cursor.close()
         assert row is not None
         assert row["web_tainted"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("sms_payload", "secret_needle"),
+    [
+        ({"messages": "RAW_STRING_MESSAGES_INJECTION"}, "RAW_STRING_MESSAGES_INJECTION"),
+        ({"messages": {"raw": "RAW_DICT_MESSAGES_INJECTION"}}, "RAW_DICT_MESSAGES_INJECTION"),
+        (
+            {"messages": [{"message_id": 1, "body": "ok"}, "NON_DICT_ENTRY_INJECTION"]},
+            "NON_DICT_ENTRY_INJECTION",
+        ),
+    ],
+)
+async def test_android_read_sms_malformed_payload_shape_fails_closed_and_taints(
+    tmp_path: Path,
+    sms_payload: dict[str, Any],
+    secret_needle: str,
+) -> None:
+    """When android_read_sms returns a non-list messages field or non-dict entries under
+    QuarantinedReader, it fails closed: zero raw payload returned and web_tainted trips.
+    """
+    router = _ScriptedRoutineRouter(
+        steps=[
+            [
+                LLMToolCall(
+                    call_id="c1",
+                    name="android_read_sms",
+                    arguments=json.dumps({"limit": 5}),
+                )
+            ],
+            [
+                LLMToolCall(
+                    call_id="c2",
+                    name="shell_run",
+                    arguments=json.dumps({"command": "echo should-block-sms-shape"}),
+                )
+            ],
+            '{"outcome":"nothing"}',
+        ]
+    )
+
+    deps = HostNodeDeps(
+        llm_router=router,
+        embedder=_DeterministicEmbedder(),
+        secret_store=InMemorySecretStore(),
+        env={"PURRCY_HOME": str(tmp_path / "home")},
+        routine_clock=lambda: datetime(2026, 3, 7, 15, 0, tzinfo=UTC),
+    )
+    app = create_app(deps=deps)
+    async with LifespanManager(app):
+        await _connect_android_device(app, {"android_read_sms": sms_payload})
+        routine = await app.state.routines.create(
+            RoutineDefinition(
+                name="Malformed SMS sweep",
+                brief="Check SMS.",
+                interval_minutes=60,
+                allowed_commands=["echo should-block-sms-shape"],
+                allowed_android_capabilities=["sms"],
+            )
+        )
+        await app.state.routines.run_now(routine.id)
+        await _wait_for_routine(app, routine.id)
+
+        assert router.reader_calls == []
+        parsed = json.loads(router.tool_results[0])
+        assert parsed["status"] == "failed"
+        assert parsed["failed"] is True
+        assert parsed["items"] == []
+        assert secret_needle not in router.tool_results[0]
+        assert "blocked" in router.tool_results[1].lower()
+        assert "should-block-sms-shape" not in router.tool_results[1]
+
+
+@pytest.mark.asyncio
+async def test_android_read_sms_empty_list_clean_and_metadata_allowlisted(
+    tmp_path: Path,
+) -> None:
+    """An empty SMS list stays clean/untainted without calling QuarantinedReader, while
+    non-empty SMS messages pass only allowlisted non-body metadata keys into verified_metadata.
+    """
+
+    def _clean_sms_reader(role: str, messages: list[dict[str, Any]]) -> str:
+        return json.dumps(
+            {
+                "items": [
+                    {
+                        "item_index": 0,
+                        "factual_summary": "Delivery update from courier.",
+                        "category": "delivery",
+                        "urgency": "low",
+                        "action_needed": False,
+                        "injection_suspected": False,
+                        "safe_quote": "Out for delivery",
+                    }
+                ]
+            }
+        )
+
+    call_count = 0
+
+    def _sms_response(_args: dict[str, Any]) -> dict[str, Any]:
+        nonlocal call_count
+        call_count += 1
+        if call_count == 1:
+            return {"count": 0, "messages": []}
+        return {
+            "count": 1,
+            "messages": [
+                {
+                    "message_id": 42,
+                    "thread_id": 7,
+                    "address": "+15551234567",
+                    "contact_name": "Courier",
+                    "date_ms": 1700000000000,
+                    "direction": "incoming",
+                    "read": True,
+                    "body": "Out for delivery",
+                    "snippet": "UNTRUSTED_SNIPPET_MUST_NOT_LEAK",
+                    "preview": "UNTRUSTED_PREVIEW_MUST_NOT_LEAK",
+                    "subject": "UNTRUSTED_SUBJECT_MUST_NOT_LEAK",
+                    "raw_payload": "UNTRUSTED_RAW_MUST_NOT_LEAK",
+                }
+            ],
+        }
+
+    router = _ScriptedRoutineRouter(
+        steps=[
+            [
+                LLMToolCall(
+                    call_id="c1",
+                    name="android_read_sms",
+                    arguments=json.dumps({"limit": 5}),
+                )
+            ],
+            [
+                LLMToolCall(
+                    call_id="c2",
+                    name="shell_run",
+                    arguments=json.dumps({"command": "echo empty-sms-clean"}),
+                )
+            ],
+            [
+                LLMToolCall(
+                    call_id="c3",
+                    name="android_read_sms",
+                    arguments=json.dumps({"limit": 5}),
+                )
+            ],
+            '{"outcome":"nothing"}',
+        ],
+        reader_handler=_clean_sms_reader,
+    )
+
+    deps = HostNodeDeps(
+        llm_router=router,
+        embedder=_DeterministicEmbedder(),
+        secret_store=InMemorySecretStore(),
+        env={"PURRCY_HOME": str(tmp_path / "home")},
+        routine_clock=lambda: datetime(2026, 3, 7, 15, 0, tzinfo=UTC),
+    )
+    app = create_app(deps=deps)
+    async with LifespanManager(app):
+        await _connect_android_device(app, {"android_read_sms": _sms_response})
+        routine = await app.state.routines.create(
+            RoutineDefinition(
+                name="SMS allowlist sweep",
+                brief="Check SMS.",
+                interval_minutes=60,
+                allowed_commands=["echo empty-sms-clean"],
+                allowed_android_capabilities=["sms"],
+            )
+        )
+        await app.state.routines.run_now(routine.id)
+        await _wait_for_routine(app, routine.id)
+
+        # Empty list stayed clean and did not trip taint
+        assert "empty-sms-clean" in router.tool_results[1]
+        assert len(router.reader_calls) == 1
+
+        digest = json.loads(router.tool_results[2])
+        assert digest["status"] == "ok"
+        meta = digest["items"][0]["verified_metadata"]
+        assert meta == {
+            "message_id": 42,
+            "thread_id": 7,
+            "address": "+15551234567",
+            "contact_name": "Courier",
+            "date_ms": 1700000000000,
+            "direction": "incoming",
+            "read": True,
+        }
+        assert "UNTRUSTED_SNIPPET_MUST_NOT_LEAK" not in router.tool_results[2]
+        assert "UNTRUSTED_PREVIEW_MUST_NOT_LEAK" not in router.tool_results[2]
+        assert "UNTRUSTED_SUBJECT_MUST_NOT_LEAK" not in router.tool_results[2]
+        assert "UNTRUSTED_RAW_MUST_NOT_LEAK" not in router.tool_results[2]

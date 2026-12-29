@@ -1,8 +1,9 @@
-"""Tests for Ticket 01: Routine schema migration, Android capability scoping, device_id pinning, and trigger previews."""
+"""Tests for Ticket 01: Routine schema migration, Android capability scoping,
+device_id pinning, and trigger previews.
+"""
 
 from __future__ import annotations
 
-import asyncio
 import json
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
@@ -38,6 +39,27 @@ class _ScriptedRouter:
         self.tool_results: list[str] = []
 
     async def complete(self, role: str, messages: list[dict[str, Any]]) -> str:
+        user_content = str(messages[-1].get("content", "")) if messages else ""
+        if "item_index" in user_content:
+            bracket = user_content.find("[")
+            if bracket != -1:
+                raw_items = json.loads(user_content[bracket:])
+                return json.dumps(
+                    {
+                        "items": [
+                            {
+                                "item_index": item["item_index"],
+                                "factual_summary": str(item.get("raw_text", "")),
+                                "category": "other",
+                                "urgency": "normal",
+                                "action_needed": False,
+                                "injection_suspected": False,
+                                "safe_quote": None,
+                            }
+                            for item in raw_items
+                        ]
+                    }
+                )
         return "ok"
 
     async def stream_complete(
@@ -332,7 +354,8 @@ async def test_routine_android_capability_least_privilege_scoping(tmp_path: Path
             )
             assert allowed, f"{allowed_tool} should be allowed: {err}"
 
-        # End-to-end Routine run with only ["notifications"]: notifications succeeds, location denied
+        # End-to-end Routine run with only ["notifications"]:
+        # notifications succeeds, location denied
         routine = await app.state.routines.create(
             RoutineDefinition(
                 name="Notif-only sweep",

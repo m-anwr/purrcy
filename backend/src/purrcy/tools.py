@@ -86,6 +86,7 @@ from purrcy.paths import HostPaths
 from purrcy.quarantined_reader import (
     QuarantinedInputItem,
     QuarantinedReader,
+    QuarantinedReadResult,
     format_quarantined_result,
 )
 from purrcy.shell_policy import (
@@ -175,6 +176,23 @@ ANDROID_CREATE_CALENDAR_EVENT_TOOL_NAME = "android_create_calendar_event"
 ANDROID_UPDATE_CALENDAR_EVENT_TOOL_NAME = "android_update_calendar_event"
 ANDROID_READ_CONTACTS_TOOL_NAME = "android_read_contacts"
 ANDROID_READ_SMS_TOOL_NAME = "android_read_sms"
+_SMS_VERIFIED_METADATA_KEYS: frozenset[str] = frozenset(
+    {
+        "id",
+        "message_id",
+        "thread_id",
+        "address",
+        "sender",
+        "contact_name",
+        "date",
+        "date_ms",
+        "timestamp",
+        "received_at",
+        "type",
+        "read",
+        "direction",
+    }
+)
 ANDROID_SEND_SMS_TOOL_NAME = "android_send_sms"
 ANDROID_READ_CALL_LOG_TOOL_NAME = "android_read_call_log"
 ANDROID_CALL_PHONE_TOOL_NAME = "android_call_phone"
@@ -2121,7 +2139,10 @@ DEVICE_TOOL_SCHEMAS: list[dict[str, Any]] = [
                     },
                     "free_busy_only": {
                         "type": "boolean",
-                        "description": "When true, return only timestamps and all_day flags without event text.",
+                        "description": (
+                            "When true, return only timestamps and all_day flags "
+                            "without event text."
+                        ),
                     },
                     "limit": {
                         "type": "integer",
@@ -2970,13 +2991,21 @@ def build_approval_preview(tool_name: str, args: dict[str, Any]) -> tuple[str, s
 
     if tool_name == ANDROID_CREATE_CALENDAR_EVENT_TOOL_NAME:
         title = str(args.get("title", "")).strip()
-        summary = f"Create Android calendar event ({title})" if title else "Create Android calendar event"
+        summary = (
+            f"Create Android calendar event ({title})"
+            if title
+            else "Create Android calendar event"
+        )
         detail, _ = truncate_head_tail(json.dumps(args, indent=2, sort_keys=True), 4096)
         return summary, detail
 
     if tool_name == ANDROID_UPDATE_CALENDAR_EVENT_TOOL_NAME:
         title = str(args.get("title", "")).strip()
-        summary = f"Update Android calendar event ({title})" if title else "Update Android calendar event"
+        summary = (
+            f"Update Android calendar event ({title})"
+            if title
+            else "Update Android calendar event"
+        )
         detail, _ = truncate_head_tail(json.dumps(args, indent=2, sort_keys=True), 4096)
         return summary, detail
 
@@ -4821,6 +4850,20 @@ class LocalToolRunner:
             duration_ms=duration_ms,
         )
 
+    async def _quarantine_routine_items(
+        self,
+        quarantined_reader: QuarantinedReader,
+        items: Sequence[QuarantinedInputItem],
+        *,
+        active_llm_role: str,
+        browser_context: BrowserExecutionContext | None,
+    ) -> tuple[QuarantinedReadResult, str]:
+        """Run items through QuarantinedReader with fail-closed taint and redaction."""
+        q_result = await quarantined_reader.read(items, fallback_role=active_llm_role)
+        if (q_result.failed or q_result.injection_suspected) and browser_context is not None:
+            browser_context.mark_untrusted_content_tainted()
+        return q_result, format_quarantined_result(q_result)
+
     async def _web_fetch(
         self,
         args: dict[str, Any],
@@ -4875,7 +4918,8 @@ class LocalToolRunner:
         )
         db_output, db_truncated = truncate_head_tail(f"{header}\n{body}", DB_OUTPUT_MAX_BYTES)
         if quarantined_reader is not None:
-            q_result = await quarantined_reader.read(
+            _, digest_text = await self._quarantine_routine_items(
+                quarantined_reader,
                 [
                     QuarantinedInputItem(
                         item_index=0,
@@ -4889,27 +4933,10 @@ class LocalToolRunner:
                         raw_text=llm_body,
                     )
                 ],
-                fallback_role=active_llm_role,
+                active_llm_role=active_llm_role,
+                browser_context=browser_context,
             )
             duration_ms = int((time.monotonic() - started) * 1000)
-            if q_result.failed:
-                if browser_context is not None:
-                    browser_context.mark_web_tainted()
-                fallback_out = (
-                    f"[Quarantined Reader error: {q_result.error}; taint active.]\n"
-                    f"{header}\n{wrapped}{truncation_hint}"
-                )
-                return ToolExecutionResult(
-                    ok=True,
-                    llm_output=fallback_out,
-                    db_output=db_output,
-                    truncated=db_truncated or llm_truncated,
-                    exit_code=0,
-                    duration_ms=duration_ms,
-                )
-            if q_result.injection_suspected and browser_context is not None:
-                browser_context.mark_web_tainted()
-            digest_text = format_quarantined_result(q_result)
             return ToolExecutionResult(
                 ok=True,
                 llm_output=digest_text,
@@ -5769,25 +5796,13 @@ class LocalToolRunner:
                 )
                 for idx, rec in enumerate(records)
             ]
-            q_result = await quarantined_reader.read(q_items, fallback_role=active_llm_role)
+            _, digest_text = await self._quarantine_routine_items(
+                quarantined_reader,
+                q_items,
+                active_llm_role=active_llm_role,
+                browser_context=browser_context,
+            )
             duration_ms = int((time.monotonic() - started) * 1000)
-            if q_result.failed:
-                if browser_context is not None:
-                    browser_context.mark_untrusted_content_tainted()
-                fallback_out = (
-                    f"[Quarantined Reader error: {q_result.error}; taint active.]\n{wrapped}"
-                )
-                return ToolExecutionResult(
-                    ok=True,
-                    llm_output=fallback_out,
-                    db_output=fallback_out,
-                    truncated=truncated,
-                    exit_code=None,
-                    duration_ms=duration_ms,
-                )
-            if q_result.injection_suspected and browser_context is not None:
-                browser_context.mark_untrusted_content_tainted()
-            digest_text = format_quarantined_result(q_result)
             return ToolExecutionResult(
                 ok=True,
                 llm_output=digest_text,
@@ -6028,16 +6043,21 @@ class LocalToolRunner:
         if outcome.ok and tool_name == ANDROID_READ_SMS_TOOL_NAME:
             if quarantined_reader is not None:
                 raw_messages: Any = (outcome.result or {}).get("messages")
-                sms_dicts: list[dict[str, Any]] = (
-                    [
-                        cast(dict[str, Any], m)
-                        for m in cast(list[Any], raw_messages)
-                        if isinstance(m, dict)
-                    ]
-                    if isinstance(raw_messages, list)
-                    else []
-                )
-                if sms_dicts:
+                if not isinstance(raw_messages, list) or not all(
+                    isinstance(m, dict) for m in cast(list[Any], raw_messages)
+                ):
+                    if browser_context is not None:
+                        browser_context.mark_untrusted_content_tainted()
+                    rendered = format_quarantined_result(
+                        QuarantinedReadResult(
+                            items=[],
+                            injection_suspected=False,
+                            failed=True,
+                            error="android_read_sms returned an unexpected payload shape.",
+                        )
+                    )
+                elif len(cast(list[Any], raw_messages)) > 0:
+                    sms_dicts = cast(list[dict[str, Any]], raw_messages)
                     q_items = [
                         QuarantinedInputItem(
                             item_index=idx,
@@ -6045,27 +6065,18 @@ class LocalToolRunner:
                             verified_metadata={
                                 k: v
                                 for k, v in msg.items()
-                                if k not in ("body", "text")
+                                if k in _SMS_VERIFIED_METADATA_KEYS
                             },
                             raw_text=str(msg.get("body") or msg.get("text") or ""),
                         )
                         for idx, msg in enumerate(sms_dicts)
                     ]
-                    q_result = await quarantined_reader.read(
-                        q_items, fallback_role=active_llm_role
+                    _, rendered = await self._quarantine_routine_items(
+                        quarantined_reader,
+                        q_items,
+                        active_llm_role=active_llm_role,
+                        browser_context=browser_context,
                     )
-                    if q_result.failed:
-                        if browser_context is not None:
-                            browser_context.mark_web_tainted()
-                        wrapped = wrap_untrusted_external_content(rendered, source="android_sms")
-                        rendered = (
-                            f"[Quarantined Reader error: {q_result.error}; taint active.]\n"
-                            f"{wrapped}"
-                        )
-                    else:
-                        if q_result.injection_suspected and browser_context is not None:
-                            browser_context.mark_web_tainted()
-                        rendered = format_quarantined_result(q_result)
             else:
                 if browser_context is not None:
                     browser_context.mark_web_tainted()
@@ -6124,28 +6135,18 @@ class LocalToolRunner:
                         )
                         for idx, ev in enumerate(external_events)
                     ]
-                    q_result = await quarantined_reader.read(
-                        q_items, fallback_role=active_llm_role
+                    q_result, digest_text = await self._quarantine_routine_items(
+                        quarantined_reader,
+                        q_items,
+                        active_llm_role=active_llm_role,
+                        browser_context=browser_context,
                     )
-                    if q_result.failed:
-                        if browser_context is not None:
-                            browser_context.mark_web_tainted()
-                        wrapped = wrap_untrusted_external_content(
-                            rendered, source="android_calendar_external_invite"
-                        )
-                        rendered = (
-                            f"[Quarantined Reader error: {q_result.error}; taint active.]\n"
-                            f"{wrapped}"
-                        )
+                    if not q_result.failed and self_events:
+                        parsed_digest = json.loads(digest_text)
+                        parsed_digest["self_organized_events"] = self_events
+                        rendered = json.dumps(parsed_digest, indent=2, ensure_ascii=False)
                     else:
-                        if q_result.injection_suspected and browser_context is not None:
-                            browser_context.mark_web_tainted()
-                        if self_events:
-                            parsed_digest = json.loads(format_quarantined_result(q_result))
-                            parsed_digest["self_organized_events"] = self_events
-                            rendered = json.dumps(parsed_digest, indent=2, ensure_ascii=False)
-                        else:
-                            rendered = format_quarantined_result(q_result)
+                        rendered = digest_text
                 else:
                     if browser_context is not None:
                         browser_context.mark_web_tainted()

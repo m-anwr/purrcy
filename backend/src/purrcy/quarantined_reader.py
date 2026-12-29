@@ -6,9 +6,9 @@ import asyncio
 import json
 import re
 from collections.abc import Sequence
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from purrcy.deps import LLMRouter
 
@@ -42,6 +42,21 @@ _SYSTEM_PROMPT = (
 )
 
 
+QuarantinedCategory = Literal[
+    "personal",
+    "work",
+    "finance",
+    "delivery",
+    "calendar",
+    "promo",
+    "alert",
+    "other",
+]
+_ALLOWED_CATEGORIES: frozenset[str] = frozenset(
+    {"personal", "work", "finance", "delivery", "calendar", "promo", "alert", "other"}
+)
+
+
 class QuarantinedInputItem(BaseModel):
     item_index: int
     source: str
@@ -52,11 +67,21 @@ class QuarantinedInputItem(BaseModel):
 class QuarantinedItemDigest(BaseModel):
     item_index: int
     factual_summary: str
-    category: str
+    category: QuarantinedCategory
     urgency: Literal["low", "normal", "high"]
     action_needed: bool
     injection_suspected: bool
     safe_quote: str | None = None
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def _coerce_category(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if normalized in _ALLOWED_CATEGORIES:
+                return cast(QuarantinedCategory, normalized)
+            return "other"
+        return value
 
 
 class QuarantinedOutputItem(BaseModel):
@@ -64,7 +89,7 @@ class QuarantinedOutputItem(BaseModel):
     source: str
     verified_metadata: dict[str, Any] = Field(default_factory=dict)
     factual_summary: str
-    category: str
+    category: QuarantinedCategory
     urgency: Literal["low", "normal", "high"]
     action_needed: bool
     injection_suspected: bool
@@ -210,9 +235,11 @@ class QuarantinedReader:
             if digest.injection_suspected:
                 any_injection = True
                 factual_summary = REDACTED_SUMMARY
+                category: QuarantinedCategory = "other"
                 safe_quote = None
             else:
                 factual_summary = digest.factual_summary.strip()[:MAX_FACTUAL_SUMMARY_CHARS]
+                category = digest.category
                 raw_quote = digest.safe_quote.strip() if digest.safe_quote is not None else ""
                 safe_quote = raw_quote[:MAX_SAFE_QUOTE_CHARS] if raw_quote else None
             output_items.append(
@@ -221,7 +248,7 @@ class QuarantinedReader:
                     source=inp.source,
                     verified_metadata=dict(inp.verified_metadata),
                     factual_summary=factual_summary,
-                    category=digest.category.strip(),
+                    category=category,
                     urgency=digest.urgency,
                     action_needed=digest.action_needed,
                     injection_suspected=digest.injection_suspected,
