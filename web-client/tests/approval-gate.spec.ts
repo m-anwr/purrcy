@@ -1,5 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import ApprovalGateCard from '../app/components/ApprovalGateCard.vue'
 import FloatingStatusStage from '../app/components/FloatingStatusStage.vue'
 import type { PendingApprovalSnapshot } from '../app/types/generated/types.gen'
 import {
@@ -494,4 +495,110 @@ describe('FloatingStatusStage inline Approval Gate UI', () => {
       expect(wrapper.emitted('approve')).toEqual([['apr_bg_ui']])
     },
   )
+})
+
+describe('ApprovalGateCard Routine access audit', () => {
+  it.each(['routine_create', 'routine_edit'] as const)(
+    'displays Android capabilities, personal context, and pinned device on %s approvals',
+    (toolName) => {
+      const approval: PendingApprovalSnapshot = {
+        approval_id: `apr_${toolName}`,
+        source: 'turn',
+        turn_id: 'turn_routine_1',
+        background_task_id: null,
+        background_task_title: null,
+        tool_name: toolName,
+        action_summary: `${toolName === 'routine_create' ? 'Create' : 'Edit'} Routine "Hourly sweep"`,
+        detail: JSON.stringify(
+          {
+            proposed_settings: {
+              name: 'Hourly sweep',
+              brief: 'Check notifications, calendar, and recent context.',
+              interval_minutes: 60,
+              timezone: 'Africa/Cairo',
+              allowed_android_capabilities: [
+                'notifications',
+                'device_status',
+                'location',
+                'calendar',
+                'contacts',
+                'sms',
+                'call_log',
+              ],
+              allow_memory_context: true,
+              device_id: 'dev_pixel9',
+            },
+            next_run_preview: '2026-12-29T15:00:00+02:00',
+          },
+          null,
+          2,
+        ),
+        expires_at: '2026-12-29T14:15:00Z',
+      }
+
+      const wrapper = mount(ApprovalGateCard, {
+        props: { approval, showSummary: true },
+      })
+
+      const androidSection = wrapper.get('[data-testid="routine-approval-android-capabilities"]')
+      for (const label of [
+        'Notifications',
+        'Device status',
+        'Location',
+        'Calendar',
+        'Contacts',
+        'SMS',
+        'Call log',
+      ]) {
+        expect(androidSection.text()).toContain(label)
+      }
+
+      expect(wrapper.get('[data-testid="routine-approval-memory-context"]').text()).toContain(
+        'Memory & recent Timeline context',
+      )
+      expect(wrapper.get('[data-testid="routine-approval-pinned-device"]').text()).toContain(
+        'dev_pixel9',
+      )
+    },
+  )
+
+  it('omits routine access audit section when capabilities, memory context, and device_id are empty or default', () => {
+    const approval: PendingApprovalSnapshot = {
+      approval_id: 'apr_routine_minimal',
+      source: 'turn',
+      turn_id: 'turn_routine_2',
+      background_task_id: null,
+      background_task_title: null,
+      tool_name: 'routine_create',
+      action_summary: 'Create Routine "Daily scratch check"',
+      detail: JSON.stringify(
+        {
+          proposed_settings: {
+            name: 'Daily scratch check',
+            brief: 'Check events.ics.',
+            cron: '0 10 * * *',
+            timezone: 'UTC',
+            allowed_android_capabilities: [],
+            allow_memory_context: false,
+            device_id: null,
+          },
+          next_run_preview: '2026-12-30T10:00:00+00:00',
+        },
+        null,
+        2,
+      ),
+      expires_at: '2026-12-29T14:15:00Z',
+    }
+
+    const wrapper = mount(ApprovalGateCard, {
+      props: { approval, showSummary: true },
+    })
+
+    expect(wrapper.find('[data-testid="routine-approval-access"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="routine-approval-android-capabilities"]').exists()).toBe(
+      false,
+    )
+    expect(wrapper.find('[data-testid="routine-approval-memory-context"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="routine-approval-pinned-device"]').exists()).toBe(false)
+  })
 })

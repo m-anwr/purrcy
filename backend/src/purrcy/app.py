@@ -148,6 +148,7 @@ from purrcy.mini_apps import MiniAppNotFoundError, MiniAppService, MiniAppValida
 from purrcy.paths import HostPaths, resolve_paths
 from purrcy.providers import ProviderSettingsService
 from purrcy.push import PushEndpointError, PushService, PushSubscriptionMissingError
+from purrcy.quarantined_reader import QuarantinedReader
 from purrcy.reminders import ReminderNotFoundError, ReminderService, ReminderValidationError
 from purrcy.routines import RoutineBusyError, RoutineEnabledRequest, RoutineService, RoutineSnapshot
 from purrcy.secrets import SecretStoreError
@@ -394,6 +395,8 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 ws_manager=ws_manager,
                 default_turn_timeout_seconds=resolved_deps.approval_timeout_seconds,
             )
+            quarantined_reader = QuarantinedReader(resolved_deps.llm_router)
+            app.state.quarantined_reader = quarantined_reader
             background_tasks = BackgroundTaskManager(
                 db=db,
                 ws_manager=ws_manager,
@@ -405,6 +408,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 browser_lease=browser_lease,
                 browser_traces_dir=paths.browser_traces_dir,
                 trace_logger=trace_logger,
+                quarantined_reader=quarantined_reader,
             )
             await background_tasks.reconcile_interrupted_on_startup()
             attachments = AttachmentStore(db, paths.attachments_dir)

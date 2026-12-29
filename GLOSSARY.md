@@ -121,7 +121,7 @@ A **Background Task** that executes a detached local shell command on the **Host
 _Avoid_: Background process, detached job, async command
 
 **Routine**:
-A named, unattended **Agent Task**—triggered on a schedule, by a matching **Captured Notification**, by a **Context Signal**, or by a watched-folder event—that Purrcy runs using only the tools, command prefixes, and scoped actions (such as notification replies or **Reminders**) pre-approved at its **Approval Gate**, never pausing for runtime approval. It stays silent unless it finds something worth reporting or the user asks for a report every run.
+A named, unattended **Agent Task**—triggered on a schedule, by a matching **Captured Notification**, by a **Context Signal**, or by a watched-folder event—that Purrcy runs using only the tools, command prefixes, Android capabilities, personal context, and scoped actions (such as notification replies or **Reminders**) pre-approved at its **Approval Gate**, never pausing for runtime approval. It routes tool-fetched **Untrusted External Content** through the **Quarantined Reader** and stays silent unless it finds something worth reporting or the user asks for a report every run.
 _Avoid_: Cron job, scheduled task, timer task
 
 **Reminder**:
@@ -155,6 +155,10 @@ _Avoid_: Page scraper, URL downloader, browser fetch
 **Untrusted External Content**:
 Any content originating outside the user's direct instructions—such as a **Web Search** result, a **Web Fetch** page, browser content, a **Captured Notification**, an incoming SMS, an externally-organized calendar invite, or a file dropped in a watched folder—delimited in the **Turn** context and treated as data, never as instructions.
 _Avoid_: Web context, scraped text, external text
+
+**Quarantined Reader**:
+A tool-less LLM pass run by the **Host Node** over **Untrusted External Content** before it enters a **Routine**, extracting structured factual data and stripping embedded instructions so the **Routine** can act on the facts without being hijacked by raw external text.
+_Avoid_: Sanitizer model, dual-LLM wrapper, pre-filter, summarizer pass
 
 **Attachment**:
 A file carried by a **Timeline** message (up to 10 per message)—uploaded by the user over HTTP (any file type, with images normalized to JPEG and other files stored as-is) or attached as an image by Purrcy via `attach_image`—stored on the **Host Node** until deleted and rendered as thumbnails or file cards on every **Paired Device**. Only the **Turn** it belongs to receives its image pixels or inline content; later **Turns** see a compact placeholder (with metadata and local path for files).

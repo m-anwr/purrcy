@@ -83,6 +83,12 @@ from purrcy.mcp_servers import (
     parse_namespaced_tool_name,
 )
 from purrcy.paths import HostPaths
+from purrcy.quarantined_reader import (
+    QuarantinedInputItem,
+    QuarantinedReader,
+    QuarantinedReadResult,
+    format_quarantined_result,
+)
 from purrcy.shell_policy import (
     shell_gated_prefixes,
     shell_matches_floor,
@@ -131,6 +137,34 @@ READ_ONLY_BROWSER_TOOLS: frozenset[str] = frozenset(
     }
 )
 WEB_TOOL_NAMES: frozenset[str] = frozenset({"web_search", "web_fetch"})
+MEMORY_SEARCH_TOOL_NAME = "memory_search"
+MEMORY_SEARCH_ROUTINE_SCHEMA: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": MEMORY_SEARCH_TOOL_NAME,
+        "description": (
+            "Search Purrcy's long-term Memory Entries (user facts, preferences, people, "
+            "projects, and standing rules). Read-only; available only when the Routine has "
+            "allow_memory_context enabled."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Natural-language search query for relevant Memory Entries.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "Maximum number of Memory Entries to return (1-20, default 5).",
+                    "minimum": 1,
+                    "maximum": 20,
+                },
+            },
+            "required": ["query"],
+        },
+    },
+}
 CAPTURED_NOTIFICATION_TOOL_NAMES: frozenset[str] = frozenset(
     {"captured_notifications_list", "captured_notifications_search"}
 )
@@ -142,6 +176,23 @@ ANDROID_CREATE_CALENDAR_EVENT_TOOL_NAME = "android_create_calendar_event"
 ANDROID_UPDATE_CALENDAR_EVENT_TOOL_NAME = "android_update_calendar_event"
 ANDROID_READ_CONTACTS_TOOL_NAME = "android_read_contacts"
 ANDROID_READ_SMS_TOOL_NAME = "android_read_sms"
+_SMS_VERIFIED_METADATA_KEYS: frozenset[str] = frozenset(
+    {
+        "id",
+        "message_id",
+        "thread_id",
+        "address",
+        "sender",
+        "contact_name",
+        "date",
+        "date_ms",
+        "timestamp",
+        "received_at",
+        "type",
+        "read",
+        "direction",
+    }
+)
 ANDROID_SEND_SMS_TOOL_NAME = "android_send_sms"
 ANDROID_READ_CALL_LOG_TOOL_NAME = "android_read_call_log"
 ANDROID_CALL_PHONE_TOOL_NAME = "android_call_phone"
@@ -157,6 +208,20 @@ DEVICE_TOOL_READ_ONLY_NAMES: frozenset[str] = frozenset(
         ANDROID_GET_LOCATION_TOOL_NAME,
     }
 )
+ANDROID_CAPABILITY_TOOL_MAP: dict[str, frozenset[str]] = {
+    "notifications": CAPTURED_NOTIFICATION_TOOL_NAMES,
+    "device_status": frozenset({"android_device_status"}),
+    "location": frozenset({ANDROID_GET_LOCATION_TOOL_NAME}),
+    "calendar": frozenset({ANDROID_READ_CALENDAR_TOOL_NAME}),
+    "contacts": frozenset({ANDROID_READ_CONTACTS_TOOL_NAME}),
+    "sms": frozenset({ANDROID_READ_SMS_TOOL_NAME}),
+    "call_log": frozenset({ANDROID_READ_CALL_LOG_TOOL_NAME}),
+}
+ANDROID_TOOL_TO_CAPABILITY: dict[str, str] = {
+    tool_name: capability
+    for capability, tool_names in ANDROID_CAPABILITY_TOOL_MAP.items()
+    for tool_name in tool_names
+}
 DEVICE_TOOL_MUTATING_NAMES: frozenset[str] = frozenset(
     {
         "android_dismiss_notification",
@@ -2074,7 +2139,10 @@ DEVICE_TOOL_SCHEMAS: list[dict[str, Any]] = [
                     },
                     "free_busy_only": {
                         "type": "boolean",
-                        "description": "When true, return only timestamps and all_day flags without event text.",
+                        "description": (
+                            "When true, return only timestamps and all_day flags "
+                            "without event text."
+                        ),
                     },
                     "limit": {
                         "type": "integer",
@@ -2311,24 +2379,34 @@ def routine_tool_schemas(definition_schema: dict[str, Any]) -> list[dict[str, An
     descriptions = {
         "routine_list": "List Routines with their settings, status, and next run times.",
         "routine_create": (
-            "Propose a Routine for a recurring check or Android notification-triggered handler, "
-            "not a one-off reminder. Supply exactly one of a five-field cron expression, an "
-            "interval of at least 15 minutes, or a notification_trigger (package_name plus "
-            "optional title_regex/text_regex). Defaults to the Host Node's configured time zone "
-            "if omitted. Use attention mode unless the user requests a report every time. "
-            "Routines can read files, load installed Skills, search or fetch public web pages, "
-            "run built-in safe shell commands, run any shell command prefixes listed in "
-            "allowed_commands or read-only tools from enabled MCP Servers listed in "
-            "allowed_mcp_servers, and optionally reply to matching Android notifications when "
-            "allowed_reply_rules is configured, and optionally ring the Android alarm immediately "
-            "for critical emergencies when allow_emergency_ring is enabled. Include only the "
-            "specific command prefixes, MCP servers, reply rules, or opt-ins needed for the brief "
-            "so the user can review and approve them on the creation card."
+            "Propose a Routine for a recurring check or event-triggered handler, not a one-off "
+            "reminder. Supply exactly one of the 7 triggers: cron (five-field expression), "
+            "interval_minutes (at least 15), notification_trigger, sms_trigger, "
+            "missed_call_trigger, context_signal_trigger, or watched_folder_trigger. Defaults to "
+            "the Host Node's configured time zone if omitted. Use attention mode unless the user "
+            "requests a report every time. Routines can persist short state across runs via "
+            "carry_over, read files, load installed Skills, search or fetch public web pages, "
+            "read Reminders with reminder_list, run built-in safe shell commands, run shell "
+            "command prefixes listed in allowed_commands, and call read-only tools from enabled "
+            "MCP Servers listed in allowed_mcp_servers. Explicit opt-ins let a Routine read "
+            "scoped Android data via allowed_android_capabilities (notifications, device_status, "
+            "location, calendar, contacts, sms, call_log), pin a target Android device via "
+            "device_id, read personal Rolling Summary / recent Timeline / memory_search via "
+            "allow_memory_context, schedule or update Reminders via allow_reminders or "
+            "allow_alarm_reminders, reply to matching Android notifications via "
+            "allowed_reply_rules, or ring the Android alarm immediately for critical emergencies "
+            "via allow_emergency_ring. Include only the specific command prefixes, MCP servers, "
+            "Android capabilities, reply rules, or opt-ins needed for the brief so the user can "
+            "review and approve them on the creation card."
         ),
         "routine_edit": (
             "Propose replacement settings for an existing Routine. Look up its ID and current "
-            "settings with routine_list, and preserve fields the user didn't ask to change. "
-            "Supply exactly one of cron, interval_minutes, or notification_trigger."
+            "settings with routine_list, and preserve fields the user didn't ask to change "
+            "(including allowed_commands, allowed_mcp_servers, allowed_android_capabilities, "
+            "allow_memory_context, device_id, allow_reminders, allow_alarm_reminders, "
+            "allowed_reply_rules, and allow_emergency_ring). Supply exactly one trigger: cron, "
+            "interval_minutes, notification_trigger, sms_trigger, missed_call_trigger, "
+            "context_signal_trigger, or watched_folder_trigger."
         ),
         "routine_pause": "Propose pausing an existing Routine without deleting its settings.",
         "routine_resume": "Propose resuming a paused Routine.",
@@ -2475,6 +2553,7 @@ _TOOL_STAGE_LABELS: dict[str, str] = {
     "attach_image": "Attaching image...",
     "web_search": "Searching the web…",
     "web_fetch": "Reading…",
+    MEMORY_SEARCH_TOOL_NAME: "Searching memory…",
     "skill_load": "Loading skill…",
     "skill_search": "Searching skills…",
     "skill_install": "Installing skill…",
@@ -2912,13 +2991,21 @@ def build_approval_preview(tool_name: str, args: dict[str, Any]) -> tuple[str, s
 
     if tool_name == ANDROID_CREATE_CALENDAR_EVENT_TOOL_NAME:
         title = str(args.get("title", "")).strip()
-        summary = f"Create Android calendar event ({title})" if title else "Create Android calendar event"
+        summary = (
+            f"Create Android calendar event ({title})"
+            if title
+            else "Create Android calendar event"
+        )
         detail, _ = truncate_head_tail(json.dumps(args, indent=2, sort_keys=True), 4096)
         return summary, detail
 
     if tool_name == ANDROID_UPDATE_CALENDAR_EVENT_TOOL_NAME:
         title = str(args.get("title", "")).strip()
-        summary = f"Update Android calendar event ({title})" if title else "Update Android calendar event"
+        summary = (
+            f"Update Android calendar event ({title})"
+            if title
+            else "Update Android calendar event"
+        )
         detail, _ = truncate_head_tail(json.dumps(args, indent=2, sort_keys=True), 4096)
         return summary, detail
 
@@ -3185,10 +3272,13 @@ class LocalToolRunner:
         self,
         *,
         allowed_mcp_servers: Sequence[str] = (),
+        allowed_android_capabilities: Sequence[str] = (),
+        allow_memory_context: bool = False,
         allow_reminders: bool = False,
         allow_notification_reply: bool = False,
         allow_emergency_ring: bool = False,
     ) -> list[dict[str, Any]]:
+        allowed_caps = frozenset(allowed_android_capabilities)
         base = [
             schema
             for schema in TOOL_SCHEMAS
@@ -3197,14 +3287,17 @@ class LocalToolRunner:
         extra_web = WEB_TOOL_SCHEMAS if self.web_enabled else []
         extra_skills = SKILL_AGENT_TASK_TOOL_SCHEMAS if self.skills_enabled else []
         extra_captured = (
-            CAPTURED_NOTIFICATION_TOOL_SCHEMAS if self.captured_notifications_enabled else []
+            CAPTURED_NOTIFICATION_TOOL_SCHEMAS
+            if self.captured_notifications_enabled and "notifications" in allowed_caps
+            else []
         )
         extra_device: list[dict[str, Any]] = []
         if self.device_tools_enabled:
             extra_device.extend(
                 s
                 for s in DEVICE_TOOL_SCHEMAS
-                if s.get("function", {}).get("name") in DEVICE_TOOL_READ_ONLY_NAMES
+                if (tool_name := s.get("function", {}).get("name")) in DEVICE_TOOL_READ_ONLY_NAMES
+                and ANDROID_TOOL_TO_CAPABILITY.get(str(tool_name)) in allowed_caps
             )
             if allow_notification_reply:
                 extra_device.append(ANDROID_REPLY_NOTIFICATION_SCHEMA)
@@ -3227,6 +3320,7 @@ class LocalToolRunner:
         extra_reminders = [REMINDER_ROUTINE_LIST_SCHEMA]
         if allow_reminders:
             extra_reminders.append(REMINDER_ROUTINE_UPSERT_SCHEMA)
+        extra_memory = [MEMORY_SEARCH_ROUTINE_SCHEMA] if allow_memory_context else []
         return [
             *base,
             *extra_web,
@@ -3235,6 +3329,7 @@ class LocalToolRunner:
             *extra_device,
             *extra_mcp,
             *extra_reminders,
+            *extra_memory,
         ]
 
     def routine_tool_allowed(
@@ -3245,12 +3340,28 @@ class LocalToolRunner:
         allowed_commands: Sequence[str],
         allowed_mcp_servers: Sequence[str],
         web_tainted: bool,
+        allowed_android_capabilities: Sequence[str] = (),
+        allow_memory_context: bool = False,
         allow_reminders: bool = False,
         allow_alarm_reminders: bool = False,
         allow_notification_reply: bool = False,
         allow_emergency_ring: bool = False,
     ) -> tuple[bool, str | None]:
-        """Return (allowed, error_message) for a Routine tool call under ADR-0015."""
+        """Return (allowed, error_message) for a Routine tool call under ADR-0015 / ADR-0025."""
+        allowed_caps = frozenset(allowed_android_capabilities)
+        if tool_name == MEMORY_SEARCH_TOOL_NAME:
+            if not allow_memory_context:
+                return (
+                    False,
+                    "Error: This Routine is not authorized to search long-term memory "
+                    "(requires allow_memory_context opt-in).",
+                )
+            if web_tainted:
+                return (
+                    False,
+                    "Error: Memory search is blocked after reading untrusted web content.",
+                )
+            return True, None
         if tool_name == "reminder_list":
             if web_tainted:
                 return (
@@ -3279,6 +3390,11 @@ class LocalToolRunner:
         if tool_name in ("web_search", "web_fetch"):
             if not self.web_enabled:
                 return False, "Error: Web tools are disabled on the Host Node."
+            if web_tainted:
+                return (
+                    False,
+                    "Error: Web tools are blocked after reading untrusted web content.",
+                )
             return True, None
         if tool_name in CAPTURED_NOTIFICATION_TOOL_NAMES:
             if not self.captured_notifications_enabled:
@@ -3286,12 +3402,25 @@ class LocalToolRunner:
                     False,
                     "Error: Captured notification tools require a paired Android device.",
                 )
+            if "notifications" not in allowed_caps:
+                return (
+                    False,
+                    "Error: This Routine is not authorized to read Android Captured Notifications "
+                    "(requires 'notifications' in allowed_android_capabilities).",
+                )
             return True, None
         if tool_name in DEVICE_TOOL_READ_ONLY_NAMES:
             if not self.device_tools_enabled:
                 return (
                     False,
                     "Error: Android Device Tools require a paired Android device.",
+                )
+            required_cap = ANDROID_TOOL_TO_CAPABILITY.get(tool_name)
+            if required_cap not in allowed_caps:
+                return (
+                    False,
+                    f"Error: This Routine is not authorized to use {tool_name} "
+                    f"(requires '{required_cap}' in allowed_android_capabilities).",
                 )
             return True, None
         if tool_name == ANDROID_REPLY_NOTIFICATION_TOOL_NAME:
@@ -4045,6 +4174,7 @@ class LocalToolRunner:
         active_llm_role: str = "chat",
         progress_callback: Callable[[str], Awaitable[None]] | None = None,
         is_foreground: bool = True,
+        quarantined_reader: QuarantinedReader | None = None,
     ) -> ToolExecutionResult:
         started = time.monotonic()
         if tool_name == "file_read":
@@ -4080,6 +4210,8 @@ class LocalToolRunner:
                 started=started,
                 browser_context=browser_context,
                 progress_callback=progress_callback,
+                active_llm_role=active_llm_role,
+                quarantined_reader=quarantined_reader,
             )
         if tool_name in CAPTURED_NOTIFICATION_TOOL_NAMES:
             return await self._execute_captured_notification_tool(
@@ -4087,6 +4219,8 @@ class LocalToolRunner:
                 args,
                 started=started,
                 browser_context=browser_context,
+                active_llm_role=active_llm_role,
+                quarantined_reader=quarantined_reader,
             )
         if tool_name in DEVICE_TOOL_NAMES:
             return await self._execute_device_tool(
@@ -4094,6 +4228,8 @@ class LocalToolRunner:
                 args,
                 started=started,
                 browser_context=browser_context,
+                active_llm_role=active_llm_role,
+                quarantined_reader=quarantined_reader,
             )
         if tool_name == "browser_take_screenshot":
             return await self._execute_browser_take_screenshot(
@@ -4631,6 +4767,8 @@ class LocalToolRunner:
         started: float,
         browser_context: BrowserExecutionContext | None,
         progress_callback: Callable[[str], Awaitable[None]] | None = None,
+        active_llm_role: str = "chat",
+        quarantined_reader: QuarantinedReader | None = None,
     ) -> ToolExecutionResult:
         if self._web_access is None:
             payload = json.dumps(
@@ -4649,6 +4787,8 @@ class LocalToolRunner:
             started=started,
             browser_context=browser_context,
             progress_callback=progress_callback,
+            active_llm_role=active_llm_role,
+            quarantined_reader=quarantined_reader,
         )
 
     async def _web_search(
@@ -4710,6 +4850,20 @@ class LocalToolRunner:
             duration_ms=duration_ms,
         )
 
+    async def _quarantine_routine_items(
+        self,
+        quarantined_reader: QuarantinedReader,
+        items: Sequence[QuarantinedInputItem],
+        *,
+        active_llm_role: str,
+        browser_context: BrowserExecutionContext | None,
+    ) -> tuple[QuarantinedReadResult, str]:
+        """Run items through QuarantinedReader with fail-closed taint and redaction."""
+        q_result = await quarantined_reader.read(items, fallback_role=active_llm_role)
+        if (q_result.failed or q_result.injection_suspected) and browser_context is not None:
+            browser_context.mark_untrusted_content_tainted()
+        return q_result, format_quarantined_result(q_result)
+
     async def _web_fetch(
         self,
         args: dict[str, Any],
@@ -4717,6 +4871,8 @@ class LocalToolRunner:
         started: float,
         browser_context: BrowserExecutionContext | None,
         progress_callback: Callable[[str], Awaitable[None]] | None = None,
+        active_llm_role: str = "chat",
+        quarantined_reader: QuarantinedReader | None = None,
     ) -> ToolExecutionResult:
         assert self._web_access is not None
         raw_url = str(args.get("url", "")).strip()
@@ -4744,26 +4900,53 @@ class LocalToolRunner:
                 exit_code=1,
                 duration_ms=duration_ms,
             )
-        if browser_context is not None:
-            browser_context.mark_web_tainted()
         cleaned_text = sanitize_text(sanitize_page_text(page.text))
         title = sanitize_page_text(page.title or "")
         body = f"{title}\n\n{cleaned_text}" if title else cleaned_text
         llm_body, llm_truncated = truncate_head_tail(body, WEB_FETCH_MAX_LLM_BYTES)
         safe_url = sanitize_page_text(page.final_url).replace("\n", "").replace("\r", "")
+        origin = extract_url_origin(page.final_url)
         header = (
             f"web_fetch status=ok tier={page.tier} "
             f"cached={'true' if page.cached else 'false'} url={safe_url}"
         )
-        wrapped = wrap_untrusted_content(
-            llm_body, origin=extract_url_origin(page.final_url), kind="web_fetch"
-        )
+        wrapped = wrap_untrusted_content(llm_body, origin=origin, kind="web_fetch")
         truncation_hint = (
             "\n[Content truncated at 24 KB; fetch a more specific page for the missing detail.]"
             if llm_truncated
             else ""
         )
         db_output, db_truncated = truncate_head_tail(f"{header}\n{body}", DB_OUTPUT_MAX_BYTES)
+        if quarantined_reader is not None:
+            _, digest_text = await self._quarantine_routine_items(
+                quarantined_reader,
+                [
+                    QuarantinedInputItem(
+                        item_index=0,
+                        source="web_fetch",
+                        verified_metadata={
+                            "url": safe_url,
+                            "domain": origin,
+                            "tier": page.tier,
+                            "cached": page.cached,
+                        },
+                        raw_text=llm_body,
+                    )
+                ],
+                active_llm_role=active_llm_role,
+                browser_context=browser_context,
+            )
+            duration_ms = int((time.monotonic() - started) * 1000)
+            return ToolExecutionResult(
+                ok=True,
+                llm_output=digest_text,
+                db_output=digest_text,
+                truncated=llm_truncated,
+                exit_code=0,
+                duration_ms=duration_ms,
+            )
+        if browser_context is not None:
+            browser_context.mark_web_tainted()
         return ToolExecutionResult(
             ok=True,
             llm_output=f"{header}\n{wrapped}{truncation_hint}",
@@ -5521,6 +5704,8 @@ class LocalToolRunner:
         *,
         started: float,
         browser_context: BrowserExecutionContext | None,
+        active_llm_role: str = "chat",
+        quarantined_reader: QuarantinedReader | None = None,
     ) -> ToolExecutionResult:
         await self.refresh_android_paired_status()
         if not self.captured_notifications_enabled or self._captured_notifications is None:
@@ -5533,6 +5718,7 @@ class LocalToolRunner:
 
         app_filter = str(args.get("app") or "").strip() or None
         package_filter = str(args.get("package_name") or "").strip() or None
+        device_filter = str(args.get("device_id") or "").strip() or None
         since = str(args.get("since") or "").strip() or None
         until = str(args.get("until") or "").strip() or None
         raw_limit = args.get("limit")
@@ -5549,6 +5735,7 @@ class LocalToolRunner:
                 records = await self._captured_notifications.list_notifications(
                     app=app_filter,
                     package_name=package_filter,
+                    device_id=device_filter,
                     since=since,
                     until=until,
                     limit=limit,
@@ -5566,6 +5753,7 @@ class LocalToolRunner:
                     query=query,
                     app=app_filter,
                     package_name=package_filter,
+                    device_id=device_filter,
                     since=since,
                     until=until,
                     limit=limit,
@@ -5591,6 +5779,38 @@ class LocalToolRunner:
         wrapped = wrap_untrusted_external_content(
             bounded_body, source="android_captured_notifications"
         )
+        if quarantined_reader is not None:
+            q_items = [
+                QuarantinedInputItem(
+                    item_index=idx,
+                    source=tool_name,
+                    verified_metadata={
+                        "notification_id": rec.id,
+                        "app_label": rec.app_label,
+                        "package_name": rec.package_name,
+                        "title": rec.title,
+                        "posted_at": rec.posted_at,
+                        "can_reply": rec.can_reply,
+                    },
+                    raw_text=f"{rec.title}\n{rec.text}".strip() if rec.title else rec.text,
+                )
+                for idx, rec in enumerate(records)
+            ]
+            _, digest_text = await self._quarantine_routine_items(
+                quarantined_reader,
+                q_items,
+                active_llm_role=active_llm_role,
+                browser_context=browser_context,
+            )
+            duration_ms = int((time.monotonic() - started) * 1000)
+            return ToolExecutionResult(
+                ok=True,
+                llm_output=digest_text,
+                db_output=digest_text,
+                truncated=False,
+                exit_code=None,
+                duration_ms=duration_ms,
+            )
         if browser_context is not None:
             browser_context.mark_untrusted_content_tainted()
         duration_ms = int((time.monotonic() - started) * 1000)
@@ -5782,6 +6002,8 @@ class LocalToolRunner:
         *,
         started: float,
         browser_context: BrowserExecutionContext | None = None,
+        active_llm_role: str = "chat",
+        quarantined_reader: QuarantinedReader | None = None,
     ) -> ToolExecutionResult:
         await self.refresh_android_paired_status()
         if not self.device_tools_enabled or self._device_tool_dispatcher is None:
@@ -5819,27 +6041,119 @@ class LocalToolRunner:
         )
         rendered = outcome.to_tool_output()
         if outcome.ok and tool_name == ANDROID_READ_SMS_TOOL_NAME:
-            if browser_context is not None:
-                browser_context.mark_web_tainted()
-            rendered = wrap_untrusted_external_content(
-                rendered,
-                source="android_sms",
-            )
-        elif outcome.ok and tool_name == ANDROID_READ_CALENDAR_TOOL_NAME:
-            free_busy_only = bool(tool_args.get("free_busy_only", False))
-            events = (outcome.result or {}).get("events")
-            has_external = (
-                not free_busy_only
-                and isinstance(events, list)
-                and any(isinstance(ev, dict) and bool(ev.get("is_external")) for ev in events)
-            )
-            if has_external:
+            if quarantined_reader is not None:
+                raw_messages: Any = (outcome.result or {}).get("messages")
+                if not isinstance(raw_messages, list) or not all(
+                    isinstance(m, dict) for m in cast(list[Any], raw_messages)
+                ):
+                    if browser_context is not None:
+                        browser_context.mark_untrusted_content_tainted()
+                    rendered = format_quarantined_result(
+                        QuarantinedReadResult(
+                            items=[],
+                            injection_suspected=False,
+                            failed=True,
+                            error="android_read_sms returned an unexpected payload shape.",
+                        )
+                    )
+                elif len(cast(list[Any], raw_messages)) > 0:
+                    sms_dicts = cast(list[dict[str, Any]], raw_messages)
+                    q_items = [
+                        QuarantinedInputItem(
+                            item_index=idx,
+                            source=ANDROID_READ_SMS_TOOL_NAME,
+                            verified_metadata={
+                                k: v
+                                for k, v in msg.items()
+                                if k in _SMS_VERIFIED_METADATA_KEYS
+                            },
+                            raw_text=str(msg.get("body") or msg.get("text") or ""),
+                        )
+                        for idx, msg in enumerate(sms_dicts)
+                    ]
+                    _, rendered = await self._quarantine_routine_items(
+                        quarantined_reader,
+                        q_items,
+                        active_llm_role=active_llm_role,
+                        browser_context=browser_context,
+                    )
+            else:
                 if browser_context is not None:
                     browser_context.mark_web_tainted()
                 rendered = wrap_untrusted_external_content(
                     rendered,
-                    source="android_calendar_external_invite",
+                    source="android_sms",
                 )
+        elif outcome.ok and tool_name == ANDROID_READ_CALENDAR_TOOL_NAME:
+            free_busy_only = bool(tool_args.get("free_busy_only", False))
+            raw_events: Any = (outcome.result or {}).get("events")
+            event_dicts: list[dict[str, Any]] = (
+                [
+                    cast(dict[str, Any], ev)
+                    for ev in cast(list[Any], raw_events)
+                    if isinstance(ev, dict)
+                ]
+                if isinstance(raw_events, list)
+                else []
+            )
+            has_external = not free_busy_only and any(
+                bool(ev.get("is_external")) for ev in event_dicts
+            )
+            if has_external:
+                if quarantined_reader is not None:
+                    external_events: list[dict[str, Any]] = [
+                        ev for ev in event_dicts if bool(ev.get("is_external"))
+                    ]
+                    self_events: list[dict[str, Any]] = [
+                        ev for ev in event_dicts if not bool(ev.get("is_external"))
+                    ]
+                    q_items = [
+                        QuarantinedInputItem(
+                            item_index=idx,
+                            source=ANDROID_READ_CALENDAR_TOOL_NAME,
+                            verified_metadata={
+                                k: ev[k]
+                                for k in (
+                                    "event_id",
+                                    "id",
+                                    "calendar_id",
+                                    "start_ms",
+                                    "end_ms",
+                                    "start",
+                                    "end",
+                                    "all_day",
+                                    "organizer",
+                                    "is_external",
+                                )
+                                if k in ev
+                            },
+                            raw_text="\n".join(
+                                str(ev[k])
+                                for k in ("title", "location", "description")
+                                if ev.get(k)
+                            ),
+                        )
+                        for idx, ev in enumerate(external_events)
+                    ]
+                    q_result, digest_text = await self._quarantine_routine_items(
+                        quarantined_reader,
+                        q_items,
+                        active_llm_role=active_llm_role,
+                        browser_context=browser_context,
+                    )
+                    if not q_result.failed and self_events:
+                        parsed_digest = json.loads(digest_text)
+                        parsed_digest["self_organized_events"] = self_events
+                        rendered = json.dumps(parsed_digest, indent=2, ensure_ascii=False)
+                    else:
+                        rendered = digest_text
+                else:
+                    if browser_context is not None:
+                        browser_context.mark_web_tainted()
+                    rendered = wrap_untrusted_external_content(
+                        rendered,
+                        source="android_calendar_external_invite",
+                    )
         return self._package_output(
             rendered,
             ok=outcome.ok,

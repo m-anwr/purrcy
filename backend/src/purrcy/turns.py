@@ -404,6 +404,23 @@ def _routine_settings(snapshot: RoutineSnapshot) -> dict[str, Any]:
     return snapshot.model_dump(include=set(RoutineDefinition.model_fields) | {"enabled"})
 
 
+def _event_trigger_preview(schedule: RoutineDefinition) -> str | None:
+    if schedule.notification_trigger is not None:
+        return "Triggered by matching Android notification"
+    if schedule.sms_trigger is not None:
+        return "Triggered by matching Android SMS"
+    if schedule.missed_call_trigger is not None:
+        return "Triggered by matching missed call"
+    if schedule.context_signal_trigger is not None:
+        trig = schedule.context_signal_trigger
+        if trig.target:
+            return f"Triggered by Context Signal ({trig.signal_type}: {trig.target})"
+        return f"Triggered by Context Signal ({trig.signal_type})"
+    if schedule.watched_folder_trigger is not None:
+        return f"Triggered by watched folder ({schedule.watched_folder_trigger.path})"
+    return None
+
+
 def _derive_promoted_title(user_text: str) -> str:
     """Build a concise Background Task title from a promoted foreground Turn's prompt."""
     for line in user_text.splitlines():
@@ -1408,11 +1425,11 @@ class TurnOrchestrator:
                 if current.next_run_at is not None
                 else None
             )
-        elif schedule.notification_trigger is not None:
+        elif (event_preview := _event_trigger_preview(schedule)) is not None:
             if tool_name == "routine_edit" and current is not None and not current.enabled:
                 details["next_run_preview"] = "None (paused)"
             else:
-                details["next_run_preview"] = "Triggered by matching Android notification"
+                details["next_run_preview"] = event_preview
         else:
             preview_at = service.preview(schedule)
             assert preview_at is not None

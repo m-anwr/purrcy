@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { PendingApprovalSnapshot } from '../types/generated/types.gen'
+import {
+  formatAndroidCapability,
+  MEMORY_CONTEXT_LABEL,
+  parseRoutineApprovalAccess,
+} from '../utils/routineAccess'
 
 const props = withDefaults(
   defineProps<{
@@ -24,6 +29,9 @@ const emit = defineEmits<{
 const isBrowserHandoff = computed(() => props.approval.kind === 'browser_handoff')
 const isHandedOff = computed(
   () => isBrowserHandoff.value && props.approval.handoff_state === 'handed_off',
+)
+const routineAccess = computed(() =>
+  parseRoutineApprovalAccess(props.approval.tool_name, props.approval.detail),
 )
 </script>
 
@@ -130,6 +138,44 @@ const isHandedOff = computed(
           class="m-0 text-xs text-warning"
         >
           {{ approval.action_summary }}
+        </p>
+      </div>
+      <div
+        v-if="routineAccess"
+        data-testid="routine-approval-access"
+        class="flex flex-col gap-1.5 rounded-lg border border-warning/30 bg-elevated/60 px-2.5 py-2 text-[11px] text-muted"
+      >
+        <div
+          v-if="routineAccess.allowedAndroidCapabilities.length"
+          data-testid="routine-approval-android-capabilities"
+          class="flex flex-wrap items-center gap-1"
+        >
+          <span class="font-medium text-default">Android access:</span>
+          <span
+            v-for="capability in routineAccess.allowedAndroidCapabilities"
+            :key="capability"
+            class="rounded-full bg-default px-2 py-0.5 text-[10px] font-medium text-default ring-1 ring-accented"
+          >
+            {{ formatAndroidCapability(capability) }}
+          </span>
+        </div>
+        <div
+          v-if="routineAccess.allowMemoryContext"
+          data-testid="routine-approval-memory-context"
+          class="flex flex-wrap items-center gap-1"
+        >
+          <span class="font-medium text-default">Context:</span>
+          <span class="rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-medium text-primary ring-1 ring-primary/30">
+            {{ MEMORY_CONTEXT_LABEL }}
+          </span>
+        </div>
+        <p
+          v-if="routineAccess.deviceId"
+          data-testid="routine-approval-pinned-device"
+          class="m-0"
+        >
+          <span class="font-medium text-default">Pinned device:</span>
+          <span class="ml-1 font-mono text-default">{{ routineAccess.deviceId }}</span>
         </p>
       </div>
       <pre
