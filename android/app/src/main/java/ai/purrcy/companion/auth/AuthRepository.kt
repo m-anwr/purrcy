@@ -7,6 +7,7 @@ import ai.purrcy.companion.wire.RefreshRequest
 import ai.purrcy.companion.wire.TokenResponse
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -168,7 +169,7 @@ class AuthRepository(
                 .post(payload.toRequestBody(JSON_MEDIA_TYPE))
                 .build()
 
-            withContext(ioDispatcher) {
+            withContext(ioDispatcher + NonCancellable) {
                 try {
                     httpClient.newCall(request).execute().use { response ->
                         val body = response.body?.string().orEmpty()

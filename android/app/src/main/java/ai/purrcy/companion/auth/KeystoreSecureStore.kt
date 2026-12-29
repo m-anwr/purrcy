@@ -42,15 +42,15 @@ class KeystoreSecureStore(
     }
 
     override fun putString(key: String, value: String) {
-        prefs.edit().putString(key, encrypt(value)).apply()
+        prefs.edit().putString(key, encrypt(value)).commit()
     }
 
     override fun remove(key: String) {
-        prefs.edit().remove(key).apply()
+        prefs.edit().remove(key).commit()
     }
 
     override fun clear() {
-        prefs.edit().clear().apply()
+        prefs.edit().clear().commit()
     }
 
     private fun getOrCreateKey(): SecretKey {
