@@ -1,6 +1,7 @@
 package ai.purrcy.companion.auth
 
 import ai.purrcy.companion.wire.PairRequest
+import android.util.Log
 import ai.purrcy.companion.wire.PurrcyJson
 import ai.purrcy.companion.wire.RefreshRequest
 import ai.purrcy.companion.wire.TokenResponse
@@ -172,6 +173,9 @@ class AuthRepository(
                     httpClient.newCall(request).execute().use { response ->
                         val body = response.body?.string().orEmpty()
                         if (!response.isSuccessful) {
+                            runCatching {
+                                Log.w(TAG, "Token refresh failed with HTTP ${response.code}: ${extractErrorDetail(body) ?: body.take(120)}")
+                            }
                             if (response.code == 401) {
                                 store.remove(KEY_CREDENTIALS)
                             }
@@ -181,7 +185,10 @@ class AuthRepository(
                         val updated = persistTokenResponse(latest.hostUrl, tokenResponse)
                         updated.toPublicTokenResult()
                     }
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    runCatching {
+                        Log.w(TAG, "Token refresh exception (${e::class.java.simpleName}): ${e.message}")
+                    }
                     null
                 }
             }
@@ -228,6 +235,7 @@ class AuthRepository(
     }
 
     companion object {
+        private const val TAG = "PurrcyAuth"
         private const val KEY_CREDENTIALS = "paired_credentials_v1"
         private const val EXPIRY_LEEWAY_MS = 30_000L
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()

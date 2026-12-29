@@ -134,7 +134,7 @@ class PurrcyBridgeDispatcher(
                     authRepository.getAuthState(),
                 )
                 "getAccessToken" -> {
-                    val token = authRepository.getAccessToken()
+                    val token = authRepository.getValidAccessToken() ?: authRepository.getAccessToken()
                     if (token != null) JsonPrimitive(token) else JsonNull
                 }
                 "refreshTokens" -> {
