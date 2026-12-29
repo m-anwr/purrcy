@@ -80,10 +80,13 @@ export async function uploadAttachment(
   if (resolvedName) {
     headers['X-Attachment-Filename'] = encodeURIComponent(resolvedName)
   }
+  // Buffer into memory before POST so Android WebView content:// URIs never fail
+  // with ERR_UPLOAD_FILE_CHANGED / ERR_ACCESS_DENIED and 401 retries stay replayable.
+  const body = await file.arrayBuffer()
   const response = await authorizedFetch(hostUrl, '/api/attachments', {
     method: 'POST',
     headers,
-    body: file,
+    body,
   })
   if (!response.ok) {
     throw new Error(await errorDetail(response, `Upload failed (${response.status})`))

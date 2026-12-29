@@ -92,6 +92,7 @@ export function useAttachments(options: UseAttachmentsOptions) {
       catch (error) {
         entry.status = 'error'
         entry.error = error instanceof Error ? error.message : 'Upload failed'
+        composerNotice.value = entry.error
       }
     }
   }
@@ -101,6 +102,9 @@ export function useAttachments(options: UseAttachmentsOptions) {
     const entry = composerImages.value[idx]
     if (!entry) return
     composerImages.value.splice(idx, 1)
+    if (!composerImages.value.some(i => i.status === 'error')) {
+      composerNotice.value = null
+    }
     if (entry.previewUrl) {
       URL.revokeObjectURL(entry.previewUrl)
     }
