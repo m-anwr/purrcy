@@ -83,6 +83,11 @@ from purrcy.mcp_servers import (
     parse_namespaced_tool_name,
 )
 from purrcy.paths import HostPaths
+from purrcy.quarantined_reader import (
+    QuarantinedInputItem,
+    QuarantinedReader,
+    format_quarantined_result,
+)
 from purrcy.shell_policy import (
     shell_gated_prefixes,
     shell_matches_floor,
@@ -131,6 +136,34 @@ READ_ONLY_BROWSER_TOOLS: frozenset[str] = frozenset(
     }
 )
 WEB_TOOL_NAMES: frozenset[str] = frozenset({"web_search", "web_fetch"})
+MEMORY_SEARCH_TOOL_NAME = "memory_search"
+MEMORY_SEARCH_ROUTINE_SCHEMA: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": MEMORY_SEARCH_TOOL_NAME,
+        "description": (
+            "Search Purrcy's long-term Memory Entries (user facts, preferences, people, "
+            "projects, and standing rules). Read-only; available only when the Routine has "
+            "allow_memory_context enabled."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Natural-language search query for relevant Memory Entries.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "Maximum number of Memory Entries to return (1-20, default 5).",
+                    "minimum": 1,
+                    "maximum": 20,
+                },
+            },
+            "required": ["query"],
+        },
+    },
+}
 CAPTURED_NOTIFICATION_TOOL_NAMES: frozenset[str] = frozenset(
     {"captured_notifications_list", "captured_notifications_search"}
 )
@@ -2499,6 +2532,7 @@ _TOOL_STAGE_LABELS: dict[str, str] = {
     "attach_image": "Attaching image...",
     "web_search": "Searching the web…",
     "web_fetch": "Reading…",
+    MEMORY_SEARCH_TOOL_NAME: "Searching memory…",
     "skill_load": "Loading skill…",
     "skill_search": "Searching skills…",
     "skill_install": "Installing skill…",
@@ -3210,6 +3244,7 @@ class LocalToolRunner:
         *,
         allowed_mcp_servers: Sequence[str] = (),
         allowed_android_capabilities: Sequence[str] = (),
+        allow_memory_context: bool = False,
         allow_reminders: bool = False,
         allow_notification_reply: bool = False,
         allow_emergency_ring: bool = False,
@@ -3256,6 +3291,7 @@ class LocalToolRunner:
         extra_reminders = [REMINDER_ROUTINE_LIST_SCHEMA]
         if allow_reminders:
             extra_reminders.append(REMINDER_ROUTINE_UPSERT_SCHEMA)
+        extra_memory = [MEMORY_SEARCH_ROUTINE_SCHEMA] if allow_memory_context else []
         return [
             *base,
             *extra_web,
@@ -3264,6 +3300,7 @@ class LocalToolRunner:
             *extra_device,
             *extra_mcp,
             *extra_reminders,
+            *extra_memory,
         ]
 
     def routine_tool_allowed(
@@ -3275,6 +3312,7 @@ class LocalToolRunner:
         allowed_mcp_servers: Sequence[str],
         web_tainted: bool,
         allowed_android_capabilities: Sequence[str] = (),
+        allow_memory_context: bool = False,
         allow_reminders: bool = False,
         allow_alarm_reminders: bool = False,
         allow_notification_reply: bool = False,
@@ -3282,6 +3320,19 @@ class LocalToolRunner:
     ) -> tuple[bool, str | None]:
         """Return (allowed, error_message) for a Routine tool call under ADR-0015 / ADR-0025."""
         allowed_caps = frozenset(allowed_android_capabilities)
+        if tool_name == MEMORY_SEARCH_TOOL_NAME:
+            if not allow_memory_context:
+                return (
+                    False,
+                    "Error: This Routine is not authorized to search long-term memory "
+                    "(requires allow_memory_context opt-in).",
+                )
+            if web_tainted:
+                return (
+                    False,
+                    "Error: Memory search is blocked after reading untrusted web content.",
+                )
+            return True, None
         if tool_name == "reminder_list":
             if web_tainted:
                 return (
@@ -3310,6 +3361,11 @@ class LocalToolRunner:
         if tool_name in ("web_search", "web_fetch"):
             if not self.web_enabled:
                 return False, "Error: Web tools are disabled on the Host Node."
+            if web_tainted:
+                return (
+                    False,
+                    "Error: Web tools are blocked after reading untrusted web content.",
+                )
             return True, None
         if tool_name in CAPTURED_NOTIFICATION_TOOL_NAMES:
             if not self.captured_notifications_enabled:
@@ -4089,6 +4145,7 @@ class LocalToolRunner:
         active_llm_role: str = "chat",
         progress_callback: Callable[[str], Awaitable[None]] | None = None,
         is_foreground: bool = True,
+        quarantined_reader: QuarantinedReader | None = None,
     ) -> ToolExecutionResult:
         started = time.monotonic()
         if tool_name == "file_read":
@@ -4124,6 +4181,8 @@ class LocalToolRunner:
                 started=started,
                 browser_context=browser_context,
                 progress_callback=progress_callback,
+                active_llm_role=active_llm_role,
+                quarantined_reader=quarantined_reader,
             )
         if tool_name in CAPTURED_NOTIFICATION_TOOL_NAMES:
             return await self._execute_captured_notification_tool(
@@ -4131,6 +4190,8 @@ class LocalToolRunner:
                 args,
                 started=started,
                 browser_context=browser_context,
+                active_llm_role=active_llm_role,
+                quarantined_reader=quarantined_reader,
             )
         if tool_name in DEVICE_TOOL_NAMES:
             return await self._execute_device_tool(
@@ -4138,6 +4199,8 @@ class LocalToolRunner:
                 args,
                 started=started,
                 browser_context=browser_context,
+                active_llm_role=active_llm_role,
+                quarantined_reader=quarantined_reader,
             )
         if tool_name == "browser_take_screenshot":
             return await self._execute_browser_take_screenshot(
@@ -4675,6 +4738,8 @@ class LocalToolRunner:
         started: float,
         browser_context: BrowserExecutionContext | None,
         progress_callback: Callable[[str], Awaitable[None]] | None = None,
+        active_llm_role: str = "chat",
+        quarantined_reader: QuarantinedReader | None = None,
     ) -> ToolExecutionResult:
         if self._web_access is None:
             payload = json.dumps(
@@ -4693,6 +4758,8 @@ class LocalToolRunner:
             started=started,
             browser_context=browser_context,
             progress_callback=progress_callback,
+            active_llm_role=active_llm_role,
+            quarantined_reader=quarantined_reader,
         )
 
     async def _web_search(
@@ -4761,6 +4828,8 @@ class LocalToolRunner:
         started: float,
         browser_context: BrowserExecutionContext | None,
         progress_callback: Callable[[str], Awaitable[None]] | None = None,
+        active_llm_role: str = "chat",
+        quarantined_reader: QuarantinedReader | None = None,
     ) -> ToolExecutionResult:
         assert self._web_access is not None
         raw_url = str(args.get("url", "")).strip()
@@ -4788,26 +4857,69 @@ class LocalToolRunner:
                 exit_code=1,
                 duration_ms=duration_ms,
             )
-        if browser_context is not None:
-            browser_context.mark_web_tainted()
         cleaned_text = sanitize_text(sanitize_page_text(page.text))
         title = sanitize_page_text(page.title or "")
         body = f"{title}\n\n{cleaned_text}" if title else cleaned_text
         llm_body, llm_truncated = truncate_head_tail(body, WEB_FETCH_MAX_LLM_BYTES)
         safe_url = sanitize_page_text(page.final_url).replace("\n", "").replace("\r", "")
+        origin = extract_url_origin(page.final_url)
         header = (
             f"web_fetch status=ok tier={page.tier} "
             f"cached={'true' if page.cached else 'false'} url={safe_url}"
         )
-        wrapped = wrap_untrusted_content(
-            llm_body, origin=extract_url_origin(page.final_url), kind="web_fetch"
-        )
+        wrapped = wrap_untrusted_content(llm_body, origin=origin, kind="web_fetch")
         truncation_hint = (
             "\n[Content truncated at 24 KB; fetch a more specific page for the missing detail.]"
             if llm_truncated
             else ""
         )
         db_output, db_truncated = truncate_head_tail(f"{header}\n{body}", DB_OUTPUT_MAX_BYTES)
+        if quarantined_reader is not None:
+            q_result = await quarantined_reader.read(
+                [
+                    QuarantinedInputItem(
+                        item_index=0,
+                        source="web_fetch",
+                        verified_metadata={
+                            "url": safe_url,
+                            "domain": origin,
+                            "tier": page.tier,
+                            "cached": page.cached,
+                        },
+                        raw_text=llm_body,
+                    )
+                ],
+                fallback_role=active_llm_role,
+            )
+            duration_ms = int((time.monotonic() - started) * 1000)
+            if q_result.failed:
+                if browser_context is not None:
+                    browser_context.mark_web_tainted()
+                fallback_out = (
+                    f"[Quarantined Reader error: {q_result.error}; taint active.]\n"
+                    f"{header}\n{wrapped}{truncation_hint}"
+                )
+                return ToolExecutionResult(
+                    ok=True,
+                    llm_output=fallback_out,
+                    db_output=db_output,
+                    truncated=db_truncated or llm_truncated,
+                    exit_code=0,
+                    duration_ms=duration_ms,
+                )
+            if q_result.injection_suspected and browser_context is not None:
+                browser_context.mark_web_tainted()
+            digest_text = format_quarantined_result(q_result)
+            return ToolExecutionResult(
+                ok=True,
+                llm_output=digest_text,
+                db_output=digest_text,
+                truncated=llm_truncated,
+                exit_code=0,
+                duration_ms=duration_ms,
+            )
+        if browser_context is not None:
+            browser_context.mark_web_tainted()
         return ToolExecutionResult(
             ok=True,
             llm_output=f"{header}\n{wrapped}{truncation_hint}",
@@ -5565,6 +5677,8 @@ class LocalToolRunner:
         *,
         started: float,
         browser_context: BrowserExecutionContext | None,
+        active_llm_role: str = "chat",
+        quarantined_reader: QuarantinedReader | None = None,
     ) -> ToolExecutionResult:
         await self.refresh_android_paired_status()
         if not self.captured_notifications_enabled or self._captured_notifications is None:
@@ -5638,6 +5752,50 @@ class LocalToolRunner:
         wrapped = wrap_untrusted_external_content(
             bounded_body, source="android_captured_notifications"
         )
+        if quarantined_reader is not None:
+            q_items = [
+                QuarantinedInputItem(
+                    item_index=idx,
+                    source=tool_name,
+                    verified_metadata={
+                        "notification_id": rec.id,
+                        "app_label": rec.app_label,
+                        "package_name": rec.package_name,
+                        "title": rec.title,
+                        "posted_at": rec.posted_at,
+                        "can_reply": rec.can_reply,
+                    },
+                    raw_text=f"{rec.title}\n{rec.text}".strip() if rec.title else rec.text,
+                )
+                for idx, rec in enumerate(records)
+            ]
+            q_result = await quarantined_reader.read(q_items, fallback_role=active_llm_role)
+            duration_ms = int((time.monotonic() - started) * 1000)
+            if q_result.failed:
+                if browser_context is not None:
+                    browser_context.mark_untrusted_content_tainted()
+                fallback_out = (
+                    f"[Quarantined Reader error: {q_result.error}; taint active.]\n{wrapped}"
+                )
+                return ToolExecutionResult(
+                    ok=True,
+                    llm_output=fallback_out,
+                    db_output=fallback_out,
+                    truncated=truncated,
+                    exit_code=None,
+                    duration_ms=duration_ms,
+                )
+            if q_result.injection_suspected and browser_context is not None:
+                browser_context.mark_untrusted_content_tainted()
+            digest_text = format_quarantined_result(q_result)
+            return ToolExecutionResult(
+                ok=True,
+                llm_output=digest_text,
+                db_output=digest_text,
+                truncated=False,
+                exit_code=None,
+                duration_ms=duration_ms,
+            )
         if browser_context is not None:
             browser_context.mark_untrusted_content_tainted()
         duration_ms = int((time.monotonic() - started) * 1000)
@@ -5829,6 +5987,8 @@ class LocalToolRunner:
         *,
         started: float,
         browser_context: BrowserExecutionContext | None = None,
+        active_llm_role: str = "chat",
+        quarantined_reader: QuarantinedReader | None = None,
     ) -> ToolExecutionResult:
         await self.refresh_android_paired_status()
         if not self.device_tools_enabled or self._device_tool_dispatcher is None:
@@ -5866,27 +6026,133 @@ class LocalToolRunner:
         )
         rendered = outcome.to_tool_output()
         if outcome.ok and tool_name == ANDROID_READ_SMS_TOOL_NAME:
-            if browser_context is not None:
-                browser_context.mark_web_tainted()
-            rendered = wrap_untrusted_external_content(
-                rendered,
-                source="android_sms",
-            )
-        elif outcome.ok and tool_name == ANDROID_READ_CALENDAR_TOOL_NAME:
-            free_busy_only = bool(tool_args.get("free_busy_only", False))
-            events = (outcome.result or {}).get("events")
-            has_external = (
-                not free_busy_only
-                and isinstance(events, list)
-                and any(isinstance(ev, dict) and bool(ev.get("is_external")) for ev in events)
-            )
-            if has_external:
+            if quarantined_reader is not None:
+                raw_messages: Any = (outcome.result or {}).get("messages")
+                sms_dicts: list[dict[str, Any]] = (
+                    [
+                        cast(dict[str, Any], m)
+                        for m in cast(list[Any], raw_messages)
+                        if isinstance(m, dict)
+                    ]
+                    if isinstance(raw_messages, list)
+                    else []
+                )
+                if sms_dicts:
+                    q_items = [
+                        QuarantinedInputItem(
+                            item_index=idx,
+                            source=ANDROID_READ_SMS_TOOL_NAME,
+                            verified_metadata={
+                                k: v
+                                for k, v in msg.items()
+                                if k not in ("body", "text")
+                            },
+                            raw_text=str(msg.get("body") or msg.get("text") or ""),
+                        )
+                        for idx, msg in enumerate(sms_dicts)
+                    ]
+                    q_result = await quarantined_reader.read(
+                        q_items, fallback_role=active_llm_role
+                    )
+                    if q_result.failed:
+                        if browser_context is not None:
+                            browser_context.mark_web_tainted()
+                        wrapped = wrap_untrusted_external_content(rendered, source="android_sms")
+                        rendered = (
+                            f"[Quarantined Reader error: {q_result.error}; taint active.]\n"
+                            f"{wrapped}"
+                        )
+                    else:
+                        if q_result.injection_suspected and browser_context is not None:
+                            browser_context.mark_web_tainted()
+                        rendered = format_quarantined_result(q_result)
+            else:
                 if browser_context is not None:
                     browser_context.mark_web_tainted()
                 rendered = wrap_untrusted_external_content(
                     rendered,
-                    source="android_calendar_external_invite",
+                    source="android_sms",
                 )
+        elif outcome.ok and tool_name == ANDROID_READ_CALENDAR_TOOL_NAME:
+            free_busy_only = bool(tool_args.get("free_busy_only", False))
+            raw_events: Any = (outcome.result or {}).get("events")
+            event_dicts: list[dict[str, Any]] = (
+                [
+                    cast(dict[str, Any], ev)
+                    for ev in cast(list[Any], raw_events)
+                    if isinstance(ev, dict)
+                ]
+                if isinstance(raw_events, list)
+                else []
+            )
+            has_external = not free_busy_only and any(
+                bool(ev.get("is_external")) for ev in event_dicts
+            )
+            if has_external:
+                if quarantined_reader is not None:
+                    external_events: list[dict[str, Any]] = [
+                        ev for ev in event_dicts if bool(ev.get("is_external"))
+                    ]
+                    self_events: list[dict[str, Any]] = [
+                        ev for ev in event_dicts if not bool(ev.get("is_external"))
+                    ]
+                    q_items = [
+                        QuarantinedInputItem(
+                            item_index=idx,
+                            source=ANDROID_READ_CALENDAR_TOOL_NAME,
+                            verified_metadata={
+                                k: ev[k]
+                                for k in (
+                                    "event_id",
+                                    "id",
+                                    "calendar_id",
+                                    "start_ms",
+                                    "end_ms",
+                                    "start",
+                                    "end",
+                                    "all_day",
+                                    "organizer",
+                                    "is_external",
+                                )
+                                if k in ev
+                            },
+                            raw_text="\n".join(
+                                str(ev[k])
+                                for k in ("title", "location", "description")
+                                if ev.get(k)
+                            ),
+                        )
+                        for idx, ev in enumerate(external_events)
+                    ]
+                    q_result = await quarantined_reader.read(
+                        q_items, fallback_role=active_llm_role
+                    )
+                    if q_result.failed:
+                        if browser_context is not None:
+                            browser_context.mark_web_tainted()
+                        wrapped = wrap_untrusted_external_content(
+                            rendered, source="android_calendar_external_invite"
+                        )
+                        rendered = (
+                            f"[Quarantined Reader error: {q_result.error}; taint active.]\n"
+                            f"{wrapped}"
+                        )
+                    else:
+                        if q_result.injection_suspected and browser_context is not None:
+                            browser_context.mark_web_tainted()
+                        if self_events:
+                            parsed_digest = json.loads(format_quarantined_result(q_result))
+                            parsed_digest["self_organized_events"] = self_events
+                            rendered = json.dumps(parsed_digest, indent=2, ensure_ascii=False)
+                        else:
+                            rendered = format_quarantined_result(q_result)
+                else:
+                    if browser_context is not None:
+                        browser_context.mark_web_tainted()
+                    rendered = wrap_untrusted_external_content(
+                        rendered,
+                        source="android_calendar_external_invite",
+                    )
         return self._package_output(
             rendered,
             ok=outcome.ok,
