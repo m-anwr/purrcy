@@ -305,6 +305,17 @@ describe('CompanionView response box', () => {
     await providerWrapper.find('[data-testid="stage-action-btn"]').trigger('click')
     expect(providerWrapper.emitted('action')).toHaveLength(1)
   })
+
+  it('shows unpaired pairing prompt instead of ask-me-anything when unpaired', () => {
+    const wrapper = mountView({
+      paired: false,
+      connectionStatus: 'disconnected',
+      messages: [],
+    })
+    expect(wrapper.find('[data-testid="response-unpaired"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="response-unpaired"]').text()).toContain('Connect this device')
+    expect(wrapper.find('[data-testid="response-empty"]').exists()).toBe(false)
+  })
 })
 
 class MockUtterance {

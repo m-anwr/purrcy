@@ -716,7 +716,7 @@ watch(open, async (isOpen) => {
               v-if="!pairedDevice"
               icon="i-lucide-monitor-smartphone"
               title="No Host Node paired"
-              description="This browser is not paired with a Host Node yet."
+              description="This device is not paired with a Host Node yet."
               :actions="[{ label: 'Pair this device', to: '/pair', size: 'sm' }]"
             />
 

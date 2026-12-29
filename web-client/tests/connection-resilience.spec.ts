@@ -726,6 +726,47 @@ describe('RealtimeSession watchdog, keepalives, backoff, and smart retry', () =>
 
     session.dispose()
   })
+
+  it('schedules reconnect on 4401 when token refresh fails transiently while still paired', async () => {
+    vi.useFakeTimers()
+    const sockets: FakeWebSocket[] = []
+    let token: string | null = 'expired-jwt'
+    const refreshAccessToken = vi.fn(async () => false)
+
+    const session = new RealtimeSession({
+      getHostUrl: () => 'https://host.example',
+      getAccessToken: () => token,
+      refreshAccessToken,
+      authorizedFetch: vi.fn(async () => makeTimelineResponse({ messages: [], latest_seq: 0, has_more: false })),
+      createWebSocket: (url) => {
+        const ws = new FakeWebSocket(url)
+        sockets.push(ws)
+        return ws
+      },
+      random: () => 0.5,
+    })
+
+    session.connect()
+    expect(sockets).toHaveLength(1)
+    sockets[0]!.open()
+    sockets[0]!.drop(4401)
+
+    await flushMicrotasks()
+    expect(refreshAccessToken).toHaveBeenCalledTimes(1)
+    expect(session.getState().connectionStatus).toBe('reconnecting')
+
+    // After backoff delay, it retries connecting automatically
+    await vi.advanceTimersByTimeAsync(1_500)
+    expect(sockets).toHaveLength(2)
+
+    // When token is actually cleared (revoked), 4401 stops reconnecting
+    token = null
+    sockets[1]!.drop(4401)
+    await flushMicrotasks()
+    expect(session.getState().connectionStatus).toBe('disconnected')
+
+    session.dispose()
+  })
 })
 
 describe('FloatingStatusStage compact collapse and inline Retry control', () => {

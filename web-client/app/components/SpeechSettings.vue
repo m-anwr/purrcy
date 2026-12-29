@@ -191,7 +191,7 @@ onBeforeUnmount(() => {
             Voice Replies
           </h3>
           <p class="text-xs text-muted">
-            Speak Purrcy's replies aloud using your browser's speech synthesis.
+            Speak Purrcy's replies aloud using your device's speech synthesis.
           </p>
         </div>
       </template>
@@ -202,7 +202,7 @@ onBeforeUnmount(() => {
         variant="subtle"
         role="status"
         data-testid="speech-unsupported"
-        description="Speech is not available in this browser. Purrcy will keep replying in text."
+        description="Speech is not available on this device. Purrcy will keep replying in text."
       />
 
       <div class="space-y-4">
@@ -248,7 +248,7 @@ onBeforeUnmount(() => {
       <div class="space-y-4">
         <UFormField
           label="Voice"
-          :help="`Currently using ${voice?.name ?? 'your browser default'}.`"
+          :help="`Currently using ${voice?.name ?? 'your device default'}.`"
         >
           <USelect
             v-model="selectedVoiceValue"
@@ -343,7 +343,7 @@ onBeforeUnmount(() => {
         variant="subtle"
         role="status"
         data-testid="cat-sounds-unsupported"
-        description="Cat sounds are not available in this browser."
+        description="Cat sounds are not available on this device."
       />
 
       <div class="space-y-4">

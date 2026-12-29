@@ -232,6 +232,8 @@ export class RealtimeSession {
           if (refreshed) {
             this.reconnectAttempt = 0
             this.connect()
+          } else if (this.options.getAccessToken()) {
+            this.scheduleReconnect()
           } else {
             this.connectionStatus = 'disconnected'
             this.emitState()

@@ -359,9 +359,15 @@ export class AuthClient {
       try {
         const refreshed = await this.nativeBridge.refreshTokens()
         if (!refreshed) {
-          this.nativeState = null
-          this.onChange?.()
-          this.onUnrecoverableAuth?.(normalizedHost)
+          // Kotlin returns null for both HTTP 401 (credentials cleared) and transient
+          // network/5xx errors (credentials preserved). Re-check native auth state so a
+          // temporary Host Node outage never wipes pairing in the WebView.
+          const authState = await this.nativeBridge.getAuthState()
+          if (!authState.paired) {
+            this.nativeState = null
+            this.onChange?.()
+            this.onUnrecoverableAuth?.(normalizedHost)
+          }
           return null
         }
         const stored = fromNativeTokens(refreshed)

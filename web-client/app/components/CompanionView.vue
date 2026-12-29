@@ -866,6 +866,15 @@ onBeforeUnmount(() => {
           </div>
         </template>
 
+        <template v-else-if="!paired">
+          <p
+            data-testid="response-unpaired"
+            class="text-center text-[15px] font-medium leading-snug tracking-tight text-highlighted"
+          >
+            Connect this device to your Host Node to start chatting.
+          </p>
+        </template>
+
         <template v-else>
           <p
             data-testid="response-empty"

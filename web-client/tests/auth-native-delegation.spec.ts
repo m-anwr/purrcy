@@ -148,7 +148,7 @@ describe('AuthClient Android native delegation', () => {
     expect(syncPushHostAccessToken).not.toHaveBeenCalled()
   })
 
-  it('calls onUnrecoverableAuth when nativeBridge.refreshTokens() returns null', async () => {
+  it('calls onUnrecoverableAuth when nativeBridge.refreshTokens() returns null and native state is unpaired', async () => {
     const storage = createSpyStorage()
     const bridge = createMockNativeBridge()
     vi.mocked(bridge.refreshTokens).mockResolvedValueOnce(null)
@@ -160,11 +160,41 @@ describe('AuthClient Android native delegation', () => {
     })
     await client.hydrateNativeAuth()
 
+    // Simulate Kotlin clearing credentials after HTTP 401
+    vi.mocked(bridge.getAuthState).mockResolvedValueOnce({
+      paired: false,
+      hostUrl: null,
+      deviceId: null,
+      deviceName: null,
+      accessToken: null,
+      expiresAt: null,
+    })
+
     const refreshed = await client.refreshSingleFlight('https://host.example')
 
     expect(refreshed).toBeNull()
     expect(onUnrecoverableAuth).toHaveBeenCalledWith('https://host.example')
     expect(client.getTokens('https://host.example')).toBeNull()
+  })
+
+  it('preserves paired state when nativeBridge.refreshTokens() returns null transiently while still paired', async () => {
+    const storage = createSpyStorage()
+    const bridge = createMockNativeBridge()
+    vi.mocked(bridge.refreshTokens).mockResolvedValueOnce(null)
+    const onUnrecoverableAuth = vi.fn()
+    const client = new AuthClient({
+      storage,
+      nativeBridge: bridge,
+      onUnrecoverableAuth,
+    })
+    await client.hydrateNativeAuth()
+
+    // Kotlin keeps credentials on IOException / 502 / 503, so getAuthState() remains paired: true
+    const refreshed = await client.refreshSingleFlight('https://host.example')
+
+    expect(refreshed).toBeNull()
+    expect(onUnrecoverableAuth).not.toHaveBeenCalled()
+    expect(client.getTokens('https://host.example')?.deviceId).toBe('dev_android_1')
   })
 
   it('keeps paired state when native getAuthState returns paired: true with null accessToken', async () => {

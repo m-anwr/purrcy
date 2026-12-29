@@ -685,11 +685,12 @@ function handleSubmit(): void {
 }
 
 const connectionBadgeColor = computed(() => {
-  if (connectionStatus.value === 'connected') return 'success'
-  if (connectionStatus.value === 'connecting' || connectionStatus.value === 'reconnecting') {
+  if (!pairedDevice.value) return 'error'
+  if (isOffline.value || connectionStatus.value === 'connecting' || connectionStatus.value === 'reconnecting') {
     return 'warning'
   }
-  return 'neutral'
+  if (connectionStatus.value === 'connected') return 'success'
+  return 'error'
 })
 
 const connectionBadgeLabel = computed(() => {
@@ -720,6 +721,7 @@ const disconnectStageText = computed(() => {
 })
 
 const effectiveStageVisible = computed(() => {
+  if (!pairedDevice.value) return false
   if (isDisconnected.value) return true
   if (showMissingProviderStage.value) return true
   if (composerBlockedByMissingProvider.value) return false
@@ -867,7 +869,7 @@ const effectiveActiveBackgroundTasks = computed(() =>
                   ? 'bg-success'
                   : connectionBadgeColor === 'warning'
                     ? 'bg-warning'
-                    : 'bg-muted'
+                    : 'bg-error'
               "
             />
             <span class="truncate text-[11px] font-medium text-muted">
@@ -890,7 +892,7 @@ const effectiveActiveBackgroundTasks = computed(() =>
           Install
         </UButton>
         <UButton
-          v-if="!pairedDevice"
+          v-if="!pairedDevice && (messages.length > 0 || Boolean(streamingText))"
           to="/pair"
           size="xs"
           color="primary"
@@ -991,7 +993,7 @@ const effectiveActiveBackgroundTasks = computed(() =>
           <p class="text-sm font-medium text-default">
             {{
               !pairedDevice
-                ? 'Connect this browser to your Host Node.'
+                ? 'Connect this device to your Host Node.'
                 : composerBlockedByMissingProvider
                   ? 'Add an LLM provider to get started.'
                   : 'Your single continuous Timeline is ready.'

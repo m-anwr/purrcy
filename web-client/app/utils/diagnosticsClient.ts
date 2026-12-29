@@ -73,7 +73,7 @@ export async function updateHostUrlWithValidation(
 
   const existingTokens = options.client.getTokens(currentNorm)
   if (!existingTokens) {
-    return { ok: false, error: 'This browser is not paired with a Host Node.' }
+    return { ok: false, error: 'This device is not paired with a Host Node.' }
   }
 
   // Step 1: Validate unauthenticated GET /api/health
