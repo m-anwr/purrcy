@@ -1195,7 +1195,6 @@ class SavedPlaceUpdateRequest(BaseModel):
 
 class MascotAssetEntry(BaseModel):
     webp: str = Field(min_length=1)
-    png: str | None = Field(default=None, min_length=1)
 
 
 class MascotIconEntry(BaseModel):
@@ -1311,13 +1310,9 @@ def validate_mascot_manifest(manifest_path: Path) -> None:
 
     for state_name, entry in manifest.states.items():
         _check_asset(entry.webp, f"states.{state_name}.webp")
-        if entry.png is not None:
-            _check_asset(entry.png, f"states.{state_name}.png")
 
     for alt_name, entry in manifest.alternates.items():
         _check_asset(entry.webp, f"alternates.{alt_name}.webp")
-        if entry.png is not None:
-            _check_asset(entry.png, f"alternates.{alt_name}.png")
 
     for idx, filename in enumerate(manifest.icon.files):
         _check_asset(filename, f"icon.files[{idx}]")

@@ -197,10 +197,8 @@ class TestMascotManifestValidation:
         states: dict[str, dict[str, str]] = {}
         for state in MascotState:
             webp = f"{state.value}.webp"
-            png = f"{state.value}.png"
             (tmp_path / webp).write_bytes(b"RIFF")
-            (tmp_path / png).write_bytes(b"\x89PNG")
-            states[state.value] = {"webp": webp, "png": png}
+            states[state.value] = {"webp": webp}
 
         # Truncate one asset to 0 bytes
         (tmp_path / "greeting.webp").write_bytes(b"")
