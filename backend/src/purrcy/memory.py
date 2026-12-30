@@ -109,16 +109,6 @@ def _format_stamped_user(turn: CompletedTurnPair) -> str:
     return stamp_message(turn.user_content, turn.user_created_at)
 
 
-def _format_stamped_assistant(turn: CompletedTurnPair) -> str:
-    if turn.assistant_segments:
-        stamped_parts = [
-            stamp_message(text, created_at) for created_at, text in turn.assistant_segments if text
-        ]
-        if stamped_parts:
-            return "\n\n".join(stamped_parts)
-    return turn.assistant_content
-
-
 def _pair_completed_turns(
     rows: list[Any],
     *,
@@ -429,11 +419,11 @@ class Tier1ContextAssembler:
 
         for turn in completed_desc:
             stamped_user = _format_stamped_user(turn)
-            stamped_assistant = _format_stamped_assistant(turn)
+            assistant_content = turn.assistant_content
             msg_count = 2 if stamped_user else 1
             turn_tokens = (
                 (estimate_tokens(stamped_user, model_id) if stamped_user else 0)
-                + estimate_tokens(stamped_assistant, model_id)
+                + estimate_tokens(assistant_content, model_id)
                 + msg_count * _PER_MESSAGE_TOKEN_OVERHEAD
             )
             if (
@@ -441,14 +431,14 @@ class Tier1ContextAssembler:
                 and used_tier1_tokens + turn_tokens > tier1_budget
             ):
                 break
-            selected_desc.append((stamped_user, stamped_assistant))
+            selected_desc.append((stamped_user, assistant_content))
             used_tier1_tokens += turn_tokens
 
         history_messages: list[dict[str, Any]] = []
-        for stamped_user, stamped_assistant in reversed(selected_desc):
+        for stamped_user, assistant_content in reversed(selected_desc):
             if stamped_user:
                 history_messages.append({"role": "user", "content": stamped_user})
-            history_messages.append({"role": "assistant", "content": stamped_assistant})
+            history_messages.append({"role": "assistant", "content": assistant_content})
 
         messages = [*prefix_messages, *history_messages]
         if cleaned_bg_context:

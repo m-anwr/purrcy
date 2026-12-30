@@ -316,10 +316,10 @@ def test_foreground_turns_keep_prefix_cache_stable_and_strip_echoed_timestamps(
         assert TIMESTAMP_PREFIX_RE.match(turn2_msgs[1]["content"])
         assert strip_leading_timestamp(turn2_msgs[1]["content"]) == "Good morning"
 
-        # Historical assistant message is stamped with its own DB created_at, not raw echoed text
+        # Historical assistant messages stay unstamped so models are not primed to echo prefixes
         assert turn2_msgs[2]["role"] == "assistant"
-        assert TIMESTAMP_PREFIX_RE.match(turn2_msgs[2]["content"])
-        assert strip_leading_timestamp(turn2_msgs[2]["content"]) == "Good morning! Still Thursday."
+        assert not TIMESTAMP_PREFIX_RE.match(turn2_msgs[2]["content"])
+        assert turn2_msgs[2]["content"] == "Good morning! Still Thursday."
 
         # Verify SQLite stored clean content (no timestamp prefix persisted)
         with sqlite3.connect(app.state.paths.db_file) as conn:

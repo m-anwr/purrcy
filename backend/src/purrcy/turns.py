@@ -135,7 +135,7 @@ _SYSTEM_PROMPT = (
     "and recalled into your context when relevant) and an ongoing Rolling Summary of earlier "
     "conversation. Use recalled memories naturally without making it awkward or self-conscious, "
     "and never claim you have no memory across sessions.\n\n"
-    "Timestamps: Messages in the conversation carry a leading local timestamp such as "
+    "Timestamps: User messages in the conversation carry a leading local timestamp such as "
     "[Thu, 2026-12-24 11:06 +02:00]. Use these timestamps to know the exact current date, "
     "day of week, and elapsed time between messages—never guess the day or time, and never "
     "include a timestamp prefix in your own replies or captions.\n\n"

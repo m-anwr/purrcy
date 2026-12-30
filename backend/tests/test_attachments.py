@@ -250,8 +250,8 @@ def test_history_placeholder_for_assistant_message_with_text_and_attachment(
             _send(ws, "hist-2", "What did you show?", [])
 
     second_turn_assistants = [m for m in router.stream_messages[-1] if m["role"] == "assistant"]
-    assert TIMESTAMP_PREFIX_RE.match(second_turn_assistants[0]["content"])
-    assert strip_leading_timestamp(second_turn_assistants[0]["content"]) == (
+    assert not TIMESTAMP_PREFIX_RE.match(second_turn_assistants[0]["content"])
+    assert second_turn_assistants[0]["content"] == (
         "Here is your chart! [1 image attachment(s) omitted]"
     )
 

@@ -206,8 +206,8 @@ def test_tier1_truncates_at_clean_turn_boundaries_and_retains_minimum_recent_tur
             assert TIMESTAMP_PREFIX_RE.match(user_msg["content"])
             assert strip_leading_timestamp(user_msg["content"]).startswith(f"TURN_{turn_num}_USER ")
             assert asst_msg["role"] == "assistant"
-            assert TIMESTAMP_PREFIX_RE.match(asst_msg["content"])
-            assert strip_leading_timestamp(asst_msg["content"]) == f"TURN_{turn_num}_ASSISTANT ok"
+            assert not TIMESTAMP_PREFIX_RE.match(asst_msg["content"])
+            assert asst_msg["content"] == f"TURN_{turn_num}_ASSISTANT ok"
 
         # Verify Turn Trace records Tier 1 context counts
         trace_resp = client.get(
@@ -305,8 +305,8 @@ def test_tier1_excludes_historical_tool_runs_and_preserves_cache_friendly_prompt
         assert TIMESTAMP_PREFIX_RE.match(turn2_messages[2]["content"])
         assert strip_leading_timestamp(turn2_messages[2]["content"]) == "Read notes.txt"
         assert turn2_messages[3]["role"] == "assistant"
-        assert TIMESTAMP_PREFIX_RE.match(turn2_messages[3]["content"])
-        assert strip_leading_timestamp(turn2_messages[3]["content"]) == "The file says hello."
+        assert not TIMESTAMP_PREFIX_RE.match(turn2_messages[3]["content"])
+        assert turn2_messages[3]["content"] == "The file says hello."
         assert turn2_messages[4]["role"] == "user"
         assert TIMESTAMP_PREFIX_RE.match(turn2_messages[4]["content"])
         assert strip_leading_timestamp(turn2_messages[4]["content"]) == "Thanks!"
@@ -510,8 +510,8 @@ def test_prompt_assembly_preserves_cache_friendly_order_with_tier2_slot(tmp_path
         assert "Uses Neovim" in msgs[2]["content"]
         assert TIMESTAMP_PREFIX_RE.match(msgs[3]["content"])
         assert strip_leading_timestamp(msgs[3]["content"]) == "Previous question"
-        assert TIMESTAMP_PREFIX_RE.match(msgs[4]["content"])
-        assert strip_leading_timestamp(msgs[4]["content"]) == "Previous answer"
+        assert not TIMESTAMP_PREFIX_RE.match(msgs[4]["content"])
+        assert msgs[4]["content"] == "Previous answer"
         assert TIMESTAMP_PREFIX_RE.match(msgs[5]["content"])
         assert strip_leading_timestamp(msgs[5]["content"]) == "Current question"
 
@@ -604,8 +604,8 @@ def test_tier1_context_preserves_all_assistant_messages_of_split_turn(tmp_path: 
         assert len(asst_msgs) == 1
         segments = asst_msgs[0].split("\n\n")
         assert len(segments) == 2
-        assert all(TIMESTAMP_PREFIX_RE.match(seg) for seg in segments)
-        assert [strip_leading_timestamp(seg) for seg in segments] == [
+        assert not any(TIMESTAMP_PREFIX_RE.match(seg) for seg in segments)
+        assert segments == [
             "Launching now.",
             "Approval expired.",
         ]
