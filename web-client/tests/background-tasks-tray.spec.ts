@@ -220,7 +220,7 @@ describe('BackgroundTaskTraceDrawer', () => {
       status: 'running',
       origin_turn_id: 'turn_1',
       brief_or_command: 'echo token=[REDACTED]',
-      working_dir: '/home/anwr/work',
+      working_dir: '/home/user/work',
       timeout_seconds: 1800,
       model_used: null,
       progress_preview: 'token=[REDACTED]',

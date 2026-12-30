@@ -1195,7 +1195,7 @@ class SavedPlaceUpdateRequest(BaseModel):
 
 class MascotAssetEntry(BaseModel):
     webp: str = Field(min_length=1)
-    png: str = Field(min_length=1)
+    png: str | None = Field(default=None, min_length=1)
 
 
 class MascotIconEntry(BaseModel):
@@ -1305,17 +1305,19 @@ def validate_mascot_manifest(manifest_path: Path) -> None:
     def _check_asset(filename: str, label: str) -> None:
         if not filename:
             raise ValueError(f"Invalid asset filename for {label}")
-        asset_path = assets_dir / filename
+        asset_path = (assets_dir / filename).resolve()
         if not asset_path.is_file() or asset_path.stat().st_size == 0:
             raise ValueError(f"Missing or empty mascot asset for {label}: {asset_path}")
 
     for state_name, entry in manifest.states.items():
         _check_asset(entry.webp, f"states.{state_name}.webp")
-        _check_asset(entry.png, f"states.{state_name}.png")
+        if entry.png is not None:
+            _check_asset(entry.png, f"states.{state_name}.png")
 
     for alt_name, entry in manifest.alternates.items():
         _check_asset(entry.webp, f"alternates.{alt_name}.webp")
-        _check_asset(entry.png, f"alternates.{alt_name}.png")
+        if entry.png is not None:
+            _check_asset(entry.png, f"alternates.{alt_name}.png")
 
     for idx, filename in enumerate(manifest.icon.files):
         _check_asset(filename, f"icon.files[{idx}]")

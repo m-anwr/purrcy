@@ -1,7 +1,7 @@
 [project]
 name = "purrcy"
 version = "0.1.0"
-description = "Purrcy v1 Host Node — Linux-first personal companion AI service"
+description = "Purrcy Host Node — Linux-first personal companion AI service"
 requires-python = ">=3.12"
 dependencies = [
     "aiosqlite>=0.20.0",

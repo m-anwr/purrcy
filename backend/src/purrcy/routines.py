@@ -1122,7 +1122,7 @@ class RoutineService:
             if row["consecutive_errors"] == 3:
                 routine = _snapshot(row)
                 await self._warn(routine.id, routine.name)
-        # ponytail: one Host Node polls SQLite; no per-Routine timers or distributed leases.
+        # Single Host Node polls SQLite on a 15-second tick; no per-Routine timers or distributed leases.
         while True:
             try:
                 await self.tick()

@@ -9,8 +9,8 @@ uv run --directory "${ROOT_DIR}/backend" purrcy export-contracts --output-dir "$
 echo "[check-contracts] Re-running TypeScript codegen in web-client..."
 pnpm --dir "${ROOT_DIR}/web-client" run codegen
 
-echo "[check-contracts] Validating exported mascot manifest against MascotState..."
-uv run --directory "${ROOT_DIR}/backend" purrcy validate-mascot --manifest "${ROOT_DIR}/assets/mascot/exported/manifest.json"
+echo "[check-contracts] Validating mascot manifest against MascotState..."
+uv run --directory "${ROOT_DIR}/backend" purrcy validate-mascot --manifest "${ROOT_DIR}/web-client/public/mascot/manifest.json"
 
 echo "[check-contracts] Checking for contract or generated type drift..."
 git -C "${ROOT_DIR}" diff --exit-code -- shared web-client/app/types/generated

@@ -184,9 +184,14 @@ class TestContractExport:
 class TestMascotManifestValidation:
     def test_validates_committed_mascot_manifest(self) -> None:
         manifest_path = (
-            Path(__file__).resolve().parents[2] / "assets" / "mascot" / "exported" / "manifest.json"
+            Path(__file__).resolve().parents[2]
+            / "web-client"
+            / "public"
+            / "mascot"
+            / "manifest.json"
         )
         validate_mascot_manifest(manifest_path)
+        assert "Gemini_Generated_Image" not in manifest_path.read_text(encoding="utf-8")
 
     def test_rejects_missing_or_empty_mascot_asset(self, tmp_path: Path) -> None:
         states: dict[str, dict[str, str]] = {}

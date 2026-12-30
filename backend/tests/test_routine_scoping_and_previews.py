@@ -1,4 +1,4 @@
-"""Tests for Ticket 01: Routine schema migration, Android capability scoping,
+"""Tests for Routine schema migration, Android capability scoping,
 device_id pinning, and trigger previews.
 """
 

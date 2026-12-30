@@ -1,0 +1,81 @@
+{
+  "states": {
+    "greeting": {
+      "description": "Friendly wave with raised paw",
+      "webp": "greeting.webp"
+    },
+    "thinking": {
+      "description": "Head tilted, paw on chin",
+      "webp": "thinking.webp"
+    },
+    "executing": {
+      "description": "Focused typing on paw-print laptop",
+      "webp": "executing.webp"
+    },
+    "alert": {
+      "description": "Wide eyes, upright ears, green exclamation mark",
+      "webp": "alert.webp"
+    },
+    "completed": {
+      "description": "Thumbs-up gesture with green checkmark",
+      "webp": "completed.webp"
+    },
+    "dozing": {
+      "description": "Resting head on paw next to laptop with zZz",
+      "webp": "dozing.webp"
+    },
+    "embarrassed": {
+      "description": "Dizzy spiral eyes, sweat drop, flying papers",
+      "webp": "embarrassed.webp"
+    }
+  },
+  "alternates": {
+    "greeting-sparkle": {
+      "description": "Starry sparkling eyes, both paws up",
+      "webp": "greeting-sparkle.webp"
+    },
+    "greeting-happy": {
+      "description": "Happy closed-eyes smile with green accent lines",
+      "webp": "greeting-happy.webp"
+    },
+    "thinking-reading": {
+      "description": "Round reading glasses peering at laptop",
+      "webp": "thinking-reading.webp"
+    },
+    "thinking-curious": {
+      "description": "Peeking curiously over laptop screen",
+      "webp": "thinking-curious.webp"
+    },
+    "executing-notes": {
+      "description": "Writing notes on clipboard",
+      "webp": "executing-notes.webp"
+    },
+    "alert-bell": {
+      "description": "Ringing service bell next to laptop",
+      "webp": "alert-bell.webp"
+    },
+    "completed-cheer": {
+      "description": "Cheering with both paws up and green sparkles",
+      "webp": "completed-cheer.webp"
+    },
+    "dozing-tired": {
+      "description": "Droopy tired eyes with zZz",
+      "webp": "dozing-tired.webp"
+    },
+    "embarrassed-shocked": {
+      "description": "Shocked expression with sweat drop",
+      "webp": "embarrassed-shocked.webp"
+    }
+  },
+  "icon": {
+    "files": [
+      "../icons/app-icon-512.png",
+      "../icons/app-icon-192.png",
+      "../icons/app-icon-64.png",
+      "../icons/apple-touch-icon.png",
+      "../icons/app-icon-maskable-512.png",
+      "../icons/app-icon-maskable-192.png",
+      "../icons/app-icon.webp"
+    ]
+  }
+}

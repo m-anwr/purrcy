@@ -1,4 +1,4 @@
-"""REST tests for the Extensions manage-only endpoints (ADR-0010, issue 05)."""
+"""REST tests for the Extensions manage-only endpoints (ADR-0010)."""
 
 from __future__ import annotations
 

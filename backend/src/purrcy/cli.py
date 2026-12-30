@@ -246,8 +246,8 @@ def main(argv: list[str] | None = None) -> int:
     validate_parser.add_argument(
         "--manifest",
         type=Path,
-        default=Path("../assets/mascot/exported/manifest.json"),
-        help="Path to assets/mascot/exported/manifest.json",
+        default=Path("../web-client/public/mascot/manifest.json"),
+        help="Path to web-client/public/mascot/manifest.json",
     )
 
     args = parser.parse_args(argv)

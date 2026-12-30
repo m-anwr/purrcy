@@ -1,4 +1,4 @@
-"""End-to-end ASGI integration tests for ADR-0025 Ticket 03:
+"""End-to-end ASGI integration tests for ADR-0025:
 QuarantinedReader wiring, opt-in personal context (allow_memory_context),
 and best-effort offline Android resilience in Routines.
 """
