@@ -10,8 +10,12 @@ import ai.purrcy.companion.notifications.PurrcyNotificationPoster
 import ai.purrcy.companion.overlay.FloatingBubbleController
 import android.annotation.SuppressLint
 import android.app.Service
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
@@ -20,6 +24,7 @@ import android.os.IBinder
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -41,6 +46,7 @@ class PurrcyDeviceService : Service() {
     private var connection: DeviceServiceConnection? = null
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var bluetoothReceiver: BroadcastReceiver? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -56,6 +62,7 @@ class PurrcyDeviceService : Service() {
                 updateServiceNotification(_connectionStatus.value)
             },
         )
+        registerBluetoothReceiver(app)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -98,6 +105,7 @@ class PurrcyDeviceService : Service() {
         }
         floatingBubbleController?.destroy()
         floatingBubbleController = null
+        unregisterBluetoothReceiver()
         unregisterNetworkCallback()
         val app = application as? PurrcyApplication
         val paused = app?.companionPreferences?.backgroundSyncEnabled == false
@@ -159,6 +167,9 @@ class PurrcyDeviceService : Service() {
                 if (status == DeviceConnectionStatus.CONNECTED) {
                     serviceScope.launch {
                         runCatching { app.capturedNotificationUploader.flush() }
+                    }
+                    serviceScope.launch(Dispatchers.IO) {
+                        runCatching { app.contextSignalCoordinator.flushPending() }
                     }
                 }
             }
@@ -222,6 +233,75 @@ class PurrcyDeviceService : Service() {
         }
         networkCallback = callback
         runCatching { cm.registerDefaultNetworkCallback(callback) }
+    }
+
+    private fun registerBluetoothReceiver(app: PurrcyApplication) {
+        if (bluetoothReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            @SuppressLint("MissingPermission")
+            override fun onReceive(context: Context?, intent: Intent?) {
+                val action = intent?.action ?: return
+                if (action == BluetoothAdapter.ACTION_STATE_CHANGED) {
+                    val state = intent.getIntExtra(
+                        BluetoothAdapter.EXTRA_STATE,
+                        BluetoothAdapter.ERROR,
+                    )
+                    if (state == BluetoothAdapter.STATE_OFF || state == BluetoothAdapter.STATE_TURNING_OFF) {
+                        app.bluetoothConnectionTracker.clear()
+                    }
+                    return
+                }
+                if (action != BluetoothDevice.ACTION_ACL_CONNECTED &&
+                    action != BluetoothDevice.ACTION_ACL_DISCONNECTED
+                ) {
+                    return
+                }
+                if (!app.hasBluetoothConnectPermission()) return
+                val device = IntentCompat.getParcelableExtra(
+                    intent,
+                    BluetoothDevice.EXTRA_DEVICE,
+                    BluetoothDevice::class.java,
+                ) ?: return
+                val address = runCatching { device.address }.getOrNull()
+                val name = runCatching { device.name }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: address?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: return
+                val connected = action == BluetoothDevice.ACTION_ACL_CONNECTED
+                if (connected) {
+                    app.bluetoothConnectionTracker.onConnected(address, name)
+                } else {
+                    app.bluetoothConnectionTracker.onDisconnected(address)
+                }
+                serviceScope.launch(Dispatchers.IO) {
+                    runCatching {
+                        app.contextSignalCoordinator.onBluetoothTransition(
+                            deviceName = name,
+                            connected = connected,
+                        )
+                    }
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+            addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+        }
+        bluetoothReceiver = receiver
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                receiver,
+                filter,
+                ContextCompat.RECEIVER_EXPORTED,
+            )
+        }
+    }
+
+    private fun unregisterBluetoothReceiver() {
+        val receiver = bluetoothReceiver ?: return
+        bluetoothReceiver = null
+        runCatching { unregisterReceiver(receiver) }
     }
 
     private fun unregisterNetworkCallback() {

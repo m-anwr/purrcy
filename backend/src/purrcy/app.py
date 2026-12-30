@@ -7,6 +7,7 @@ import json
 import time
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, suppress
+from datetime import datetime
 from typing import Annotated, Any, cast
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, status
@@ -42,12 +43,6 @@ from purrcy.browser_screenshots import (
     resolve_screenshot_file,
 )
 from purrcy.captured_notifications import CapturedNotificationStore
-from purrcy.saved_places import (
-    SavedPlaceNotFoundError,
-    SavedPlaceService,
-    SavedPlaceValidationError,
-)
-from purrcy.watched_folders import WatchedFolderService
 from purrcy.config import HostConfig, load_config_readonly, load_or_create_config
 from purrcy.contracts import (
     AttachmentItem,
@@ -62,14 +57,11 @@ from purrcy.contracts import (
     CapturedNotificationIngestResponse,
     ContextSignalIngestRequest,
     DeviceEventIngestResponse,
-    DeviceMissedCallEventRequest,
-    DeviceSmsEventRequest,
-    SavedPlaceCreateRequest,
-    SavedPlaceRecord,
-    SavedPlaceUpdateRequest,
     DeviceListResponse,
+    DeviceMissedCallEventRequest,
     DevicePruneResponse,
     DeviceRevokeResponse,
+    DeviceSmsEventRequest,
     DiagnosticsResponse,
     ExtensionOperationResponse,
     ExtensionsListResponse,
@@ -115,6 +107,9 @@ from purrcy.contracts import (
     ReminderSnoozeRequest,
     ReminderUpdateRequest,
     RollingSummaryResponse,
+    SavedPlaceCreateRequest,
+    SavedPlaceRecord,
+    SavedPlaceUpdateRequest,
     SettingsUpdatedEvent,
     SkillDisabledRequest,
     SkillExtensionItem,
@@ -151,6 +146,11 @@ from purrcy.push import PushEndpointError, PushService, PushSubscriptionMissingE
 from purrcy.quarantined_reader import QuarantinedReader
 from purrcy.reminders import ReminderNotFoundError, ReminderService, ReminderValidationError
 from purrcy.routines import RoutineBusyError, RoutineEnabledRequest, RoutineService, RoutineSnapshot
+from purrcy.saved_places import (
+    SavedPlaceNotFoundError,
+    SavedPlaceService,
+    SavedPlaceValidationError,
+)
 from purrcy.secrets import SecretStoreError
 from purrcy.shell_policy import SAFE_COMMANDS
 from purrcy.skills import SkillInstallError, SkillManager
@@ -164,6 +164,7 @@ from purrcy.timestamps import (
 from purrcy.tools import LocalToolRunner
 from purrcy.traces import StructuredTraceLogger, TurnTraceService
 from purrcy.turns import TurnOrchestrator
+from purrcy.watched_folders import WatchedFolderService
 from purrcy.web_access import McpWebRenderer, WebAccess
 from purrcy.ws import ConnectionManager, handle_agent_websocket
 
@@ -894,6 +895,16 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 signal_type=body.signal_type,
                 target=body.target,
                 occurred_at=parsed_at,
+            )
+        trace_logger = getattr(request.app.state, "trace_logger", None)
+        if trace_logger is not None:
+            trace_logger.emit(
+                "context_signal.ingested",
+                device_id=device_id,
+                signal_type=body.signal_type,
+                target=body.target,
+                triggered_routines=triggered_routines,
+                triggered_reminders=triggered_reminders,
             )
         return DeviceEventIngestResponse(
             accepted=True,

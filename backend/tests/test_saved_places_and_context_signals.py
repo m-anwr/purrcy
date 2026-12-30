@@ -168,6 +168,19 @@ async def test_saved_places_crud_and_context_signal_fires_reminder_and_untainted
             routine_after = await app.state.routines.get(routine.id)
             assert routine_after.last_outcome == "report"
 
-            # 6. Delete Saved Place
+            # 6. Bluetooth Context Signal with ISO-8601 Z occurred_at timestamp succeeds
+            bt_resp = await client.post(
+                "/api/device/events/context-signal",
+                headers=headers,
+                json={
+                    "signal_type": "bluetooth_connected",
+                    "target": "CAR MULTIMEDIA",
+                    "occurred_at": "2026-12-30T05:54:37.252Z",
+                },
+            )
+            assert bt_resp.status_code == 200
+            assert bt_resp.json()["accepted"] is True
+
+            # 7. Delete Saved Place
             del_resp = await client.delete(f"/api/saved-places/{place['id']}", headers=headers)
             assert del_resp.status_code == 204

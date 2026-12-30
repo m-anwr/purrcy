@@ -1,5 +1,8 @@
 package ai.purrcy.companion.context
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -89,5 +92,38 @@ class ContextSignalCoordinatorTest {
         assertEquals(0, coord.flushPending())
         assertEquals(0, coord.pendingCount())
         assertEquals(1, transport.sent.size)
+    }
+
+    @Test
+    fun `BluetoothConnectionTracker tracks ACL events, deduplicates audio snapshot names, and clears`() {
+        val tracker = BluetoothConnectionTracker()
+        tracker.onConnected("AA:BB:CC:DD:EE:FF", "CAR MULTIMEDIA")
+        tracker.onConnected("11:22:33:44:55:66", "Pixel Buds")
+
+        assertEquals(
+            listOf("CAR MULTIMEDIA", "Pixel Buds", "Watch"),
+            tracker.connectedDeviceNames(additionalNames = listOf("car multimedia", "Watch")),
+        )
+
+        tracker.onDisconnected("aa:bb:cc:dd:ee:ff")
+        assertEquals(listOf("Pixel Buds"), tracker.connectedDeviceNames())
+
+        tracker.clear()
+        assertTrue(tracker.connectedDeviceNames().isEmpty())
+    }
+
+    @Test
+    fun `HttpContextSignalTransport formats payload matching Host Node ContextSignalIngestRequest`() {
+        val raw = HttpContextSignalTransport.formatPayload(
+            ContextSignalEvent(
+                signalType = "bluetooth_connected",
+                target = "SUZUKI MARUTI",
+                occurredAtMs = 1_700_000_000_000L,
+            ),
+        )
+        val obj = Json.parseToJsonElement(raw).jsonObject
+        assertEquals("bluetooth_connected", obj["signal_type"]?.jsonPrimitive?.content)
+        assertEquals("SUZUKI MARUTI", obj["target"]?.jsonPrimitive?.content)
+        assertEquals("2023-11-14T22:13:20Z", obj["occurred_at"]?.jsonPrimitive?.content)
     }
 }

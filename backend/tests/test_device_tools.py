@@ -85,10 +85,25 @@ class TestDeviceToolContracts:
             type="device_tool.result",
             call_id="call_01",
             ok=True,
-            result={"battery_percent": 82, "charging": True},
+            result={
+                "battery_percent": 82,
+                "charging": True,
+                "bluetooth_enabled": True,
+                "bluetooth_permission_granted": True,
+                "bluetooth_connected_devices": ["CAR MULTIMEDIA"],
+            },
         )
         assert result.ok is True
         assert result.error is None
+        assert result.result is not None
+        assert result.result["bluetooth_connected_devices"] == ["CAR MULTIMEDIA"]
+
+    def test_android_device_status_schema_advertises_bluetooth(self) -> None:
+        from purrcy.tools import ANDROID_DEVICE_STATUS_SCHEMA
+
+        desc = ANDROID_DEVICE_STATUS_SCHEMA["function"]["description"].lower()
+        assert "bluetooth" in desc
+        assert "connected" in desc
 
 
 class TestDeviceToolDispatcher:

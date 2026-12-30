@@ -1,7 +1,12 @@
 package ai.purrcy.companion
 
 import ai.purrcy.companion.auth.AuthRepository
+import ai.purrcy.companion.auth.AuthenticatedJsonClient
 import ai.purrcy.companion.auth.KeystoreSecureStore
+import ai.purrcy.companion.context.BluetoothConnectionTracker
+import ai.purrcy.companion.context.ContextSignalCoordinator
+import ai.purrcy.companion.context.HttpContextSignalTransport
+import ai.purrcy.companion.context.NoOpGeofenceRegistrar
 import ai.purrcy.companion.notifications.CapturedNotificationDatabase
 import ai.purrcy.companion.notifications.CapturedNotificationQueue
 import ai.purrcy.companion.notifications.CapturedNotificationUploader
@@ -10,7 +15,11 @@ import ai.purrcy.companion.notifications.ReminderActionClient
 import ai.purrcy.companion.settings.CompanionPreferences
 import ai.purrcy.companion.tools.AndroidDeviceToolPlatform
 import ai.purrcy.companion.tools.DeviceToolExecutor
+import android.Manifest
 import android.app.Application
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.ContextCompat
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -46,6 +55,23 @@ class PurrcyApplication : Application() {
     lateinit var deviceToolExecutor: DeviceToolExecutor
         private set
 
+    lateinit var bluetoothConnectionTracker: BluetoothConnectionTracker
+        private set
+
+    lateinit var contextSignalCoordinator: ContextSignalCoordinator
+        private set
+
+    fun hasBluetoothConnectPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.BLUETOOTH_CONNECT,
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         httpClient = OkHttpClient.Builder()
@@ -69,10 +95,27 @@ class PurrcyApplication : Application() {
             authRepository = authRepository,
             httpClient = httpClient,
         )
+        bluetoothConnectionTracker = BluetoothConnectionTracker()
+        contextSignalCoordinator = ContextSignalCoordinator(
+            geofenceRegistrar = NoOpGeofenceRegistrar,
+            transport = HttpContextSignalTransport(
+                client = AuthenticatedJsonClient(
+                    authRepository = authRepository,
+                    httpClient = httpClient,
+                ),
+            ),
+            isSignalCategoryEnabled = { category ->
+                when (category) {
+                    "bluetooth" -> hasBluetoothConnectPermission()
+                    else -> false
+                }
+            },
+        )
         deviceToolExecutor = DeviceToolExecutor(
             platform = AndroidDeviceToolPlatform(
                 context = this,
                 getNotificationAllowlist = { companionPreferences.getNotificationAllowlist().toSet() },
+                bluetoothTracker = bluetoothConnectionTracker,
             ),
             isToolEnabled = { toolName ->
                 companionPreferences.getDeviceToolSwitches()[toolName] ?: false

@@ -51,6 +51,7 @@ class ContextSignalCoordinator(
     private val lastEmittedByKey = mutableMapOf<String, Long>()
     private val pendingQueue = ArrayDeque<ContextSignalEvent>()
 
+    @Synchronized
     fun syncSavedPlaces(places: List<SavedPlace>) {
         if (!isSignalCategoryEnabled("location") || places.isEmpty()) {
             geofenceRegistrar.clearGeofences()
@@ -59,29 +60,34 @@ class ContextSignalCoordinator(
         geofenceRegistrar.registerGeofences(places)
     }
 
+    @Synchronized
     fun onGeofenceTransition(placeName: String, entered: Boolean, occurredAtMs: Long = clockMs()): Boolean {
         if (!isSignalCategoryEnabled("location")) return false
         val signalType = if (entered) "entered_place" else "left_place"
         return emit(ContextSignalEvent(signalType, placeName.trim(), occurredAtMs))
     }
 
+    @Synchronized
     fun onBluetoothTransition(deviceName: String, connected: Boolean, occurredAtMs: Long = clockMs()): Boolean {
         if (!isSignalCategoryEnabled("bluetooth")) return false
         val signalType = if (connected) "bluetooth_connected" else "bluetooth_disconnected"
         return emit(ContextSignalEvent(signalType, deviceName.trim(), occurredAtMs))
     }
 
+    @Synchronized
     fun onActivityChanged(activity: String, occurredAtMs: Long = clockMs()): Boolean {
         if (!isSignalCategoryEnabled("activity")) return false
         return emit(ContextSignalEvent("activity_changed", activity.trim(), occurredAtMs))
     }
 
+    @Synchronized
     fun onCallStateChanged(active: Boolean, occurredAtMs: Long = clockMs()): Boolean {
         if (!isSignalCategoryEnabled("call_state")) return false
         val signalType = if (active) "call_started" else "call_ended"
         return emit(ContextSignalEvent(signalType, "", occurredAtMs))
     }
 
+    @Synchronized
     fun flushPending(): Int {
         val now = clockMs()
         var sent = 0
@@ -101,6 +107,7 @@ class ContextSignalCoordinator(
         return sent
     }
 
+    @Synchronized
     fun pendingCount(): Int = pendingQueue.size
 
     private fun emit(event: ContextSignalEvent): Boolean {

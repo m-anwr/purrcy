@@ -77,6 +77,16 @@ class DeviceToolExecutor(
             put("ringer_mode", status.ringerMode)
             put("dnd_mode", status.dndMode)
             put("dnd_policy_access_granted", status.dndPolicyAccessGranted)
+            if (status.bluetoothEnabled != null) {
+                put("bluetooth_enabled", status.bluetoothEnabled)
+            }
+            put("bluetooth_permission_granted", status.bluetoothPermissionGranted)
+            put(
+                "bluetooth_connected_devices",
+                buildJsonArray {
+                    status.bluetoothConnectedDevices.forEach { add(JsonPrimitive(it)) }
+                },
+            )
         }
         return DeviceToolResultEvent(callId = callId, ok = true, result = payload)
     }

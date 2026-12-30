@@ -7,6 +7,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -27,6 +28,9 @@ private class FakeDeviceToolPlatform : DeviceToolPlatform {
         ringerMode = "vibrate",
         dndMode = "off",
         dndPolicyAccessGranted = true,
+        bluetoothEnabled = true,
+        bluetoothPermissionGranted = true,
+        bluetoothConnectedDevices = listOf("CAR MULTIMEDIA"),
     )
     var lastDismissedKey: String? = null
     var lastOpenedUrl: String? = null
@@ -214,6 +218,12 @@ class DeviceToolExecutorTest {
         assertEquals("wifi", payload["network_transport"]?.jsonPrimitive?.content)
         assertEquals("vibrate", payload["ringer_mode"]?.jsonPrimitive?.content)
         assertEquals("off", payload["dnd_mode"]?.jsonPrimitive?.content)
+        assertEquals(true, payload["bluetooth_enabled"]?.jsonPrimitive?.boolean)
+        assertEquals(true, payload["bluetooth_permission_granted"]?.jsonPrimitive?.boolean)
+        assertEquals(
+            listOf("CAR MULTIMEDIA"),
+            payload["bluetooth_connected_devices"]?.jsonArray?.map { it.jsonPrimitive.content },
+        )
     }
 
     @Test

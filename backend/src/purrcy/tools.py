@@ -1855,7 +1855,8 @@ ANDROID_DEVICE_STATUS_SCHEMA: dict[str, Any] = {
         "name": "android_device_status",
         "description": (
             "Read current Android device status (battery level, charging state, network/Wi-Fi, "
-            "ringer mode, and Do Not Disturb state). Read-only and runs autonomously."
+            "ringer mode, Do Not Disturb state, and Bluetooth state including currently connected "
+            "Bluetooth devices such as car audio or headphones). Read-only and runs autonomously."
         ),
         "parameters": {
             "type": "object",

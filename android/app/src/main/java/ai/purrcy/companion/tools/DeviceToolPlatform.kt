@@ -1,9 +1,11 @@
 package ai.purrcy.companion.tools
 
 import ai.purrcy.companion.alarm.AlarmRingerService
+import ai.purrcy.companion.context.BluetoothConnectionTracker
 import ai.purrcy.companion.notifications.PurrcyNotificationListenerService
 import android.Manifest
 import android.app.NotificationManager
+import android.bluetooth.BluetoothManager
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
@@ -12,11 +14,13 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.Build
 import android.provider.AlarmClock
 import android.provider.CallLog
 import android.provider.CalendarContract
@@ -50,6 +54,9 @@ data class DeviceStatusSnapshot(
     val ringerMode: String,
     val dndMode: String,
     val dndPolicyAccessGranted: Boolean,
+    val bluetoothEnabled: Boolean? = null,
+    val bluetoothPermissionGranted: Boolean = false,
+    val bluetoothConnectedDevices: List<String> = emptyList(),
 )
 
 data class CalendarEventItem(
@@ -170,6 +177,7 @@ interface DeviceToolPlatform {
 class AndroidDeviceToolPlatform(
     context: Context,
     private val getNotificationAllowlist: () -> Set<String> = { emptySet() },
+    private val bluetoothTracker: BluetoothConnectionTracker? = null,
 ) : DeviceToolPlatform {
     private val appContext = context.applicationContext
 
@@ -216,6 +224,24 @@ class AndroidDeviceToolPlatform(
         val dndMode = DndMode.fromInterruptionFilter(nm?.currentInterruptionFilter)
         val dndPolicyAccessGranted = nm?.isNotificationPolicyAccessGranted ?: false
 
+        val bluetoothPermissionGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.BLUETOOTH_CONNECT,
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+        val bluetoothManager = appContext.getSystemService(BluetoothManager::class.java)
+        val bluetoothEnabled = runCatching { bluetoothManager?.adapter?.isEnabled }.getOrNull()
+        val bluetoothConnectedDevices = if (bluetoothPermissionGranted && bluetoothEnabled == true) {
+            val audioBluetoothNames = readConnectedBluetoothAudioNames(audioManager)
+            bluetoothTracker?.connectedDeviceNames(audioBluetoothNames)
+                ?: audioBluetoothNames.distinctBy { it.lowercase() }.sortedBy { it.lowercase() }
+        } else {
+            emptyList()
+        }
+
         return DeviceStatusSnapshot(
             batteryPercent = batteryPercent,
             charging = charging,
@@ -225,7 +251,27 @@ class AndroidDeviceToolPlatform(
             ringerMode = ringerMode,
             dndMode = dndMode,
             dndPolicyAccessGranted = dndPolicyAccessGranted,
+            bluetoothEnabled = bluetoothEnabled,
+            bluetoothPermissionGranted = bluetoothPermissionGranted,
+            bluetoothConnectedDevices = bluetoothConnectedDevices,
         )
+    }
+
+    private fun readConnectedBluetoothAudioNames(audioManager: AudioManager?): List<String> {
+        val outputs = runCatching {
+            audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        }.getOrNull() ?: return emptyList()
+        return outputs.mapNotNull { info ->
+            val isBluetooth = info.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                info.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                info.type == AudioDeviceInfo.TYPE_HEARING_AID ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && (
+                    info.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                        info.type == AudioDeviceInfo.TYPE_BLE_SPEAKER
+                    ))
+            if (!isBluetooth) return@mapNotNull null
+            info.productName?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+        }
     }
 
     override fun dismissNotification(notificationKey: String): Result<Unit> =
