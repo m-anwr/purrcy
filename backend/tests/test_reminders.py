@@ -425,6 +425,7 @@ async def test_routine_allow_reminders_opt_in_and_web_taint_block(tmp_path: Path
         embedder=_DummyEmbedder(),
         secret_store=InMemorySecretStore(),
         env=_isolated_env(tmp_path / "ok"),
+        reminder_clock=lambda: datetime(2026, 12, 24, 15, 0, tzinfo=UTC),
     )
     app_ok = create_app(deps=deps_ok)
     async with LifespanManager(app_ok):

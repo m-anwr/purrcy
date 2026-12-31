@@ -239,7 +239,9 @@ _SAFE_ENV_VARS: frozenset[str] = frozenset(
     }
 )
 
-_DOLLAR_EXPANSION_STARTERS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789{(*@#?-$!")
+_DOLLAR_EXPANSION_STARTERS = frozenset(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789{(*@#?-$!"
+)
 
 _ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 

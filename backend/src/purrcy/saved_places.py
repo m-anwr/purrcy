@@ -76,7 +76,9 @@ class SavedPlaceService:
         try:
             await self._db.connection.execute(
                 """
-                INSERT INTO saved_places (id, name, latitude, longitude, radius_meters, created_at, updated_at)
+                INSERT INTO saved_places (
+                    id, name, latitude, longitude, radius_meters, created_at, updated_at
+                )
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 (place_id, cleaned, latitude, longitude, radius_meters, now, now),

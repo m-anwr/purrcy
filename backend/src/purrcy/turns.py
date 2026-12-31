@@ -91,7 +91,6 @@ from purrcy.tools import (
     APPROVAL_TIMEOUT_SECONDS,
     ATTACH_IMAGE_TOOL_SCHEMA,
     BACKGROUND_SPAWN_TOOL_NAMES,
-    BROWSER_HANDOFF_TOOL_NAME,
     MCP_MANAGEMENT_TOOL_SCHEMAS,
     MINI_APP_TOOL_NAMES,
     READ_ONLY_BROWSER_TOOL_SCHEMAS,
@@ -104,10 +103,8 @@ from purrcy.tools import (
     WEB_TOOL_SCHEMAS,
     LocalToolRunner,
     ToolExecutionResult,
-    build_screenshot_user_message,
     mini_app_tool_schemas,
     prune_stale_browser_screenshots,
-    prune_stale_browser_snapshots,
     reminder_tool_schemas,
     routine_tool_schemas,
     tool_stage_label,
@@ -303,7 +300,7 @@ class _CaptionStreamFilter:
 
 
 def _extract_caption(raw: str) -> tuple[str, str | None]:
-    """Split a leading <caption>...</caption> or [caption]...[/caption] block into (content, caption)."""
+    """Split a leading <caption>...</caption> or [caption]...[/caption] block."""
     cleaned_raw = strip_leading_timestamp(raw)
     match = _CAPTION_BLOCK_RE.search(cleaned_raw)
     if match is None:
@@ -2431,8 +2428,16 @@ class TurnOrchestrator:
                 )
 
                 class _TurnToolSink:
-                    def __init__(self, orchestrator: TurnOrchestrator) -> None:
+                    def __init__(
+                        self,
+                        orchestrator: TurnOrchestrator,
+                        *,
+                        current_iteration: int,
+                        spawn_titles: list[str],
+                    ) -> None:
                         self._orch = orchestrator
+                        self._iteration = current_iteration
+                        self._spawn_titles = spawn_titles
 
                     def redact_args(self, tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
                         return self._orch._tool_runner.redact_args_for_trace(tool_name, args)
@@ -2453,7 +2458,7 @@ class TurnOrchestrator:
                             turn_id=turn_id,
                             user_text=user_text,
                             started_monotonic=started_monotonic,
-                            iteration=iteration,
+                            iteration=self._iteration,
                             tool_ordinal=ordinal,
                             tc=tc,
                             parsed_args=parsed_args,
@@ -2702,7 +2707,7 @@ class TurnOrchestrator:
                                 spawned_title = (
                                     str(args.get("title", "")).strip() or "background task"
                                 )
-                            step_spawn_titles.append(spawned_title)
+                            self._spawn_titles.append(spawned_title)
 
                     async def maybe_handoff_remaining(
                         self,
@@ -2720,7 +2725,7 @@ class TurnOrchestrator:
                                 user_text=user_text,
                                 messages=messages,
                                 started_monotonic=started_monotonic,
-                                starting_iteration=iteration + 1,
+                                starting_iteration=self._iteration + 1,
                                 tool_ordinal=tool_ordinal,
                                 model_id=metrics.model_id,
                                 pending_tool_calls=remaining_tool_calls,
@@ -2735,7 +2740,11 @@ class TurnOrchestrator:
                     starting_ordinal=tool_ordinal,
                     intent_text=user_text,
                     llm_router=self._llm_router,
-                    sink=_TurnToolSink(self),
+                    sink=_TurnToolSink(
+                        self,
+                        current_iteration=iteration,
+                        spawn_titles=step_spawn_titles,
+                    ),
                 )
                 tool_ordinal = batch_outcome.tool_ordinal
                 step_used_approval = batch_outcome.used_approval

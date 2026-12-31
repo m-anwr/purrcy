@@ -174,7 +174,9 @@ async def test_contacts_read_and_calendar_write_policy(tmp_path: Path) -> None:
             },
         )
         # Contacts read is auto-approved and untainted
-        needs_gate, _ = app.state.tool_runner.gate_decision("android_read_contacts", {"query": "Mom"})
+        needs_gate, _ = app.state.tool_runner.gate_decision(
+            "android_read_contacts", {"query": "Mom"}
+        )
         assert needs_gate is False
 
         # Calendar write opens Approval Gate interactively and is blocked in Routines
@@ -251,8 +253,16 @@ async def test_sms_read_always_taints_and_call_phone_is_interactive_hard_floor_o
         assert ctx_call.web_tainted is False
 
         # Both send_sms and call_phone are unconditional hard floor
-        assert app.state.tool_runner.is_hard_floor("android_send_sms", {"phone_number": "+1555", "message": "hi"}) is True
-        assert app.state.tool_runner.is_hard_floor("android_call_phone", {"phone_number": "+1555"}) is True
+        assert (
+            app.state.tool_runner.is_hard_floor(
+                "android_send_sms", {"phone_number": "+1555", "message": "hi"}
+            )
+            is True
+        )
+        assert (
+            app.state.tool_runner.is_hard_floor("android_call_phone", {"phone_number": "+1555"})
+            is True
+        )
 
         # android_call_phone is strictly forbidden in Routines
         allowed_call, _ = app.state.tool_runner.routine_tool_allowed(

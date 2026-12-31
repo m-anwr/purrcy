@@ -130,12 +130,13 @@ def _row_to_record(row: Row) -> ReminderRecord:
         source_ref=str(row["source_ref"]) if row["source_ref"] is not None else None,
         context_signal_type=(
             str(row["context_signal_type"])
-            if "context_signal_type" in row.keys() and row["context_signal_type"] is not None
+            if "context_signal_type" in set(row.keys()) and row["context_signal_type"] is not None
             else None
         ),
         context_signal_target=(
             str(row["context_signal_target"])
-            if "context_signal_target" in row.keys() and row["context_signal_target"] is not None
+            if "context_signal_target" in set(row.keys())
+            and row["context_signal_target"] is not None
             else None
         ),
         last_fired_at=str(row["last_fired_at"]) if row["last_fired_at"] is not None else None,
@@ -423,7 +424,9 @@ class ReminderService:
                     escalation_started_at, escalation_count,
                     source, source_ref, context_signal_type, context_signal_target,
                     last_fired_at, created_at, updated_at, completed_at
-                ) VALUES (?, ?, ?, 'open', ?, NULL, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?, ?, NULL, ?, ?, NULL)
+                ) VALUES (
+                    ?, ?, ?, 'open', ?, NULL, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?, ?, NULL, ?, ?, NULL
+                )
                 """,
                 (
                     reminder_id,

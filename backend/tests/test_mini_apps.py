@@ -276,16 +276,16 @@ def test_background_agent_task_and_reactive_wakeup_expose_mini_app_tools(tmp_pat
         # Reactive wakeup Turns (interactive=False) still expose mini_app_* schemas
         wakeup_tool_names = {
             s["function"]["name"]
-            for s in app.state.turns._active_tool_schemas(interactive=False)  # noqa: SLF001
+            for s in app.state.turns._active_tool_schemas(interactive=False)
         }
         assert "mini_app_create" in wakeup_tool_names
         assert "mini_app_update" in wakeup_tool_names
 
-        # Spawn a non-routine background Agent Task on TestClient's event loop and verify Mini-App creation
+        # Spawn a non-routine background Agent Task on TestClient's loop to verify Mini-App creation
         import time
 
         assert client.portal is not None
-        snap = client.portal.call(
+        client.portal.call(
             lambda: app.state.background_tasks.spawn_agent_task(
                 title="Build German exam trainer",
                 brief="Create a German vocab trainer mini-app.",

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import contextlib
 import time
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
@@ -651,7 +650,7 @@ class TestPushRest:
                 assert alert.urgency == "urgent"
 
     async def test_push_endpoints_end_to_end(self, tmp_path: Path) -> None:
-        transport = _FakeTransport()
+        _FakeTransport()
 
         class _FakeLLMRouter:
             async def complete(self, role: str, messages: list[dict[str, Any]]) -> str:

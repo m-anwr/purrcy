@@ -390,7 +390,7 @@ class TestCapturedNotificationToolsAndTaint:
                 assert search_res.llm_output.count("</untrusted_external_content>") == 1
                 assert search_ctx.web_tainted is True
 
-                # Routine allows captured_notifications_search when Android device is paired and capability granted
+                # Routine allows captured_notifications_search with Android paired + capability
                 rt_ok, rt_err = runner.routine_tool_allowed(
                     "captured_notifications_search",
                     {"query": "Deploy"},

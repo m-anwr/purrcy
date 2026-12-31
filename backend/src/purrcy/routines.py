@@ -127,11 +127,14 @@ class SmsTrigger(BaseModel):
     def matches(self, device_id: str, sender: str, body: str) -> bool:
         if self.device_id is not None and device_id != self.device_id:
             return False
-        if self.sender_regex is not None and re.search(self.sender_regex, sender, re.IGNORECASE) is None:
+        if (
+            self.sender_regex is not None
+            and re.search(self.sender_regex, sender, re.IGNORECASE) is None
+        ):
             return False
-        if self.text_regex is not None and re.search(self.text_regex, body, re.IGNORECASE) is None:
-            return False
-        return True
+        return not (
+            self.text_regex is not None and re.search(self.text_regex, body, re.IGNORECASE) is None
+        )
 
 
 class MissedCallTrigger(BaseModel):
@@ -186,9 +189,7 @@ class ContextSignalTrigger(BaseModel):
             return False
         if self.signal_type != signal_type:
             return False
-        if self.target and self.target.lower() != target.strip().lower():
-            return False
-        return True
+        return not (self.target and self.target.lower() != target.strip().lower())
 
 
 class WatchedFolderTrigger(BaseModel):
@@ -311,8 +312,10 @@ class RoutineDefinition(BaseModel):
     device_id: str | None = Field(
         default=None,
         max_length=128,
-        description="Optional Android Paired Device ID to pin this Routine's Android tool calls to. "
-        "Omit to auto-target when exactly one Android device is paired.",
+        description=(
+            "Optional Android Paired Device ID to pin this Routine's Android tool calls to. "
+            "Omit to auto-target when exactly one Android device is paired."
+        ),
     )
     allow_reminders: bool = Field(
         default=False,
@@ -439,7 +442,8 @@ class RoutineDefinition(BaseModel):
         if trigger_count != 1:
             raise ValueError(
                 "Choose exactly one trigger: cron, interval_minutes, notification_trigger, "
-                "sms_trigger, missed_call_trigger, context_signal_trigger, or watched_folder_trigger."
+                "sms_trigger, missed_call_trigger, context_signal_trigger, "
+                "or watched_folder_trigger."
             )
         try:
             ZoneInfo(self.timezone)
@@ -871,7 +875,10 @@ class RoutineService:
                 if routine.id in self._runs:
                     continue
                 caller_str = f"{caller_name} ({number})" if caller_name else number
-                block = f"Missed call on Android device `{device_id}` from {sanitize_text(caller_str)} at {event_at.isoformat()}."
+                block = (
+                    f"Missed call on Android device `{device_id}` from "
+                    f"{sanitize_text(caller_str)} at {event_at.isoformat()}."
+                )
                 await self._launch(
                     row,
                     now,
@@ -1122,7 +1129,7 @@ class RoutineService:
             if row["consecutive_errors"] == 3:
                 routine = _snapshot(row)
                 await self._warn(routine.id, routine.name)
-        # Single Host Node polls SQLite on a 15-second tick; no per-Routine timers or distributed leases.
+        # Single Host Node polls SQLite every 15s; no per-Routine timers or distributed leases.
         while True:
             try:
                 await self.tick()
