@@ -229,7 +229,7 @@ def test_browser_agent_task_uses_browser_role_while_foreground_turn_stays_on_cha
         assert put_resp.status_code == 200
 
         with client.websocket_connect(
-            "/ws/agent", headers={"Origin": "http://localhost:3000"}
+            "/ws/agent", headers={"Origin": "https://app.purrcy.ai"}
         ) as ws:
             ws.send_json({"type": "auth.hello", "token": token})
             _ = ws.receive_json()
@@ -429,7 +429,7 @@ def test_screenshot_direct_attachment_1_step_pruning_and_authenticated_serving(
         )
 
         with client.websocket_connect(
-            "/ws/agent", headers={"Origin": "http://localhost:3000"}
+            "/ws/agent", headers={"Origin": "https://app.purrcy.ai"}
         ) as ws:
             ws.send_json({"type": "auth.hello", "token": token})
             _ = ws.receive_json()
@@ -574,7 +574,7 @@ def test_screenshot_dedicated_vision_role_and_vision_unavailable_fallback(tmp_pa
             },
         )
         with client.websocket_connect(
-            "/ws/agent", headers={"Origin": "http://localhost:3000"}
+            "/ws/agent", headers={"Origin": "https://app.purrcy.ai"}
         ) as ws:
             ws.send_json({"type": "auth.hello", "token": token})
             _ = ws.receive_json()
@@ -621,7 +621,7 @@ def test_screenshot_dedicated_vision_role_and_vision_unavailable_fallback(tmp_pa
             json={"roles": {"chat": "ollama/llama3-text-only-unknown"}},
         )
         with client.websocket_connect(
-            "/ws/agent", headers={"Origin": "http://localhost:3000"}
+            "/ws/agent", headers={"Origin": "https://app.purrcy.ai"}
         ) as ws:
             ws.send_json({"type": "auth.hello", "token": token})
             _ = ws.receive_json()
@@ -682,7 +682,7 @@ def test_screenshot_fullpage_opt_in_and_turn_trace_service_prunes_screenshots(
             "/api/settings/model", headers=headers, json={"roles": {"chat": "openai/gpt-4o"}}
         )
         with client.websocket_connect(
-            "/ws/agent", headers={"Origin": "http://localhost:3000"}
+            "/ws/agent", headers={"Origin": "https://app.purrcy.ai"}
         ) as ws:
             ws.send_json({"type": "auth.hello", "token": token})
             _ = ws.receive_json()

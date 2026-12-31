@@ -125,7 +125,7 @@ def test_move_to_background_during_thinking_unlocks_composer_and_delivers_follow
         headers = {"Authorization": f"Bearer {token}"}
 
         with client.websocket_connect(
-            "/ws/agent", headers={"Origin": "http://localhost:3000"}
+            "/ws/agent", headers={"Origin": "https://app.purrcy.ai"}
         ) as ws:
             ws.send_json({"type": "auth.hello", "token": token})
             snap = ws.receive_json()
@@ -275,7 +275,7 @@ def test_move_to_background_rejected_after_first_token_delta(tmp_path: Path) -> 
         headers = {"Authorization": f"Bearer {token}"}
 
         with client.websocket_connect(
-            "/ws/agent", headers={"Origin": "http://localhost:3000"}
+            "/ws/agent", headers={"Origin": "https://app.purrcy.ai"}
         ) as ws:
             ws.send_json({"type": "auth.hello", "token": token})
             assert ws.receive_json()["type"] == "session.snapshot"
@@ -404,7 +404,7 @@ def test_move_to_background_during_tool_run_preserves_in_flight_tool_and_history
         headers = {"Authorization": f"Bearer {token}"}
 
         with client.websocket_connect(
-            "/ws/agent", headers={"Origin": "http://localhost:3000"}
+            "/ws/agent", headers={"Origin": "https://app.purrcy.ai"}
         ) as ws:
             ws.send_json({"type": "auth.hello", "token": token})
             assert ws.receive_json()["type"] == "session.snapshot"
@@ -562,7 +562,7 @@ def test_move_to_background_during_approval_gate_promotes_gate_without_expiry(
         headers = {"Authorization": f"Bearer {token}"}
 
         with client.websocket_connect(
-            "/ws/agent", headers={"Origin": "http://localhost:3000"}
+            "/ws/agent", headers={"Origin": "https://app.purrcy.ai"}
         ) as ws:
             ws.send_json({"type": "auth.hello", "token": token})
             assert ws.receive_json()["type"] == "session.snapshot"
@@ -632,7 +632,7 @@ def test_move_to_background_during_approval_gate_promotes_gate_without_expiry(
 
             # Reconnect snapshot still includes the waiting background gate with expires_at=None
             with client.websocket_connect(
-                "/ws/agent", headers={"Origin": "http://localhost:3000"}
+                "/ws/agent", headers={"Origin": "https://app.purrcy.ai"}
             ) as ws2:
                 ws2.send_json({"type": "auth.hello", "token": token})
                 snap2 = ws2.receive_json()
@@ -682,7 +682,7 @@ def test_cancelling_promoted_background_task_preserves_backgrounded_turn_status(
         headers = {"Authorization": f"Bearer {token}"}
 
         with client.websocket_connect(
-            "/ws/agent", headers={"Origin": "http://localhost:3000"}
+            "/ws/agent", headers={"Origin": "https://app.purrcy.ai"}
         ) as ws:
             ws.send_json({"type": "auth.hello", "token": token})
             assert ws.receive_json()["type"] == "session.snapshot"
@@ -835,7 +835,7 @@ def test_move_to_background_drains_queued_reactive_followup_immediately(
         token = _pair_device(client, app, "Desktop")
 
         with client.websocket_connect(
-            "/ws/agent", headers={"Origin": "http://localhost:3000"}
+            "/ws/agent", headers={"Origin": "https://app.purrcy.ai"}
         ) as ws:
             ws.send_json({"type": "auth.hello", "token": token})
             assert ws.receive_json()["type"] == "session.snapshot"
@@ -1009,7 +1009,7 @@ def test_followup_prompt_marks_promoted_reply_and_lists_still_running_tasks(
         token = _pair_device(client, app, "Desktop")
 
         with client.websocket_connect(
-            "/ws/agent", headers={"Origin": "http://localhost:3000"}
+            "/ws/agent", headers={"Origin": "https://app.purrcy.ai"}
         ) as ws:
             ws.send_json({"type": "auth.hello", "token": token})
             assert ws.receive_json()["type"] == "session.snapshot"
@@ -1140,7 +1140,7 @@ def test_move_to_background_rejected_after_turn_spawned_background_task(
         token = _pair_device(client, app, "Desktop")
 
         with client.websocket_connect(
-            "/ws/agent", headers={"Origin": "http://localhost:3000"}
+            "/ws/agent", headers={"Origin": "https://app.purrcy.ai"}
         ) as ws:
             ws.send_json({"type": "auth.hello", "token": token})
             assert ws.receive_json()["type"] == "session.snapshot"
@@ -1235,7 +1235,7 @@ def test_spawn_only_turn_ends_immediately_with_fixed_confirmation(tmp_path: Path
         token = _pair_device(client, app, "Desktop")
 
         with client.websocket_connect(
-            "/ws/agent", headers={"Origin": "http://localhost:3000"}
+            "/ws/agent", headers={"Origin": "https://app.purrcy.ai"}
         ) as ws:
             ws.send_json({"type": "auth.hello", "token": token})
             assert ws.receive_json()["type"] == "session.snapshot"
