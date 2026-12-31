@@ -20,6 +20,22 @@ Your **Host Node** runs directly on your own Linux workstation and owns your **T
 Purrcy’s documentation is structured around four complementary sections:
 
 1. **Quick Starts** — Shortest path from install to working **Host Node** and **Paired Device** (always first in navigation).
-2. **Learn** — Deep conceptual walkthroughs in learning-graph order covering every canonical Purrcy concept.
-3. **Guides** — Focused task recipes (Tailscale Serve/Funnel, headless Linux/VPS vault setup, LLM providers & Ollama, browser automation, self-hosting the Web/PWA, **Routines** & **Reminders**, **Skills** & **MCP Servers**, upgrades & troubleshooting).
+2. **[Learn](/docs/learn/architecture-and-pairing)** — Eight conceptual walkthroughs in strict learning-graph order covering every canonical Purrcy concept:
+   - [1. Architecture & Pairing](/docs/learn/architecture-and-pairing)
+   - [2. Timeline & Interface](/docs/learn/timeline-and-interface)
+   - [3. Tools & Safety](/docs/learn/tools-and-safety)
+   - [4. Memory](/docs/learn/memory)
+   - [5. Web & Browser](/docs/learn/web-and-browser)
+   - [6. Background Work & Automation](/docs/learn/background-work-and-automation)
+   - [7. Mini-Apps & Extensions](/docs/learn/mini-apps-and-extensions)
+   - [8. Notifications & Android Context](/docs/learn/notifications-and-android-context)
+3. **[Guides](/docs/guides/remote-phone-pairing)** — Focused task recipes:
+   - [1. Pair your phone over Tailscale Serve, Funnel, or a reverse proxy](/docs/guides/remote-phone-pairing)
+   - [2. Run Purrcy on a headless Linux server or VPS](/docs/guides/headless-vps-vault)
+   - [3. Configure LLM providers and local Ollama](/docs/guides/llm-providers-and-ollama)
+   - [4. Set up browser automation and Browser Handoff](/docs/guides/browser-automation-and-handoff)
+   - [5. Self-host the Web/PWA client](/docs/guides/self-hosting-web-client)
+   - [6. Automate with Routines and Reminders](/docs/guides/routines-and-reminders)
+   - [7. Install Skills and MCP Servers](/docs/guides/skills-and-mcp-servers)
+   - [8. Upgrade, back up, and troubleshoot your Host Node](/docs/guides/upgrading-backing-up-and-troubleshooting)
 4. **Reference** — Exact CLI subcommands, `config.toml` keys, `PURRCY_*` environment variables, and **Settings Drawer** options.
