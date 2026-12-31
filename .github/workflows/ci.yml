@@ -193,6 +193,12 @@ jobs:
           cache: pnpm
           cache-dependency-path: website/pnpm-lock.yaml
 
+      - name: Set up uv (CLI/config introspection for Reference checks)
+        uses: astral-sh/setup-uv@v5
+
+      - name: Set up Python
+        run: uv python install 3.12
+
       - name: Install website dependencies
         run: pnpm --dir website install --frozen-lockfile
 
@@ -205,6 +211,6 @@ jobs:
       - name: Generate static site
         run: pnpm --dir website generate
 
-      - name: Verify internal links, anchors, assets, and URL manifest
+      - name: Verify links, anchors, URL manifest, Reference coverage, cross-links, and examples
         run: pnpm --dir website verify
 

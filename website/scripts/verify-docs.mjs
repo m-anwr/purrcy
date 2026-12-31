@@ -8,13 +8,19 @@
  *    failing if any published URL or anchor disappears without a redirect/alias
  *    or if new pages/anchors have not been recorded in the manifest.
  *
+ * 3. Reference coverage, cross-links and examples (see `check-reference.mjs`), checked
+ *    against the real CLI/config surface from `introspect_surface.py` (needs `uv`),
+ *    or a pre-dumped JSON via `--surface <file>`.
+ *
  * Designed as a modular entrypoint so additional `/perfect-docs` checks
  * (coverage, cross-links, examples) can be composed cleanly.
  */
 
 import fs from 'node:fs'
 import path from 'node:path'
+import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { verifyReference } from './check-reference.mjs'
 
 const SPECIAL_HTML_FILES = new Set(['200.html', '404.html'])
 const EXTERNAL_PROTOCOLS = /^(?:https?:|mailto:|tel:|data:|javascript:|blob:)/i
@@ -317,6 +323,21 @@ export function verifyDocsSite({ publicDir, manifestPath }) {
   }
 }
 
+export function loadSurface(websiteDir, argv) {
+  const flag = argv.indexOf('--surface')
+  if (flag >= 0) return JSON.parse(fs.readFileSync(argv[flag + 1], 'utf8'))
+  const run = spawnSync(
+    'uv',
+    ['run', '--project', '../backend', 'python', 'scripts/introspect_surface.py'],
+    { cwd: websiteDir, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
+  )
+  if (run.status !== 0) {
+    console.error(run.stderr || run.error)
+    throw new Error('Could not introspect the Purrcy CLI/config surface (is `uv` installed?)')
+  }
+  return JSON.parse(run.stdout)
+}
+
 function runCli() {
   const args = new Set(process.argv.slice(2))
   const scriptDir = path.dirname(fileURLToPath(import.meta.url))
@@ -338,6 +359,11 @@ function runCli() {
   }
 
   const result = verifyDocsSite({ publicDir, manifestPath })
+  const surface = loadSurface(websiteDir, process.argv)
+  result.errors.push(
+    ...verifyReference({ surface, contentDir: path.join(websiteDir, 'content', 'docs') }).errors,
+  )
+  result.ok = result.errors.length === 0
   if (!result.ok) {
     console.error(`[verify-docs] Verification failed with ${result.errors.length} error(s):`)
     for (const err of result.errors) {
@@ -347,7 +373,7 @@ function runCli() {
   }
 
   console.log(
-    `[verify-docs] OK: verified ${result.pageCount} generated page(s), all internal links/anchors/assets, and url-manifest.json.`,
+    `[verify-docs] OK: verified ${result.pageCount} generated page(s), all internal links/anchors/assets, url-manifest.json, and Reference coverage/cross-links/examples.`,
   )
 }
 
