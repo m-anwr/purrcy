@@ -16,7 +16,7 @@
     "codegen": "openapi-ts"
   },
   "dependencies": {
-    "@comark/vue": "^0.10.1",
+    "@comark/vue": "^0.11.0",
     "@nuxt/ui": "^4.0.0",
     "@vite-pwa/nuxt": "^1.0.0",
     "nuxt": "^4.0.0",
