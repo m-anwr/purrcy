@@ -155,6 +155,7 @@ describe('NativeBridge', () => {
       bridge.refreshTokens(),
       bridge.pair('https://host.example', 'ABCD-EFGH', 'Phone'),
       bridge.disconnect(),
+      bridge.getDeviceName(),
       bridge.scanQrCode(),
       bridge.openBatterySettings(),
       bridge.requestNotificationPermission(),
@@ -176,6 +177,7 @@ describe('NativeBridge', () => {
       'refreshTokens',
       'pair',
       'disconnect',
+      'getDeviceName',
       'scanQrCode',
       'openBatterySettings',
       'requestNotificationPermission',
@@ -191,8 +193,8 @@ describe('NativeBridge', () => {
       code: 'ABCD-EFGH',
       deviceName: 'Phone',
     })
-    expect(sent[10]!.params).toEqual({ packages: ['com.whatsapp'] })
-    expect(sent[12]!.params).toEqual({ toolName: 'android_set_alarm', enabled: false })
+    expect(sent[11]!.params).toEqual({ packages: ['com.whatsapp'] })
+    expect(sent[13]!.params).toEqual({ toolName: 'android_set_alarm', enabled: false })
     bridge.dispose()
   })
 })

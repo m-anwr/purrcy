@@ -17,9 +17,17 @@ const scanningQr = ref(false)
 const hostUrl = ref(activeHostUrl.value)
 const code = ref('')
 const deviceName = ref(suggestDeviceName())
+const deviceNameEdited = ref(false)
+const existingPairedHost = ref<string | null>(null)
+const confirmReplace = ref(false)
 const submitting = ref(false)
 const errorHint = ref<string | null>(null)
 const fromDeepLink = ref(false)
+
+function onDeviceNameUpdate(value: string | number) {
+  deviceNameEdited.value = true
+  deviceName.value = String(value)
+}
 
 const androidAppDeepLink = computed(() =>
   buildAndroidPairingDeepLink(hostUrl.value, code.value),
@@ -41,6 +49,29 @@ onMounted(() => {
   if (fragment.code) {
     code.value = fragment.code
     fromDeepLink.value = true
+  }
+
+  if (androidNative.value) {
+    const bridge = getNativeBridge()
+    if (bridge) {
+      void bridge.getDeviceName().then((nativeName) => {
+        const trimmed = typeof nativeName === 'string' ? nativeName.trim() : ''
+        if (trimmed && !deviceNameEdited.value) {
+          deviceName.value = trimmed
+        }
+      }).catch(() => {
+        // Fall back cleanly to suggestDeviceName()
+      })
+
+      void bridge.getAuthState().then((state) => {
+        const pairedHost = state?.paired ? state.hostUrl?.trim() : ''
+        if (pairedHost) {
+          existingPairedHost.value = pairedHost
+        }
+      }).catch(() => {
+        // Ignore bridge read failures on mount
+      })
+    }
   }
 })
 
@@ -78,6 +109,11 @@ async function scanQrCode() {
 async function submitPair() {
   if (!hostUrl.value.trim() || !code.value.trim() || !deviceName.value.trim()) {
     errorHint.value = 'Enter your Host Node URL, Pairing Code, and a device name.'
+    return
+  }
+
+  if (existingPairedHost.value && !confirmReplace.value) {
+    errorHint.value = `Already paired to ${existingPairedHost.value}. Confirm replacing your existing pairing before continuing.`
     return
   }
 
@@ -158,6 +194,24 @@ async function submitPair() {
           Scan QR
         </UButton>
 
+        <div
+          v-if="existingPairedHost"
+          class="space-y-3"
+        >
+          <UAlert
+            color="warning"
+            variant="subtle"
+            title="Already paired"
+            :description="`Already paired to ${existingPairedHost} — replace existing pairing?`"
+            data-testid="pair-replace-warning"
+          />
+          <UCheckbox
+            v-model="confirmReplace"
+            label="Yes, replace my existing pairing"
+            data-testid="pair-confirm-replace"
+          />
+        </div>
+
         <UFormField
           label="Host Node URL"
           name="hostUrl"
@@ -188,9 +242,10 @@ async function submitPair() {
           name="deviceName"
         >
           <UInput
-            v-model="deviceName"
+            :model-value="deviceName"
             placeholder="Browser on Linux"
             class="w-full"
+            @update:model-value="onDeviceNameUpdate"
           />
         </UFormField>
 

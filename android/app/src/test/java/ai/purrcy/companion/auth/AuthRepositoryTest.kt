@@ -342,4 +342,25 @@ class AuthRepositoryTest {
     fun `getValidAccessToken returns null when unpaired`() = runTest {
         assertNull(repository.getValidAccessToken())
     }
+
+    @Test
+    fun `pair rejects public cleartext http, non-http schemes, embedded userinfo, and malformed hosts`() = runTest {
+        val invalidHosts = listOf(
+            "http://example.com",
+            "http://8.8.8.8:8787",
+            "ftp://192.168.1.10:8787",
+            "javascript:alert(1)",
+            "https://user:pass@purrcy.example.com",
+            "https://",
+            "not-a-url",
+        )
+        for (badHost in invalidHosts) {
+            val outcome = repository.pair(badHost, "ABCD-1234", "Pixel 9")
+            assertTrue("Expected failure for $badHost, got $outcome", outcome is PairOutcome.Failure)
+            val failure = outcome as PairOutcome.Failure
+            assertEquals("Expected HTTP 400 for $badHost", 400, failure.status)
+        }
+        assertEquals(0, server.requestCount)
+        assertFalse(repository.getAuthState().paired)
+    }
 }

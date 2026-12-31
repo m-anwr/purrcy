@@ -232,6 +232,10 @@ export class NativeBridge {
   }
 
   // Pairing & navigation
+  getDeviceName(): Promise<string> {
+    return this.call<string>('getDeviceName')
+  }
+
   scanQrCode(): Promise<NativeQrScanResult> {
     return this.call<NativeQrScanResult>('scanQrCode', undefined, INTERACTIVE_TIMEOUT_MS)
   }

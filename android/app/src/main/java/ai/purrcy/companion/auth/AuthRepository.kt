@@ -1,5 +1,7 @@
 package ai.purrcy.companion.auth
 
+import ai.purrcy.companion.pairing.HostUrlPolicy
+import ai.purrcy.companion.pairing.HostUrlValidation
 import ai.purrcy.companion.wire.PairRequest
 import android.util.Log
 import ai.purrcy.companion.wire.PurrcyJson
@@ -101,13 +103,19 @@ class AuthRepository(
     }
 
     suspend fun pair(hostUrl: String, code: String, deviceName: String): PairOutcome {
-        val normalizedHost = normalizeHostUrl(hostUrl)
         val trimmedCode = code.trim()
         val trimmedName = deviceName.trim()
-        if (normalizedHost.isEmpty() || trimmedCode.isEmpty() || trimmedName.isEmpty()) {
+        if (hostUrl.isBlank() || trimmedCode.isEmpty() || trimmedName.isEmpty()) {
             return PairOutcome.Failure(
                 status = 400,
                 error = "Host Node URL, Pairing Code, and device name are required.",
+            )
+        }
+        val normalizedHost = when (val validation = HostUrlPolicy.validate(hostUrl)) {
+            is HostUrlValidation.Valid -> validation.normalizedUrl
+            is HostUrlValidation.Invalid -> return PairOutcome.Failure(
+                status = 400,
+                error = validation.reason,
             )
         }
 
