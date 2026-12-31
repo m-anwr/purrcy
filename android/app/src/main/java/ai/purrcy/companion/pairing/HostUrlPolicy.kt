@@ -1,8 +1,12 @@
 package ai.purrcy.companion.pairing
 
+import android.util.Log
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.Response
+import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.net.URI
 
@@ -105,6 +109,26 @@ object HostUrlPolicy {
             return true
         }
         return isCleartextAllowed(host)
+    }
+
+    /**
+     * Returns a `403 Forbidden` [WebResourceResponse] if [request] violates the cleartext HTTP
+     * policy, or `null` if the request is allowed to proceed.
+     */
+    fun interceptIfBlocked(request: WebResourceRequest, tag: String): WebResourceResponse? {
+        val url = request.url
+        if (isWebViewRequestAllowed(url.scheme, url.host)) {
+            return null
+        }
+        Log.w(tag, "Blocked public cleartext WebView request: $url")
+        return WebResourceResponse(
+            "text/plain",
+            "utf-8",
+            403,
+            "Forbidden",
+            emptyMap(),
+            ByteArrayInputStream(ByteArray(0)),
+        )
     }
 
     private fun parseIpv4Octets(host: String): IntArray? {

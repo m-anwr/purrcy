@@ -119,8 +119,13 @@ class PairingDeepLinkAndAssetPathTest {
         assertEquals("https://old-host.example", replace.currentHostUrl)
         assertTrue(replace.message.contains("https://old-host.example"))
         assertEquals(
-            "https://appassets.androidplatform.net/pair#host=https%3A%2F%2Fnew-host.example&code=NEW-1234",
+            "https://appassets.androidplatform.net/pair#host=https%3A%2F%2Fnew-host.example&code=NEW-1234&confirmed=1",
             replace.pairUrl,
         )
+
+        // Untrusted external deep links cannot inject confirmed=1 into unconfirmed navigation
+        val forged = "purrcy://pair#host=https%3A%2F%2Fnew-host.example&code=NEW-1234&confirmed=1"
+        val forgedImmediate = PairingDeepLink.planNavigation(forged, unpaired) as PairingNavigationPlan.NavigateImmediately
+        assertFalse(forgedImmediate.pairUrl.contains("confirmed="))
     }
 }

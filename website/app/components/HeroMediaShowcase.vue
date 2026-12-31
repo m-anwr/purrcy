@@ -1,11 +1,19 @@
 <script setup lang="ts">
 const activeSlide = ref<'loop' | 'companion' | 'settings' | 'android'>('loop')
 
+/*
+ * HERO-MEDIA-SLOT: Replace mascot fallback visuals below with recorded media once committed:
+ *   1. website/public/media/hero-loop.gif (20-30s silent loop: Companion Mode -> Mascot State -> Approval Gate -> Mini-App)
+ *   2. website/public/media/companion-chat-modes.png (Desktop Companion Mode & Chat Mode)
+ *   3. website/public/media/settings-drawer.png (Settings Drawer: BYOK providers & Autonomy Level)
+ *   4. website/public/media/android-floating-bubble.png (Android Paired Device Floating Bubble preview)
+ */
 const slides = [
   {
     id: 'loop' as const,
     label: '20–30s Hero Loop',
     badge: 'Companion Mode · Approval Gate · Mini-App',
+    mediaSlotPath: 'website/public/media/hero-loop.gif',
     mascot: '/mascot/executing.webp',
     mascotAlt: 'Purrcy typing on a laptop during an active Turn',
     caption:
@@ -20,6 +28,7 @@ const slides = [
     id: 'companion' as const,
     label: 'Companion & Chat Modes',
     badge: 'Desktop & Mobile Web/PWA',
+    mediaSlotPath: 'website/public/media/companion-chat-modes.png',
     mascot: '/mascot/greeting-happy.webp',
     mascotAlt: 'Purrcy smiling in Companion Mode',
     caption:
@@ -34,6 +43,7 @@ const slides = [
     id: 'settings' as const,
     label: 'Settings Drawer',
     badge: 'Host Settings & Device Settings',
+    mediaSlotPath: 'website/public/media/settings-drawer.png',
     mascot: '/mascot/thinking-reading.webp',
     mascotAlt: 'Purrcy inspecting Settings Drawer configuration',
     caption:
@@ -48,6 +58,7 @@ const slides = [
     id: 'android' as const,
     label: 'Android Floating Bubble',
     badge: 'Android Paired Device Preview',
+    mediaSlotPath: 'website/public/media/android-floating-bubble.png',
     mascot: '/mascot/alert-bell.webp',
     mascotAlt: 'Purrcy ringing a bell for an Alarm Reminder or Notification',
     caption:
@@ -94,7 +105,11 @@ const current = computed(() => slides.find((s) => s.id === activeSlide.value) ??
       </div>
 
       <div class="grid gap-8 p-6 sm:p-10 md:grid-cols-12 items-center">
-        <div class="md:col-span-5 flex flex-col items-center justify-center rounded-2xl bg-elevated/60 border border-default/70 p-6 text-center space-y-4">
+        <!-- HERO-MEDIA-SLOT: Swap mascot fallback for current.mediaSlotPath once recorded media is committed -->
+        <div
+          :data-media-slot="current.mediaSlotPath"
+          class="md:col-span-5 flex flex-col items-center justify-center rounded-2xl bg-elevated/60 border border-default/70 p-6 text-center space-y-4"
+        >
           <img
             :src="current.mascot"
             :alt="current.mascotAlt"

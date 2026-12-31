@@ -195,6 +195,9 @@ jobs:
 
       - name: Set up uv (CLI/config introspection for Reference checks)
         uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: "backend/uv.lock"
 
       - name: Set up Python
         run: uv python install 3.12

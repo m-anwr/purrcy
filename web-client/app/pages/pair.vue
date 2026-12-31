@@ -51,6 +51,10 @@ onMounted(() => {
     fromDeepLink.value = true
   }
 
+  if (androidNative.value && (fragment.replaceConfirmed || route.query.confirmed === '1')) {
+    confirmReplace.value = true
+  }
+
   if (androidNative.value) {
     const bridge = getNativeBridge()
     if (bridge) {

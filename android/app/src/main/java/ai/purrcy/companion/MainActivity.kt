@@ -59,7 +59,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayInputStream
 import java.io.File
 
 class MainActivity : AppCompatActivity(), NativeBridgeHost {
@@ -349,17 +348,7 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
                 view: WebView,
                 request: WebResourceRequest,
             ): WebResourceResponse? {
-                if (!HostUrlPolicy.isWebViewRequestAllowed(request.url.scheme, request.url.host)) {
-                    Log.w(TAG, "Blocked public cleartext WebView request: ${request.url}")
-                    return WebResourceResponse(
-                        "text/plain",
-                        "utf-8",
-                        403,
-                        "Forbidden",
-                        emptyMap(),
-                        ByteArrayInputStream(ByteArray(0)),
-                    )
-                }
+                HostUrlPolicy.interceptIfBlocked(request, TAG)?.let { return it }
                 val resp = assetLoader.shouldInterceptRequest(request.url)
                 if (request.url.host == APP_ASSETS_DOMAIN && resp == null) {
                     Log.w(TAG, "Asset MISS: ${request.url}")

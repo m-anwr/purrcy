@@ -65,6 +65,25 @@ describe('parseAndStripPairingFragment', () => {
     expect(replaceState).not.toHaveBeenCalled()
   })
 
+  it('extracts confirmed=1 flag from fragment and strips it with the hash', () => {
+    const replaceState = vi.fn()
+    const parsed = parseAndStripPairingFragment(
+      {
+        pathname: '/pair',
+        search: '',
+        hash: '#host=https%3A%2F%2Fnode.example.com&code=AB12-CD34&confirmed=1',
+      },
+      { replaceState },
+    )
+
+    expect(parsed).toEqual({
+      hostUrl: 'https://node.example.com',
+      code: 'AB12-CD34',
+      replaceConfirmed: true,
+    })
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/pair')
+  })
+
   it('returns actionable error hints for 401, 410, and 429', () => {
     expect(getPairingErrorHint(401)).toContain('Invalid Pairing Code')
     expect(getPairingErrorHint(410)).toContain('expired')

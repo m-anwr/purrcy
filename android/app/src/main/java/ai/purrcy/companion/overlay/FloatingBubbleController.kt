@@ -64,7 +64,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.io.ByteArrayInputStream
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -698,17 +697,7 @@ class FloatingBubbleController(
                 view: WebView,
                 request: WebResourceRequest,
             ): WebResourceResponse? {
-                if (!HostUrlPolicy.isWebViewRequestAllowed(request.url.scheme, request.url.host)) {
-                    Log.w(TAG, "Blocked public cleartext overlay WebView request: ${request.url}")
-                    return WebResourceResponse(
-                        "text/plain",
-                        "utf-8",
-                        403,
-                        "Forbidden",
-                        emptyMap(),
-                        ByteArrayInputStream(ByteArray(0)),
-                    )
-                }
+                HostUrlPolicy.interceptIfBlocked(request, TAG)?.let { return it }
                 return assetLoader.shouldInterceptRequest(request.url)
             }
 

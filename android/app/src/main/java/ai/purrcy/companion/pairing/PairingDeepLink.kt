@@ -65,13 +65,19 @@ object PairingDeepLink {
             (path == "/pair" || path.startsWith("/pair/"))
     }
 
-    fun buildWebViewPairUrl(parsed: ParsedPairingLink): String {
+    fun buildWebViewPairUrl(
+        parsed: ParsedPairingLink,
+        replaceConfirmed: Boolean = false,
+    ): String {
         val parts = buildList {
             if (!parsed.hostUrl.isNullOrBlank()) {
                 add("host=${encodeComponent(parsed.hostUrl)}")
             }
             if (!parsed.code.isNullOrBlank()) {
                 add("code=${encodeComponent(parsed.code)}")
+            }
+            if (replaceConfirmed) {
+                add("confirmed=1")
             }
         }
         return if (parts.isEmpty()) {
@@ -86,16 +92,18 @@ object PairingDeepLink {
      * the user to confirm replacing an existing pairing.
      */
     fun planNavigation(rawUri: String, authState: PublicAuthState): PairingNavigationPlan {
-        val pairUrl = buildWebViewPairUrl(parse(rawUri))
+        val parsed = parse(rawUri)
         val existingHost = authState.hostUrl?.trim()?.takeIf { it.isNotEmpty() }
         return if (authState.paired && existingHost != null) {
             PairingNavigationPlan.ConfirmReplacePairing(
                 currentHostUrl = existingHost,
-                pairUrl = pairUrl,
+                pairUrl = buildWebViewPairUrl(parsed, replaceConfirmed = true),
                 message = "Already paired to $existingHost — replace existing pairing?",
             )
         } else {
-            PairingNavigationPlan.NavigateImmediately(pairUrl = pairUrl)
+            PairingNavigationPlan.NavigateImmediately(
+                pairUrl = buildWebViewPairUrl(parsed, replaceConfirmed = false),
+            )
         }
     }
 

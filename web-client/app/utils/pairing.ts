@@ -11,6 +11,7 @@ export interface HistoryLike {
 export interface ParsedPairingFragment {
   hostUrl: string | null
   code: string | null
+  replaceConfirmed?: boolean
 }
 
 /**
@@ -29,11 +30,12 @@ export function parseAndStripPairingFragment(
   const params = new URLSearchParams(rawHash.startsWith('#') ? rawHash.slice(1) : rawHash)
   const hostUrl = params.get('host')?.trim() || null
   const code = params.get('code')?.trim() || null
+  const replaceConfirmed = params.get('confirmed') === '1'
 
   const cleanUrl = `${locationLike.pathname}${locationLike.search}`
   historyLike.replaceState(null, '', cleanUrl)
 
-  return { hostUrl, code }
+  return replaceConfirmed ? { hostUrl, code, replaceConfirmed: true } : { hostUrl, code }
 }
 
 /**

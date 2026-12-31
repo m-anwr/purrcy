@@ -1,16 +1,5 @@
 <script setup lang="ts">
-import type { ContentNavigationItem } from '@nuxt/content'
-
-const navigation = inject<Ref<ContentNavigationItem[] | null>>('navigation', ref(null))
-
-const sidebarNavigation = computed<ContentNavigationItem[]>(() => {
-  const root = navigation.value
-  if (!root?.length) return []
-  if (root.length === 1 && root[0]?.path === '/docs' && root[0].children?.length) {
-    return root[0].children
-  }
-  return root
-})
+const sidebarNavigation = useDocsNavigation()
 </script>
 
 <template>

@@ -203,4 +203,43 @@ describe('pair.vue', () => {
     )
     expect(navigateToMock).toHaveBeenCalledWith('/')
   })
+
+  it('pre-satisfies replace confirmation when Android native dialog already confirmed via confirmed=1', async () => {
+    window.history.replaceState(
+      null,
+      '',
+      '/pair#host=https%3A%2F%2Fnew-host.example&code=NEW-5678&confirmed=1',
+    )
+
+    const { port } = createFakeNativePort({
+      getDeviceName: () => 'Pixel 9',
+      getAuthState: () => ({
+        paired: true,
+        hostUrl: 'https://old-host.example',
+        deviceId: 'dev_old',
+        deviceName: 'Pixel 9',
+        accessToken: 'tok_old',
+        expiresAt: Date.now() + 60_000,
+      }),
+    })
+    window.purrcyNative = port
+
+    const wrapper = mount(PairPage, { global: { stubs: STUBS } })
+    await flushPromises()
+
+    const checkbox = wrapper.find('[data-testid="pair-confirm-replace"] input[type="checkbox"]').element as HTMLInputElement
+    expect(checkbox.checked).toBe(true)
+
+    // Submitting succeeds immediately without requiring a second confirmation click
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(pairMock).toHaveBeenCalledWith(
+      'https://new-host.example',
+      'NEW-5678',
+      'Pixel 9',
+      'android',
+    )
+    expect(navigateToMock).toHaveBeenCalledWith('/')
+  })
 })

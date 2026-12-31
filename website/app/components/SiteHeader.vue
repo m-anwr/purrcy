@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import type { ContentNavigationItem } from '@nuxt/content'
 import type { NavigationMenuItem } from '@nuxt/ui'
 
 const route = useRoute()
-const navigation = inject<Ref<ContentNavigationItem[] | null>>('navigation', ref(null))
+const docsNav = useDocsNavigation()
 
 const items = computed<NavigationMenuItem[]>(() => [
   {
@@ -22,15 +21,6 @@ const items = computed<NavigationMenuItem[]>(() => [
     target: '_blank',
   },
 ])
-
-const docsNav = computed(() => {
-  const root = navigation.value
-  if (!root?.length) return []
-  if (root.length === 1 && root[0]?.path === '/docs' && root[0].children?.length) {
-    return root[0].children
-  }
-  return root
-})
 </script>
 
 <template>

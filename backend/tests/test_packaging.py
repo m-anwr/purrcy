@@ -132,13 +132,21 @@ def test_wheel_bundles_builtin_skills(
 def test_sdist_includes_readme_and_pyproject(
     built_distributions: tuple[Path, Path],
 ) -> None:
-    sdist_path, _ = built_distributions
+    sdist_path, wheel_path = built_distributions
 
     with tarfile.open(sdist_path, "r:gz") as tf:
         names = set(tf.getnames())
 
     assert any(n.endswith("/pyproject.toml") for n in names)
     assert any(n.endswith("/README.md") for n in names)
+    assert any(n.endswith("/LICENSE") for n in names)
+    assert any(n.endswith("/NOTICE") for n in names)
+
+    with zipfile.ZipFile(wheel_path) as zf:
+        wheel_names = set(zf.namelist())
+
+    assert any(n.endswith(".dist-info/licenses/LICENSE") for n in wheel_names)
+    assert any(n.endswith(".dist-info/licenses/NOTICE") for n in wheel_names)
 
 
 def test_default_secret_store_is_keyring_and_no_env_example() -> None:

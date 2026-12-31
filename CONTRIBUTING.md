@@ -11,11 +11,12 @@ Thank you for your interest in contributing to Purrcy! Whether you are fixing a 
 
 ## Development Setup
 
-Purrcy is a monorepo with three main components:
+Purrcy is a monorepo with four main components:
 
 - `backend/` — The Python Linux **Host Node** (`uv`, Python 3.12+)
 - `web-client/` — The Nuxt 4 Web/PWA **Paired Device** (`pnpm`, Node.js 22+)
 - `android/` — The Android **Paired Device** preview (Kotlin / Gradle)
+- `website/` — The Nuxt 4 landing and documentation site (`purrcy.ai`, `pnpm`, Node.js 22+)
 
 ### Host Node (`backend/`)
 
@@ -58,6 +59,16 @@ Run JVM unit tests and a debug build from `android/` (requires JDK 17+ and Andro
 
 ```bash
 ./gradlew testDebugUnitTest assembleDebug
+```
+
+### Landing & Documentation Site (`website/`)
+
+```bash
+pnpm --dir website install --frozen-lockfile
+pnpm --dir website test
+pnpm --dir website typecheck
+pnpm --dir website generate
+pnpm --dir website verify
 ```
 
 ## AI-Assisted Pull Requests
