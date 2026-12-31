@@ -34,7 +34,7 @@ from test_browser_screenshots_and_vision import (
     _RoleRecordingLLMRouter,  # pyright: ignore[reportPrivateUsage]
 )
 
-ORIGIN = {"Origin": "http://localhost:3000"}
+ORIGIN = {"Origin": "https://app.purrcy.ai"}
 
 
 def _png(size: tuple[int, int] = (64, 32)) -> bytes:

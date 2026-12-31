@@ -301,7 +301,7 @@ class TestMigrationAndStartupReconciliation:
         with TestClient(app1) as client1:
             token1 = _pair_device(client1, app1, "Desktop")
             with client1.websocket_connect(
-                "/ws/agent", headers={"Origin": "http://localhost:3000"}
+                "/ws/agent", headers={"Origin": "https://app.purrcy.ai"}
             ) as ws1:
                 ws1.send_json({"type": "auth.hello", "token": token1})
                 assert ws1.receive_json()["type"] == "session.snapshot"
@@ -405,7 +405,7 @@ class TestMigrationAndStartupReconciliation:
         with TestClient(app2) as client2:
             token2 = _pair_device(client2, app2, "Desktop")
             with client2.websocket_connect(
-                "/ws/agent", headers={"Origin": "http://localhost:3000"}
+                "/ws/agent", headers={"Origin": "https://app.purrcy.ai"}
             ) as ws2:
                 ws2.send_json({"type": "auth.hello", "token": token2})
                 assert ws2.receive_json()["type"] == "session.snapshot"
@@ -504,7 +504,7 @@ class TestShellTaskSpawnAndGuardrails:
             token2 = _pair_device(client, app, "Phone")
 
             with client.websocket_connect(
-                "/ws/agent", headers={"origin": "http://localhost:3000"}
+                "/ws/agent", headers={"origin": "https://app.purrcy.ai"}
             ) as ws1:
                 ws1.send_json({"type": "auth.hello", "token": token1})
                 snap = ws1.receive_json()
@@ -543,7 +543,7 @@ class TestShellTaskSpawnAndGuardrails:
 
                 # Reconnecting/second Paired Device sees active_background_tasks in session.snapshot
                 with client.websocket_connect(
-                    "/ws/agent", headers={"origin": "http://localhost:3000"}
+                    "/ws/agent", headers={"origin": "https://app.purrcy.ai"}
                 ) as ws2:
                     ws2.send_json({"type": "auth.hello", "token": token2})
                     snap2 = ws2.receive_json()
@@ -632,7 +632,7 @@ class TestShellTaskSpawnAndGuardrails:
         with TestClient(app) as client:
             token = _pair_device(client, app, "Desktop")
             with client.websocket_connect(
-                "/ws/agent", headers={"origin": "http://localhost:3000"}
+                "/ws/agent", headers={"origin": "https://app.purrcy.ai"}
             ) as ws:
                 ws.send_json({"type": "auth.hello", "token": token})
                 ws.receive_json()
@@ -702,7 +702,7 @@ class TestShellTaskSpawnAndGuardrails:
         with TestClient(app) as client:
             token = _pair_device(client, app, "Desktop")
             with client.websocket_connect(
-                "/ws/agent", headers={"origin": "http://localhost:3000"}
+                "/ws/agent", headers={"origin": "https://app.purrcy.ai"}
             ) as ws:
                 ws.send_json({"type": "auth.hello", "token": token})
                 ws.receive_json()
@@ -813,7 +813,7 @@ class TestReactiveFollowupTurns:
         with TestClient(app) as client:
             token = _pair_device(client, app, "Desktop")
             with client.websocket_connect(
-                "/ws/agent", headers={"origin": "http://localhost:3000"}
+                "/ws/agent", headers={"origin": "https://app.purrcy.ai"}
             ) as ws:
                 ws.send_json({"type": "auth.hello", "token": token})
                 ws.receive_json()
@@ -950,7 +950,7 @@ class TestReactiveFollowupTurns:
         with TestClient(app) as client:
             token = _pair_device(client, app, "Desktop")
             with client.websocket_connect(
-                "/ws/agent", headers={"origin": "http://localhost:3000"}
+                "/ws/agent", headers={"origin": "https://app.purrcy.ai"}
             ) as ws:
                 ws.send_json({"type": "auth.hello", "token": token})
                 ws.receive_json()
@@ -1060,7 +1060,7 @@ class TestReactiveFollowupTurns:
 
             token = _pair_device(client, app, "Desktop")
             with client.websocket_connect(
-                "/ws/agent", headers={"origin": "http://localhost:3000"}
+                "/ws/agent", headers={"origin": "https://app.purrcy.ai"}
             ) as ws:
                 ws.send_json({"type": "auth.hello", "token": token})
                 ws.receive_json()
