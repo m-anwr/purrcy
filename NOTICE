@@ -1,0 +1,20 @@
+Purrcy (https://purrcy.ai) — created by Mohamed Anwer (https://anwr.dev)
+Copyright 2026 Mohamed Anwer (https://anwr.dev)
+
+This product includes software developed by Mohamed Anwer for Purrcy
+(https://purrcy.ai), licensed under the Apache License, Version 2.0.
+
+Brand & Mascot Notice (All Rights Reserved)
+-------------------------------------------
+The source code in this repository is licensed under the Apache License,
+Version 2.0 (see LICENSE). However, as set out in Section 6 of the Apache
+License, Version 2.0, the license does not grant permission to use the
+"Purrcy" name, trademarks, service marks, logos, or feline mascot artwork
+(including the assets under web-client/public/mascot/,
+web-client/public/icons/, and any derivative mascot or app icon assets).
+
+All rights in the "Purrcy" name, brand identity, and mascot artwork are
+reserved by Mohamed Anwer. If you distribute a fork or derivative product,
+you must rename it and replace the Purrcy mascot and icon artwork, except
+as required for reasonable and customary attribution describing the origin
+of the Work and reproducing this NOTICE file.

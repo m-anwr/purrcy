@@ -9,6 +9,65 @@ permissions:
   contents: read
 
 jobs:
+  publish-pypi:
+    name: Publish Host Node to PyPI
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/purrcy
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "backend/uv.lock"
+
+      - name: Build Host Node sdist and wheel
+        run: uv build --directory backend
+
+      - name: Verify release tag matches wheel version and bundled assets
+        env:
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: |
+          uv run --directory backend --no-project python - <<'PY'
+          import os
+          import zipfile
+          from email.parser import Parser
+          from pathlib import Path
+
+          tag_version = os.environ["GITHUB_REF_NAME"].lstrip("v")
+          wheels = sorted(Path("dist").glob("purrcy-*.whl"))
+          assert len(wheels) == 1, f"Expected 1 wheel, found {wheels}"
+
+          with zipfile.ZipFile(wheels[0]) as zf:
+              names = set(zf.namelist())
+              meta_name = next(n for n in names if n.endswith(".dist-info/METADATA"))
+              meta = Parser().parsestr(zf.read(meta_name).decode("utf-8"))
+              assert meta["Version"] == tag_version, (
+                  f"Tag version {tag_version!r} != wheel version {meta['Version']!r}"
+              )
+              assert any(
+                  n.startswith("purrcy/migrations/") and n.endswith(".sql")
+                  for n in names
+              ), "No SQL migrations bundled in wheel"
+              assert "purrcy/bundled_skills/find-skills/SKILL.md" in names, (
+                  "Built-in find-skills Skill missing from wheel"
+              )
+
+          print(f"Verified {wheels[0].name} matches tag v{tag_version}")
+          PY
+
+      - name: Publish to PyPI via Trusted Publishing (OIDC)
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: backend/dist
+
   android-release:
     name: Android Signed Release APK
     runs-on: ubuntu-latest
