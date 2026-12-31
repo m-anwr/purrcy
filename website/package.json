@@ -1,0 +1,31 @@
+{
+  "name": "purrcy-website",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.21.0",
+  "scripts": {
+    "dev": "nuxt dev",
+    "build": "nuxt build",
+    "generate": "nuxt generate",
+    "preview": "nuxt preview",
+    "postinstall": "nuxt prepare",
+    "typecheck": "nuxt typecheck",
+    "test": "node --test scripts/verify-docs.test.mjs",
+    "verify": "node scripts/verify-docs.mjs",
+    "verify:update-manifest": "node scripts/verify-docs.mjs --write-manifest"
+  },
+  "dependencies": {
+    "@nuxt/content": "^3.5.1",
+    "@nuxt/ui": "^4.0.0",
+    "nuxt": "^4.0.0",
+    "tailwindcss": "^4.0.0",
+    "zod": "^3.24.0"
+  },
+  "devDependencies": {
+    "@iconify-json/lucide": "^1.2.0",
+    "@iconify-json/simple-icons": "^1.2.0",
+    "typescript": "^5.8.0",
+    "vue": "^3.5.47",
+    "vue-tsc": "^2.2.8"
+  }
+}

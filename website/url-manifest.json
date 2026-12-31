@@ -1,0 +1,43 @@
+{
+  "pages": {
+    "/": [
+      "hero",
+      "see-purrcy-in-action",
+      "bring-your-own-models",
+      "what-makes-purrcy-different",
+      "start-in-under-five-minutes"
+    ],
+    "/docs": [
+      "start-with-a-quick-start",
+      "how-the-docs-are-organized"
+    ],
+    "/docs/quick-start/android": [
+      "_1-download-and-verify-the-signed-apk",
+      "_2-pair-your-phone",
+      "recommended-tailscale-serve-qr-scan",
+      "quick-test-fallback-home-wi-fi-lan-http",
+      "_3-android-13-restricted-settings",
+      "_4-permissions-explained",
+      "core-pairing",
+      "notifications-alarm-reminders",
+      "floating-bubble",
+      "device-tools",
+      "context-signals-saved-places",
+      "captured-notifications",
+      "_5-staying-updated",
+      "_6-build-from-source"
+    ],
+    "/docs/quick-start/linux": [
+      "_1-install-purrcy",
+      "_2-start-your-host-node",
+      "_3-pair-with-apppurrcyai",
+      "_4-connect-a-model-and-send-your-first-message",
+      "pair-your-phone-remote-https-access",
+      "recommended-default-tailscale-serve",
+      "alternatives-tailscale-funnel-or-reverse-proxy",
+      "next-steps"
+    ]
+  },
+  "redirects": {},
+  "anchorAliases": {}
+}

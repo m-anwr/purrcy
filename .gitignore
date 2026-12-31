@@ -30,7 +30,9 @@ node_modules/
 .nuxt/
 .nuxtrc
 .output/
+.data/
 web-client/dist
+website/dist
 coverage/
 *.tsbuildinfo
 npm-debug.log*
