@@ -687,16 +687,14 @@ class TestDeviceToolRegistrationAndPolicy:
                 {"notification_id": replyable.id, "reply_text": "Yes"},
             ) is None
 
-            # Prepare preview resolves Host-verified app_label, package_name, title, and reply_text
+            # Policy evaluation resolves Host-verified app_label, package_name, title, and reply
             reply_args = {"notification_id": replyable.id, "reply_text": "Yes, see you at 7!"}
-            await runner.prepare_approval_preview("android_reply_notification", reply_args)
-            needs_gate, _ = runner.gate_decision(
+            decision = await runner.policy.evaluate(
                 "android_reply_notification", reply_args, browser_context=untainted
             )
-            assert needs_gate is True
-            preview = runner.build_approval_request(
-                "android_reply_notification", reply_args, browser_context=untainted
-            )
+            assert decision.outcome == "gate"
+            assert decision.preview is not None
+            preview = decision.preview
             assert "WhatsApp" in preview.action_summary
             assert "Alice" in preview.action_summary
             assert "com.whatsapp" in preview.detail

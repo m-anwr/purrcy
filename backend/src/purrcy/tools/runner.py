@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
@@ -136,7 +135,6 @@ class LocalToolRunner:
             self._skill_manager = None
         self._mcp_config = mcp_config or McpConfig()
         self._mcp_servers = mcp_servers
-        self._legacy_prepared: tuple[str, str, PreparedArtifact] | None = None
         self._scratch_dir = (scratch_dir or resolve_scratch_dir(env)).expanduser().resolve()
         self._captured_notifications: CapturedNotificationStore | None = (
             captured_notifications or CapturedNotificationStore(db)
@@ -496,24 +494,6 @@ class LocalToolRunner:
     def check_pre_approval_block(self, tool_name: str, args: dict[str, Any]) -> str | None:
         return self._policy.check_pre_approval_block(tool_name, args)
 
-    @staticmethod
-    def _legacy_prepare_key(tool_name: str, args: dict[str, Any]) -> str:
-        return json.dumps({"tool": tool_name, "args": args}, sort_keys=True, default=str)
-
-    def _matching_legacy_prepared(
-        self, tool_name: str, args: dict[str, Any]
-    ) -> PreparedArtifact | None:
-        if self._legacy_prepared is None:
-            return None
-        cached_tool, cached_key, artifact = self._legacy_prepared
-        if cached_tool == tool_name and cached_key == self._legacy_prepare_key(tool_name, args):
-            return artifact
-        return None
-
-    async def prepare_approval_preview(self, tool_name: str, args: dict[str, Any]) -> None:
-        artifact = await self._policy.prepare(tool_name, args)
-        self._legacy_prepared = (tool_name, self._legacy_prepare_key(tool_name, args), artifact)
-
     def needs_approval(
         self,
         tool_name: str,
@@ -522,9 +502,8 @@ class LocalToolRunner:
         browser_context: BrowserExecutionContext | None = None,
         prepared: PreparedArtifact | None = None,
     ) -> bool:
-        effective_prepared = prepared or self._matching_legacy_prepared(tool_name, args)
         return self._policy.needs_approval(
-            tool_name, args, browser_context=browser_context, prepared=effective_prepared
+            tool_name, args, browser_context=browser_context, prepared=prepared
         )
 
     def gate_decision(
@@ -535,9 +514,8 @@ class LocalToolRunner:
         browser_context: BrowserExecutionContext | None = None,
         prepared: PreparedArtifact | None = None,
     ) -> tuple[bool, str]:
-        effective_prepared = prepared or self._matching_legacy_prepared(tool_name, args)
         return self._policy.gate_decision(
-            tool_name, args, browser_context=browser_context, prepared=effective_prepared
+            tool_name, args, browser_context=browser_context, prepared=prepared
         )
 
     def standing_grant_for(
@@ -571,9 +549,8 @@ class LocalToolRunner:
         browser_context: BrowserExecutionContext | None = None,
         prepared: PreparedArtifact | None = None,
     ) -> BrowserApprovalPreview:
-        effective_prepared = prepared or self._matching_legacy_prepared(tool_name, args)
         return self._policy.build_approval_request(
-            tool_name, args, browser_context=browser_context, prepared=effective_prepared
+            tool_name, args, browser_context=browser_context, prepared=prepared
         )
 
     def redact_args_for_trace(self, tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -604,9 +581,6 @@ class LocalToolRunner:
         prepared: PreparedArtifact | None = None,
     ) -> ToolExecutionResult:
         started = time.monotonic()
-        effective_prepared = prepared or self._matching_legacy_prepared(tool_name, args)
-        if prepared is None and effective_prepared is not None:
-            self._legacy_prepared = None
         ctx = ToolCallContext(
             started=started,
             lease_owner=lease_owner,
@@ -618,7 +592,7 @@ class LocalToolRunner:
             progress_callback=progress_callback,
             is_foreground=is_foreground,
             quarantined_reader=quarantined_reader,
-            prepared=effective_prepared,
+            prepared=prepared,
         )
         return await self._registry.execute(tool_name, args, ctx)
 

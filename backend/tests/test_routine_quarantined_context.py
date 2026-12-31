@@ -587,7 +587,8 @@ async def test_reader_failure_fails_closed_without_raw_body_across_web_notif_and
                 cached=False,
             )
 
-        app.state.tool_runner._web_access.fetch = _fake_fetch
+        assert app.state.tool_runner.web_access is not None
+        app.state.tool_runner.web_access.fetch = _fake_fetch
 
     await _run_single_tool_failure(
         LLMToolCall(
@@ -876,7 +877,8 @@ async def test_web_fetch_through_quarantined_reader_preserves_url_metadata_and_f
                 cached=False,
             )
 
-        app.state.tool_runner._web_access.fetch = _fake_fetch
+        assert app.state.tool_runner.web_access is not None
+        app.state.tool_runner.web_access.fetch = _fake_fetch
         routine = await app.state.routines.create(
             RoutineDefinition(
                 name="Web status check",

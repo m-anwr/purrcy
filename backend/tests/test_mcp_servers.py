@@ -376,16 +376,16 @@ async def test_management_tools_foreground_only_and_prepare_gate(tmp_path: Path)
         assert json.loads(result.llm_output)["status"] == "policy_denied"
     # Successful prepare opens the gate with a rich card.
     args = {"server": "io.example/demo-server"}
-    await runner.prepare_approval_preview("mcp_install", args)
-    assert runner.needs_approval("mcp_install", args) is True
-    preview = runner.build_approval_request("mcp_install", args)
-    assert "Update MCP server demo-server" in preview.action_summary
-    assert "DEMO_API_KEY" in preview.detail
+    decision = await runner.policy.evaluate("mcp_install", args)
+    assert decision.outcome == "gate"
+    assert decision.preview is not None
+    assert "Update MCP server demo-server" in decision.preview.action_summary
+    assert "DEMO_API_KEY" in decision.preview.detail
     # Failed prepare skips the gate and surfaces the structured error.
     bad = {"server": "io.example/missing"}
-    await runner.prepare_approval_preview("mcp_install", bad)
-    assert runner.needs_approval("mcp_install", bad) is False
-    result = await runner.execute("mcp_install", bad)
+    bad_decision = await runner.policy.evaluate("mcp_install", bad)
+    assert bad_decision.outcome == "allow"
+    result = await runner.execute("mcp_install", bad, prepared=bad_decision.prepared)
     assert json.loads(result.llm_output)["status"] == "not_found"
     await db.close()
 

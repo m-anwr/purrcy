@@ -34,7 +34,21 @@ from purrcy.tools.schemas import (
 )
 
 _SMS_VERIFIED_METADATA_KEYS: frozenset[str] = frozenset(
-    {"id", "thread_id", "address", "sender", "date_ms", "date", "type", "read"}
+    {
+        "id",
+        "message_id",
+        "thread_id",
+        "address",
+        "sender",
+        "contact_name",
+        "date",
+        "date_ms",
+        "timestamp",
+        "received_at",
+        "type",
+        "read",
+        "direction",
+    }
 )
 
 

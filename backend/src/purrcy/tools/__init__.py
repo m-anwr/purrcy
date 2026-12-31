@@ -18,6 +18,8 @@ from purrcy.tools.workstation import WORKSTATION_TOOL_NAMES, WorkstationTools
 
 __all__ = [
     "WORKSTATION_TOOL_NAMES",
+    "BrowserApprovalPreview",
+    "BrowserExecutionContext",
     "BrowserTools",
     "DeviceToolsAdapter",
     "ExtensionTools",

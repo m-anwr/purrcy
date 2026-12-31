@@ -6,7 +6,7 @@ import asyncio
 import json
 import time
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager, suppress
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from typing import Annotated, Any, cast
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, status
@@ -69,15 +69,8 @@ from purrcy.contracts import (
     MemoryEntryItem,
     MemoryListResponse,
     MemoryUpdateRequest,
-    MiniAppCreateRequest,
-    MiniAppDeleteResponse,
-    MiniAppListResponse,
-    MiniAppRecord,
-    MiniAppStateUpdateRequest,
-    MiniAppUpdateRequest,
     ModelSettingsResponse,
     ModelSettingsUpdateRequest,
-    Notification,
     PairRequest,
     ProviderCreateRequest,
     ProviderInfo,
@@ -86,23 +79,8 @@ from purrcy.contracts import (
     ProviderModelsResponse,
     ProviderVerifyRequest,
     ProviderVerifyResponse,
-    PushSettingsResponse,
-    PushSettingsUpdateRequest,
-    PushSubscriptionRequest,
-    PushSubscriptionResponse,
-    PushVapidKeyResponse,
     RefreshRequest,
-    ReminderCompleteRequest,
-    ReminderCreateRequest,
-    ReminderDeleteResponse,
-    ReminderListResponse,
-    ReminderRecord,
-    ReminderSnoozeRequest,
-    ReminderUpdateRequest,
     RollingSummaryResponse,
-    SavedPlaceCreateRequest,
-    SavedPlaceRecord,
-    SavedPlaceUpdateRequest,
     SettingsUpdatedEvent,
     SkillDisabledRequest,
     SkillExtensionItem,
@@ -132,19 +110,17 @@ from purrcy.mcp_client import (
 )
 from purrcy.mcp_servers import McpServerService
 from purrcy.memory import RollingSummaryService
-from purrcy.mini_apps import MiniAppNotFoundError, MiniAppService, MiniAppValidationError
+from purrcy.mini_apps import MiniAppService
 from purrcy.paths import HostPaths, resolve_paths
 from purrcy.providers import ProviderSettingsService
-from purrcy.push import PushEndpointError, PushService, PushSubscriptionMissingError
+from purrcy.push import PushService
 from purrcy.quarantined_reader import QuarantinedReader
-from purrcy.reminders import ReminderNotFoundError, ReminderService, ReminderValidationError
-from purrcy.routes import device_events_router
-from purrcy.routines import RoutineBusyError, RoutineEnabledRequest, RoutineService, RoutineSnapshot
+from purrcy.reminders import ReminderService
+from purrcy.routes import automation_router, device_events_router, push_router
+from purrcy.routines import RoutineService
 from purrcy.runtime import DeviceEventIngress, HostNodeRuntime
 from purrcy.saved_places import (
-    SavedPlaceNotFoundError,
     SavedPlaceService,
-    SavedPlaceValidationError,
 )
 from purrcy.secrets import SecretStoreError
 from purrcy.shell_policy import SAFE_COMMANDS
@@ -572,8 +548,13 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             )
             app.state.runtime = HostNodeRuntime(
                 auth=auth,
+                config=config,
+                ws_manager=ws_manager,
                 captured_notifications=captured_notifications,
                 tool_runner=tool_runner,
+                saved_places=saved_places,
+                push=push_service,
+                mini_apps=mini_apps,
                 reminders=reminders,
                 routines=routines,
                 trace_logger=trace_logger,
@@ -592,53 +573,45 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             await turns.notify_background_completion()
             yield
         finally:
-            if getattr(app.state, "watched_folders", None) is not None:
-                await app.state.watched_folders.stop()
-            if reminders is not None:
-                await reminders.shutdown()
-            if routines is not None:
-                await routines.shutdown()
-            if warmup_task is not None and not warmup_task.done():
-                warmup_task.cancel()
-                with suppress(asyncio.CancelledError):
-                    await warmup_task
-            if retention_task is not None and not retention_task.done():
-                retention_task.cancel()
-                with suppress(asyncio.CancelledError):
-                    await retention_task
-            try:
-                if turns is not None:
-                    await turns.shutdown()
-                if background_tasks is not None:
-                    await background_tasks.shutdown()
-                if approvals is not None:
-                    approvals.shutdown()
-                if push_service is not None:
-                    push_service.shutdown()
-                if mcp_client is not None:
-                    await mcp_client.shutdown()
-            finally:
-                if tier2_extractor is not None:
-                    await tier2_extractor.shutdown(drain_timeout=5.0)
+            async with AsyncExitStack() as stack:
+                stack.callback(lock.release)
+                if trace_logger is not None:
+                    stack.callback(trace_logger.close)
+                stack.push_async_callback(db.close)
+                if tier2_store is not None:
+                    stack.push_async_callback(tier2_store.close)
+                if admin_server is not None:
+                    stack.push_async_callback(admin_server.stop)
+                stack.push_async_callback(ws_manager.close_all)
                 if rolling_summary is not None:
-                    await rolling_summary.shutdown()
-                try:
-                    await ws_manager.close_all()
-                finally:
-                    try:
-                        if admin_server is not None:
-                            await admin_server.stop()
-                    finally:
-                        try:
-                            if tier2_store is not None:
-                                await tier2_store.close()
-                        finally:
-                            try:
-                                await db.close()
-                            finally:
-                                if trace_logger is not None:
-                                    trace_logger.close()
-                                lock.release()
+                    stack.push_async_callback(rolling_summary.shutdown)
+                if tier2_extractor is not None:
+                    stack.push_async_callback(tier2_extractor.shutdown, drain_timeout=5.0)
+                if mcp_client is not None:
+                    stack.push_async_callback(mcp_client.shutdown)
+                if push_service is not None:
+                    stack.callback(push_service.shutdown)
+                if approvals is not None:
+                    stack.callback(approvals.shutdown)
+                if background_tasks is not None:
+                    stack.push_async_callback(background_tasks.shutdown)
+                if turns is not None:
+                    stack.push_async_callback(turns.shutdown)
+
+                async def _cancel_task(task: asyncio.Task[None] | None) -> None:
+                    if task is not None and not task.done():
+                        task.cancel()
+                        with suppress(asyncio.CancelledError):
+                            await task
+
+                stack.push_async_callback(_cancel_task, retention_task)
+                stack.push_async_callback(_cancel_task, warmup_task)
+                if routines is not None:
+                    stack.push_async_callback(routines.shutdown)
+                if reminders is not None:
+                    stack.push_async_callback(reminders.shutdown)
+                if getattr(app.state, "watched_folders", None) is not None:
+                    stack.push_async_callback(app.state.watched_folders.stop)
 
     app = FastAPI(
         title="Purrcy Host Node API",
@@ -789,91 +762,8 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
         return DeviceRevokeResponse(device_id=device_id, revoked=True)
 
     app.include_router(device_events_router)
-
-    @app.get(
-        "/api/saved-places",
-        response_model=list[SavedPlaceRecord],
-        operation_id="listSavedPlaces",
-        tags=["settings"],
-    )
-    async def list_saved_places(
-        request: Request,
-        _device_id: Annotated[str, Depends(require_paired_device)],
-    ) -> list[SavedPlaceRecord]:
-        svc: SavedPlaceService = request.app.state.saved_places
-        return await svc.list_places()
-
-    @app.post(
-        "/api/saved-places",
-        response_model=SavedPlaceRecord,
-        status_code=status.HTTP_201_CREATED,
-        operation_id="createSavedPlace",
-        tags=["settings"],
-    )
-    async def create_saved_place(
-        body: SavedPlaceCreateRequest,
-        request: Request,
-        _device_id: Annotated[str, Depends(require_paired_device)],
-    ) -> SavedPlaceRecord:
-        svc: SavedPlaceService = request.app.state.saved_places
-        try:
-            return await svc.create_place(
-                name=body.name,
-                latitude=body.latitude,
-                longitude=body.longitude,
-                radius_meters=body.radius_meters,
-            )
-        except SavedPlaceValidationError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=str(exc),
-            ) from exc
-
-    @app.patch(
-        "/api/saved-places/{place_id}",
-        response_model=SavedPlaceRecord,
-        operation_id="updateSavedPlace",
-        tags=["settings"],
-    )
-    async def update_saved_place(
-        place_id: str,
-        body: SavedPlaceUpdateRequest,
-        request: Request,
-        _device_id: Annotated[str, Depends(require_paired_device)],
-    ) -> SavedPlaceRecord:
-        svc: SavedPlaceService = request.app.state.saved_places
-        try:
-            return await svc.update_place(
-                place_id,
-                name=body.name,
-                latitude=body.latitude,
-                longitude=body.longitude,
-                radius_meters=body.radius_meters,
-            )
-        except SavedPlaceNotFoundError as exc:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-        except SavedPlaceValidationError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=str(exc),
-            ) from exc
-
-    @app.delete(
-        "/api/saved-places/{place_id}",
-        status_code=status.HTTP_204_NO_CONTENT,
-        operation_id="deleteSavedPlace",
-        tags=["settings"],
-    )
-    async def delete_saved_place(
-        place_id: str,
-        request: Request,
-        _device_id: Annotated[str, Depends(require_paired_device)],
-    ) -> None:
-        svc: SavedPlaceService = request.app.state.saved_places
-        try:
-            await svc.delete_place(place_id)
-        except SavedPlaceNotFoundError as exc:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    app.include_router(automation_router)
+    app.include_router(push_router)
 
     @app.get(
         "/api/timeline",
@@ -894,450 +784,6 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             before_seq=before_seq,
             limit=limit,
         )
-
-    @app.get(
-        "/api/push/vapid-key",
-        response_model=PushVapidKeyResponse,
-        operation_id="getPushVapidKey",
-        tags=["push"],
-    )
-    async def get_push_vapid_key(
-        request: Request,
-        _device_id: Annotated[str, Depends(require_paired_device)],
-    ) -> PushVapidKeyResponse:
-        push: PushService = request.app.state.push
-        if not request.app.state.config.push.enabled:
-            raise HTTPException(
-                status.HTTP_404_NOT_FOUND, "Web Push is disabled on this Host Node."
-            )
-        return await push.ensure_vapid_keys()
-
-    @app.put(
-        "/api/push/subscription",
-        response_model=PushSubscriptionResponse,
-        operation_id="registerPushSubscription",
-        tags=["push"],
-    )
-    async def register_push_subscription(
-        body: PushSubscriptionRequest,
-        request: Request,
-        device_id: Annotated[str, Depends(require_paired_device)],
-    ) -> PushSubscriptionResponse:
-        push: PushService = request.app.state.push
-        try:
-            await push.upsert_subscription(
-                device_id=device_id,
-                endpoint=body.endpoint,
-                p256dh=body.p256dh,
-                auth=body.auth,
-                user_agent=body.user_agent,
-            )
-        except PushEndpointError as exc:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
-        return PushSubscriptionResponse(device_id=device_id, registered=True)
-
-    @app.delete(
-        "/api/push/subscription",
-        response_model=PushSubscriptionResponse,
-        operation_id="deletePushSubscription",
-        tags=["push"],
-    )
-    async def delete_push_subscription(
-        request: Request,
-        device_id: Annotated[str, Depends(require_paired_device)],
-    ) -> PushSubscriptionResponse:
-        push: PushService = request.app.state.push
-        deleted = await push.delete_subscription(device_id)
-        return PushSubscriptionResponse(device_id=device_id, registered=deleted)
-
-    @app.post(
-        "/api/push/test",
-        response_model=Notification,
-        operation_id="sendTestPush",
-        tags=["push"],
-    )
-    async def send_test_push(
-        request: Request,
-        device_id: Annotated[str, Depends(require_paired_device)],
-    ) -> Notification:
-        push: PushService = request.app.state.push
-        try:
-            return await push.send_test(device_id)
-        except PushSubscriptionMissingError as exc:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
-
-    @app.get(
-        "/api/push/settings",
-        response_model=PushSettingsResponse,
-        operation_id="getPushSettings",
-        tags=["push"],
-    )
-    async def get_push_settings(
-        request: Request,
-        _device_id: Annotated[str, Depends(require_paired_device)],
-    ) -> PushSettingsResponse:
-        push: PushService = request.app.state.push
-        return await push.get_settings()
-
-    @app.put(
-        "/api/push/settings",
-        response_model=PushSettingsResponse,
-        operation_id="updatePushSettings",
-        tags=["push"],
-    )
-    async def update_push_settings(
-        body: PushSettingsUpdateRequest,
-        request: Request,
-        _device_id: Annotated[str, Depends(require_paired_device)],
-    ) -> PushSettingsResponse:
-        push: PushService = request.app.state.push
-        settings = await push.update_settings(body)
-        ws_manager: ConnectionManager = request.app.state.ws_manager
-        await ws_manager.broadcast_json(
-            SettingsUpdatedEvent(type="settings.updated", scope="push").model_dump(mode="json")
-        )
-        return settings
-
-    @app.get("/api/routines", operation_id="listRoutines", tags=["routines"])
-    async def list_routines(
-        request: Request,
-        _device_id: Annotated[str, Depends(require_paired_device)],
-    ) -> list[RoutineSnapshot]:
-        service: RoutineService = request.app.state.routines
-        return await service.list()
-
-    @app.patch("/api/routines/{routine_id}", operation_id="setRoutineEnabled", tags=["routines"])
-    async def set_routine_enabled(
-        routine_id: str,
-        body: RoutineEnabledRequest,
-        request: Request,
-        _device_id: Annotated[str, Depends(require_paired_device)],
-    ) -> RoutineSnapshot:
-        service: RoutineService = request.app.state.routines
-        try:
-            return await service.set_enabled(routine_id, body.enabled)
-        except KeyError as exc:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Routine not found.") from exc
-        except ValueError as exc:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
-
-    @app.post("/api/routines/{routine_id}/run", operation_id="runRoutine", tags=["routines"])
-    async def run_routine(
-        routine_id: str,
-        request: Request,
-        _device_id: Annotated[str, Depends(require_paired_device)],
-    ) -> RoutineSnapshot:
-        service: RoutineService = request.app.state.routines
-        try:
-            return await service.run_now(routine_id)
-        except KeyError as exc:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Routine not found.") from exc
-        except RoutineBusyError as exc:
-            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
-
-    @app.delete(
-        "/api/routines/{routine_id}",
-        operation_id="deleteRoutine",
-        status_code=status.HTTP_204_NO_CONTENT,
-        tags=["routines"],
-    )
-    async def delete_routine(
-        routine_id: str,
-        request: Request,
-        _device_id: Annotated[str, Depends(require_paired_device)],
-    ) -> None:
-        service: RoutineService = request.app.state.routines
-        try:
-            await service.delete(routine_id)
-        except KeyError as exc:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Routine not found.") from exc
-
-    @app.get(
-        "/api/reminders",
-        response_model=ReminderListResponse,
-        operation_id="listReminders",
-        tags=["reminders"],
-    )
-    async def list_reminders(
-        request: Request,
-        _device_id: Annotated[str, Depends(require_paired_device)],
-    ) -> ReminderListResponse:
-        service: ReminderService = request.app.state.reminders
-        return await service.list_all()
-
-    @app.post(
-        "/api/reminders",
-        response_model=ReminderRecord,
-        status_code=status.HTTP_201_CREATED,
-        operation_id="createReminder",
-        tags=["reminders"],
-    )
-    async def create_reminder(
-        body: ReminderCreateRequest,
-        request: Request,
-        _device_id: Annotated[str, Depends(require_paired_device)],
-    ) -> ReminderRecord:
-        service: ReminderService = request.app.state.reminders
-        try:
-            return await service.create(
-                title=body.title,
-                notes=body.notes,
-                remind_at=body.remind_at,
-                recurrence=body.recurrence,
-                priority=body.priority,
-                alert_mode=body.alert_mode,
-                escalate_every_minutes=body.escalate_every_minutes,
-                max_escalation_minutes=body.max_escalation_minutes,
-                source=body.source,
-            )
-        except ReminderValidationError as exc:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
-
-    @app.patch(
-        "/api/reminders/{reminder_id}",
-        response_model=ReminderRecord,
-        operation_id="updateReminder",
-        tags=["reminders"],
-    )
-    async def update_reminder(
-        reminder_id: str,
-        body: ReminderUpdateRequest,
-        request: Request,
-        _device_id: Annotated[str, Depends(require_paired_device)],
-    ) -> ReminderRecord:
-        service: ReminderService = request.app.state.reminders
-        try:
-            return await service.update(
-                reminder_id,
-                title=body.title,
-                notes=body.notes,
-                remind_at=body.remind_at,
-                clear_remind_at=body.clear_remind_at,
-                recurrence=body.recurrence,
-                clear_recurrence=body.clear_recurrence,
-                priority=body.priority,
-                alert_mode=body.alert_mode,
-                escalate_every_minutes=body.escalate_every_minutes,
-                max_escalation_minutes=body.max_escalation_minutes,
-            )
-        except ReminderNotFoundError as exc:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
-        except ReminderValidationError as exc:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
-
-    @app.post(
-        "/api/reminders/{reminder_id}/complete",
-        response_model=ReminderRecord,
-        operation_id="completeReminder",
-        tags=["reminders"],
-    )
-    async def complete_reminder(
-        reminder_id: str,
-        body: ReminderCompleteRequest,
-        request: Request,
-        _device_id: Annotated[str, Depends(require_paired_device)],
-    ) -> ReminderRecord:
-        service: ReminderService = request.app.state.reminders
-        try:
-            return await service.complete(reminder_id, status=body.status)
-        except ReminderNotFoundError as exc:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
-        except ReminderValidationError as exc:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
-
-    @app.post(
-        "/api/reminders/{reminder_id}/snooze",
-        response_model=ReminderRecord,
-        operation_id="snoozeReminder",
-        tags=["reminders"],
-    )
-    async def snooze_reminder(
-        reminder_id: str,
-        body: ReminderSnoozeRequest,
-        request: Request,
-        _device_id: Annotated[str, Depends(require_paired_device)],
-    ) -> ReminderRecord:
-        service: ReminderService = request.app.state.reminders
-        try:
-            return await service.snooze(reminder_id, minutes=body.minutes, until=body.until)
-        except ReminderNotFoundError as exc:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
-        except ReminderValidationError as exc:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
-
-    @app.post(
-        "/api/reminders/{reminder_id}/reopen",
-        response_model=ReminderRecord,
-        operation_id="reopenReminder",
-        tags=["reminders"],
-    )
-    async def reopen_reminder(
-        reminder_id: str,
-        request: Request,
-        _device_id: Annotated[str, Depends(require_paired_device)],
-    ) -> ReminderRecord:
-        service: ReminderService = request.app.state.reminders
-        try:
-            return await service.reopen(reminder_id)
-        except ReminderNotFoundError as exc:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
-
-    @app.delete(
-        "/api/reminders/{reminder_id}",
-        response_model=ReminderDeleteResponse,
-        operation_id="deleteReminder",
-        tags=["reminders"],
-    )
-    async def delete_reminder(
-        reminder_id: str,
-        request: Request,
-        _device_id: Annotated[str, Depends(require_paired_device)],
-    ) -> ReminderDeleteResponse:
-        service: ReminderService = request.app.state.reminders
-        try:
-            await service.delete(reminder_id)
-            return ReminderDeleteResponse(id=reminder_id, deleted=True)
-        except ReminderNotFoundError as exc:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
-
-    @app.get(
-        "/api/mini-apps",
-        response_model=MiniAppListResponse,
-        operation_id="listMiniApps",
-        tags=["mini-apps"],
-    )
-    async def list_mini_apps(
-        request: Request,
-        _device_id: Annotated[str, Depends(require_paired_device)],
-    ) -> MiniAppListResponse:
-        service: MiniAppService = request.app.state.mini_apps
-        return await service.list_all()
-
-    @app.get(
-        "/api/mini-apps/{app_id}",
-        response_model=MiniAppRecord,
-        operation_id="getMiniApp",
-        tags=["mini-apps"],
-    )
-    async def get_mini_app(
-        app_id: str,
-        request: Request,
-        _device_id: Annotated[str, Depends(require_paired_device)],
-    ) -> MiniAppRecord:
-        service: MiniAppService = request.app.state.mini_apps
-        try:
-            return await service.get(app_id)
-        except MiniAppNotFoundError as exc:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
-
-    @app.post(
-        "/api/mini-apps",
-        response_model=MiniAppRecord,
-        status_code=status.HTTP_201_CREATED,
-        operation_id="createMiniApp",
-        tags=["mini-apps"],
-    )
-    async def create_mini_app(
-        body: MiniAppCreateRequest,
-        request: Request,
-        _device_id: Annotated[str, Depends(require_paired_device)],
-    ) -> MiniAppRecord:
-        service: MiniAppService = request.app.state.mini_apps
-        try:
-            return await service.create(
-                title=body.title,
-                html=body.html,
-                description=body.description,
-                icon=body.icon,
-                state=body.state,
-                pinned=body.pinned,
-            )
-        except MiniAppValidationError as exc:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
-
-    @app.patch(
-        "/api/mini-apps/{app_id}",
-        response_model=MiniAppRecord,
-        operation_id="updateMiniApp",
-        tags=["mini-apps"],
-    )
-    async def update_mini_app(
-        app_id: str,
-        body: MiniAppUpdateRequest,
-        request: Request,
-        _device_id: Annotated[str, Depends(require_paired_device)],
-    ) -> MiniAppRecord:
-        service: MiniAppService = request.app.state.mini_apps
-        try:
-            return await service.update(
-                app_id,
-                title=body.title,
-                description=body.description,
-                icon=body.icon,
-                html=body.html,
-                pinned=body.pinned,
-            )
-        except MiniAppNotFoundError as exc:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
-        except MiniAppValidationError as exc:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
-
-    @app.put(
-        "/api/mini-apps/{app_id}/state",
-        response_model=MiniAppRecord,
-        operation_id="setMiniAppState",
-        tags=["mini-apps"],
-    )
-    async def set_mini_app_state(
-        app_id: str,
-        body: MiniAppStateUpdateRequest,
-        request: Request,
-        _device_id: Annotated[str, Depends(require_paired_device)],
-    ) -> MiniAppRecord:
-        service: MiniAppService = request.app.state.mini_apps
-        try:
-            return await service.set_state(app_id, body.state)
-        except MiniAppNotFoundError as exc:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
-        except MiniAppValidationError as exc:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
-
-    @app.post(
-        "/api/mini-apps/{app_id}/undo",
-        response_model=MiniAppRecord,
-        operation_id="undoMiniApp",
-        tags=["mini-apps"],
-    )
-    async def undo_mini_app(
-        app_id: str,
-        request: Request,
-        _device_id: Annotated[str, Depends(require_paired_device)],
-    ) -> MiniAppRecord:
-        service: MiniAppService = request.app.state.mini_apps
-        try:
-            return await service.undo(app_id)
-        except MiniAppNotFoundError as exc:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
-        except MiniAppValidationError as exc:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
-
-    @app.delete(
-        "/api/mini-apps/{app_id}",
-        response_model=MiniAppDeleteResponse,
-        operation_id="deleteMiniApp",
-        tags=["mini-apps"],
-    )
-    async def delete_mini_app(
-        app_id: str,
-        request: Request,
-        _device_id: Annotated[str, Depends(require_paired_device)],
-    ) -> MiniAppDeleteResponse:
-        service: MiniAppService = request.app.state.mini_apps
-        try:
-            await service.delete(app_id)
-            return MiniAppDeleteResponse(id=app_id, deleted=True)
-        except MiniAppNotFoundError as exc:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
 
     @app.get(
         "/api/attachments",

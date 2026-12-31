@@ -541,8 +541,8 @@ async def test_routine_allow_reminders_opt_in_and_web_taint_block(tmp_path: Path
                     ),
                 )
 
-        assert app_taint.state.tool_runner._web_access is not None
-        app_taint.state.tool_runner._web_access._provider = _FakeSearchProvider()
+        assert app_taint.state.tool_runner.web_access is not None
+        app_taint.state.tool_runner.web_access._provider = _FakeSearchProvider()
         routines_t: RoutineService = app_taint.state.routines
         created_t = await routines_t.create(
             RoutineDefinition(

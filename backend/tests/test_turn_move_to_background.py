@@ -202,7 +202,8 @@ def test_move_to_background_during_thinking_unlocks_composer_and_delivers_follow
                 lambda ev: (
                     ev.get("type") == "timeline.message"
                     and ev.get("role") == "assistant"
-                    and "Quick reply to: What is 2 + 2?" in str(ev.get("content", ""))
+                    and "Quick reply to:" in str(ev.get("content", ""))
+                    and "What is 2 + 2?" in str(ev.get("content", ""))
                 ),
             )
             assert any(ev.get("type") == "token.delta" for ev in fg_events)

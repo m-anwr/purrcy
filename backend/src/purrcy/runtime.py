@@ -18,10 +18,15 @@ from purrcy.contracts import (
 if TYPE_CHECKING:
     from purrcy.auth import AuthService
     from purrcy.captured_notifications import CapturedNotificationStore
+    from purrcy.config import HostConfig
+    from purrcy.mini_apps import MiniAppService
+    from purrcy.push import PushService
     from purrcy.reminders import ReminderService
     from purrcy.routines import RoutineService
+    from purrcy.saved_places import SavedPlaceService
     from purrcy.tools import LocalToolRunner
     from purrcy.traces import StructuredTraceLogger
+    from purrcy.ws import ConnectionManager
 
 _bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -216,10 +221,15 @@ class HostNodeRuntime:
     """Typed composition container for Host Node runtime modules."""
 
     auth: AuthService
+    config: HostConfig
+    ws_manager: ConnectionManager
     captured_notifications: CapturedNotificationStore
     tool_runner: LocalToolRunner
-    reminders: ReminderService | None
-    routines: RoutineService | None
+    saved_places: SavedPlaceService
+    push: PushService
+    mini_apps: MiniAppService
+    reminders: ReminderService
+    routines: RoutineService
     trace_logger: StructuredTraceLogger
     event_ingress: DeviceEventIngress
 

@@ -293,8 +293,8 @@ async def test_routine_dynamic_web_taint_blocks_local_and_mcp_tools(
     )
 
     async with LifespanManager(app):
-        assert app.state.tool_runner._web_access is not None
-        app.state.tool_runner._web_access._provider = _FakeSearchProvider()
+        assert app.state.tool_runner.web_access is not None
+        app.state.tool_runner.web_access._provider = _FakeSearchProvider()
         routines: RoutineService = app.state.routines
         routine = await routines.create(
             RoutineDefinition(

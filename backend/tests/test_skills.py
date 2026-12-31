@@ -448,13 +448,14 @@ async def test_install_requires_approval_and_commits_staged(
 
     monkeypatch.setattr(skills_module, "download_skill_tarball", fake_download)
     args = {"source": "acme/skills", "skill": "demo-skill"}
-    await runner.prepare_approval_preview("skill_install", args)
-    assert runner.needs_approval("skill_install", args) is True
-    preview = runner.build_approval_request("skill_install", args)
+    decision = await runner.policy.evaluate("skill_install", args)
+    assert decision.outcome == "gate"
+    assert decision.preview is not None
+    preview = decision.preview
     assert preview.action_summary == "Install skill demo-skill from acme/skills"
     assert commit in preview.detail
     assert "SKILL.md" in preview.detail
-    result = await runner.execute("skill_install", args)
+    result = await runner.execute("skill_install", args, prepared=decision.prepared)
     assert result.ok is True
     assert json.loads(result.llm_output)["status"] == "ok"
     assert (manager.skills_dir / "demo-skill" / "SKILL.md").is_file()
@@ -471,9 +472,9 @@ async def test_failed_prepare_skips_gate_and_returns_error(
 
     monkeypatch.setattr(skills_module, "download_skill_tarball", fake_download)
     args = {"source": "acme/skills", "skill": "demo-skill"}
-    await runner.prepare_approval_preview("skill_install", args)
-    assert runner.needs_approval("skill_install", args) is False
-    result = await runner.execute("skill_install", args)
+    decision = await runner.policy.evaluate("skill_install", args)
+    assert decision.outcome == "allow"
+    result = await runner.execute("skill_install", args, prepared=decision.prepared)
     assert result.ok is False
     assert json.loads(result.llm_output)["status"] == "not_found"
     assert not (manager.skills_dir / "demo-skill").exists()
