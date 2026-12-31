@@ -17,11 +17,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import uuid4
 
-from purrcy.approval_judge import judge_action
+from purrcy.approval_policy import PolicyDecision, PreparedArtifact, RoutinePolicyScope
 from purrcy.approvals import ApprovalCoordinator
-from purrcy.autonomy import add_standing_approval
 from purrcy.browser_policy import (
-    STANDARD_UI_BROWSER_TOOLS,
     BrowserApprovalPreview,
     BrowserExecutionContext,
 )
@@ -57,11 +55,15 @@ from purrcy.tier2_memory import (
     format_memory_for_prompt,
 )
 from purrcy.timestamps import format_local_timestamp, stamp_message
+from purrcy.tool_execution import (
+    ApprovalStatus,
+    ToolCallPreparation,
+    ToolRunExecutor,
+)
 from purrcy.tools import (
     ANDROID_REPLY_NOTIFICATION_TOOL_NAME,
     ANDROID_RING_ALARM_TOOL_NAME,
     BACKGROUND_SPAWN_TOOL_NAMES,
-    BROWSER_HANDOFF_TOOL_NAME,
     CAPTURED_NOTIFICATION_TOOL_NAMES,
     DB_OUTPUT_MAX_BYTES,
     DEVICE_TOOL_NAMES,
@@ -72,10 +74,8 @@ from purrcy.tools import (
     ROUTINE_EMERGENCY_RING_MAX_DURATION_SECONDS,
     LocalToolRunner,
     ToolExecutionResult,
-    build_screenshot_user_message,
     mini_app_tool_schemas,
     prune_stale_browser_screenshots,
-    prune_stale_browser_snapshots,
     tool_stage_label,
     truncate_head_tail,
 )
@@ -1534,104 +1534,87 @@ class BackgroundTaskManager:
         llm_role: str = "chat",
         tools_offered: bool = True,
     ) -> int:
-        """Execute a batch of tool calls under Agent Task rules (depth-1, background gates)."""
+        """Execute a batch of tool calls via ToolRunExecutor under Agent Task / Routine rules."""
         is_routine = self._is_routine_task(task_id)
-
-        async def reject_routine_call(
-            tc: LLMToolCall, message: str, *, args_json: str = "{}"
-        ) -> None:
-            await self._persist_agent_tool_run(
-                task_id=task_id,
-                ordinal=tool_ordinal,
-                tool_name=tc.name,
-                args_json=args_json,
-                approval_status="rejected",
-                approval_id=None,
-                approval_origin="rule",
-                exit_code=None,
-                duration_ms=0,
-                output_text=message,
-                truncated=False,
+        running_routine = self._active.get(task_id) if is_routine else None
+        routine_scope: RoutinePolicyScope | None = None
+        if is_routine:
+            routine_scope = RoutinePolicyScope(
+                allowed_commands=(
+                    running_routine.routine_allowed_commands if running_routine is not None else ()
+                ),
+                allowed_mcp_servers=(
+                    running_routine.routine_allowed_mcp_servers
+                    if running_routine is not None
+                    else ()
+                ),
+                allowed_android_capabilities=(
+                    running_routine.routine_allowed_android_capabilities
+                    if running_routine is not None
+                    else ()
+                ),
+                allow_memory_context=(
+                    running_routine.routine_allow_memory_context
+                    if running_routine is not None
+                    else False
+                ),
+                allow_reminders=(
+                    running_routine.routine_allow_reminders
+                    if running_routine is not None
+                    else False
+                ),
+                allow_alarm_reminders=(
+                    running_routine.routine_allow_alarm_reminders
+                    if running_routine is not None
+                    else False
+                ),
+                allow_notification_reply=(
+                    bool(running_routine.routine_allowed_reply_rules)
+                    if running_routine is not None
+                    else False
+                ),
+                allow_emergency_ring=(
+                    running_routine.routine_allow_emergency_ring
+                    if running_routine is not None
+                    else False
+                ),
             )
-            messages.append({"role": "tool", "tool_call_id": tc.call_id, "content": message})
 
-        for tc in tool_calls:
-            tool_ordinal += 1
-            if is_routine and (
-                not tools_offered or not self._routine_tool_offered(task_id, tc.name)
-            ):
-                await reject_routine_call(tc, "Error: This tool is not available to Routines.")
-                continue
+        intent_text = next(
+            (str(m.get("content", "")) for m in messages if m.get("role") == "user"),
+            title,
+        )
 
-            try:
-                parsed_raw: Any = json.loads(tc.arguments) if tc.arguments.strip() else {}
-            except json.JSONDecodeError as exc:
-                err_text = f"Error: Invalid JSON arguments for {tc.name}: {exc}"
-                if is_routine:
-                    await reject_routine_call(tc, err_text)
-                    continue
-                await self._persist_agent_tool_run(
-                    task_id=task_id,
-                    ordinal=tool_ordinal,
-                    tool_name=tc.name,
-                    args_json=tc.arguments,
-                    approval_status="auto",
-                    approval_id=None,
-                    exit_code=None,
-                    duration_ms=0,
-                    output_text=err_text,
-                    truncated=False,
-                )
-                messages.append(
-                    {
-                        "role": "tool",
-                        "tool_call_id": tc.call_id,
-                        "content": err_text,
-                    }
-                )
-                continue
+        class _AgentTaskToolSink:
+            def __init__(self, mgr: BackgroundTaskManager) -> None:
+                self._mgr = mgr
 
-            parsed_args: dict[str, Any] = (
-                cast(dict[str, Any], parsed_raw) if isinstance(parsed_raw, dict) else {}
-            )
-            redacted_args = self._tool_runner.redact_args_for_trace(tc.name, parsed_args)
-            canonical_args_json = json.dumps(redacted_args, sort_keys=True)
+            def redact_args(self, tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
+                return self._mgr._tool_runner.redact_args_for_trace(tool_name, args)
 
-            # Depth-1 enforcement: Agent Tasks may never spawn nested Background Tasks
-            if tc.name in BACKGROUND_SPAWN_TOOL_NAMES:
-                denied_msg = "Error: Nested background task spawning is not allowed (max depth 1)."
-                await self._persist_agent_tool_run(
-                    task_id=task_id,
-                    ordinal=tool_ordinal,
-                    tool_name=tc.name,
-                    args_json=canonical_args_json,
-                    approval_status="auto",
-                    approval_id=None,
-                    exit_code=None,
-                    duration_ms=0,
-                    output_text=denied_msg,
-                    truncated=False,
-                )
-                messages.append(
-                    {
-                        "role": "tool",
-                        "tool_call_id": tc.call_id,
-                        "content": denied_msg,
-                    }
-                )
-                continue
+            def active_browser_url(self) -> str | None:
+                return self._mgr._tool_runner.active_browser_url
 
-            if tc.name == BROWSER_HANDOFF_TOOL_NAME:
+            async def on_browser_handoff(
+                self,
+                tc: LLMToolCall,
+                parsed_args: dict[str, Any],
+                canonical_args_json: str,
+                ordinal: int,
+                remaining_tool_calls: Sequence[LLMToolCall],
+            ) -> Literal["handled", "stop"]:
                 handoff_started = time.monotonic()
-                reason, raw_url, redacted_url, prep_err = self._tool_runner.prepare_browser_handoff(
-                    parsed_args,
-                    lease_owner=f"task:{task_id}",
-                    started=handoff_started,
+                reason, raw_url, redacted_url, prep_err = (
+                    self._mgr._tool_runner.prepare_browser_handoff(
+                        parsed_args,
+                        lease_owner=f"task:{task_id}",
+                        started=handoff_started,
+                    )
                 )
                 if prep_err is not None:
-                    await self._persist_agent_tool_run(
+                    await self._mgr._persist_agent_tool_run(
                         task_id=task_id,
-                        ordinal=tool_ordinal,
+                        ordinal=ordinal,
                         tool_name=tc.name,
                         args_json=canonical_args_json,
                         approval_status="auto",
@@ -1642,18 +1625,14 @@ class BackgroundTaskManager:
                         truncated=prep_err.truncated,
                     )
                     messages.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": tc.call_id,
-                            "content": prep_err.llm_output,
-                        }
+                        {"role": "tool", "tool_call_id": tc.call_id, "content": prep_err.llm_output}
                     )
-                    continue
-                if self._approvals is None:
+                    return "handled"
+                if self._mgr._approvals is None:
                     err_msg = "Approval coordinator is unavailable."
-                    await self._persist_agent_tool_run(
+                    await self._mgr._persist_agent_tool_run(
                         task_id=task_id,
-                        ordinal=tool_ordinal,
+                        ordinal=ordinal,
                         tool_name=tc.name,
                         args_json=canonical_args_json,
                         approval_status="rejected",
@@ -1670,9 +1649,8 @@ class BackgroundTaskManager:
                             "content": json.dumps({"status": "cancelled", "message": err_msg}),
                         }
                     )
-                    continue
-
-                await self._update_task_snapshot(
+                    return "handled"
+                await self._mgr._update_task_snapshot(
                     task_id,
                     status="awaiting_approval",
                     progress_preview=f"Browser handoff: {reason}",
@@ -1680,9 +1658,11 @@ class BackgroundTaskManager:
                 )
 
                 async def _open_bg_workstation(target_url: str | None = raw_url) -> Any:
-                    return await self._tool_runner.open_workstation_browser_for_handoff(target_url)
+                    return await self._mgr._tool_runner.open_workstation_browser_for_handoff(
+                        target_url
+                    )
 
-                approval_id, decision = await self._approvals.request_browser_handoff(
+                approval_id, decision = await self._mgr._approvals.request_browser_handoff(
                     source="background_task",
                     turn_id=None,
                     background_task_id=task_id,
@@ -1692,7 +1672,7 @@ class BackgroundTaskManager:
                     on_open_workstation=_open_bg_workstation,
                     timeout_seconds=None,
                 )
-                await self._update_task_snapshot(
+                await self._mgr._update_task_snapshot(
                     task_id,
                     status="running",
                     progress_preview="Resuming browser…",
@@ -1703,9 +1683,9 @@ class BackgroundTaskManager:
                         "rejected" if decision == "reject" else "expired"
                     )
                     cancel_msg = "User cancelled browser handoff."
-                    await self._persist_agent_tool_run(
+                    await self._mgr._persist_agent_tool_run(
                         task_id=task_id,
-                        ordinal=tool_ordinal,
+                        ordinal=ordinal,
                         tool_name=tc.name,
                         args_json=canonical_args_json,
                         approval_status=approval_status_bg,
@@ -1722,25 +1702,24 @@ class BackgroundTaskManager:
                             "content": json.dumps({"status": "cancelled", "message": cancel_msg}),
                         }
                     )
-                    continue
-
+                    return "handled"
                 was_tainted_h = browser_context.web_tainted
-                result = await self._tool_runner.resume_after_browser_handoff(
+                result = await self._mgr._tool_runner.resume_after_browser_handoff(
                     raw_url,
                     lease_owner=f"task:{task_id}",
                     started=handoff_started,
                     browser_context=browser_context,
                 )
                 if not was_tainted_h and browser_context.web_tainted:
-                    await self._mark_task_web_tainted(task_id)
+                    await self._mgr._mark_task_web_tainted(task_id)
                 browser_meta_json = (
                     result.browser_meta.model_dump_json()
                     if result.browser_meta is not None
                     else None
                 )
-                await self._persist_agent_tool_run(
+                await self._mgr._persist_agent_tool_run(
                     task_id=task_id,
-                    ordinal=tool_ordinal,
+                    ordinal=ordinal,
                     tool_name=tc.name,
                     args_json=canonical_args_json,
                     approval_status="approved",
@@ -1752,105 +1731,53 @@ class BackgroundTaskManager:
                     browser_meta_json=browser_meta_json,
                 )
                 messages.append(
-                    {
-                        "role": "tool",
-                        "tool_call_id": tc.call_id,
-                        "content": result.llm_output,
-                    }
+                    {"role": "tool", "tool_call_id": tc.call_id, "content": result.llm_output}
                 )
-                continue
+                return "handled"
 
-            pre_block = self._tool_runner.check_pre_approval_block(tc.name, parsed_args)
-            if pre_block is not None:
-                if is_routine:
-                    await reject_routine_call(
-                        tc,
-                        pre_block,
-                        args_json=canonical_args_json,
+            async def prepare_call(
+                self,
+                tc: LLMToolCall,
+                parsed_args: dict[str, Any],
+                canonical_args_json: str,
+            ) -> ToolCallPreparation:
+                if tc.name in BACKGROUND_SPAWN_TOOL_NAMES:
+                    return ToolCallPreparation(
+                        blocked_output=(
+                            "Error: Nested background task spawning is not allowed (max depth 1)."
+                        )
                     )
-                    continue
-                await self._persist_agent_tool_run(
-                    task_id=task_id,
-                    ordinal=tool_ordinal,
-                    tool_name=tc.name,
-                    args_json=canonical_args_json,
-                    approval_status="auto",
-                    approval_id=None,
-                    exit_code=None,
-                    duration_ms=0,
-                    output_text=pre_block,
-                    truncated=False,
-                )
-                messages.append(
-                    {
-                        "role": "tool",
-                        "tool_call_id": tc.call_id,
-                        "content": pre_block,
-                    }
-                )
-                continue
+                pre_block = self._mgr._tool_runner.check_pre_approval_block(tc.name, parsed_args)
+                if pre_block is not None:
+                    return ToolCallPreparation(
+                        blocked_output=pre_block,
+                        blocked_is_routine_rejection=is_routine,
+                    )
+                if not is_routine:
+                    return ToolCallPreparation()
 
-            routine_reply_target: tuple[CapturedNotificationRecord, str] | None = None
-            if is_routine:
-                running_routine = self._active.get(task_id)
-                allowed, deny_message = self._tool_runner.routine_tool_allowed(
+                assert routine_scope is not None
+                allowed, deny_message = self._mgr._tool_runner.policy.routine_tool_allowed(
                     tc.name,
                     parsed_args,
-                    allowed_commands=(
-                        running_routine.routine_allowed_commands
-                        if running_routine is not None
-                        else ()
-                    ),
-                    allowed_mcp_servers=(
-                        running_routine.routine_allowed_mcp_servers
-                        if running_routine is not None
-                        else ()
-                    ),
+                    scope=routine_scope,
                     web_tainted=browser_context.web_tainted,
-                    allowed_android_capabilities=(
-                        running_routine.routine_allowed_android_capabilities
-                        if running_routine is not None
-                        else ()
-                    ),
-                    allow_memory_context=(
-                        running_routine.routine_allow_memory_context
-                        if running_routine is not None
-                        else False
-                    ),
-                    allow_reminders=(
-                        running_routine.routine_allow_reminders
-                        if running_routine is not None
-                        else False
-                    ),
-                    allow_alarm_reminders=(
-                        running_routine.routine_allow_alarm_reminders
-                        if running_routine is not None
-                        else False
-                    ),
-                    allow_notification_reply=(
-                        bool(running_routine.routine_allowed_reply_rules)
-                        if running_routine is not None
-                        else False
-                    ),
-                    allow_emergency_ring=(
-                        running_routine.routine_allow_emergency_ring
-                        if running_routine is not None
-                        else False
-                    ),
                 )
                 if not allowed:
-                    await reject_routine_call(
-                        tc,
-                        deny_message or "Error: This tool is not available to Routines.",
-                        args_json=canonical_args_json,
+                    return ToolCallPreparation(
+                        blocked_output=(
+                            deny_message or "Error: This tool is not available to Routines."
+                        ),
+                        blocked_is_routine_rejection=True,
                     )
-                    continue
+                adjusted_args = parsed_args
+                adjusted_json = canonical_args_json
                 if (
                     running_routine is not None
                     and running_routine.routine_device_id is not None
                     and tc.name in (DEVICE_TOOL_NAMES | CAPTURED_NOTIFICATION_TOOL_NAMES)
                 ):
-                    raw_target_dev = parsed_args.get("device_id")
+                    raw_target_dev = adjusted_args.get("device_id")
                     requested_dev = (
                         raw_target_dev.strip()
                         if isinstance(raw_target_dev, str) and raw_target_dev.strip()
@@ -1860,269 +1787,207 @@ class BackgroundTaskManager:
                         requested_dev is not None
                         and requested_dev != running_routine.routine_device_id
                     ):
-                        await reject_routine_call(
-                            tc,
-                            f"Error: This Routine is pinned to Android device "
-                            f"'{running_routine.routine_device_id}' and cannot target "
-                            f"'{requested_dev}'.",
-                            args_json=canonical_args_json,
+                        return ToolCallPreparation(
+                            blocked_output=(
+                                f"Error: This Routine is pinned to Android device "
+                                f"'{running_routine.routine_device_id}' and cannot target "
+                                f"'{requested_dev}'."
+                            ),
+                            blocked_is_routine_rejection=True,
                         )
-                        continue
-                    parsed_args = {**parsed_args, "device_id": running_routine.routine_device_id}
-                    canonical_args_json = json.dumps(parsed_args, sort_keys=True)
+                    adjusted_args = {
+                        **adjusted_args,
+                        "device_id": running_routine.routine_device_id,
+                    }
+                    adjusted_json = json.dumps(adjusted_args, sort_keys=True)
                 if tc.name == ANDROID_RING_ALARM_TOOL_NAME and running_routine is not None:
-                    ring_err = await self._validate_routine_emergency_ring_call(
-                        running_routine, parsed_args
+                    ring_err = await self._mgr._validate_routine_emergency_ring_call(
+                        running_routine, adjusted_args
                     )
                     if ring_err is not None:
-                        await reject_routine_call(
-                            tc,
-                            ring_err,
-                            args_json=canonical_args_json,
+                        return ToolCallPreparation(
+                            blocked_output=ring_err,
+                            blocked_is_routine_rejection=True,
                         )
-                        continue
-                    # Enforce single-ring duration cap for unattended Routine rings (ADR-0024).
-                    raw_duration = parsed_args.get("duration_seconds")
+                    raw_duration = adjusted_args.get("duration_seconds")
                     if isinstance(raw_duration, int) and not isinstance(raw_duration, bool):
-                        parsed_args = {
-                            **parsed_args,
-                            "duration_seconds": min(
-                                raw_duration, ROUTINE_EMERGENCY_RING_MAX_DURATION_SECONDS
-                            ),
-                        }
+                        capped = min(raw_duration, ROUTINE_EMERGENCY_RING_MAX_DURATION_SECONDS)
                     else:
-                        parsed_args = {
-                            **parsed_args,
-                            "duration_seconds": ROUTINE_EMERGENCY_RING_MAX_DURATION_SECONDS,
-                        }
-                    canonical_args_json = json.dumps(parsed_args, sort_keys=True)
+                        capped = ROUTINE_EMERGENCY_RING_MAX_DURATION_SECONDS
+                    adjusted_args = {**adjusted_args, "duration_seconds": capped}
+                    adjusted_json = json.dumps(adjusted_args, sort_keys=True)
+                routine_reply_target: tuple[CapturedNotificationRecord, str] | None = None
                 if tc.name == ANDROID_REPLY_NOTIFICATION_TOOL_NAME and running_routine is not None:
-                    reply_rec, reply_text, reply_err = await self._validate_routine_reply_call(
-                        running_routine, parsed_args
+                    reply_rec, reply_text, reply_err = await self._mgr._validate_routine_reply_call(
+                        running_routine, adjusted_args
                     )
                     if reply_err is not None or reply_rec is None:
-                        await reject_routine_call(
-                            tc,
-                            reply_err or "Error: Reply is not permitted for this Routine.",
-                            args_json=canonical_args_json,
+                        return ToolCallPreparation(
+                            blocked_output=(
+                                reply_err or "Error: Reply is not permitted for this Routine."
+                            ),
+                            blocked_is_routine_rejection=True,
                         )
-                        continue
                     routine_reply_target = (reply_rec, reply_text)
-                needs_gate, auto_origin = False, "rule"
-            else:
-                await self._tool_runner.prepare_approval_preview(tc.name, parsed_args)
-                needs_gate, auto_origin = self._tool_runner.gate_decision(
-                    tc.name,
-                    parsed_args,
-                    browser_context=browser_context,
+                return ToolCallPreparation(
+                    adjusted_args=adjusted_args,
+                    adjusted_canonical_args_json=adjusted_json,
+                    skip_policy_evaluate=True,
+                    extra=routine_reply_target,
                 )
-            approval_id: str | None = None
-            approval_status: Literal["auto", "approved", "rejected", "expired"] = "auto"
-            approval_reason: str | None = None
 
-            llm_router = self._llm_router
-            if (
-                needs_gate
-                and llm_router is not None
-                and self._tool_runner.autonomy_level == "auto"
-                and not self._tool_runner.is_hard_floor(tc.name, parsed_args, browser_context)
-            ):
-                await self._update_task_snapshot(task_id, progress_preview="Checking action…")
-                intent_text = next(
-                    (str(m.get("content", "")) for m in messages if m.get("role") == "user"),
-                    title,
-                )
-                judge_allow, judge_reason = await judge_action(
-                    router=llm_router,
+            async def on_routine_rejection(
+                self,
+                tc: LLMToolCall,
+                error_message: str,
+                *,
+                tool_ordinal: int,
+                args_json: str,
+            ) -> None:
+                await self._mgr._persist_agent_tool_run(
+                    task_id=task_id,
+                    ordinal=tool_ordinal,
                     tool_name=tc.name,
-                    args=parsed_args,
-                    intent_text=intent_text,
+                    args_json=args_json,
+                    approval_status="rejected",
+                    approval_id=None,
+                    approval_origin="rule",
+                    exit_code=None,
+                    duration_ms=0,
+                    output_text=error_message,
+                    truncated=False,
                 )
-                if judge_allow:
-                    needs_gate = False
-                    auto_origin = "judge"
-                    approval_reason = judge_reason
-
-            if needs_gate:
-                if self._approvals is None:
-                    rejection_msg = "Approval coordinator is unavailable."
-                    structured = json.dumps({"status": "rejected", "message": rejection_msg})
-                    await self._persist_agent_tool_run(
-                        task_id=task_id,
-                        ordinal=tool_ordinal,
-                        tool_name=tc.name,
-                        args_json=canonical_args_json,
-                        approval_status="rejected",
-                        approval_id=None,
-                        exit_code=None,
-                        duration_ms=0,
-                        output_text=rejection_msg,
-                        truncated=False,
-                    )
-                    messages.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": tc.call_id,
-                            "content": structured,
-                        }
-                    )
-                    continue
-
-                preview = self._tool_runner.build_approval_request(
-                    tc.name, parsed_args, browser_context=browser_context
+                messages.append(
+                    {"role": "tool", "tool_call_id": tc.call_id, "content": error_message}
                 )
-                await self._update_task_snapshot(
+
+            async def on_judge_start(self) -> None:
+                await self._mgr._update_task_snapshot(
+                    task_id, progress_preview="Checking action…"
+                )
+
+            async def request_approval(
+                self,
+                tool_name: str,
+                args: dict[str, Any],
+                policy_decision: PolicyDecision,
+            ) -> tuple[str | None, str]:
+                if self._mgr._approvals is None:
+                    return None, "reject"
+                assert policy_decision.preview is not None
+                preview = policy_decision.preview
+                await self._mgr._update_task_snapshot(
                     task_id,
                     status="awaiting_approval",
-                    progress_preview=f"Waiting for approval: {tc.name}",
+                    progress_preview=f"Waiting for approval: {tool_name}",
                     persist_status=True,
                 )
-                standing_label, task_label = self._tool_runner.grant_labels(tc.name, parsed_args)
-                approval_id, decision = await self._approvals.request_approval(
+                return await self._mgr._approvals.request_approval(
                     source="background_task",
                     turn_id=None,
                     background_task_id=task_id,
                     background_task_title=title,
-                    tool_name=tc.name,
-                    args=parsed_args,
+                    tool_name=tool_name,
+                    args=args,
                     timeout_seconds=None,
                     action_summary=preview.action_summary,
                     detail=preview.detail,
                     grant_scope_label=preview.grant_scope_label,
-                    standing_grant_label=standing_label,
-                    task_grant_label=task_label,
+                    standing_grant_label=policy_decision.standing_grant_label,
+                    task_grant_label=policy_decision.task_grant_label,
                     risk_badge=preview.risk_badge,
                 )
-                if decision == "approve_standing":
-                    item = self._tool_runner.standing_grant_for(tc.name, parsed_args)
-                    if item is not None:
-                        await add_standing_approval(self._db, item)
-                        await self._tool_runner.refresh_autonomy_level()
-                    decision = "approve"
-                elif decision == "approve_task":
-                    grant_keys = self._tool_runner.turn_grant_keys(tc.name, parsed_args)
-                    if grant_keys:
-                        browser_context.local_turn_grants.update(grant_keys)
-                    decision = "approve"
-                await self._update_task_snapshot(
+
+            async def on_after_approval(
+                self,
+                tool_name: str,
+                args: dict[str, Any],
+                decision: str,
+            ) -> None:
+                if self._mgr._approvals is None:
+                    return
+                await self._mgr._update_task_snapshot(
                     task_id,
                     status="running",
                     progress_preview=tool_stage_label(
-                        tc.name,
-                        args=parsed_args,
-                        active_url=self._tool_runner.active_browser_url,
+                        tool_name,
+                        args=args,
+                        active_url=self._mgr._tool_runner.active_browser_url,
                     ),
                     persist_status=True,
                 )
-                if decision in ("reject", "expired"):
-                    approval_status = "rejected" if decision == "reject" else "expired"
-                    rejection_msg = (
-                        "User rejected this action"
-                        if decision == "reject"
-                        else "User rejected this action (approval request expired)"
-                    )
-                    structured = json.dumps({"status": approval_status, "message": rejection_msg})
-                    await self._persist_agent_tool_run(
-                        task_id=task_id,
-                        ordinal=tool_ordinal,
-                        tool_name=tc.name,
-                        args_json=canonical_args_json,
-                        approval_status=approval_status,
-                        approval_id=approval_id,
-                        exit_code=None,
-                        duration_ms=0,
-                        output_text=rejection_msg,
-                        truncated=False,
-                    )
-                    messages.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": tc.call_id,
-                            "content": structured,
-                        }
-                    )
-                    continue
-                approval_status = "approved"
-                if tc.name == "browser_navigate" or (
-                    tc.name == "browser_tabs"
-                    and str(parsed_args.get("action", "")).strip().lower() in ("create", "new")
-                ):
-                    raw_nav_url = parsed_args.get("url")
-                    if isinstance(raw_nav_url, str) and raw_nav_url.strip():
-                        browser_context.grant_navigation_origin(raw_nav_url)
-                elif (
-                    decision == "approve_site_task"
-                    and tc.name in STANDARD_UI_BROWSER_TOOLS
-                    and self._tool_runner.active_browser_url
-                ):
-                    browser_context.grant_site_interaction_origin(
-                        self._tool_runner.active_browser_url
-                    )
 
-            await self._update_task_snapshot(
-                task_id,
-                progress_preview=tool_stage_label(
-                    tc.name,
-                    args=parsed_args,
-                    active_url=self._tool_runner.active_browser_url,
-                ),
-            )
+            async def on_execute_start(
+                self,
+                tool_name: str,
+                args: dict[str, Any],
+                stage_label: str,
+            ) -> None:
+                await self._mgr._update_task_snapshot(task_id, progress_preview=stage_label)
 
-            async def _request_agent_redirect_approval(
-                redirect_preview: BrowserApprovalPreview,
-                _tool_name: str = tc.name,
-                _args: dict[str, Any] = parsed_args,
-            ) -> bool:
-                if self._approvals is None:
-                    return False
-                await self._update_task_snapshot(
-                    task_id,
-                    status="awaiting_approval",
-                    progress_preview=redirect_preview.action_summary,
-                    persist_status=True,
-                )
-                _, redir_decision = await self._approvals.request_approval(
-                    source="background_task",
-                    turn_id=None,
-                    background_task_id=task_id,
-                    background_task_title=title,
-                    tool_name=_tool_name,
-                    args=_args,
-                    timeout_seconds=None,
-                    action_summary=redirect_preview.action_summary,
-                    detail=redirect_preview.detail,
-                    grant_scope_label=redirect_preview.grant_scope_label,
-                    risk_badge=redirect_preview.risk_badge,
-                )
-                await self._update_task_snapshot(
-                    task_id,
-                    status="running",
-                    progress_preview=tool_stage_label(
-                        _tool_name,
-                        args=_args,
-                        active_url=self._tool_runner.active_browser_url,
-                    ),
-                    persist_status=True,
-                )
-                return redir_decision in ("approve", "approve_site_task")
+            async def dispatch_tool(
+                self,
+                tool_name: str,
+                args: dict[str, Any],
+                *,
+                approval_status: ApprovalStatus,
+                approval_id: str | None,
+                tool_run_id: str,
+                prepared: PreparedArtifact,
+                extra: Any,
+            ) -> ToolExecutionResult:
+                async def _request_agent_redirect_approval(
+                    redirect_preview: BrowserApprovalPreview,
+                ) -> bool:
+                    if self._mgr._approvals is None:
+                        return False
+                    await self._mgr._update_task_snapshot(
+                        task_id,
+                        status="awaiting_approval",
+                        progress_preview=redirect_preview.action_summary,
+                        persist_status=True,
+                    )
+                    _, redir_decision = await self._mgr._approvals.request_approval(
+                        source="background_task",
+                        turn_id=None,
+                        background_task_id=task_id,
+                        background_task_title=title,
+                        tool_name=tool_name,
+                        args=args,
+                        timeout_seconds=None,
+                        action_summary=redirect_preview.action_summary,
+                        detail=redirect_preview.detail,
+                        grant_scope_label=redirect_preview.grant_scope_label,
+                        risk_badge=redirect_preview.risk_badge,
+                    )
+                    await self._mgr._update_task_snapshot(
+                        task_id,
+                        status="running",
+                        progress_preview=tool_stage_label(
+                            tool_name,
+                            args=args,
+                            active_url=self._mgr._tool_runner.active_browser_url,
+                        ),
+                        persist_status=True,
+                    )
+                    return redir_decision in ("approve", "approve_site_task")
 
-            async def _report_task_progress(label: str) -> None:
-                await self._update_task_snapshot(task_id, progress_preview=label)
+                async def _report_task_progress(label: str) -> None:
+                    await self._mgr._update_task_snapshot(task_id, progress_preview=label)
 
-            tool_run_id = f"tr_{uuid4().hex[:16]}"
-            if tc.name in ("background_task_list", "background_task_inspect"):
-                result = await self.execute_read_tool(tc.name, parsed_args)
-            elif tc.name in REMINDER_ROUTINE_TOOL_NAMES:
-                result = await self._execute_routine_reminder_tool(tc.name, parsed_args)
-            elif is_routine and tc.name == MEMORY_SEARCH_TOOL_NAME:
-                result = await self._execute_routine_memory_search(parsed_args)
-            elif not is_routine and tc.name in MINI_APP_TOOL_NAMES:
-                result = await self._execute_mini_app_tool(tc.name, parsed_args)
-            else:
+                if tool_name in ("background_task_list", "background_task_inspect"):
+                    return await self._mgr.execute_read_tool(tool_name, args)
+                if tool_name in REMINDER_ROUTINE_TOOL_NAMES:
+                    return await self._mgr._execute_routine_reminder_tool(tool_name, args)
+                if is_routine and tool_name == MEMORY_SEARCH_TOOL_NAME:
+                    return await self._mgr._execute_routine_memory_search(args)
+                if not is_routine and tool_name in MINI_APP_TOOL_NAMES:
+                    return await self._mgr._execute_mini_app_tool(tool_name, args)
+
                 was_tainted = browser_context.web_tainted
-                result = await self._tool_runner.execute(
-                    tc.name,
-                    parsed_args,
+                result = await self._mgr._tool_runner.execute(
+                    tool_name,
+                    args,
                     lease_owner=f"task:{task_id}",
                     browser_context=browser_context,
                     request_redirect_approval=(
@@ -2133,21 +1998,69 @@ class BackgroundTaskManager:
                     active_llm_role=llm_role,
                     progress_callback=_report_task_progress,
                     is_foreground=False,
-                    quarantined_reader=self._quarantined_reader if is_routine else None,
+                    quarantined_reader=self._mgr._quarantined_reader if is_routine else None,
+                    prepared=prepared,
                 )
                 if not was_tainted and browser_context.web_tainted:
-                    await self._mark_task_web_tainted(task_id)
+                    await self._mgr._mark_task_web_tainted(task_id)
+                return result
+
+            async def persist_tool_run(
+                self,
+                *,
+                ordinal: int,
+                tool_name: str,
+                args_json: str,
+                approval_status: ApprovalStatus,
+                approval_id: str | None,
+                exit_code: int | None,
+                duration_ms: int,
+                output_text: str,
+                truncated: bool,
+                browser_meta_json: str | None = None,
+                screenshot_meta_json: str | None = None,
+                tool_run_id: str | None = None,
+                approval_origin: str | None = None,
+                approval_reason: str | None = None,
+                device_id: str | None = None,
+            ) -> None:
+                await self._mgr._persist_agent_tool_run(
+                    task_id=task_id,
+                    ordinal=ordinal,
+                    tool_name=tool_name,
+                    args_json=args_json,
+                    approval_status=approval_status,
+                    approval_id=approval_id,
+                    exit_code=exit_code,
+                    duration_ms=duration_ms,
+                    output_text=output_text,
+                    truncated=truncated,
+                    browser_meta_json=browser_meta_json,
+                    screenshot_meta_json=screenshot_meta_json,
+                    tool_run_id=tool_run_id,
+                    approval_origin=approval_origin,
+                    approval_reason=approval_reason,
+                    device_id=device_id,
+                )
+
+            async def on_tool_executed(
+                self,
+                tool_name: str,
+                args: dict[str, Any],
+                result: ToolExecutionResult,
+                extra: Any,
+            ) -> None:
                 if (
                     is_routine
-                    and tc.name == ANDROID_REPLY_NOTIFICATION_TOOL_NAME
+                    and tool_name == ANDROID_REPLY_NOTIFICATION_TOOL_NAME
                     and result.ok
-                    and routine_reply_target is not None
+                    and extra is not None
                 ):
-                    running_after = self._active.get(task_id)
-                    rec, sent_text = routine_reply_target
+                    running_after = self._mgr._active.get(task_id)
+                    rec, sent_text = cast(tuple[CapturedNotificationRecord, str], extra)
                     if running_after is not None and running_after.routine_id is not None:
                         await record_routine_reply(
-                            self._db,
+                            self._mgr._db,
                             running_after.routine_id,
                             rec.notification_key,
                         )
@@ -2160,20 +2073,15 @@ class BackgroundTaskManager:
                                 "reply_text": sent_text,
                             }
                         )
-                if (
-                    is_routine
-                    and tc.name == ANDROID_RING_ALARM_TOOL_NAME
-                    and result.ok
-                ):
-                    running_after = self._active.get(task_id)
+                if is_routine and tool_name == ANDROID_RING_ALARM_TOOL_NAME and result.ok:
+                    running_after = self._mgr._active.get(task_id)
                     if running_after is not None and running_after.routine_id is not None:
-                        await self._record_routine_emergency_ring(running_after.routine_id)
+                        await self._mgr._record_routine_emergency_ring(running_after.routine_id)
                         running_after.routine_emergency_rings_sent.append(
                             {
-                                "label": str(parsed_args.get("label") or "").strip()
-                                or "Emergency alert",
+                                "label": str(args.get("label") or "").strip() or "Emergency alert",
                                 "duration_seconds": str(
-                                    parsed_args.get(
+                                    args.get(
                                         "duration_seconds",
                                         ROUTINE_EMERGENCY_RING_MAX_DURATION_SECONDS,
                                     )
@@ -2181,45 +2089,34 @@ class BackgroundTaskManager:
                                 "device_id": str(result.device_id or ""),
                             }
                         )
-            browser_meta_json = (
-                result.browser_meta.model_dump_json() if result.browser_meta is not None else None
-            )
-            await self._persist_agent_tool_run(
-                task_id=task_id,
-                ordinal=tool_ordinal,
-                tool_name=tc.name,
-                args_json=canonical_args_json,
-                approval_status=approval_status,
-                approval_id=approval_id,
-                exit_code=result.exit_code,
-                duration_ms=result.duration_ms,
-                output_text=result.db_output,
-                truncated=result.truncated,
-                browser_meta_json=browser_meta_json,
-                screenshot_meta_json=result.screenshot_meta_json,
-                tool_run_id=tool_run_id,
-                approval_origin=auto_origin if approval_status == "auto" else None,
-                approval_reason=approval_reason,
-                device_id=result.device_id,
-            )
-            messages.append(
-                {
-                    "role": "tool",
-                    "tool_call_id": tc.call_id,
-                    "content": result.llm_output,
-                }
-            )
-            if result.attached_image_data_url is not None:
-                messages.append(
-                    build_screenshot_user_message(
-                        result.attached_image_data_url,
-                        redacted_url=result.attached_image_url,
-                        dimensions=result.attached_image_dimensions,
-                    )
-                )
-            if tc.name == "browser_snapshot":
-                prune_stale_browser_snapshots(messages, keep_latest=2)
-        return tool_ordinal
+
+            async def maybe_handoff_remaining(
+                self,
+                *,
+                tool_ordinal: int,
+                remaining_tool_calls: Sequence[LLMToolCall],
+            ) -> bool:
+                return False
+
+        def _pre_parse_reject(tc: LLMToolCall) -> str | None:
+            if is_routine and (
+                not tools_offered or not self._routine_tool_offered(task_id, tc.name)
+            ):
+                return "Error: This tool is not available to Routines."
+            return None
+
+        batch_outcome = await ToolRunExecutor(self._tool_runner.policy).execute_batch(
+            tool_calls,
+            messages=messages,
+            browser_context=browser_context,
+            starting_ordinal=tool_ordinal,
+            intent_text=intent_text,
+            llm_router=self._llm_router,
+            sink=_AgentTaskToolSink(self),
+            routine_scope=routine_scope,
+            pre_parse_reject=_pre_parse_reject if is_routine else None,
+        )
+        return batch_outcome.tool_ordinal
 
     async def _run_agent_loop(
         self,

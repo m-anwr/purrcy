@@ -7,7 +7,6 @@ import json
 import time
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, suppress
-from datetime import datetime
 from typing import Annotated, Any, cast
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, status
@@ -53,15 +52,9 @@ from purrcy.contracts import (
     BackgroundTaskListResponse,
     BackgroundTaskStatus,
     BackgroundTaskTraceResponse,
-    CapturedNotificationIngestRequest,
-    CapturedNotificationIngestResponse,
-    ContextSignalIngestRequest,
-    DeviceEventIngestResponse,
     DeviceListResponse,
-    DeviceMissedCallEventRequest,
     DevicePruneResponse,
     DeviceRevokeResponse,
-    DeviceSmsEventRequest,
     DiagnosticsResponse,
     ExtensionOperationResponse,
     ExtensionsListResponse,
@@ -145,7 +138,9 @@ from purrcy.providers import ProviderSettingsService
 from purrcy.push import PushEndpointError, PushService, PushSubscriptionMissingError
 from purrcy.quarantined_reader import QuarantinedReader
 from purrcy.reminders import ReminderNotFoundError, ReminderService, ReminderValidationError
+from purrcy.routes import device_events_router
 from purrcy.routines import RoutineBusyError, RoutineEnabledRequest, RoutineService, RoutineSnapshot
+from purrcy.runtime import DeviceEventIngress, HostNodeRuntime
 from purrcy.saved_places import (
     SavedPlaceNotFoundError,
     SavedPlaceService,
@@ -567,6 +562,23 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             app.state.rate_limiter = rate_limiter
             app.state.get_diagnostics = _get_diagnostics
             app.state.started_monotonic = started_monotonic
+            event_ingress = DeviceEventIngress(
+                captured_notifications=captured_notifications,
+                auth=auth,
+                tool_runner=tool_runner,
+                reminders=reminders,
+                routines=routines,
+                trace_logger=trace_logger,
+            )
+            app.state.runtime = HostNodeRuntime(
+                auth=auth,
+                captured_notifications=captured_notifications,
+                tool_runner=tool_runner,
+                reminders=reminders,
+                routines=routines,
+                trace_logger=trace_logger,
+                event_ingress=event_ingress,
+            )
             trace_logger.emit(
                 "host.started",
                 host=config.server.host,
@@ -776,141 +788,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
             )
         return DeviceRevokeResponse(device_id=device_id, revoked=True)
 
-    @app.post(
-        "/api/device/notifications/ingest",
-        response_model=CapturedNotificationIngestResponse,
-        operation_id="ingestCapturedNotifications",
-        tags=["device"],
-    )
-    async def ingest_captured_notifications(
-        body: CapturedNotificationIngestRequest,
-        request: Request,
-        device_id: Annotated[str, Depends(require_paired_device)],
-    ) -> CapturedNotificationIngestResponse:
-        store: CapturedNotificationStore = request.app.state.captured_notifications
-        auth: AuthService = request.app.state.auth
-        try:
-            result, accepted_records = await store.ingest_batch_with_accepted(
-                device_id, body.notifications
-            )
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=str(exc),
-            ) from exc
-        if await auth.mark_device_platform(device_id, "android"):
-            await request.app.state.tool_runner.refresh_android_paired_status()
-        if accepted_records:
-            routines_svc = getattr(request.app.state, "routines", None)
-            if routines_svc is not None:
-                await routines_svc.on_notifications_ingested(accepted_records)
-        return result
-
-    @app.post(
-        "/api/device/events/sms",
-        response_model=DeviceEventIngestResponse,
-        operation_id="ingestDeviceSmsEvent",
-        tags=["device"],
-    )
-    async def ingest_device_sms_event(
-        body: DeviceSmsEventRequest,
-        request: Request,
-        device_id: Annotated[str, Depends(require_paired_device)],
-    ) -> DeviceEventIngestResponse:
-        routines_svc = getattr(request.app.state, "routines", None)
-        triggered = 0
-        if routines_svc is not None:
-            parsed_at = None
-            if body.received_at:
-                try:
-                    parsed_at = datetime.fromisoformat(body.received_at.replace("Z", "+00:00"))
-                except ValueError:
-                    parsed_at = None
-            triggered = await routines_svc.on_sms_received(
-                device_id=device_id,
-                sender=body.sender,
-                body=body.body,
-                received_at=parsed_at,
-            )
-        return DeviceEventIngestResponse(accepted=True, triggered_routines=triggered)
-
-    @app.post(
-        "/api/device/events/missed-call",
-        response_model=DeviceEventIngestResponse,
-        operation_id="ingestDeviceMissedCallEvent",
-        tags=["device"],
-    )
-    async def ingest_device_missed_call_event(
-        body: DeviceMissedCallEventRequest,
-        request: Request,
-        device_id: Annotated[str, Depends(require_paired_device)],
-    ) -> DeviceEventIngestResponse:
-        routines_svc = getattr(request.app.state, "routines", None)
-        triggered = 0
-        if routines_svc is not None:
-            parsed_at = None
-            if body.occurred_at:
-                try:
-                    parsed_at = datetime.fromisoformat(body.occurred_at.replace("Z", "+00:00"))
-                except ValueError:
-                    parsed_at = None
-            triggered = await routines_svc.on_missed_call(
-                device_id=device_id,
-                number=body.number,
-                caller_name=body.caller_name,
-                occurred_at=parsed_at,
-            )
-        return DeviceEventIngestResponse(accepted=True, triggered_routines=triggered)
-
-    @app.post(
-        "/api/device/events/context-signal",
-        response_model=DeviceEventIngestResponse,
-        operation_id="ingestDeviceContextSignal",
-        tags=["device"],
-    )
-    async def ingest_device_context_signal(
-        body: ContextSignalIngestRequest,
-        request: Request,
-        device_id: Annotated[str, Depends(require_paired_device)],
-    ) -> DeviceEventIngestResponse:
-        parsed_at = None
-        if body.occurred_at:
-            try:
-                parsed_at = datetime.fromisoformat(body.occurred_at.replace("Z", "+00:00"))
-            except ValueError:
-                parsed_at = None
-        triggered_reminders = 0
-        reminders_svc = getattr(request.app.state, "reminders", None)
-        if reminders_svc is not None:
-            fired = await reminders_svc.on_context_signal(
-                signal_type=body.signal_type,
-                target=body.target,
-            )
-            triggered_reminders = len(fired)
-        triggered_routines = 0
-        routines_svc = getattr(request.app.state, "routines", None)
-        if routines_svc is not None:
-            triggered_routines = await routines_svc.on_context_signal(
-                device_id=device_id,
-                signal_type=body.signal_type,
-                target=body.target,
-                occurred_at=parsed_at,
-            )
-        trace_logger = getattr(request.app.state, "trace_logger", None)
-        if trace_logger is not None:
-            trace_logger.emit(
-                "context_signal.ingested",
-                device_id=device_id,
-                signal_type=body.signal_type,
-                target=body.target,
-                triggered_routines=triggered_routines,
-                triggered_reminders=triggered_reminders,
-            )
-        return DeviceEventIngestResponse(
-            accepted=True,
-            triggered_routines=triggered_routines,
-            triggered_reminders=triggered_reminders,
-        )
+    app.include_router(device_events_router)
 
     @app.get(
         "/api/saved-places",

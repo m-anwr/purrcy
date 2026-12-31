@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import WebSocket
 
-from purrcy.approval_judge import judge_action
+from purrcy.approval_policy import PolicyDecision, PreparedArtifact
 from purrcy.approvals import ApprovalCoordinator, ApprovalDecision
 from purrcy.attachment_sources import (
     ImageSourceError,
@@ -28,7 +28,6 @@ from purrcy.attachments import (
     AttachmentError,
     AttachmentStore,
 )
-from purrcy.autonomy import add_standing_approval
 from purrcy.background_tasks import (
     BackgroundTaskCapacityError,
     BackgroundTaskManager,
@@ -36,7 +35,6 @@ from purrcy.background_tasks import (
     package_tool_output,
 )
 from purrcy.browser_policy import (
-    STANDARD_UI_BROWSER_TOOLS,
     BrowserApprovalPreview,
     BrowserExecutionContext,
 )
@@ -83,6 +81,11 @@ from purrcy.timestamps import (
     is_potential_timestamp_prefix,
     stamp_message,
     strip_leading_timestamp,
+)
+from purrcy.tool_execution import (
+    ApprovalStatus,
+    ToolCallPreparation,
+    ToolRunExecutor,
 )
 from purrcy.tools import (
     APPROVAL_TIMEOUT_SECONDS,
@@ -2427,321 +2430,187 @@ class TurnOrchestrator:
                     }
                 )
 
-                for idx, tc in enumerate(tool_calls):
-                    tool_ordinal += 1
-                    try:
-                        parsed_raw: Any = json.loads(tc.arguments) if tc.arguments.strip() else {}
-                    except json.JSONDecodeError as exc:
-                        err_text = f"Error: Invalid JSON arguments for {tc.name}: {exc}"
-                        await self._persist_tool_run(
-                            turn_id=turn_id,
-                            ordinal=tool_ordinal,
-                            tool_name=tc.name,
-                            args_json=tc.arguments,
-                            approval_status="auto",
-                            approval_id=None,
-                            exit_code=None,
-                            duration_ms=0,
-                            output_text=err_text,
-                            truncated=False,
-                        )
-                        messages.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": tc.call_id,
-                                "content": err_text,
-                            }
-                        )
-                        continue
+                class _TurnToolSink:
+                    def __init__(self, orchestrator: TurnOrchestrator) -> None:
+                        self._orch = orchestrator
 
-                    parsed_args: dict[str, Any] = (
-                        cast(dict[str, Any], parsed_raw) if isinstance(parsed_raw, dict) else {}
-                    )
-                    redacted_args = self._tool_runner.redact_args_for_trace(tc.name, parsed_args)
-                    canonical_args_json = json.dumps(redacted_args, sort_keys=True)
+                    def redact_args(self, tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
+                        return self._orch._tool_runner.redact_args_for_trace(tool_name, args)
 
-                    if tc.name == BROWSER_HANDOFF_TOOL_NAME:
-                        promoted = await self._handle_browser_handoff_tool_call(
+                    def active_browser_url(self) -> str | None:
+                        return self._orch._tool_runner.active_browser_url
+
+                    async def on_browser_handoff(
+                        self,
+                        tc: LLMToolCall,
+                        parsed_args: dict[str, Any],
+                        canonical_args_json: str,
+                        ordinal: int,
+                        remaining_tool_calls: Sequence[LLMToolCall],
+                    ) -> Literal["handled", "stop"]:
+                        promoted = await self._orch._handle_browser_handoff_tool_call(
                             active=active,
                             turn_id=turn_id,
                             user_text=user_text,
                             started_monotonic=started_monotonic,
                             iteration=iteration,
-                            tool_ordinal=tool_ordinal,
+                            tool_ordinal=ordinal,
                             tc=tc,
                             parsed_args=parsed_args,
                             canonical_args_json=canonical_args_json,
                             messages=messages,
                             metrics=metrics,
-                            remaining_tool_calls=tool_calls[idx + 1 :],
+                            remaining_tool_calls=remaining_tool_calls,
                         )
-                        if promoted:
-                            return
-                        continue
+                        return "stop" if promoted else "handled"
 
-                    pre_block, routine_change = await self._prepare_turn_tool_call(
-                        active, tc.name, parsed_args
-                    )
-                    if pre_block is not None:
-                        if (
-                            active.backgrounded
-                            and active.background_task_id is not None
-                            and self._background_tasks is not None
-                        ):
-                            await self._background_tasks.record_promoted_tool_run(
-                                task_id=active.background_task_id,
-                                ordinal=tool_ordinal,
-                                tool_name=tc.name,
-                                args_json=canonical_args_json,
-                                approval_status="auto",
-                                approval_id=None,
-                                exit_code=None,
-                                duration_ms=0,
-                                output_text=pre_block,
-                                truncated=False,
-                            )
-                        else:
-                            await self._persist_tool_run(
-                                turn_id=turn_id,
-                                ordinal=tool_ordinal,
-                                tool_name=tc.name,
-                                args_json=canonical_args_json,
-                                approval_status="auto",
-                                approval_id=None,
-                                exit_code=None,
-                                duration_ms=0,
-                                output_text=pre_block,
-                                truncated=False,
-                            )
-                        messages.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": tc.call_id,
-                                "content": pre_block,
-                            }
+                    async def prepare_call(
+                        self,
+                        tc: LLMToolCall,
+                        parsed_args: dict[str, Any],
+                        canonical_args_json: str,
+                    ) -> ToolCallPreparation:
+                        pre_block, routine_change = await self._orch._prepare_turn_tool_call(
+                            active, tc.name, parsed_args
                         )
-                        continue
+                        return ToolCallPreparation(
+                            blocked_output=pre_block,
+                            custom_preview=(
+                                routine_change.preview if routine_change is not None else None
+                            ),
+                            extra=routine_change,
+                        )
 
-                    await self._tool_runner.prepare_approval_preview(tc.name, parsed_args)
-                    needs_gate, auto_origin = self._tool_runner.gate_decision(
-                        tc.name,
-                        parsed_args,
-                        browser_context=active.browser_context,
-                    )
-                    approval_id: str | None = None
-                    approval_status: Literal["auto", "approved", "rejected", "expired"] = "auto"
-                    approval_reason: str | None = None
+                    async def on_routine_rejection(
+                        self,
+                        tc: LLMToolCall,
+                        error_message: str,
+                        *,
+                        tool_ordinal: int,
+                        args_json: str,
+                    ) -> None:
+                        return None
 
-                    if (
-                        needs_gate
-                        and self._tool_runner.autonomy_level == "auto"
-                        and not self._tool_runner.is_hard_floor(
-                            tc.name, parsed_args, active.browser_context
+                    async def on_judge_start(self) -> None:
+                        await self._orch._set_stage(
+                            active, MascotState.THINKING, "Checking action…"
                         )
-                    ):
-                        await self._set_stage(active, MascotState.THINKING, "Checking action…")
-                        judge_allow, judge_reason = await judge_action(
-                            router=self._llm_router,
-                            tool_name=tc.name,
-                            args=parsed_args,
-                            intent_text=user_text,
-                        )
-                        if judge_allow:
-                            needs_gate = False
-                            auto_origin = "judge"
-                            approval_reason = judge_reason
 
-                    if needs_gate:
-                        step_used_approval = True
-                        preview = (
-                            routine_change.preview
-                            if routine_change is not None
-                            else self._tool_runner.build_approval_request(
-                                tc.name, parsed_args, browser_context=active.browser_context
-                            )
-                        )
-                        approval_id, decision = await self._await_approval(
+                    async def request_approval(
+                        self,
+                        tool_name: str,
+                        args: dict[str, Any],
+                        policy_decision: PolicyDecision,
+                    ) -> tuple[str | None, str]:
+                        assert policy_decision.preview is not None
+                        return await self._orch._await_approval(
                             active=active,
-                            tool_name=tc.name,
-                            args=parsed_args,
-                            preview=preview,
+                            tool_name=tool_name,
+                            args=args,
+                            preview=policy_decision.preview,
                         )
-                        if decision == "approve_standing":
-                            item = self._tool_runner.standing_grant_for(tc.name, parsed_args)
-                            if item is not None:
-                                await add_standing_approval(self._db, item)
-                                await self._tool_runner.refresh_autonomy_level()
-                            decision = "approve"
-                        elif decision == "approve_task":
-                            grant_keys = self._tool_runner.turn_grant_keys(tc.name, parsed_args)
-                            if grant_keys:
-                                active.browser_context.local_turn_grants.update(grant_keys)
-                            decision = "approve"
+
+                    async def on_after_approval(
+                        self,
+                        tool_name: str,
+                        args: dict[str, Any],
+                        decision: str,
+                    ) -> None:
                         if (
                             active.backgrounded
                             and active.background_task_id is not None
-                            and self._background_tasks is not None
+                            and self._orch._background_tasks is not None
                         ):
-                            await self._background_tasks.update_promoted_task_snapshot(
+                            await self._orch._background_tasks.update_promoted_task_snapshot(
                                 active.background_task_id,
                                 status="running",
                                 progress_preview=tool_stage_label(
-                                    tc.name,
-                                    args=parsed_args,
-                                    active_url=self._tool_runner.active_browser_url,
+                                    tool_name,
+                                    args=args,
+                                    active_url=self._orch._tool_runner.active_browser_url,
                                 ),
                                 persist_status=True,
                             )
-                        if decision in ("reject", "expired"):
-                            approval_status = "rejected" if decision == "reject" else "expired"
-                            rejection_msg = (
-                                "User rejected this action"
-                                if decision == "reject"
-                                else "User rejected this action (approval request expired)"
-                            )
-                            structured = json.dumps(
-                                {"status": approval_status, "message": rejection_msg}
-                            )
-                            if (
-                                active.backgrounded
-                                and active.background_task_id is not None
-                                and self._background_tasks is not None
-                            ):
-                                await self._background_tasks.record_promoted_tool_run(
-                                    task_id=active.background_task_id,
-                                    ordinal=tool_ordinal,
-                                    tool_name=tc.name,
-                                    args_json=canonical_args_json,
-                                    approval_status=approval_status,
-                                    approval_id=approval_id,
-                                    exit_code=None,
-                                    duration_ms=0,
-                                    output_text=rejection_msg,
-                                    truncated=False,
-                                )
-                            else:
-                                await self._persist_tool_run(
-                                    turn_id=turn_id,
-                                    ordinal=tool_ordinal,
-                                    tool_name=tc.name,
-                                    args_json=canonical_args_json,
-                                    approval_status=approval_status,
-                                    approval_id=approval_id,
-                                    exit_code=None,
-                                    duration_ms=0,
-                                    output_text=rejection_msg,
-                                    truncated=False,
-                                )
-                            messages.append(
-                                {
-                                    "role": "tool",
-                                    "tool_call_id": tc.call_id,
-                                    "content": structured,
-                                }
-                            )
-                            if (
-                                active.backgrounded
-                                and active.background_task_id is not None
-                                and self._background_tasks is not None
-                            ):
-                                await self._continue_promoted_agent_task(
-                                    active=active,
-                                    user_text=user_text,
-                                    messages=messages,
-                                    started_monotonic=started_monotonic,
-                                    starting_iteration=iteration + 1,
-                                    tool_ordinal=tool_ordinal,
-                                    model_id=metrics.model_id,
-                                    pending_tool_calls=tool_calls[idx + 1 :],
-                                )
-                                return
-                            continue
-                        approval_status = "approved"
-                        if tc.name == "browser_navigate" or (
-                            tc.name == "browser_tabs"
-                            and str(parsed_args.get("action", "")).strip().lower()
-                            in ("create", "new")
-                        ):
-                            raw_nav_url = parsed_args.get("url")
-                            if isinstance(raw_nav_url, str) and raw_nav_url.strip():
-                                active.browser_context.grant_navigation_origin(raw_nav_url)
-                        elif (
-                            decision == "approve_site_task"
-                            and tc.name in STANDARD_UI_BROWSER_TOOLS
-                            and self._tool_runner.active_browser_url
-                        ):
-                            active.browser_context.grant_site_interaction_origin(
-                                self._tool_runner.active_browser_url
-                            )
 
-                    stage_label = tool_stage_label(
-                        tc.name,
-                        args=parsed_args,
-                        active_url=self._tool_runner.active_browser_url,
-                    )
-                    await self._set_stage(active, MascotState.EXECUTING, stage_label)
-                    lease_owner = (
-                        f"task:{active.background_task_id}"
-                        if active.backgrounded and active.background_task_id is not None
-                        else f"turn:{turn_id}"
-                    )
+                    async def on_execute_start(
+                        self,
+                        tool_name: str,
+                        args: dict[str, Any],
+                        stage_label: str,
+                    ) -> None:
+                        await self._orch._set_stage(active, MascotState.EXECUTING, stage_label)
 
-                    async def _request_redirect_approval(
-                        redirect_preview: BrowserApprovalPreview,
-                        _tool_name: str = tc.name,
-                        _args: dict[str, Any] = parsed_args,
-                    ) -> bool:
-                        _, redir_decision = await self._await_approval(
-                            active=active,
-                            tool_name=_tool_name,
-                            args=_args,
-                            preview=redirect_preview,
+                    async def dispatch_tool(
+                        self,
+                        tool_name: str,
+                        args: dict[str, Any],
+                        *,
+                        approval_status: ApprovalStatus,
+                        approval_id: str | None,
+                        tool_run_id: str,
+                        prepared: PreparedArtifact,
+                        extra: Any,
+                    ) -> ToolExecutionResult:
+                        lease_owner = (
+                            f"task:{active.background_task_id}"
+                            if active.backgrounded and active.background_task_id is not None
+                            else f"turn:{turn_id}"
                         )
-                        return redir_decision in ("approve", "approve_site_task")
+                        execution_id = (
+                            active.background_task_id
+                            if active.backgrounded and active.background_task_id is not None
+                            else turn_id
+                        )
 
-                    async def _report_tool_progress(label: str) -> None:
-                        await self._set_stage(active, MascotState.EXECUTING, label)
+                        async def _request_redirect_approval(
+                            redirect_preview: BrowserApprovalPreview,
+                        ) -> bool:
+                            _, redir_decision = await self._orch._await_approval(
+                                active=active,
+                                tool_name=tool_name,
+                                args=args,
+                                preview=redirect_preview,
+                            )
+                            return redir_decision in ("approve", "approve_site_task")
 
-                    execution_id = (
-                        active.background_task_id
-                        if active.backgrounded and active.background_task_id is not None
-                        else turn_id
-                    )
-                    tool_run_id = f"tr_{uuid4().hex[:16]}"
-                    if tc.name == "background_shell_spawn":
-                        result = await self._execute_background_shell_spawn(
-                            args=parsed_args,
-                            origin_turn_id=turn_id,
-                            approval_status="approved" if approval_status == "approved" else "auto",
-                            approval_id=approval_id,
-                        )
-                    elif tc.name == "background_agent_spawn":
-                        result = await self._execute_background_agent_spawn(
-                            args=parsed_args,
-                            origin_turn_id=turn_id,
-                        )
-                    elif tc.name in ("background_task_list", "background_task_inspect"):
-                        result = await self._execute_background_read_tool(tc.name, parsed_args)
-                    elif tc.name == "background_task_cancel":
-                        result = await self._execute_background_task_cancel(parsed_args)
-                    elif tc.name in ROUTINE_TOOL_NAMES:
-                        result = await self._execute_routine_tool(
-                            active, tc.name, routine_change, approved=approval_status == "approved"
-                        )
-                    elif tc.name in REMINDER_INTERACTIVE_TOOL_NAMES:
-                        result = await self._execute_reminder_tool(active, tc.name, parsed_args)
-                    elif tc.name in MINI_APP_TOOL_NAMES:
-                        result = await self._execute_mini_app_tool(active, tc.name, parsed_args)
-                    elif tc.name == "attach_image":
-                        result = await self._execute_attach_image(
-                            active=active,
-                            turn_id=turn_id,
-                            args=parsed_args,
-                        )
-                    else:
-                        result = await self._tool_runner.execute(
-                            tc.name,
-                            parsed_args,
+                        async def _report_tool_progress(label: str) -> None:
+                            await self._orch._set_stage(active, MascotState.EXECUTING, label)
+
+                        if tool_name == "background_shell_spawn":
+                            return await self._orch._execute_background_shell_spawn(
+                                args=args,
+                                origin_turn_id=turn_id,
+                                approval_status=(
+                                    "approved" if approval_status == "approved" else "auto"
+                                ),
+                                approval_id=approval_id,
+                            )
+                        if tool_name == "background_agent_spawn":
+                            return await self._orch._execute_background_agent_spawn(
+                                args=args,
+                                origin_turn_id=turn_id,
+                            )
+                        if tool_name in ("background_task_list", "background_task_inspect"):
+                            return await self._orch._execute_background_read_tool(tool_name, args)
+                        if tool_name == "background_task_cancel":
+                            return await self._orch._execute_background_task_cancel(args)
+                        if tool_name in ROUTINE_TOOL_NAMES:
+                            return await self._orch._execute_routine_tool(
+                                active, tool_name, extra, approved=approval_status == "approved"
+                            )
+                        if tool_name in REMINDER_INTERACTIVE_TOOL_NAMES:
+                            return await self._orch._execute_reminder_tool(active, tool_name, args)
+                        if tool_name in MINI_APP_TOOL_NAMES:
+                            return await self._orch._execute_mini_app_tool(active, tool_name, args)
+                        if tool_name == "attach_image":
+                            return await self._orch._execute_attach_image(
+                                active=active,
+                                turn_id=turn_id,
+                                args=args,
+                            )
+                        return await self._orch._tool_runner.execute(
+                            tool_name,
+                            args,
                             lease_owner=lease_owner,
                             browser_context=active.browser_context,
                             request_redirect_approval=_request_redirect_approval,
@@ -2749,102 +2618,129 @@ class TurnOrchestrator:
                             tool_run_id=tool_run_id,
                             active_llm_role="chat",
                             progress_callback=_report_tool_progress,
+                            prepared=prepared,
                         )
 
-                    if tc.name in BACKGROUND_SPAWN_TOOL_NAMES and result.ok:
-                        active.spawned_background_task = True
-                        spawned_title = ""
-                        with contextlib.suppress(Exception):
-                            raw_payload: object = json.loads(result.llm_output)
-                            if isinstance(raw_payload, dict):
-                                payload = cast(dict[str, Any], raw_payload)
-                                spawned_title = str(payload.get("title", "")).strip()
-                        if not spawned_title:
-                            spawned_title = (
-                                str(parsed_args.get("title", "")).strip() or "background task"
+                    async def persist_tool_run(
+                        self,
+                        *,
+                        ordinal: int,
+                        tool_name: str,
+                        args_json: str,
+                        approval_status: ApprovalStatus,
+                        approval_id: str | None,
+                        exit_code: int | None,
+                        duration_ms: int,
+                        output_text: str,
+                        truncated: bool,
+                        browser_meta_json: str | None = None,
+                        screenshot_meta_json: str | None = None,
+                        tool_run_id: str | None = None,
+                        approval_origin: str | None = None,
+                        approval_reason: str | None = None,
+                        device_id: str | None = None,
+                    ) -> None:
+                        if (
+                            active.backgrounded
+                            and active.background_task_id is not None
+                            and self._orch._background_tasks is not None
+                        ):
+                            await self._orch._background_tasks.record_promoted_tool_run(
+                                task_id=active.background_task_id,
+                                ordinal=ordinal,
+                                tool_name=tool_name,
+                                args_json=args_json,
+                                approval_status=approval_status,
+                                approval_id=approval_id,
+                                exit_code=exit_code,
+                                duration_ms=duration_ms,
+                                output_text=output_text,
+                                truncated=truncated,
+                                browser_meta_json=browser_meta_json,
+                                screenshot_meta_json=screenshot_meta_json,
+                                tool_run_id=tool_run_id,
+                                approval_origin=approval_origin,
+                                approval_reason=approval_reason,
+                                device_id=device_id,
                             )
-                        step_spawn_titles.append(spawned_title)
+                        else:
+                            await self._orch._persist_tool_run(
+                                turn_id=turn_id,
+                                ordinal=ordinal,
+                                tool_name=tool_name,
+                                args_json=args_json,
+                                approval_status=approval_status,
+                                approval_id=approval_id,
+                                exit_code=exit_code,
+                                duration_ms=duration_ms,
+                                output_text=output_text,
+                                truncated=truncated,
+                                browser_meta_json=browser_meta_json,
+                                screenshot_meta_json=screenshot_meta_json,
+                                tool_run_id=tool_run_id,
+                                approval_origin=approval_origin,
+                                approval_reason=approval_reason,
+                                device_id=device_id,
+                            )
 
-                    browser_meta_json = (
-                        result.browser_meta.model_dump_json()
-                        if result.browser_meta is not None
-                        else None
-                    )
-                    if (
-                        active.backgrounded
-                        and active.background_task_id is not None
-                        and self._background_tasks is not None
-                    ):
-                        await self._background_tasks.record_promoted_tool_run(
-                            task_id=active.background_task_id,
-                            ordinal=tool_ordinal,
-                            tool_name=tc.name,
-                            args_json=canonical_args_json,
-                            approval_status=approval_status,
-                            approval_id=approval_id,
-                            exit_code=result.exit_code,
-                            duration_ms=result.duration_ms,
-                            output_text=result.db_output,
-                            truncated=result.truncated,
-                            browser_meta_json=browser_meta_json,
-                            screenshot_meta_json=result.screenshot_meta_json,
-                            tool_run_id=tool_run_id,
-                            approval_origin=auto_origin if approval_status == "auto" else None,
-                            approval_reason=approval_reason,
-                            device_id=result.device_id,
-                        )
-                    else:
-                        await self._persist_tool_run(
-                            turn_id=turn_id,
-                            ordinal=tool_ordinal,
-                            tool_name=tc.name,
-                            args_json=canonical_args_json,
-                            approval_status=approval_status,
-                            approval_id=approval_id,
-                            exit_code=result.exit_code,
-                            duration_ms=result.duration_ms,
-                            output_text=result.db_output,
-                            truncated=result.truncated,
-                            browser_meta_json=browser_meta_json,
-                            screenshot_meta_json=result.screenshot_meta_json,
-                            tool_run_id=tool_run_id,
-                            approval_origin=auto_origin if approval_status == "auto" else None,
-                            approval_reason=approval_reason,
-                            device_id=result.device_id,
-                        )
-                    messages.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": tc.call_id,
-                            "content": result.llm_output,
-                        }
-                    )
-                    if result.attached_image_data_url is not None:
-                        messages.append(
-                            build_screenshot_user_message(
-                                result.attached_image_data_url,
-                                redacted_url=result.attached_image_url,
-                                dimensions=result.attached_image_dimensions,
+                    async def on_tool_executed(
+                        self,
+                        tool_name: str,
+                        args: dict[str, Any],
+                        result: ToolExecutionResult,
+                        extra: Any,
+                    ) -> None:
+                        if tool_name in BACKGROUND_SPAWN_TOOL_NAMES and result.ok:
+                            active.spawned_background_task = True
+                            spawned_title = ""
+                            with contextlib.suppress(Exception):
+                                raw_payload: object = json.loads(result.llm_output)
+                                if isinstance(raw_payload, dict):
+                                    payload = cast(dict[str, Any], raw_payload)
+                                    spawned_title = str(payload.get("title", "")).strip()
+                            if not spawned_title:
+                                spawned_title = (
+                                    str(args.get("title", "")).strip() or "background task"
+                                )
+                            step_spawn_titles.append(spawned_title)
+
+                    async def maybe_handoff_remaining(
+                        self,
+                        *,
+                        tool_ordinal: int,
+                        remaining_tool_calls: Sequence[LLMToolCall],
+                    ) -> bool:
+                        if (
+                            active.backgrounded
+                            and active.background_task_id is not None
+                            and self._orch._background_tasks is not None
+                        ):
+                            await self._orch._continue_promoted_agent_task(
+                                active=active,
+                                user_text=user_text,
+                                messages=messages,
+                                started_monotonic=started_monotonic,
+                                starting_iteration=iteration + 1,
+                                tool_ordinal=tool_ordinal,
+                                model_id=metrics.model_id,
+                                pending_tool_calls=remaining_tool_calls,
                             )
-                        )
-                    if tc.name == "browser_snapshot":
-                        prune_stale_browser_snapshots(messages, keep_latest=2)
-                    if (
-                        active.backgrounded
-                        and active.background_task_id is not None
-                        and self._background_tasks is not None
-                    ):
-                        await self._continue_promoted_agent_task(
-                            active=active,
-                            user_text=user_text,
-                            messages=messages,
-                            started_monotonic=started_monotonic,
-                            starting_iteration=iteration + 1,
-                            tool_ordinal=tool_ordinal,
-                            model_id=metrics.model_id,
-                            pending_tool_calls=tool_calls[idx + 1 :],
-                        )
-                        return
+                            return True
+                        return False
+
+                batch_outcome = await ToolRunExecutor(self._tool_runner.policy).execute_batch(
+                    tool_calls,
+                    messages=messages,
+                    browser_context=active.browser_context,
+                    starting_ordinal=tool_ordinal,
+                    intent_text=user_text,
+                    llm_router=self._llm_router,
+                    sink=_TurnToolSink(self),
+                )
+                tool_ordinal = batch_outcome.tool_ordinal
+                step_used_approval = batch_outcome.used_approval
+                if batch_outcome.stopped_early:
+                    return
 
                 if (
                     step_only_spawns
