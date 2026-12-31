@@ -1,20 +1,23 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import type { TimezoneSettingsResponse } from '~/types/generated/types.gen'
-import type { AuthorizedFetchFn } from '~/utils/providersClient'
+import { useHostApi } from '~/composables/useHostApi'
+import { createHostHttpClient, type AuthorizedFetchFn } from '~/utils/hostHttpClient'
 import {
   detectDeviceTimezone,
-  fetchTimezoneSettings,
   listSupportedTimezones,
-  updateTimezoneSettings,
 } from '~/utils/timezoneClient'
 
 const HOST_DEFAULT_VALUE = '__host_default__'
 
 const props = defineProps<{
-  activeHostUrl: string
-  authorizedFetch: AuthorizedFetchFn
+  activeHostUrl?: string
+  authorizedFetch?: AuthorizedFetchFn
 }>()
+
+const hostApi = props.authorizedFetch && props.activeHostUrl !== undefined
+  ? createHostHttpClient(() => props.activeHostUrl!, (...args) => props.authorizedFetch!(...args))
+  : useHostApi()
 
 const loading = ref(true)
 const saving = ref(false)
@@ -57,7 +60,7 @@ async function loadSettings(): Promise<void> {
   loading.value = true
   error.value = null
   try {
-    const res = await fetchTimezoneSettings(props.authorizedFetch, props.activeHostUrl)
+    const res = await hostApi.getTimezone()
     settings.value = res
     selected.value = res.timezone ?? HOST_DEFAULT_VALUE
   }
@@ -79,7 +82,7 @@ async function applyTimezone(value: string): Promise<void> {
   error.value = null
   notice.value = null
   try {
-    const updated = await updateTimezoneSettings(props.authorizedFetch, props.activeHostUrl, {
+    const updated = await hostApi.setTimezone({
       timezone: nextTimezone,
     })
     settings.value = updated
@@ -98,7 +101,7 @@ async function applyTimezone(value: string): Promise<void> {
 }
 
 watch(
-  () => props.activeHostUrl,
+  () => hostApi.hostUrl,
   () => {
     void loadSettings()
   },

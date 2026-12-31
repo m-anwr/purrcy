@@ -166,10 +166,12 @@ describe('AttachmentThumb delete control', () => {
 
 describe('ImageLightbox delete control', () => {
   it('shows Delete button and inline error when canDelete is true, and hides it otherwise', async () => {
+    const teleportStub = { template: '<div><slot /></div>' }
     const readOnly = mount(ImageLightbox, {
       props: {
         lightbox: { url: 'blob:1', alt: 'Shot', caption: 'Shot' },
       },
+      global: { stubs: { Teleport: teleportStub } },
     })
     expect(readOnly.find('[data-testid="image-lightbox-delete"]').exists()).toBe(false)
     readOnly.unmount()
@@ -181,6 +183,7 @@ describe('ImageLightbox delete control', () => {
         deleting: false,
         error: 'Could not delete',
       },
+      global: { stubs: { Teleport: teleportStub } },
     })
     const delBtn = deletable.find('[data-testid="image-lightbox-delete"]')
     expect(delBtn.exists()).toBe(true)
@@ -190,7 +193,7 @@ describe('ImageLightbox delete control', () => {
     expect(deletable.emitted('delete')).toHaveLength(1)
 
     await deletable.setProps({ deleting: true })
-    expect(delBtn.attributes('disabled')).toBeDefined()
+    expect(deletable.find('[data-testid="image-lightbox-delete"]').attributes('disabled')).toBeDefined()
     deletable.unmount()
   })
 })

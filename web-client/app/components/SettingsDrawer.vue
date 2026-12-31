@@ -407,10 +407,7 @@ watch(
               v-else
               class="space-y-5"
             >
-              <TimezoneSettingsCard
-                :active-host-url="activeHostUrl"
-                :authorized-fetch="authorizedFetch"
-              />
+              <TimezoneSettingsCard />
               <AndroidCompanionCard v-if="androidNative" />
               <PushNotificationsCard
                 v-else
@@ -462,15 +459,10 @@ watch(
               v-else
               class="space-y-5"
             >
-              <AutonomySettings
-                :active-host-url="activeHostUrl"
-                :authorized-fetch="authorizedFetch"
-              />
+              <AutonomySettings />
               <RoutinesSettings
                 v-if="open && tab === 'autonomy'"
                 :key="activeHostUrl"
-                :active-host-url="activeHostUrl"
-                :authorized-fetch="authorizedFetch"
               />
             </div>
           </section>

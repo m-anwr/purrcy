@@ -2,6 +2,11 @@
 import { computed } from 'vue'
 import type { PendingApprovalSnapshot } from '../types/generated/types.gen'
 import {
+  useTurnActions,
+  type ApprovalDecisionKind,
+  type BrowserHandoffActionKind,
+} from '../composables/useTurnActions'
+import {
   formatAndroidCapability,
   MEMORY_CONTEXT_LABEL,
   parseRoutineApprovalAccess,
@@ -25,6 +30,30 @@ const emit = defineEmits<{
   reject: [approvalId: string]
   handoffAction: [approvalId: string, action: 'open_workstation' | 'resume' | 'cancel']
 }>()
+
+const turnActions = useTurnActions()
+
+function onDecision(decision: ApprovalDecisionKind): void {
+  const id = props.approval.approval_id
+  if (turnActions) {
+    turnActions.decideApproval(id, decision)
+    return
+  }
+  if (decision === 'approve') emit('approve', id)
+  else if (decision === 'approve_site_task') emit('approveSiteTask', id)
+  else if (decision === 'approve_standing') emit('approveStanding', id)
+  else if (decision === 'approve_task') emit('approveTask', id)
+  else emit('reject', id)
+}
+
+function onHandoff(action: BrowserHandoffActionKind): void {
+  const id = props.approval.approval_id
+  if (turnActions) {
+    turnActions.handoffAction(id, action)
+    return
+  }
+  emit('handoffAction', id, action)
+}
 
 const isBrowserHandoff = computed(() => props.approval.kind === 'browser_handoff')
 const isHandedOff = computed(
@@ -59,7 +88,7 @@ const routineAccess = computed(() =>
             type="button"
             data-testid="handoff-cancel-btn"
             class="rounded-lg bg-elevated px-3 py-1.5 text-xs font-semibold text-default ring-1 ring-accented hover:bg-accented"
-            @click="emit('handoffAction', approval.approval_id, 'cancel')"
+            @click="onHandoff('cancel')"
           >
             Cancel
           </button>
@@ -67,7 +96,7 @@ const routineAccess = computed(() =>
             type="button"
             data-testid="handoff-resume-btn"
             class="rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-inverted ring-1 ring-primary/50 hover:opacity-90"
-            @click="emit('handoffAction', approval.approval_id, 'resume')"
+            @click="onHandoff('resume')"
           >
             Resume
           </button>
@@ -104,7 +133,7 @@ const routineAccess = computed(() =>
             type="button"
             data-testid="handoff-cancel-btn"
             class="rounded-lg bg-elevated px-3 py-1.5 text-xs font-semibold text-default ring-1 ring-accented hover:bg-accented"
-            @click="emit('handoffAction', approval.approval_id, 'cancel')"
+            @click="onHandoff('cancel')"
           >
             Cancel
           </button>
@@ -112,7 +141,7 @@ const routineAccess = computed(() =>
             type="button"
             data-testid="handoff-open-btn"
             class="rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-inverted ring-1 ring-primary/50 hover:opacity-90"
-            @click="emit('handoffAction', approval.approval_id, 'open_workstation')"
+            @click="onHandoff('open_workstation')"
           >
             Open on workstation
           </button>
@@ -187,7 +216,7 @@ const routineAccess = computed(() =>
           type="button"
           data-testid="approval-reject-btn"
           class="rounded-lg bg-elevated px-3 py-1.5 text-xs font-semibold text-default ring-1 ring-accented hover:bg-accented"
-          @click="emit('reject', approval.approval_id)"
+          @click="onDecision('reject')"
         >
           Reject
         </button>
@@ -195,7 +224,7 @@ const routineAccess = computed(() =>
           type="button"
           data-testid="approval-approve-btn"
           class="rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-inverted ring-1 ring-primary/50 hover:opacity-90"
-          @click="emit('approve', approval.approval_id)"
+          @click="onDecision('approve')"
         >
           {{ approval.grant_scope_label ? 'Approve once' : 'Approve' }}
         </button>
@@ -204,7 +233,7 @@ const routineAccess = computed(() =>
           type="button"
           data-testid="approval-approve-site-btn"
           class="rounded-lg bg-primary/15 px-3 py-1.5 text-xs font-semibold text-primary ring-1 ring-primary/40 hover:bg-primary/25"
-          @click="emit('approveSiteTask', approval.approval_id)"
+          @click="onDecision('approve_site_task')"
         >
           {{ approval.grant_scope_label }}
         </button>
@@ -213,7 +242,7 @@ const routineAccess = computed(() =>
           type="button"
           data-testid="approval-approve-task-btn"
           class="rounded-lg bg-primary/15 px-3 py-1.5 text-xs font-semibold text-primary ring-1 ring-primary/40 hover:bg-primary/25"
-          @click="emit('approveTask', approval.approval_id)"
+          @click="onDecision('approve_task')"
         >
           {{ approval.task_grant_label }}
         </button>
@@ -222,7 +251,7 @@ const routineAccess = computed(() =>
           type="button"
           data-testid="approval-approve-standing-btn"
           class="rounded-lg bg-primary/15 px-3 py-1.5 text-xs font-semibold text-primary ring-1 ring-primary/40 hover:bg-primary/25"
-          @click="emit('approveStanding', approval.approval_id)"
+          @click="onDecision('approve_standing')"
         >
           {{ approval.standing_grant_label }}
         </button>

@@ -2,14 +2,21 @@
 import { onMounted, ref } from 'vue'
 import BackgroundTaskTraceDrawer from './BackgroundTaskTraceDrawer.vue'
 import type { RoutineSnapshot } from '../types/generated/types.gen'
+import { useHostApi } from '../composables/useHostApi'
 import { createHostHttpClient, type AuthorizedFetchFn } from '../utils/hostHttpClient'
 import { formatAndroidCapability, MEMORY_CONTEXT_LABEL } from '../utils/routineAccess'
 import { fetchBackgroundTaskTrace, fetchTraceScreenshot } from '../utils/tracesClient'
 
 const props = defineProps<{
-  activeHostUrl: string
-  authorizedFetch: AuthorizedFetchFn
+  activeHostUrl?: string
+  authorizedFetch?: AuthorizedFetchFn
 }>()
+
+const hostApi = props.authorizedFetch && props.activeHostUrl !== undefined
+  ? createHostHttpClient(() => props.activeHostUrl!, (...args) => props.authorizedFetch!(...args))
+  : useHostApi()
+const effectiveFetch: AuthorizedFetchFn = (hostUrl, path, init) =>
+  props.authorizedFetch ? props.authorizedFetch(hostUrl, path, init) : hostApi.rawFetch(path, init)
 
 const OUTCOME_LABELS = {
   running: 'Running',
@@ -33,14 +40,12 @@ function openRoutineTrace(taskId: string) {
 }
 
 function fetchRoutineTrace(taskId: string) {
-  return fetchBackgroundTaskTrace(props.authorizedFetch, props.activeHostUrl, taskId)
+  return fetchBackgroundTaskTrace(effectiveFetch, hostApi.hostUrl, taskId)
 }
 
 function fetchRoutineTraceScreenshot(toolRunId: string) {
-  return fetchTraceScreenshot(props.authorizedFetch, props.activeHostUrl, toolRunId)
+  return fetchTraceScreenshot(effectiveFetch, hostApi.hostUrl, toolRunId)
 }
-
-const hostApi = createHostHttpClient(() => props.activeHostUrl, (...args) => props.authorizedFetch(...args))
 
 async function load() {
   loading.value = true

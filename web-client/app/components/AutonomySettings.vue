@@ -1,18 +1,17 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import type { AutonomySettingsResponse } from '../types/generated/types.gen'
-import {
-  addStandingApproval,
-  fetchAutonomySettings,
-  removeStandingApproval,
-  updateAutonomyLevel,
-} from '../utils/autonomyClient'
-import type { AuthorizedFetchFn } from '../utils/providersClient'
+import { useHostApi } from '../composables/useHostApi'
+import { createHostHttpClient, type AuthorizedFetchFn } from '../utils/hostHttpClient'
 
 const props = defineProps<{
-  activeHostUrl: string
-  authorizedFetch: AuthorizedFetchFn
+  activeHostUrl?: string
+  authorizedFetch?: AuthorizedFetchFn
 }>()
+
+const hostApi = props.authorizedFetch && props.activeHostUrl !== undefined
+  ? createHostHttpClient(() => props.activeHostUrl!, (...args) => props.authorizedFetch!(...args))
+  : useHostApi()
 
 const settings = ref<AutonomySettingsResponse | null>(null)
 const loading = ref(false)
@@ -47,7 +46,7 @@ async function load() {
   loading.value = true
   errorMessage.value = null
   try {
-    settings.value = await fetchAutonomySettings(props.authorizedFetch, props.activeHostUrl)
+    settings.value = await hostApi.getAutonomy()
   }
   catch (err) {
     errorMessage.value = err instanceof Error ? err.message : 'Unable to load Autonomy settings'
@@ -64,7 +63,7 @@ async function setLevel(level: AutonomySettingsResponse['level']) {
   busy.value = true
   errorMessage.value = null
   try {
-    settings.value = await updateAutonomyLevel(props.authorizedFetch, props.activeHostUrl, level)
+    settings.value = await hostApi.setAutonomyLevel(level)
   }
   catch (err) {
     errorMessage.value = err instanceof Error ? err.message : 'Unable to update Autonomy Level'
@@ -82,7 +81,7 @@ async function addApproval() {
   busy.value = true
   errorMessage.value = null
   try {
-    settings.value = await addStandingApproval(props.authorizedFetch, props.activeHostUrl, {
+    settings.value = await hostApi.addStandingApproval({
       kind: newKind.value,
       value,
     })
@@ -103,12 +102,7 @@ async function revokeApproval(kind: string, value: string) {
   busy.value = true
   errorMessage.value = null
   try {
-    settings.value = await removeStandingApproval(
-      props.authorizedFetch,
-      props.activeHostUrl,
-      kind,
-      value,
-    )
+    settings.value = await hostApi.removeStandingApproval(kind, value)
   }
   catch (err) {
     errorMessage.value = err instanceof Error ? err.message : 'Unable to revoke Standing Approval'

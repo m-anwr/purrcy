@@ -88,7 +88,7 @@ describe('MessageComposer', () => {
     await wrapper.setProps({ activeTurnId: 'turn_1' })
     expect(wrapper.find('button[aria-label="Stop"]').exists()).toBe(true)
     expect(wrapper.find('button[aria-label="Send"]').exists()).toBe(false)
-    expect(wrapper.find('button[aria-label="Attach images"]').exists()).toBe(true)
+    expect(wrapper.find('button[aria-label="Add attachment"]').exists()).toBe(true)
   })
 
   it('emits submit on Enter and updates the draft on input', async () => {
@@ -119,7 +119,7 @@ describe('MessageComposer', () => {
       },
       global: { stubs: { UIcon: true } },
     })
-    await wrapper.find('button[aria-label="Remove image"]').trigger('click')
+    await wrapper.find('button[aria-label="Remove attachment"]').trigger('click')
     expect(wrapper.emitted('removeImage')?.[0]).toEqual(['img-1'])
   })
 })

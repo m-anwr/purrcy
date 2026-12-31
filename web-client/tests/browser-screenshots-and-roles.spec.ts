@@ -335,6 +335,7 @@ describe('Lazy authenticated Blob screenshot previews in Trace Drawers', () => {
           UBadge: UBadgeStub,
           UButton: UButtonStub,
           UAlert: UAlertStub,
+          Teleport: true,
         },
       },
     })
@@ -399,6 +400,7 @@ describe('Lazy authenticated Blob screenshot previews in Trace Drawers', () => {
           UBadge: UBadgeStub,
           UButton: UButtonStub,
           UAlert: UAlertStub,
+          Teleport: true,
         },
       },
     })
