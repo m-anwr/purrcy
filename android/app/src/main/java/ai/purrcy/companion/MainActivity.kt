@@ -2,13 +2,16 @@ package ai.purrcy.companion
 
 import ai.purrcy.companion.auth.AuthRepository
 import ai.purrcy.companion.bridge.CompanionStatusPayload
+import ai.purrcy.companion.bridge.DeviceNameResolver
 import ai.purrcy.companion.bridge.InstalledAppPayload
 import ai.purrcy.companion.bridge.NativeBridgeHost
 import ai.purrcy.companion.bridge.NativeQrScanResult
 import ai.purrcy.companion.bridge.PurrcyBridgeDispatcher
 import ai.purrcy.companion.bridge.PurrcyWebMessageBridge
 import ai.purrcy.companion.notifications.PurrcyNotificationPoster
+import ai.purrcy.companion.pairing.HostUrlPolicy
 import ai.purrcy.companion.pairing.PairingDeepLink
+import ai.purrcy.companion.pairing.PairingNavigationPlan
 import ai.purrcy.companion.qr.QrScannerActivity
 import ai.purrcy.companion.service.PurrcyDeviceService
 import ai.purrcy.companion.settings.CompanionPreferences
@@ -42,6 +45,7 @@ import android.widget.FrameLayout
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.app.NotificationManagerCompat
@@ -55,6 +59,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
 import java.io.File
 
 class MainActivity : AppCompatActivity(), NativeBridgeHost {
@@ -229,8 +234,18 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
             },
         )
 
-        val initialUrl = resolveStartUrl(intent)
-        webView.loadUrl(initialUrl)
+        val pairingRawUri = extractPairingIntentUri(intent)
+        if (pairingRawUri != null) {
+            when (val plan = PairingDeepLink.planNavigation(pairingRawUri, authRepository.getAuthState())) {
+                is PairingNavigationPlan.NavigateImmediately -> webView.loadUrl(plan.pairUrl)
+                is PairingNavigationPlan.ConfirmReplacePairing -> {
+                    webView.loadUrl(PairingDeepLink.ENTRY_URL)
+                    showReplacePairingDialog(plan)
+                }
+            }
+        } else {
+            webView.loadUrl(resolveStartUrl(intent))
+        }
     }
 
     override fun onStart() {
@@ -246,9 +261,9 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        val deepLinkUrl = resolvePairingIntentUrl(intent)
-        if (deepLinkUrl != null) {
-            webView.loadUrl(deepLinkUrl)
+        val pairingRawUri = extractPairingIntentUri(intent)
+        if (pairingRawUri != null) {
+            handlePairingDeepLink(pairingRawUri)
         }
         dispatchNotificationRefIfPresent(intent)
     }
@@ -334,6 +349,17 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
                 view: WebView,
                 request: WebResourceRequest,
             ): WebResourceResponse? {
+                if (!HostUrlPolicy.isWebViewRequestAllowed(request.url.scheme, request.url.host)) {
+                    Log.w(TAG, "Blocked public cleartext WebView request: ${request.url}")
+                    return WebResourceResponse(
+                        "text/plain",
+                        "utf-8",
+                        403,
+                        "Forbidden",
+                        emptyMap(),
+                        ByteArrayInputStream(ByteArray(0)),
+                    )
+                }
                 val resp = assetLoader.shouldInterceptRequest(request.url)
                 if (request.url.host == APP_ASSETS_DOMAIN && resp == null) {
                     Log.w(TAG, "Asset MISS: ${request.url}")
@@ -367,8 +393,7 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
                 val uriString = uri.toString()
 
                 if (PairingDeepLink.isPairingUri(uriString)) {
-                    val parsed = PairingDeepLink.parse(uriString)
-                    view.loadUrl(PairingDeepLink.buildWebViewPairUrl(parsed))
+                    handlePairingDeepLink(uriString)
                     return true
                 }
 
@@ -390,7 +415,6 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
     }
 
     private fun resolveStartUrl(intent: Intent?): String {
-        resolvePairingIntentUrl(intent)?.let { return it }
         val ref = consumeNotificationRef(intent) ?: return PairingDeepLink.ENTRY_URL
         return Uri.parse(PairingDeepLink.ENTRY_URL)
             .buildUpon()
@@ -399,11 +423,28 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
             .toString()
     }
 
-    private fun resolvePairingIntentUrl(intent: Intent?): String? {
+    private fun extractPairingIntentUri(intent: Intent?): String? {
         if (intent?.action != Intent.ACTION_VIEW) return null
         val dataString = intent.dataString ?: return null
-        if (!PairingDeepLink.isPairingUri(dataString)) return null
-        return PairingDeepLink.buildWebViewPairUrl(PairingDeepLink.parse(dataString))
+        return dataString.takeIf { PairingDeepLink.isPairingUri(it) }
+    }
+
+    private fun handlePairingDeepLink(rawUri: String) {
+        when (val plan = PairingDeepLink.planNavigation(rawUri, authRepository.getAuthState())) {
+            is PairingNavigationPlan.NavigateImmediately -> webView.loadUrl(plan.pairUrl)
+            is PairingNavigationPlan.ConfirmReplacePairing -> showReplacePairingDialog(plan)
+        }
+    }
+
+    private fun showReplacePairingDialog(plan: PairingNavigationPlan.ConfirmReplacePairing) {
+        AlertDialog.Builder(this)
+            .setTitle("Replace existing pairing?")
+            .setMessage(plan.message)
+            .setPositiveButton("Replace pairing") { _, _ ->
+                webView.loadUrl(plan.pairUrl)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun consumeNotificationRef(intent: Intent?): String? {
@@ -509,6 +550,8 @@ class MainActivity : AppCompatActivity(), NativeBridgeHost {
     }
 
     // --- NativeBridgeHost implementation ---
+
+    override suspend fun getDeviceName(): String = DeviceNameResolver.fromContext(this)
 
     override suspend fun scanQrCode(): NativeQrScanResult = withContext(Dispatchers.Main) {
         pendingQrDeferred?.complete(NativeQrScanResult(cancelled = true))

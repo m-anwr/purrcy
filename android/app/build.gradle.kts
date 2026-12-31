@@ -15,14 +15,41 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 5
-        versionName = "0.1.0"
+        versionName = providers.gradleProperty("purrcyVersionName")
+            .orElse(providers.environmentVariable("PURRCY_VERSION_NAME"))
+            .orElse("0.1.0")
+            .get()
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    val releaseKeystorePath = providers.environmentVariable("ANDROID_KEYSTORE_PATH")
+        .orElse(providers.gradleProperty("androidKeystorePath"))
+        .orNull
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+
+    signingConfigs {
+        if (releaseKeystorePath != null) {
+            create("release") {
+                storeFile = file(releaseKeystorePath)
+                storePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD")
+                    .orElse(providers.gradleProperty("androidKeystorePassword"))
+                    .get()
+                keyAlias = providers.environmentVariable("ANDROID_KEY_ALIAS")
+                    .orElse(providers.gradleProperty("androidKeyAlias"))
+                    .get()
+                keyPassword = providers.environmentVariable("ANDROID_KEY_PASSWORD")
+                    .orElse(providers.gradleProperty("androidKeyPassword"))
+                    .get()
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
