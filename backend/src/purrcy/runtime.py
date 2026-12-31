@@ -16,16 +16,29 @@ from purrcy.contracts import (
 )
 
 if TYPE_CHECKING:
-    from purrcy.auth import AuthService
+    from collections.abc import Awaitable, Callable
+
+    from purrcy.attachments import AttachmentStore
+    from purrcy.auth import AuthService, SlidingWindowRateLimiter
+    from purrcy.background_tasks import BackgroundTaskManager
     from purrcy.captured_notifications import CapturedNotificationStore
     from purrcy.config import HostConfig
+    from purrcy.contracts import DiagnosticsResponse
+    from purrcy.db import Database
+    from purrcy.mcp_servers import McpServerService
+    from purrcy.memory import RollingSummaryService
     from purrcy.mini_apps import MiniAppService
+    from purrcy.paths import HostPaths
+    from purrcy.providers import ProviderSettingsService
     from purrcy.push import PushService
     from purrcy.reminders import ReminderService
     from purrcy.routines import RoutineService
     from purrcy.saved_places import SavedPlaceService
+    from purrcy.skills import SkillManager
+    from purrcy.tier2_memory import QdrantTier2MemoryStore
     from purrcy.tools import LocalToolRunner
-    from purrcy.traces import StructuredTraceLogger
+    from purrcy.traces import StructuredTraceLogger, TurnTraceService
+    from purrcy.turns import TurnOrchestrator
     from purrcy.ws import ConnectionManager
 
 _bearer_scheme = HTTPBearer(auto_error=False)
@@ -222,7 +235,19 @@ class HostNodeRuntime:
 
     auth: AuthService
     config: HostConfig
+    db: Database
+    paths: HostPaths
+    rate_limiter: SlidingWindowRateLimiter
     ws_manager: ConnectionManager
+    turns: TurnOrchestrator
+    traces: TurnTraceService
+    attachments: AttachmentStore
+    background_tasks: BackgroundTaskManager
+    tier2_store: QdrantTier2MemoryStore
+    rolling_summary: RollingSummaryService
+    skill_manager: SkillManager
+    mcp_servers: McpServerService
+    providers: ProviderSettingsService
     captured_notifications: CapturedNotificationStore
     tool_runner: LocalToolRunner
     saved_places: SavedPlaceService
@@ -232,6 +257,7 @@ class HostNodeRuntime:
     routines: RoutineService
     trace_logger: StructuredTraceLogger
     event_ingress: DeviceEventIngress
+    get_diagnostics: Callable[[], Awaitable[DiagnosticsResponse]]
 
 
 def get_runtime(request: Request) -> HostNodeRuntime:
