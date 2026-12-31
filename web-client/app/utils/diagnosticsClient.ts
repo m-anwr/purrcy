@@ -5,22 +5,7 @@ import type {
 } from '../types/generated/types.gen'
 import { type AuthClient, normalizeHostUrl } from './authClient'
 import type { FetchLike } from './hostHealth'
-import type { AuthorizedFetchFn } from './providersClient'
-
-async function extractErrorDetail(response: Response, fallback: string): Promise<string> {
-  try {
-    const body = (await response.json()) as { detail?: unknown; message?: unknown }
-    if (typeof body.detail === 'string' && body.detail.trim()) {
-      return body.detail
-    }
-    if (typeof body.message === 'string' && body.message.trim()) {
-      return body.message
-    }
-  } catch {
-    // ignore non-JSON body
-  }
-  return `${fallback} (HTTP ${response.status})`
-}
+import { extractHttpErrorDetail, type AuthorizedFetchFn } from './hostHttpClient'
 
 export async function fetchDiagnostics(
   authorizedFetch: AuthorizedFetchFn,
@@ -30,7 +15,7 @@ export async function fetchDiagnostics(
     method: 'GET',
   })
   if (!response.ok) {
-    throw new Error(await extractErrorDetail(response, 'Unable to load Host Node diagnostics'))
+    throw new Error(await extractHttpErrorDetail(response, 'Unable to load Host Node diagnostics'))
   }
   return (await response.json()) as DiagnosticsResponse
 }
@@ -166,7 +151,7 @@ export async function updateHostUrlWithValidation(
       const reason =
         diagResp.status === 401
           ? 'The target Host Node rejected this Paired Device token. Make sure it is the same Host Node or re-pair.'
-          : await extractErrorDetail(diagResp, 'Diagnostics check failed')
+          : await extractHttpErrorDetail(diagResp, 'Diagnostics check failed')
       return { ok: false, error: reason }
     }
 

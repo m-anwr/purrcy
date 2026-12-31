@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
 import type {
   BackgroundTaskSnapshot,
   MascotState,
   PendingApprovalSnapshot,
 } from '../types/generated/types.gen'
 import type { StageLayout } from '../utils/stageLayout'
+import { useApprovalAndBackgroundTray } from '../composables/useTurnActions'
 import ApprovalGateCard from './ApprovalGateCard.vue'
 import BackgroundTaskTray from './BackgroundTaskTray.vue'
 
@@ -51,36 +52,23 @@ const emit = defineEmits<{
   inspectBackgroundTask: [taskId: string]
 }>()
 
-const backgroundDrawerOpen = ref(false)
-
-const approvalQueue = computed(() =>
-  props.pendingApprovals.length > 0
-    ? props.pendingApprovals
-    : props.pendingApproval
-      ? [props.pendingApproval]
-      : [],
+const {
+  activeApproval,
+  approvalQueueCount,
+  hasApproval,
+  backgroundTaskCount,
+  showBackgroundTray,
+  toggleBackgroundTray: toggleBackgroundDrawer,
+} = useApprovalAndBackgroundTray(
+  () => (
+    props.pendingApprovals.length > 0
+      ? props.pendingApprovals
+      : props.pendingApproval
+        ? [props.pendingApproval]
+        : []
+  ),
+  () => props.activeBackgroundTasks,
 )
-const activeApproval = computed(() => approvalQueue.value[0] ?? null)
-const approvalQueueCount = computed(() => approvalQueue.value.length)
-const hasApproval = computed(() => Boolean(activeApproval.value))
-const backgroundTaskCount = computed(() => props.activeBackgroundTasks.length)
-const showBackgroundTray = computed(
-  () => backgroundDrawerOpen.value && backgroundTaskCount.value > 0,
-)
-
-watch(backgroundTaskCount, (count) => {
-  if (count === 0) {
-    backgroundDrawerOpen.value = false
-  }
-})
-
-function toggleBackgroundDrawer(): void {
-  if (backgroundTaskCount.value === 0) {
-    backgroundDrawerOpen.value = false
-    return
-  }
-  backgroundDrawerOpen.value = !backgroundDrawerOpen.value
-}
 
 const effectiveLayout = computed<StageLayout>(() => {
   if (

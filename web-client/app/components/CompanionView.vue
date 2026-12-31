@@ -16,6 +16,7 @@ import {
   shouldCollapseFromSwipe,
   shouldExpandFromSwipe,
 } from '../utils/companionSheet'
+import { useApprovalAndBackgroundTray } from '../composables/useTurnActions'
 import ApprovalGateCard from './ApprovalGateCard.vue'
 import AttachmentThumb from './AttachmentThumb.vue'
 import BackgroundTaskTray from './BackgroundTaskTray.vue'
@@ -89,7 +90,6 @@ const sheetExpanded = ref(false)
 const sheetScrollEl = ref<HTMLElement | null>(null)
 const captionEl = ref<HTMLElement | null>(null)
 const captionOverflow = ref(false)
-const backgroundDrawerOpen = ref(false)
 const dragKind = ref<'compact' | 'expanded' | null>(null)
 const dragDeltaY = ref(0)
 const dragOffset = ref(0)
@@ -107,20 +107,17 @@ const latestAssistant = computed<TimelineMessageItem | null>(() => {
 
 const latestMiniAppCards = computed(() => latestAssistant.value?.mini_app_cards ?? [])
 
-const approvalQueue = computed(() => props.pendingApprovals)
-const activeApproval = computed(() => approvalQueue.value[0] ?? null)
-const approvalQueueCount = computed(() => approvalQueue.value.length)
-const hasApproval = computed(() => Boolean(activeApproval.value))
-const backgroundTaskCount = computed(() => props.activeBackgroundTasks.length)
-const showBackgroundTray = computed(
-  () => backgroundDrawerOpen.value && backgroundTaskCount.value > 0,
+const {
+  backgroundDrawerOpen,
+  activeApproval,
+  approvalQueueCount,
+  hasApproval,
+  backgroundTaskCount,
+  showBackgroundTray,
+} = useApprovalAndBackgroundTray(
+  () => props.pendingApprovals,
+  () => props.activeBackgroundTasks,
 )
-
-watch(backgroundTaskCount, (count) => {
-  if (count === 0) {
-    backgroundDrawerOpen.value = false
-  }
-})
 
 const showStatus = computed(
   () =>

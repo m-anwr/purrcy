@@ -4,7 +4,12 @@ import {
   loadComposerDraft,
   saveComposerDraft,
 } from '~/utils/composerDraft'
-import { MASCOT_POOLS } from '~/utils/mascot'
+import {
+  deriveComposerReadiness,
+  deriveConnectionStatus,
+  deriveEffectiveStageState,
+} from '~/utils/timelineSessionViewModel'
+import { provideTurnActions } from '~/composables/useTurnActions'
 import {
   isComposerBlockedByProvider,
   shouldShowMissingProviderGuard,
@@ -627,38 +632,28 @@ function handleFilesPicked(files: File[]): void {
   void addImageFiles(files)
 }
 
-const composerPlaceholder = computed(() => {
-  if (!pairedDevice.value) {
-    return 'Pair this device to send a prompt…'
-  }
-  if (composerBlockedByMissingProvider.value) {
-    return 'Configure an LLM provider in Settings to start chatting…'
-  }
-  if (activeTurnId.value) {
-    return 'Purrcy is working on your Turn…'
-  }
-  if (connectionStatus.value !== 'connected') {
-    return 'Draft saved locally while offline…'
-  }
-  return 'Message Purrcy…'
+const composerReadiness = computed(() =>
+  deriveComposerReadiness({
+    paired: Boolean(pairedDevice.value),
+    blockedByMissingProvider: composerBlockedByMissingProvider.value,
+    activeTurnId: activeTurnId.value,
+    connectionStatus: connectionStatus.value,
+    draft: draft.value,
+    readyAttachmentCount: readyAttachmentIds.value.length,
+    imagesUploading: imagesUploading.value,
+    attachedCount: composerImages.value.length,
+    maxAttachments: MAX_ATTACHMENTS,
+  }),
+)
+
+const composerPlaceholder = computed(() => composerReadiness.value.placeholder)
+const canSendComposer = computed(() => composerReadiness.value.canSend)
+const canAttachComposer = computed(() => composerReadiness.value.canAttach)
+
+provideTurnActions({
+  decideApproval: respondApproval,
+  handoffAction: sendHandoffAction,
 })
-
-const canSendComposer = computed(
-  () =>
-    Boolean(pairedDevice.value)
-    && !composerBlockedByMissingProvider.value
-    && connectionStatus.value === 'connected'
-    && !activeTurnId.value
-    && (draft.value.trim().length > 0 || readyAttachmentIds.value.length > 0)
-    && !imagesUploading.value,
-)
-
-const canAttachComposer = computed(
-  () =>
-    Boolean(pairedDevice.value)
-    && !activeTurnId.value
-    && composerImages.value.length < MAX_ATTACHMENTS,
-)
 
 function handleSubmit(): void {
   if (
@@ -684,89 +679,38 @@ function handleSubmit(): void {
   }
 }
 
-const connectionBadgeColor = computed(() => {
-  if (!pairedDevice.value) return 'error'
-  if (isOffline.value || connectionStatus.value === 'connecting' || connectionStatus.value === 'reconnecting') {
-    return 'warning'
-  }
-  if (connectionStatus.value === 'connected') return 'success'
-  return 'error'
-})
+const connectionView = computed(() =>
+  deriveConnectionStatus(Boolean(pairedDevice.value), isOffline.value, connectionStatus.value),
+)
+const connectionBadgeColor = computed(() => connectionView.value.color)
+const connectionBadgeLabel = computed(() => connectionView.value.label)
+const isDisconnected = computed(() => connectionView.value.isDisconnected)
 
-const connectionBadgeLabel = computed(() => {
-  if (!pairedDevice.value) return 'Not paired'
-  if (isOffline.value) return 'Offline'
-  if (connectionStatus.value === 'connected') return 'Connected'
-  if (connectionStatus.value === 'reconnecting') return 'Reconnecting…'
-  if (connectionStatus.value === 'connecting') return 'Connecting…'
-  return 'Disconnected'
-})
-
-const isDisconnected = computed(
-  () =>
-    Boolean(pairedDevice.value)
-    && (isOffline.value
-      || connectionStatus.value === 'disconnected'
-      || connectionStatus.value === 'reconnecting'),
+const effectiveStage = computed(() =>
+  deriveEffectiveStageState({
+    paired: Boolean(pairedDevice.value),
+    isOffline: isOffline.value,
+    connectionStatus: connectionStatus.value,
+    showMissingProviderStage: showMissingProviderStage.value,
+    composerBlockedByMissingProvider: composerBlockedByMissingProvider.value,
+    stageVisible: stageVisible.value,
+    mascotState: mascotState.value,
+    stageText: stageText.value,
+    activeSpriteUrl: activeSpriteUrl.value,
+    retryAvailable: retryAvailable.value,
+    pendingApprovals: pendingApprovals.value,
+    activeBackgroundTasks: activeBackgroundTasks.value,
+  }),
 )
 
-const disconnectStageText = computed(() => {
-  if (isOffline.value) {
-    return 'You are offline. Unsent drafts are saved locally.'
-  }
-  if (connectionStatus.value === 'reconnecting') {
-    return 'Host Node unreachable — reconnecting automatically…'
-  }
-  return 'Disconnected from Host Node.'
-})
-
-const effectiveStageVisible = computed(() => {
-  if (!pairedDevice.value) return false
-  if (isDisconnected.value) return true
-  if (showMissingProviderStage.value) return true
-  if (composerBlockedByMissingProvider.value) return false
-  return stageVisible.value
-})
-
-const effectiveMascotState = computed(() => {
-  if (isDisconnected.value && !retryAvailable.value) return 'embarrassed'
-  if (showMissingProviderStage.value) return 'alert'
-  return mascotState.value
-})
-
-const effectiveStageText = computed(() => {
-  if (isDisconnected.value && !retryAvailable.value) return disconnectStageText.value
-  if (showMissingProviderStage.value) {
-    return 'Add an LLM provider in Settings to start chatting.'
-  }
-  return stageText.value
-})
-
-const effectiveSpriteUrl = computed(() => {
-  if (isDisconnected.value && !retryAvailable.value) {
-    return MASCOT_POOLS.embarrassed[0] ?? activeSpriteUrl.value
-  }
-  if (showMissingProviderStage.value) {
-    return MASCOT_POOLS.alert[0] ?? activeSpriteUrl.value
-  }
-  return activeSpriteUrl.value
-})
-
-const effectiveRetryAvailable = computed(() =>
-  retryAvailable.value || isDisconnected.value,
-)
-
-const effectiveStageActionLabel = computed(() =>
-  !isDisconnected.value && showMissingProviderStage.value ? 'Configure provider' : '',
-)
-
-const effectivePendingApprovals = computed(() =>
-  !isDisconnected.value && !showMissingProviderStage.value ? pendingApprovals.value : [],
-)
-
-const effectiveActiveBackgroundTasks = computed(() =>
-  !isDisconnected.value && !showMissingProviderStage.value ? activeBackgroundTasks.value : [],
-)
+const effectiveStageVisible = computed(() => effectiveStage.value.visible)
+const effectiveMascotState = computed(() => effectiveStage.value.mascotState)
+const effectiveStageText = computed(() => effectiveStage.value.stageText)
+const effectiveSpriteUrl = computed(() => effectiveStage.value.spriteUrl)
+const effectiveRetryAvailable = computed(() => effectiveStage.value.retryAvailable)
+const effectiveStageActionLabel = computed(() => effectiveStage.value.actionLabel)
+const effectivePendingApprovals = computed(() => effectiveStage.value.pendingApprovals)
+const effectiveActiveBackgroundTasks = computed(() => effectiveStage.value.activeBackgroundTasks)
 </script>
 
 <template>

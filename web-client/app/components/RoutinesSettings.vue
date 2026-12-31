@@ -2,7 +2,7 @@
 import { onMounted, ref } from 'vue'
 import BackgroundTaskTraceDrawer from './BackgroundTaskTraceDrawer.vue'
 import type { RoutineSnapshot } from '../types/generated/types.gen'
-import type { AuthorizedFetchFn } from '../utils/providersClient'
+import { createHostHttpClient, type AuthorizedFetchFn } from '../utils/hostHttpClient'
 import { formatAndroidCapability, MEMORY_CONTEXT_LABEL } from '../utils/routineAccess'
 import { fetchBackgroundTaskTrace, fetchTraceScreenshot } from '../utils/tracesClient'
 
@@ -11,7 +11,6 @@ const props = defineProps<{
   authorizedFetch: AuthorizedFetchFn
 }>()
 
-const ROUTINES_PATH = '/api/routines'
 const OUTCOME_LABELS = {
   running: 'Running',
   nothing: 'Nothing to report',
@@ -41,16 +40,14 @@ function fetchRoutineTraceScreenshot(toolRunId: string) {
   return fetchTraceScreenshot(props.authorizedFetch, props.activeHostUrl, toolRunId)
 }
 
+const hostApi = createHostHttpClient(() => props.activeHostUrl, (...args) => props.authorizedFetch(...args))
+
 async function load() {
   loading.value = true
   errorMessage.value = null
   confirmingDelete.value = null
   try {
-    const response = await props.authorizedFetch(props.activeHostUrl, ROUTINES_PATH)
-    if (!response.ok) {
-      throw new Error(`Could not load Routines (HTTP ${response.status}).`)
-    }
-    routines.value = await response.json() as RoutineSnapshot[]
+    routines.value = await hostApi.listRoutines()
   }
   catch (err) {
     errorMessage.value = err instanceof Error ? err.message : 'Could not load Routines.'
@@ -68,23 +65,9 @@ async function changeRoutine(routine: RoutineSnapshot, action: 'toggle' | 'run')
   busy.value = true
   errorMessage.value = null
   try {
-    const path = `${ROUTINES_PATH}/${encodeURIComponent(routine.id)}`
-    const response = action === 'run'
-      ? await props.authorizedFetch(props.activeHostUrl, `${path}/run`, { method: 'POST' })
-      : await props.authorizedFetch(props.activeHostUrl, path, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ enabled: !routine.enabled }),
-        })
-
-    if (!response.ok) {
-      const verb = action === 'run' ? 'run' : routine.enabled ? 'pause' : 'resume'
-      const body = await response.json().catch(() => null) as { detail?: unknown } | null
-      throw new Error(typeof body?.detail === 'string'
-        ? body.detail
-        : `Could not ${verb} this Routine (HTTP ${response.status}).`)
-    }
-    const updated = await response.json() as RoutineSnapshot
+    const updated = action === 'run'
+      ? await hostApi.runRoutine(routine.id)
+      : await hostApi.toggleRoutine(routine.id, !routine.enabled)
     routines.value = routines.value?.map(item => item.id === updated.id ? updated : item) ?? null
   }
   catch (err) {
@@ -107,16 +90,7 @@ async function deleteRoutine(routine: RoutineSnapshot) {
   busy.value = true
   errorMessage.value = null
   try {
-    const path = `${ROUTINES_PATH}/${encodeURIComponent(routine.id)}`
-    const response = await props.authorizedFetch(props.activeHostUrl, path, {
-      method: 'DELETE',
-    })
-    if (!response.ok) {
-      const body = await response.json().catch(() => null) as { detail?: unknown } | null
-      throw new Error(typeof body?.detail === 'string'
-        ? body.detail
-        : `Could not delete this Routine (HTTP ${response.status}).`)
-    }
+    await hostApi.deleteRoutine(routine.id)
     routines.value = routines.value?.filter(item => item.id !== routine.id) ?? null
   }
   catch (err) {

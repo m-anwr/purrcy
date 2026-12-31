@@ -6,20 +6,7 @@ import type {
   McpSecretRequest,
   SkillDisabledRequest,
 } from '../types/generated/types.gen'
-import type { AuthorizedFetchFn } from './providersClient'
-
-async function extractErrorDetail(response: Response, fallback: string): Promise<string> {
-  try {
-    const body = (await response.json()) as { detail?: string }
-    if (body.detail) {
-      return body.detail
-    }
-  }
-  catch {
-    // Ignore non-JSON error bodies
-  }
-  return `${fallback} (${response.status})`
-}
+import { extractHttpErrorDetail as extractErrorDetail, type AuthorizedFetchFn } from './hostHttpClient'
 
 export async function fetchExtensions(
   authorizedFetch: AuthorizedFetchFn,

@@ -1,39 +1,13 @@
 <script setup lang="ts">
-import type {
-  DiagnosticsResponse,
-  McpServerExtensionItem,
-  MemoryEntryItem,
-  MemoryUpdateRequest,
-  PairedDeviceInfo,
-  RollingSummaryResponse,
-  SkillExtensionItem,
-} from '~/types/generated/types.gen'
-import type { MemoryFilterState } from './MemorySettings.vue'
+import { provide } from 'vue'
 import type { ThemePreference } from '~/utils/themeMode'
 import type { AppMode } from '~/utils/appMode'
 import type { StageLayout } from '~/utils/stageLayout'
-import {
-  fetchDiagnostics,
-  updateHostUrlWithValidation,
-} from '~/utils/diagnosticsClient'
-import {
-  deleteMemory,
-  fetchMemories,
-  fetchRollingSummary,
-  resetRollingSummary,
-  updateMemory,
-  type MemoryCategory,
-} from '~/utils/memoryClient'
-import {
-  fetchExtensions,
-  refreshMcpTools,
-  removeMcpServer,
-  removeSkill,
-  setMcpAutoApprove,
-  setMcpSecret,
-  setMcpServerEnabled,
-  setSkillDisabled,
-} from '~/utils/extensionsClient'
+import { createHostHttpClient } from '~/utils/hostHttpClient'
+import { HOST_HTTP_CLIENT_KEY } from '~/composables/useHostApi'
+import { useExtensionsSettings } from '~/composables/useExtensionsSettings'
+import { useMemorySettings } from '~/composables/useMemorySettings'
+import { useDevicesSettings } from '~/composables/useDevicesSettings'
 import { isAndroidNative } from '~/utils/nativeBridge'
 
 export type SettingsTab = 'appearance' | 'models' | 'memory' | 'devices' | 'autonomy' | 'extensions' | 'speech'
@@ -130,352 +104,64 @@ const stageLayoutModel = computed({
   set: (value: string) => setStageLayout(value as StageLayout),
 })
 
-const devices = ref<PairedDeviceInfo[]>([])
-const loading = ref(false)
-const revokingId = ref<string | null>(null)
-const pruningRevoked = ref(false)
-const errorMessage = ref<string | null>(null)
-
-const diagnostics = ref<DiagnosticsResponse | null>(null)
-const loadingDiagnostics = ref(false)
-const diagnosticsError = ref<string | null>(null)
-
-const rollingSummary = ref<RollingSummaryResponse | null>(null)
-const loadingSummary = ref(false)
-const resettingSummary = ref(false)
-const summaryErrorMessage = ref<string | null>(null)
-
-const memories = ref<MemoryEntryItem[]>([])
-const memoriesTotal = ref(0)
-const loadingMemories = ref(false)
-const loadingMoreMemories = ref(false)
-const memoriesErrorMessage = ref<string | null>(null)
-const memorySearchQuery = ref('')
-const memoryCategory = ref<MemoryCategory | 'all'>('all')
-const showInvalidatedMemories = ref(false)
-
-const skills = ref<SkillExtensionItem[]>([])
-const mcpServers = ref<McpServerExtensionItem[]>([])
-const loadingExtensions = ref(false)
-const extensionsError = ref<string | null>(null)
-const extensionBusyName = ref<string | null>(null)
-
+const isPaired = computed(() => Boolean(pairedDevice.value))
 const authorizedFetch = (hostUrl: string, path: string, init?: RequestInit) =>
   client.authorizedFetch(hostUrl, path, init)
+const hostApi = createHostHttpClient(() => activeHostUrl.value, authorizedFetch)
+provide(HOST_HTTP_CLIENT_KEY, hostApi)
 
-async function loadExtensions() {
-  if (!pairedDevice.value) {
-    skills.value = []
-    mcpServers.value = []
-    return
-  }
-  loadingExtensions.value = true
-  extensionsError.value = null
-  try {
-    const response = await fetchExtensions(authorizedFetch, activeHostUrl.value)
-    skills.value = response.skills ?? []
-    mcpServers.value = response.mcp_servers ?? []
-  }
-  catch (err) {
-    extensionsError.value = err instanceof Error ? err.message : 'Unable to load Extensions'
-  }
-  finally {
-    loadingExtensions.value = false
-  }
-}
+const extensions = useExtensionsSettings({
+  activeHostUrl,
+  isPaired,
+  authorizedFetch,
+})
 
-async function runExtensionAction(name: string, action: () => Promise<unknown>) {
-  extensionBusyName.value = name
-  extensionsError.value = null
-  try {
-    await action()
-    await loadExtensions()
-  }
-  catch (err) {
-    extensionsError.value = err instanceof Error ? err.message : 'Unable to update Extension'
-  }
-  finally {
-    extensionBusyName.value = null
-  }
-}
+const memory = useMemorySettings({
+  isPaired,
+  hostApi,
+})
 
-async function handleSetSkillDisabled(name: string, disabled: boolean) {
-  await runExtensionAction(name, () =>
-    setSkillDisabled(authorizedFetch, activeHostUrl.value, name, { disabled }))
-}
-
-async function handleRemoveSkill(name: string) {
-  await runExtensionAction(name, () => removeSkill(authorizedFetch, activeHostUrl.value, name))
-}
-
-async function handleSetMcpEnabled(name: string, enabled: boolean) {
-  await runExtensionAction(name, () =>
-    setMcpServerEnabled(authorizedFetch, activeHostUrl.value, name, { enabled }))
-}
-
-async function handleSetMcpAutoApprove(name: string, value: boolean) {
-  await runExtensionAction(name, () =>
-    setMcpAutoApprove(authorizedFetch, activeHostUrl.value, name, { auto_approve_readonly: value }))
-}
-
-async function handleSetMcpSecret(name: string, envName: string, value: string) {
-  await runExtensionAction(name, () =>
-    setMcpSecret(authorizedFetch, activeHostUrl.value, name, { env_name: envName, value }))
-}
-
-async function handleRefreshMcpTools(name: string) {
-  await runExtensionAction(name, () => refreshMcpTools(authorizedFetch, activeHostUrl.value, name))
-}
-
-async function handleRemoveMcpServer(name: string) {
-  await runExtensionAction(name, () => removeMcpServer(authorizedFetch, activeHostUrl.value, name))
-}
-
-async function loadMemories(filters?: MemoryFilterState) {
-  if (!pairedDevice.value) {
-    memories.value = []
-    memoriesTotal.value = 0
-    return
-  }
-  if (filters) {
-    memorySearchQuery.value = filters.q
-    memoryCategory.value = filters.category
-    showInvalidatedMemories.value = filters.includeInvalidated
-  }
-  loadingMemories.value = true
-  memoriesErrorMessage.value = null
-  try {
-    const response = await fetchMemories(
-      (hostUrl, path, init) => client.authorizedFetch(hostUrl, path, init),
-      activeHostUrl.value,
-      {
-        q: memorySearchQuery.value,
-        category: memoryCategory.value,
-        includeInvalidated: showInvalidatedMemories.value,
-      },
-    )
-    memories.value = response.entries
-    memoriesTotal.value = response.total
-  } catch (err) {
-    memoriesErrorMessage.value =
-      err instanceof Error ? err.message : 'Unable to load Memory Entries'
-  } finally {
-    loadingMemories.value = false
-  }
-}
-
-async function loadMoreMemories() {
-  if (
-    !pairedDevice.value
-    || loadingMemories.value
-    || loadingMoreMemories.value
-    || memories.value.length >= memoriesTotal.value
-  ) {
-    return
-  }
-  loadingMoreMemories.value = true
-  memoriesErrorMessage.value = null
-  try {
-    const response = await fetchMemories(
-      (hostUrl, path, init) => client.authorizedFetch(hostUrl, path, init),
-      activeHostUrl.value,
-      {
-        q: memorySearchQuery.value,
-        category: memoryCategory.value,
-        includeInvalidated: showInvalidatedMemories.value,
-        offset: memories.value.length,
-      },
-    )
-    const seenIds = new Set(memories.value.map((entry) => entry.id))
-    const appended = response.entries.filter((entry) => !seenIds.has(entry.id))
-    memories.value = [...memories.value, ...appended]
-    memoriesTotal.value = response.total
-  } catch (err) {
-    memoriesErrorMessage.value =
-      err instanceof Error ? err.message : 'Unable to load more Memory Entries'
-  } finally {
-    loadingMoreMemories.value = false
-  }
-}
-
-async function handleUpdateMemory(memoryId: string, body: MemoryUpdateRequest) {
-  if (!pairedDevice.value) {
-    return
-  }
-  memoriesErrorMessage.value = null
-  try {
-    await updateMemory(
-      (hostUrl, path, init) => client.authorizedFetch(hostUrl, path, init),
-      activeHostUrl.value,
-      memoryId,
-      body,
-    )
-    await loadMemories()
-  } catch (err) {
-    memoriesErrorMessage.value =
-      err instanceof Error ? err.message : 'Unable to update Memory Entry'
-    throw err
-  }
-}
-
-async function handleForgetMemory(memoryId: string) {
-  if (!pairedDevice.value) {
-    return
-  }
-  memoriesErrorMessage.value = null
-  try {
-    await deleteMemory(
-      (hostUrl, path, init) => client.authorizedFetch(hostUrl, path, init),
-      activeHostUrl.value,
-      memoryId,
-    )
-    await loadMemories()
-  } catch (err) {
-    memoriesErrorMessage.value =
-      err instanceof Error ? err.message : 'Unable to forget Memory Entry'
-    throw err
-  }
-}
-
-async function loadRollingSummary() {
-  if (!pairedDevice.value) {
-    rollingSummary.value = null
-    return
-  }
-  loadingSummary.value = true
-  summaryErrorMessage.value = null
-  try {
-    rollingSummary.value = await fetchRollingSummary(
-      (hostUrl, path, init) => client.authorizedFetch(hostUrl, path, init),
-      activeHostUrl.value,
-    )
-  } catch (err) {
-    summaryErrorMessage.value =
-      err instanceof Error ? err.message : 'Unable to load Rolling Summary'
-  } finally {
-    loadingSummary.value = false
-  }
-}
-
-async function handleResetRollingSummary() {
-  if (!pairedDevice.value) {
-    return
-  }
-  resettingSummary.value = true
-  summaryErrorMessage.value = null
-  try {
-    rollingSummary.value = await resetRollingSummary(
-      (hostUrl, path, init) => client.authorizedFetch(hostUrl, path, init),
-      activeHostUrl.value,
-    )
-  } catch (err) {
-    summaryErrorMessage.value =
-      err instanceof Error ? err.message : 'Unable to reset Rolling Summary'
-    throw err
-  } finally {
-    resettingSummary.value = false
-  }
-}
-
-async function loadDevices() {
-  if (!pairedDevice.value) {
-    devices.value = []
-    return
-  }
-  loading.value = true
-  errorMessage.value = null
-  try {
-    devices.value = await client.listDevices(activeHostUrl.value)
-  } catch (err) {
-    errorMessage.value = err instanceof Error ? err.message : 'Unable to load Paired Devices'
-  } finally {
-    loading.value = false
-  }
-}
-
-async function handleRevoke(deviceId: string) {
-  revokingId.value = deviceId
-  errorMessage.value = null
-  try {
-    await client.revokeDevice(activeHostUrl.value, deviceId)
-    await loadDevices()
-  } catch (err) {
-    errorMessage.value = err instanceof Error ? err.message : 'Unable to revoke Paired Device'
-  } finally {
-    revokingId.value = null
-  }
-}
-
-async function handlePruneRevoked() {
-  pruningRevoked.value = true
-  errorMessage.value = null
-  try {
-    await client.pruneRevokedDevices(activeHostUrl.value)
-    await loadDevices()
-  } catch (err) {
-    errorMessage.value = err instanceof Error ? err.message : 'Unable to clear revoked devices'
-  } finally {
-    pruningRevoked.value = false
-  }
-}
-
-async function loadDiagnostics() {
-  if (!pairedDevice.value) {
-    diagnostics.value = null
-    return
-  }
-  loadingDiagnostics.value = true
-  diagnosticsError.value = null
-  try {
-    diagnostics.value = await fetchDiagnostics(
-      (hostUrl, path, init) => client.authorizedFetch(hostUrl, path, init),
-      activeHostUrl.value,
-    )
-  } catch (err) {
-    diagnosticsError.value =
-      err instanceof Error ? err.message : 'Unable to load Host Node diagnostics'
-  } finally {
-    loadingDiagnostics.value = false
-  }
-}
-
-async function refreshDevicesAndDiagnostics() {
-  await Promise.all([loadDiagnostics(), loadDevices()])
-}
-
-async function handleUpdateHostUrl(nextUrl: string): Promise<{ ok: boolean; error?: string }> {
-  const result = await updateHostUrlWithValidation({
-    client,
-    currentHostUrl: activeHostUrl.value,
-    nextHostUrl: nextUrl,
-  })
-  if (!result.ok) {
-    return { ok: false, error: result.error }
-  }
-  diagnostics.value = result.diagnostics
-  diagnosticsError.value = null
-  await loadDevices()
-  return { ok: true }
-}
+const devicesSettings = useDevicesSettings({
+  activeHostUrl,
+  isPaired,
+  client,
+  hostApi,
+  onHostUrlCommitted: () => {},
+})
 
 function handleDisconnectHost() {
   open.value = false
   disconnectHost()
 }
 
-watch(open, async (isOpen) => {
-  if (isOpen) {
-    void loadDevices()
-    if (pairedDevice.value) {
-      void loadDiagnostics()
-      void loadRollingSummary()
-      void loadMemories()
-      void loadExtensions()
-      await refreshProvidersAndModels()
-      void loadAllConfiguredModels(false)
-    }
+async function loadActiveTab(activeTab: SettingsTab) {
+  if (!pairedDevice.value) {
+    return
   }
-})
+  if (activeTab === 'devices') {
+    void devicesSettings.refreshAll()
+  }
+  else if (activeTab === 'memory') {
+    void memory.loadAll()
+  }
+  else if (activeTab === 'extensions') {
+    void extensions.load()
+  }
+  else if (activeTab === 'models') {
+    await refreshProvidersAndModels()
+    void loadAllConfiguredModels(false)
+  }
+}
+
+watch(
+  [open, tab],
+  ([isOpen, activeTab]) => {
+    if (isOpen) {
+      void loadActiveTab(activeTab)
+    }
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -678,24 +364,21 @@ watch(open, async (isOpen) => {
 
             <MemorySettings
               v-else
-              :summary="rollingSummary"
-              :loading="loadingSummary"
-              :resetting="resettingSummary"
-              :error-message="summaryErrorMessage"
-              :on-refresh="loadRollingSummary"
-              :on-reset="handleResetRollingSummary"
-              :memories="memories"
-              :total-memories="memoriesTotal"
-              :loading-memories="loadingMemories"
-              :loading-more-memories="loadingMoreMemories"
-              :memories-error="memoriesErrorMessage"
-              :search-query="memorySearchQuery"
-              :selected-category="memoryCategory"
-              :include-invalidated="showInvalidatedMemories"
-              :on-search-memories="loadMemories"
-              :on-load-more-memories="loadMoreMemories"
-              :on-update-memory="handleUpdateMemory"
-              :on-forget-memory="handleForgetMemory"
+              :summary="memory.rollingSummary.value"
+              :loading="memory.loadingSummary.value"
+              :resetting="memory.resettingSummary.value"
+              :error-message="memory.summaryErrorMessage.value"
+              :on-refresh="memory.loadRollingSummary"
+              :on-reset="memory.resetSummary"
+              :memories="memory.memories.value"
+              :total-memories="memory.memoriesTotal.value"
+              :loading-memories="memory.loadingMemories.value"
+              :loading-more-memories="memory.loadingMoreMemories.value"
+              :memories-error="memory.memoriesErrorMessage.value"
+              :on-search-memories="memory.loadMemories"
+              :on-load-more-memories="memory.loadMoreMemories"
+              :on-update-memory="memory.updateMemoryEntry"
+              :on-forget-memory="memory.forgetMemoryEntry"
             />
           </section>
         </template>
@@ -737,18 +420,18 @@ watch(open, async (isOpen) => {
               <DevicesHostSettings
                 :active-host-url="activeHostUrl"
                 :current-device-id="pairedDevice.deviceId"
-                :diagnostics="diagnostics"
-                :loading-diagnostics="loadingDiagnostics"
-                :diagnostics-error="diagnosticsError"
-                :devices="devices"
-                :loading-devices="loading"
-                :revoking-id="revokingId"
-                :pruning-revoked="pruningRevoked"
-                :devices-error="errorMessage"
-                :on-refresh="refreshDevicesAndDiagnostics"
-                :on-revoke-device="handleRevoke"
-                :on-prune-revoked="handlePruneRevoked"
-                :on-update-host-url="handleUpdateHostUrl"
+                :diagnostics="devicesSettings.diagnostics.value"
+                :loading-diagnostics="devicesSettings.loadingDiagnostics.value"
+                :diagnostics-error="devicesSettings.diagnosticsError.value"
+                :devices="devicesSettings.devices.value"
+                :loading-devices="devicesSettings.loading.value"
+                :revoking-id="devicesSettings.revokingId.value"
+                :pruning-revoked="devicesSettings.pruningRevoked.value"
+                :devices-error="devicesSettings.errorMessage.value"
+                :on-refresh="devicesSettings.refreshAll"
+                :on-revoke-device="devicesSettings.revokeDevice"
+                :on-prune-revoked="devicesSettings.pruneRevoked"
+                :on-update-host-url="devicesSettings.updateHostUrl"
                 :on-disconnect-host="handleDisconnectHost"
               />
             </div>
@@ -831,19 +514,19 @@ watch(open, async (isOpen) => {
 
             <ExtensionsSettings
               v-else
-              :skills="skills"
-              :mcp-servers="mcpServers"
-              :loading="loadingExtensions"
-              :error-message="extensionsError"
-              :busy-name="extensionBusyName"
-              :on-refresh="loadExtensions"
-              :on-set-skill-disabled="handleSetSkillDisabled"
-              :on-remove-skill="handleRemoveSkill"
-              :on-set-mcp-enabled="handleSetMcpEnabled"
-              :on-set-mcp-auto-approve="handleSetMcpAutoApprove"
-              :on-set-mcp-secret="handleSetMcpSecret"
-              :on-refresh-mcp-tools="handleRefreshMcpTools"
-              :on-remove-mcp-server="handleRemoveMcpServer"
+              :skills="extensions.skills.value"
+              :mcp-servers="extensions.mcpServers.value"
+              :loading="extensions.loading.value"
+              :error-message="extensions.error.value"
+              :busy-name="extensions.busyName.value"
+              :on-refresh="extensions.load"
+              :on-set-skill-disabled="extensions.handleSetSkillDisabled"
+              :on-remove-skill="extensions.handleRemoveSkill"
+              :on-set-mcp-enabled="extensions.handleSetMcpEnabled"
+              :on-set-mcp-auto-approve="extensions.handleSetMcpAutoApprove"
+              :on-set-mcp-secret="extensions.handleSetMcpSecret"
+              :on-refresh-mcp-tools="extensions.handleRefreshMcpTools"
+              :on-remove-mcp-server="extensions.handleRemoveMcpServer"
             />
           </section>
         </template>

@@ -2,7 +2,7 @@ import type {
   TimezoneSettingsResponse,
   TimezoneSettingsUpdateRequest,
 } from '../types/generated/types.gen'
-import type { AuthorizedFetchFn } from './providersClient'
+import { createHostHttpClient, type AuthorizedFetchFn } from './hostHttpClient'
 
 const FALLBACK_TIMEZONES = [
   'UTC',
@@ -34,44 +34,19 @@ const FALLBACK_TIMEZONES = [
   'Pacific/Auckland',
 ]
 
-async function extractErrorDetail(response: Response, fallback: string): Promise<string> {
-  try {
-    const body = (await response.json()) as { detail?: string }
-    if (body.detail) {
-      return body.detail
-    }
-  }
-  catch {
-    // Ignore non-JSON error bodies
-  }
-  return `${fallback} (${response.status})`
-}
-
-export async function fetchTimezoneSettings(
+export function fetchTimezoneSettings(
   authorizedFetch: AuthorizedFetchFn,
   hostUrl: string,
 ): Promise<TimezoneSettingsResponse> {
-  const response = await authorizedFetch(hostUrl, '/api/settings/timezone', { method: 'GET' })
-  if (!response.ok) {
-    throw new Error(await extractErrorDetail(response, 'Failed to load Time Zone settings'))
-  }
-  return (await response.json()) as TimezoneSettingsResponse
+  return createHostHttpClient(hostUrl, authorizedFetch).getTimezone()
 }
 
-export async function updateTimezoneSettings(
+export function updateTimezoneSettings(
   authorizedFetch: AuthorizedFetchFn,
   hostUrl: string,
   body: TimezoneSettingsUpdateRequest,
 ): Promise<TimezoneSettingsResponse> {
-  const response = await authorizedFetch(hostUrl, '/api/settings/timezone', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  })
-  if (!response.ok) {
-    throw new Error(await extractErrorDetail(response, 'Failed to update Time Zone'))
-  }
-  return (await response.json()) as TimezoneSettingsResponse
+  return createHostHttpClient(hostUrl, authorizedFetch).setTimezone(body)
 }
 
 export function detectDeviceTimezone(): string | null {
