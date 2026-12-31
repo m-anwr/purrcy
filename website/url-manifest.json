@@ -11,6 +11,162 @@
       "start-with-a-quick-start",
       "how-the-docs-are-organized"
     ],
+    "/docs/guides/browser-automation-and-handoff": [
+      "prerequisites",
+      "_1-install-the-browser-runtime",
+      "_2-check-runtime-status",
+      "_3-pre-authenticate-sites-with-purrcy-browser-login",
+      "_4-using-browser-handoff-during-a-turn",
+      "_5-configure-static-browser-policies-in-configtoml",
+      "_6-resetting-the-browser-profile"
+    ],
+    "/docs/guides/headless-vps-vault": [
+      "_1-install-and-initialize-purrcy",
+      "_2-generate-a-vault-key-file",
+      "_3-enable-secret_store-vault",
+      "_4-install-the-systemd-user-service-and-pass-the-key",
+      "recommended-systemd-loadcredential-drop-in",
+      "alternative-purrcy_vault_key_file-environment-variable",
+      "_5-verify-with-purrcy-doctor",
+      "_6-expose-over-https-and-pair"
+    ],
+    "/docs/guides/llm-providers-and-ollama": [
+      "supported-providers",
+      "_1-add-a-cloud-provider",
+      "_2-connect-local-ollama",
+      "_3-configure-model-roles-optional",
+      "_4-set-up-a-fallback-chain",
+      "first-boot-seeding-in-configtoml"
+    ],
+    "/docs/guides/remote-phone-pairing": [
+      "how-purrcy-discovers-your-endpoint",
+      "option-1-tailscale-serve-recommended-default",
+      "option-2-tailscale-funnel-public-https",
+      "option-3-reverse-proxy-or-cloudflare-tunnel",
+      "example-caddyfile-snippet",
+      "overriding-urls-manually",
+      "why-plain-lan-http-does-not-work-in-mobile-browsers",
+      "verify-ingress-anytime"
+    ],
+    "/docs/guides/routines-and-reminders": [
+      "working-with-reminders-alarm-reminders",
+      "creating-and-editing-routines",
+      "routine-trigger-modes",
+      "pre-approved-capabilities",
+      "quarantined-reader-and-untrusted-external-content",
+      "best-effort-offline-sweeps",
+      "reports-and-controls"
+    ],
+    "/docs/guides/self-hosting-web-client": [
+      "prerequisites",
+      "_1-build-the-static-bundle",
+      "example-caddy-static-host",
+      "_2-authorize-your-origin-on-the-host-node",
+      "_3-pair-against-your-self-hosted-url"
+    ],
+    "/docs/guides/skills-and-mcp-servers": [
+      "installing-and-managing-skills",
+      "_1-discover-and-install-a-skill-in-chat",
+      "_2-inspect-and-refresh-skills-from-the-cli",
+      "_3-enable-disable-or-remove-skills",
+      "installing-and-managing-mcp-servers",
+      "_1-discover-and-install-an-mcp-server-in-chat",
+      "_2-configure-secrets-and-permissions",
+      "naming-and-tool-limits",
+      "global-kill-switches-in-configtoml"
+    ],
+    "/docs/guides/upgrading-backing-up-and-troubleshooting": [
+      "_1-upgrade-your-host-node",
+      "_2-back-up-and-export-your-host-node-data",
+      "_3-troubleshoot-with-purrcy-doctor-and-purrcy-status",
+      "offline-preflight-config-check-purrcy-doctor",
+      "live-runtime-diagnostics-purrcy-status",
+      "targeted-subsystem-checks",
+      "_4-inspect-logs"
+    ],
+    "/docs/learn/architecture-and-pairing": [
+      "host-node",
+      "paired-device",
+      "pairing-code",
+      "host-setting",
+      "device-setting",
+      "whats-next"
+    ],
+    "/docs/learn/background-work-and-automation": [
+      "background-task",
+      "agent-task",
+      "shell-task",
+      "reminder",
+      "alarm-reminder",
+      "reminders-drawer",
+      "quarantined-reader",
+      "routine",
+      "whats-next"
+    ],
+    "/docs/learn/memory": [
+      "memory-entry",
+      "how-memory-entries-are-stored-and-retrieved",
+      "rolling-summary",
+      "whats-next"
+    ],
+    "/docs/learn/mini-apps-and-extensions": [
+      "mini-app",
+      "mini-apps-drawer",
+      "skill",
+      "mcp-server",
+      "extension",
+      "whats-next"
+    ],
+    "/docs/learn/notifications-and-android-context": [
+      "notification",
+      "push-subscription",
+      "presence",
+      "quiet-hours",
+      "device-tool",
+      "captured-notification",
+      "saved-place",
+      "context-signal",
+      "floating-bubble"
+    ],
+    "/docs/learn/timeline-and-interface": [
+      "timeline",
+      "turn",
+      "companion-mode",
+      "chat-mode",
+      "caption",
+      "reading-sheet",
+      "response-box",
+      "floating-status-stage",
+      "mascot-state",
+      "status-event",
+      "petting",
+      "settings-drawer",
+      "attachment",
+      "vision-capability",
+      "turn-trace",
+      "whats-next"
+    ],
+    "/docs/learn/tools-and-safety": [
+      "tool-run",
+      "approval-gate",
+      "untrusted-external-content",
+      "autonomy-level",
+      "standing-approval",
+      "turn-grant",
+      "approval-judge",
+      "scratch-directory",
+      "plain-english-threat-model",
+      "real-security-boundaries-enforced-in-code",
+      "explicit-non-boundaries",
+      "whats-next"
+    ],
+    "/docs/learn/web-and-browser": [
+      "web-search",
+      "web-fetch",
+      "browser-profile",
+      "browser-handoff",
+      "whats-next"
+    ],
     "/docs/quick-start/android": [
       "_1-download-and-verify-the-signed-apk",
       "_2-pair-your-phone",
