@@ -38,4 +38,7 @@ Purrcy’s documentation is structured around four complementary sections:
    - [6. Automate with Routines and Reminders](/docs/guides/routines-and-reminders)
    - [7. Install Skills and MCP Servers](/docs/guides/skills-and-mcp-servers)
    - [8. Upgrade, back up, and troubleshoot your Host Node](/docs/guides/upgrading-backing-up-and-troubleshooting)
-4. **Reference** — Exact CLI subcommands, `config.toml` keys, `PURRCY_*` environment variables, and **Settings Drawer** options.
+4. **Reference** — Exact lookup tables, each entry linked back to the Learn page that explains it:
+   - [CLI commands](/docs/reference/cli) — every `purrcy` subcommand and flag.
+   - [Configuration](/docs/reference/configuration) — every `config.toml` key and `PURRCY_*` environment variable.
+   - [Settings Drawer](/docs/reference/settings) — every **Host Setting** and **Device Setting**.

@@ -10,7 +10,7 @@
     "preview": "nuxt preview",
     "postinstall": "nuxt prepare",
     "typecheck": "nuxt typecheck",
-    "test": "node --test scripts/verify-docs.test.mjs",
+    "test": "node --test scripts/verify-docs.test.mjs scripts/check-reference.test.mjs",
     "verify": "node scripts/verify-docs.mjs",
     "verify:update-manifest": "node scripts/verify-docs.mjs --write-manifest"
   },
@@ -24,6 +24,7 @@
   "devDependencies": {
     "@iconify-json/lucide": "^1.2.0",
     "@iconify-json/simple-icons": "^1.2.0",
+    "smol-toml": "^1.9.1",
     "typescript": "^5.8.0",
     "vue": "^3.5.47",
     "vue-tsc": "^2.2.8"
