@@ -31,6 +31,7 @@ class _FakeEmbedder:
     async def embed(self, texts: list[str]) -> list[list[float]]:
         return [[0.0] for _ in texts]
 
+
 def _deps(home: Path) -> HostNodeDeps:
     return HostNodeDeps(
         llm_router=_FakeLLMRouter(),
@@ -120,9 +121,7 @@ class TestDeviceToolDispatcher:
             )
             dispatcher = DeviceToolDispatcher(app.state.db, app.state.ws_manager)
 
-            task = asyncio.create_task(
-                dispatcher.dispatch("android_device_status", {})
-            )
+            task = asyncio.create_task(dispatcher.dispatch("android_device_status", {}))
             await asyncio.wait_for(sock.sent_event.wait(), timeout=2.0)
             assert len(sock.sent) == 1
             frame = sock.sent[0]
@@ -172,9 +171,7 @@ class TestDeviceToolDispatcher:
 
             # Explicit targeting by device_name
             task = asyncio.create_task(
-                dispatcher.dispatch(
-                    "android_device_status", {}, device_name="Galaxy Tab"
-                )
+                dispatcher.dispatch("android_device_status", {}, device_name="Galaxy Tab")
             )
             await asyncio.wait_for(sock2.sent_event.wait(), timeout=2.0)
             assert len(sock1.sent) == 0
@@ -270,10 +267,11 @@ class TestDeviceToolDispatcher:
 
                 # Dispatch from app's event loop via portal
                 assert client.portal is not None
+                empty_args: dict[str, Any] = {}
                 fut = client.portal.start_task_soon(
                     app.state.device_tool_dispatcher.dispatch,
                     "android_device_status",
-                    {},
+                    empty_args,
                 )
                 call_frame = ws.receive_json()
                 assert call_frame["type"] == "device_tool.call"
@@ -293,15 +291,11 @@ class TestDeviceToolDispatcher:
 
 
 class TestDeviceToolRegistrationAndPolicy:
-    async def test_schemas_registered_only_when_android_device_paired(
-        self, tmp_path: Path
-    ) -> None:
+    async def test_schemas_registered_only_when_android_device_paired(self, tmp_path: Path) -> None:
         app = create_app(deps=_deps(tmp_path / "home"))
         async with LifespanManager(app):
             runner = app.state.tool_runner
-            fg_names_before = {
-                s["function"]["name"] for s in runner.get_foreground_tool_schemas()
-            }
+            fg_names_before = {s["function"]["name"] for s in runner.get_foreground_tool_schemas()}
             assert "android_device_status" not in fg_names_before
             assert "android_set_alarm" not in fg_names_before
 
@@ -309,9 +303,7 @@ class TestDeviceToolRegistrationAndPolicy:
             web_code = app.state.auth.create_pairing_code()
             await app.state.auth.pair_device(web_code.code, "Chrome", platform="web")
             await runner.refresh_android_paired_status()
-            fg_names_web = {
-                s["function"]["name"] for s in runner.get_foreground_tool_schemas()
-            }
+            fg_names_web = {s["function"]["name"] for s in runner.get_foreground_tool_schemas()}
             assert "android_device_status" not in fg_names_web
 
             # Pair an Android device — all 7 tools appear in foreground, only status in routines
@@ -356,7 +348,7 @@ class TestDeviceToolRegistrationAndPolicy:
             runner = app.state.tool_runner
             await runner.refresh_android_paired_status()
 
-            mutating_tools = [
+            mutating_tools: list[tuple[str, dict[str, Any]]] = [
                 ("android_dismiss_notification", {"notification_key": "0|com.app|1|null|1000"}),
                 ("android_open_url", {"url": "https://example.com"}),
                 ("android_share_text", {"text": "Hello"}),
@@ -408,9 +400,7 @@ class TestDeviceToolRegistrationAndPolicy:
                 assert ok_mut is False
                 assert err_mut is not None
 
-    async def test_turn_trace_records_device_id_and_approval_origin(
-        self, tmp_path: Path
-    ) -> None:
+    async def test_turn_trace_records_device_id_and_approval_origin(self, tmp_path: Path) -> None:
         from purrcy.autonomy import set_autonomy_level
         from purrcy.llm import LLMStepMetadata, LLMTextDelta, LLMToolCall
 
@@ -677,15 +667,21 @@ class TestDeviceToolRegistrationAndPolicy:
 
             # Unconditional hard floor even when untainted under Auto
             untainted = BrowserExecutionContext()
-            assert runner.is_hard_floor(
-                "android_reply_notification",
-                {"notification_id": replyable.id, "reply_text": "Yes, see you at 7!"},
-                untainted,
-            ) is True
-            assert runner.standing_grant_for(
-                "android_reply_notification",
-                {"notification_id": replyable.id, "reply_text": "Yes"},
-            ) is None
+            assert (
+                runner.is_hard_floor(
+                    "android_reply_notification",
+                    {"notification_id": replyable.id, "reply_text": "Yes, see you at 7!"},
+                    untainted,
+                )
+                is True
+            )
+            assert (
+                runner.standing_grant_for(
+                    "android_reply_notification",
+                    {"notification_id": replyable.id, "reply_text": "Yes"},
+                )
+                is None
+            )
 
             # Policy evaluation resolves Host-verified app_label, package_name, title, and reply
             reply_args = {"notification_id": replyable.id, "reply_text": "Yes, see you at 7!"}
@@ -733,6 +729,3 @@ class TestDeviceToolRegistrationAndPolicy:
             exec_res = await exec_task
             assert exec_res.ok is True
             assert exec_res.device_id == device_id
-
-
-

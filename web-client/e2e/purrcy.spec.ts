@@ -67,7 +67,8 @@ test.describe.serial('Purrcy v1 full-stack E2E suite', () => {
       const modal = page.getByTestId('provider-config-modal')
       await expect(modal).toBeVisible()
 
-      await modal.getByTestId('modal-provider-type-select').selectOption('openai')
+      await modal.getByTestId('modal-provider-type-select').click()
+      await page.getByRole('option', { name: 'OpenAI', exact: true }).click()
       await modal.getByTestId('modal-provider-name-input').fill('OpenAI E2E')
       await modal.getByTestId('modal-provider-key-input').fill('sk-e2e-test-9999')
 

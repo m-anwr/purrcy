@@ -56,8 +56,8 @@ from purrcy.tools.schemas import (
 from purrcy.traces import sanitize_text
 
 _SNAPSHOT_TRUNCATION_HINT = (
-    "\n\n[Snapshot truncated for context budget. Use browser_find or a narrower "
-    "selector/section if you need elements further down the page.]"
+    "\n[Snapshot truncated at 24 KB; use browser_find or targeted queries to inspect "
+    "specific sections.]"
 )
 
 VISION_SCREENSHOT_SYSTEM_PROMPT = (

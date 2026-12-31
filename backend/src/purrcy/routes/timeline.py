@@ -116,7 +116,7 @@ async def get_attachment(
         ascii_name = filename.encode("ascii", errors="ignore").decode("ascii").replace('"', "_")
         ascii_name = ascii_name or "attachment"
         headers["Content-Disposition"] = (
-            f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(filename)}'
+            f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(filename)}"
         )
     return Response(
         content=data,

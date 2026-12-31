@@ -34,6 +34,7 @@ class _FakeEmbedder:
     async def embed(self, texts: list[str]) -> list[list[float]]:
         return [[0.0] for _ in texts]
 
+
 def _deps(home: Path, extra_env: dict[str, str] | None = None) -> HostNodeDeps:
     env = {"PURRCY_HOME": str(home)}
     if extra_env:

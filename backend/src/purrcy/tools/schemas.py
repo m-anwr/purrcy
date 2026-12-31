@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
-import os
 import re
 import shlex
-import signal
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
@@ -2909,9 +2906,7 @@ def build_approval_preview(tool_name: str, args: dict[str, Any]) -> tuple[str, s
     if tool_name == ANDROID_CREATE_CALENDAR_EVENT_TOOL_NAME:
         title = str(args.get("title", "")).strip()
         summary = (
-            f"Create Android calendar event ({title})"
-            if title
-            else "Create Android calendar event"
+            f"Create Android calendar event ({title})" if title else "Create Android calendar event"
         )
         detail, _ = truncate_head_tail(json.dumps(args, indent=2, sort_keys=True), 4096)
         return summary, detail
@@ -2919,9 +2914,7 @@ def build_approval_preview(tool_name: str, args: dict[str, Any]) -> tuple[str, s
     if tool_name == ANDROID_UPDATE_CALENDAR_EVENT_TOOL_NAME:
         title = str(args.get("title", "")).strip()
         summary = (
-            f"Update Android calendar event ({title})"
-            if title
-            else "Update Android calendar event"
+            f"Update Android calendar event ({title})" if title else "Update Android calendar event"
         )
         detail, _ = truncate_head_tail(json.dumps(args, indent=2, sort_keys=True), 4096)
         return summary, detail
@@ -2941,10 +2934,3 @@ def build_approval_preview(tool_name: str, args: dict[str, Any]) -> tuple[str, s
     summary = f"Run tool {tool_name}"
     detail, _ = truncate_head_tail(json.dumps(args, indent=2, sort_keys=True), 4096)
     return summary, detail
-
-
-def _signal_process_group(pid: int, sig: signal.Signals) -> None:
-    """Send a signal to the subprocess group; ignore if already gone."""
-    with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
-        os.killpg(pid, sig)
-

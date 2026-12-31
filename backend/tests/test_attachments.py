@@ -90,9 +90,10 @@ def test_upload_serve_delete_and_validation(tmp_path: Path) -> None:
             },
         )
         assert preflight.status_code == 200
-        assert "x-attachment-filename" in preflight.headers.get(
-            "access-control-allow-headers", ""
-        ).lower()
+        assert (
+            "x-attachment-filename"
+            in preflight.headers.get("access-control-allow-headers", "").lower()
+        )
 
         # Non-image file upload is accepted as kind="file" and served with download headers.
         file_resp = client.post(
@@ -116,9 +117,12 @@ def test_upload_serve_delete_and_validation(tmp_path: Path) -> None:
         assert got_file.content == b"hello world"
         assert got_file.headers["x-content-type-options"] == "nosniff"
         assert "attachment;" in got_file.headers["content-disposition"]
-        assert client.delete(
-            f"/api/attachments/{file_item['attachment_id']}", headers=headers
-        ).status_code == 204
+        assert (
+            client.delete(
+                f"/api/attachments/{file_item['attachment_id']}", headers=headers
+            ).status_code
+            == 204
+        )
 
         resp = client.post("/api/attachments", headers=headers, content=_png((3000, 1000)))
         assert resp.status_code == 201

@@ -10,7 +10,7 @@ import json
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from asgi_lifespan import LifespanManager
@@ -269,7 +269,7 @@ class _ScriptedDeviceSocket:
                     type="device_tool.result",
                     call_id=str(payload["call_id"]),
                     ok=True,
-                    result=resp,
+                    result=cast(dict[str, Any], resp),
                 ),
             )
 
@@ -864,6 +864,7 @@ async def test_web_fetch_through_quarantined_reader_preserves_url_metadata_and_f
     )
     app = create_app(deps=deps)
     async with LifespanManager(app):
+
         async def _fake_fetch(
             url: str, *, context: Any = None, on_stage: Any = None
         ) -> FetchedPage:
@@ -943,9 +944,7 @@ async def test_allow_memory_context_true_injects_summary_timeline_and_allows_mem
         now_iso = datetime.now(UTC).isoformat()
         for i in range(1, 13):
             content = (
-                f"timeline-msg-{i:02d} " + ("x" * 500)
-                if i == 12
-                else f"timeline-msg-{i:02d} hello"
+                f"timeline-msg-{i:02d} " + ("x" * 500) if i == 12 else f"timeline-msg-{i:02d} hello"
             )
             await app.state.db.connection.execute(
                 """
@@ -975,9 +974,7 @@ async def test_allow_memory_context_true_injects_summary_timeline_and_allows_mem
 
         assert router.initial_messages is not None
         system_text = "\n".join(
-            str(m.get("content", ""))
-            for m in router.initial_messages
-            if m.get("role") == "system"
+            str(m.get("content", "")) for m in router.initial_messages if m.get("role") == "system"
         )
         assert "dark roast coffee" in system_text
         # Latest 8 messages included, oldest 4 omitted
@@ -1059,9 +1056,7 @@ async def test_allow_memory_context_false_omits_context_and_denies_memory_search
 
         assert router.initial_messages is not None
         system_text = "\n".join(
-            str(m.get("content", ""))
-            for m in router.initial_messages
-            if m.get("role") == "system"
+            str(m.get("content", "")) for m in router.initial_messages if m.get("role") == "system"
         )
         assert "PRIVATE_ROLLING_SUMMARY_SECRET" not in system_text
         assert "PRIVATE_TIMELINE_SECRET" not in system_text
@@ -1190,9 +1185,10 @@ async def test_offline_android_device_partial_sweep_and_system_prompt_guidance(
         # Live Device Tool returned structured offline error
         loc_payload = json.loads(router.tool_results[0])
         assert loc_payload["ok"] is False
-        assert "offline" in str(loc_payload.get("error_code", "")).lower() or "offline" in str(
-            loc_payload.get("error", "")
-        ).lower()
+        assert (
+            "offline" in str(loc_payload.get("error_code", "")).lower()
+            or "offline" in str(loc_payload.get("error", "")).lower()
+        )
 
         # Host-side tools still succeeded in the same run
         notif_digest = json.loads(router.tool_results[1])
@@ -1281,9 +1277,7 @@ async def test_notification_trigger_routine_keeps_verbatim_payload_with_zero_rea
         # Verbatim payload present in user brief
         assert router.initial_messages is not None
         user_brief = "\n".join(
-            str(m.get("content", ""))
-            for m in router.initial_messages
-            if m.get("role") == "user"
+            str(m.get("content", "")) for m in router.initial_messages if m.get("role") == "user"
         )
         assert "Urgent verbatim payload 12345" in user_brief
 

@@ -264,7 +264,9 @@ class TestDiagnosticsAndLogging:
 
                 assert payload["status"] == "ok"
                 assert payload["ingress"]["tailscale_status"] == "funneling"
-                assert payload["ingress"]["endpoints"][0]["url"] == "https://diag-test.tailnet.ts.net"
+                assert (
+                    payload["ingress"]["endpoints"][0]["url"] == "https://diag-test.tailnet.ts.net"
+                )
                 assert payload["sqlite"]["ready"] is True
                 assert payload["sqlite"]["schema_version"] >= 2
                 assert payload["qdrant"]["ready"] is True

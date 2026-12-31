@@ -32,6 +32,7 @@ class _FakeEmbedder:
     async def embed(self, texts: list[str]) -> list[list[float]]:
         return [[0.0] for _ in texts]
 
+
 class _FakeProviderDiscovery:
     def __init__(self, models_by_provider: dict[str, list[ModelOption]] | None = None) -> None:
         self.models_by_provider = models_by_provider or {}

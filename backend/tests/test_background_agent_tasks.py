@@ -92,6 +92,7 @@ class _FakeEmbedder:
             )
         return vectors
 
+
 def _deps(
     home: Path,
     llm_router: Any,

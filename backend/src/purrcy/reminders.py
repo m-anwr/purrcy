@@ -121,9 +121,7 @@ def _row_to_record(row: Row) -> ReminderRecord:
         escalate_every_minutes=int(row["escalate_every_minutes"] or 5),
         max_escalation_minutes=int(row["max_escalation_minutes"] or 60),
         escalation_started_at=(
-            str(row["escalation_started_at"])
-            if row["escalation_started_at"] is not None
-            else None
+            str(row["escalation_started_at"]) if row["escalation_started_at"] is not None else None
         ),
         escalation_count=int(row["escalation_count"] or 0),
         source=str(row["source"]),  # type: ignore[arg-type]
@@ -690,9 +688,7 @@ class ReminderService:
         await self._emit(
             ReminderUpdatedEvent(type="reminder.updated", reminder=record).model_dump(mode="json")
         )
-        if existing.alert_mode == "alarm" and (
-            record.alert_mode != "alarm" or schedule_changed
-        ):
+        if existing.alert_mode == "alarm" and (record.alert_mode != "alarm" or schedule_changed):
             await self._emit_alarm_stop(record.id)
         if existing.alert_mode == "alarm" or record.alert_mode == "alarm":
             await self._emit_alarm_sync()

@@ -525,9 +525,7 @@ class PushService:
                 ws_sent += 1
                 delivered_device_ids.add(device_id)
 
-        web_push_rows = [
-            row for row in rows if str(row["device_id"]) not in delivered_device_ids
-        ]
+        web_push_rows = [row for row in rows if str(row["device_id"]) not in delivered_device_ids]
         if web_push_rows:
             payload = notification.model_dump_json()
             transport = self._transport
@@ -654,9 +652,7 @@ class PushService:
         except Exception:
             logger.exception("Web Push unavailable; skipping Notification")
             return None
-        private_body = (
-            "You have a reminder from Purrcy." if source == "reminder" else PRIVATE_BODY
-        )
+        private_body = "You have a reminder from Purrcy." if source == "reminder" else PRIVATE_BODY
         effective_body = body if settings.detail == "full" else private_body
         return Notification.model_validate(
             {

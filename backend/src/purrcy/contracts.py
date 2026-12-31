@@ -42,7 +42,7 @@ class IngressDiagnostics(BaseModel):
         "not_installed"
     )
     tailscale_dns_name: str | None = None
-    endpoints: list[HostEndpoint] = Field(default_factory=list)
+    endpoints: list[HostEndpoint] = Field(default_factory=list[HostEndpoint])
 
 
 class DatabaseDiagnostics(BaseModel):
@@ -542,7 +542,9 @@ class AutonomySettingsResponse(BaseModel):
     level: Literal["careful", "balanced", "auto"]
     scratch_dir: str
     builtin_safe_commands: list[str] = Field(default_factory=list)
-    standing_approvals: list[StandingApprovalItem] = Field(default_factory=list)
+    standing_approvals: list[StandingApprovalItem] = Field(
+        default_factory=list[StandingApprovalItem]
+    )
     config_allowlist_prefixes: list[str] = Field(default_factory=list)
     updated_at: str | None = None
 

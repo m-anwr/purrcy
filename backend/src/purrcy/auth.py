@@ -106,6 +106,11 @@ class SlidingWindowRateLimiter:
         """Number of IP buckets currently tracked in memory."""
         return len(self._buckets)
 
+    def reset(self) -> None:
+        """Clear all tracked rate-limit buckets (used by E2E/test harnesses)."""
+        self._buckets.clear()
+        self._last_prune = self._clock()
+
     def _prune_stale_buckets(self, cutoff: float) -> None:
         stale_keys = [
             bucket_key

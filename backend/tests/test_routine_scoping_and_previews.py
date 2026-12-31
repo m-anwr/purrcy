@@ -18,7 +18,7 @@ from purrcy.app import create_app
 from purrcy.contracts import CapturedNotificationIngestItem, DeviceToolResultEvent
 from purrcy.deps import HostNodeDeps
 from purrcy.llm import LLMStepMetadata, LLMTextDelta, LLMToolCall
-from purrcy.routines import RoutineDefinition
+from purrcy.routines import ContextSignalTrigger, RoutineDefinition
 from purrcy.secrets import InMemorySecretStore
 from purrcy.tools import (
     CAPTURED_NOTIFICATION_TOOL_NAMES,
@@ -458,7 +458,7 @@ async def test_routine_device_id_pinning_for_device_tools_and_notifications(
         )
 
         # Configure scripted steps now that we know tablet_id
-        router._steps = [
+        router._steps = [  # pyright: ignore[reportPrivateUsage]
             [
                 LLMToolCall(
                     call_id="c_status_auto",
@@ -588,7 +588,9 @@ async def test_prepare_routine_change_previews_all_seven_trigger_types(tmp_path:
             RoutineDefinition(
                 name="Arrival check",
                 brief="Check home arrival.",
-                context_signal_trigger={"signal_type": "entered_place", "target": "Home"},
+                context_signal_trigger=ContextSignalTrigger(
+                    signal_type="entered_place", target="Home"
+                ),
             )
         )
         await routines.set_enabled(created.id, False)
@@ -642,6 +644,3 @@ def test_routine_create_and_edit_descriptions_cover_all_triggers_and_capabilitie
         "allow_emergency_ring",
     ):
         assert keyword in create_desc, f"routine_create missing {keyword}"
-
-
-

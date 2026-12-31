@@ -555,6 +555,7 @@ class TestPushRest:
             )
         )
         async with LifespanManager(app):
+            app.state.push._validate_endpoint = _allow_https  # pyright: ignore[reportPrivateUsage]
             pairing = app.state.auth.create_pairing_code()
             http = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(transport=http, base_url="http://test") as client:
@@ -652,20 +653,6 @@ class TestPushRest:
     async def test_push_endpoints_end_to_end(self, tmp_path: Path) -> None:
         _FakeTransport()
 
-        class _FakeLLMRouter:
-            async def complete(self, role: str, messages: list[dict[str, Any]]) -> str:
-                return "ok"
-
-            async def stream_complete(
-                self, role: str, messages: list[dict[str, Any]]
-            ) -> AsyncIterator[str]:
-                yield "ok"
-
-        class _FakeEmbedder:
-            async def embed(self, texts: list[list[str]] | list[str]) -> list[list[float]]:
-                return [[0.0] for _ in texts]
-
-        
 
 class _FakeDeviceServiceSocket:
     def __init__(self, *, fail_send: bool = False) -> None:

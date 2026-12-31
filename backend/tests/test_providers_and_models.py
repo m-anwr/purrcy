@@ -20,6 +20,7 @@ class _FakeEmbedder:
     async def embed(self, texts: list[str]) -> list[list[float]]:
         return [[0.0] for _ in texts]
 
+
 class _LockedKeyringSecretStore:
     """SecretStore fake that permits JWT signing key but raises keyring_locked on provider keys."""
 

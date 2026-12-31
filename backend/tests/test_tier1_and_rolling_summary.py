@@ -73,6 +73,7 @@ class _FakeEmbedder:
     async def embed(self, texts: list[str]) -> list[list[float]]:
         return [[0.0] for _ in texts]
 
+
 def _deps(
     home: Path,
     llm_router: Any,
@@ -252,7 +253,7 @@ def test_tier1_excludes_historical_tool_runs_and_preserves_cache_friendly_prompt
             ],
         ]
     )
-    app = create_app(deps=_deps(tmp_path, router, working_dir=work_dir))
+    app = create_app(deps=_deps(tmp_path / "home", router, working_dir=work_dir))
 
     with TestClient(app) as client:
         token = _pair_device(client, app)

@@ -126,7 +126,7 @@ def _parse_tailscale_serve_endpoints(
     serve_endpoints: list[HostEndpoint] = []
 
     for host_port_key, config_raw in cast(dict[str, Any], web_raw).items():
-        if not isinstance(host_port_key, str) or not isinstance(config_raw, dict):
+        if not isinstance(config_raw, dict):
             continue
         handlers_raw = cast(dict[str, Any], config_raw).get("Handlers")
         if not isinstance(handlers_raw, dict):
@@ -178,7 +178,11 @@ async def discover_ingress(
     """Passively inspect config, Tailscale Serve/Funnel, and local bindings for reachable URLs."""
     resolved_env = os.environ if env is None else env
     path_env = resolved_env.get("PATH")
-    find_bin = (lambda name: shutil.which(name, path=path_env)) if which_fn is None else which_fn
+
+    def _default_which(name: str) -> str | None:
+        return shutil.which(name, path=path_env)
+
+    find_bin: WhichFn = _default_which if which_fn is None else which_fn
     exec_cmd = _default_run_command if run_cmd is None else run_cmd
     lan_ip_fn = _default_detect_lan_ip if detect_lan_ip is None else detect_lan_ip
 

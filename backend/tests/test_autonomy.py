@@ -143,6 +143,7 @@ async def test_protected_reads_gate_at_balanced_free_at_careful(tmp_path: Path) 
     runner = _runner(tmp_path)
     await runner._db.open()  # pyright: ignore[reportPrivateUsage]
     try:
+        assert runner._paths is not None  # pyright: ignore[reportPrivateUsage]
         db_read = {"path": str(runner._paths.db_file)}  # pyright: ignore[reportPrivateUsage]
         config_read = {"path": str(runner._paths.config_file)}  # pyright: ignore[reportPrivateUsage]
         normal_read = {"path": str(tmp_path / "work" / "notes.txt")}
@@ -396,6 +397,7 @@ async def test_write_grants_and_protected_floor(tmp_path: Path) -> None:
         assert runner.needs_approval("file_write", sibling) is True
 
         # Protected paths never offer grants and stay gated.
+        assert runner._paths is not None  # pyright: ignore[reportPrivateUsage]
         protected = {"path": str(runner._paths.config_file), "content": "x"}  # pyright: ignore[reportPrivateUsage]
         assert runner.standing_grant_for("file_write", protected) is None
         assert runner.grant_labels("file_write", protected) == (None, None)
@@ -525,8 +527,8 @@ def test_shell_literal_dollar_in_double_quotes_and_pdf_tools(tmp_path: Path) -> 
     )
     # Complex OCR chain in scratch dir must not falsely trip the hard floor
     ocr_cmd = (
-        f'cd {scratch} && pdftoppm -r 450 -gray -png -f 8 -l 8 /tmp/in.pdf h8 '
-        f'&& TESSDATA_PREFIX={scratch}/td tesseract h8-08.png stdout -l eng --psm 11 2>/dev/null '
+        f"cd {scratch} && pdftoppm -r 450 -gray -png -f 8 -l 8 /tmp/in.pdf h8 "
+        f"&& TESSDATA_PREFIX={scratch}/td tesseract h8-08.png stdout -l eng --psm 11 2>/dev/null "
         f'| grep -v "^\\s*$" | head -80'
     )
     assert not shell_matches_floor(ocr_cmd, scratch_dir=scratch, working_dir=tmp_path)
@@ -547,8 +549,8 @@ def test_chained_shell_grants_single_and_multi_command(tmp_path: Path) -> None:
 
     # Multi-command chain offers "Allow for this task" covering all gated prefixes, not standing
     ocr_chain = (
-        f'cd {scratch} && pdftoppm -r 450 -gray -png -f 8 -l 8 /tmp/in.pdf h8 '
-        f'&& TESSDATA_PREFIX={scratch}/td tesseract h8-08.png stdout -l eng --psm 11 2>/dev/null '
+        f"cd {scratch} && pdftoppm -r 450 -gray -png -f 8 -l 8 /tmp/in.pdf h8 "
+        f"&& TESSDATA_PREFIX={scratch}/td tesseract h8-08.png stdout -l eng --psm 11 2>/dev/null "
         f'| grep -v "^\\s*$" | head -80'
     )
     standing_label, task_label = runner.grant_labels("shell_run", {"command": ocr_chain})
@@ -565,4 +567,3 @@ def test_chained_shell_grants_single_and_multi_command(tmp_path: Path) -> None:
     )
     assert needs_gate is False
     assert origin == "turn_grant"
-

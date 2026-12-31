@@ -29,9 +29,7 @@ async def get_push_vapid_key(
     _device_id: PairedDeviceDep,
 ) -> PushVapidKeyResponse:
     if not runtime.config.push.enabled:
-        raise HTTPException(
-            status.HTTP_404_NOT_FOUND, "Web Push is disabled on this Host Node."
-        )
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Web Push is disabled on this Host Node.")
     return await runtime.push.ensure_vapid_keys()
 
 

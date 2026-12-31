@@ -40,8 +40,10 @@ def _enforce_rate_limit(request: Request, runtime: RuntimeDep, bucket: str) -> N
 )
 async def get_health(request: Request) -> HealthResponse:
     runtime = getattr(request.app.state, "runtime", None)
-    tier2_store = runtime.tier2_store if runtime is not None else getattr(
-        request.app.state, "tier2_store", None
+    tier2_store = (
+        runtime.tier2_store
+        if runtime is not None
+        else getattr(request.app.state, "tier2_store", None)
     )
     health_status = "ok"
     if tier2_store is not None and not tier2_store.is_open:

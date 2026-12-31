@@ -66,6 +66,7 @@ class _FakeEmbedder:
     async def embed(self, texts: list[str]) -> list[list[float]]:
         return [[0.0] for _ in texts]
 
+
 def _deps(home: Path, llm_router: Any) -> HostNodeDeps:
     return HostNodeDeps(
         llm_router=llm_router,

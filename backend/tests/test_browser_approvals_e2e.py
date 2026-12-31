@@ -24,6 +24,7 @@ class _FakeEmbedder:
     async def embed(self, texts: list[str]) -> list[list[float]]:
         return [[0.1, 0.2, 0.3, 0.4] for _ in texts]
 
+
 class _ScriptedLLM:
     def __init__(self, steps: list[list[LLMStreamItem]]) -> None:
         self._steps = list(steps)

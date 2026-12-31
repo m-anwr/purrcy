@@ -400,7 +400,7 @@ class CapturedNotificationStore:
             SELECT id, device_id, package_name, app_label, title, text,
                    posted_at, notification_key, ingested_at, can_reply
             FROM captured_notifications
-            WHERE {' AND '.join(clauses)}
+            WHERE {" AND ".join(clauses)}
             ORDER BY posted_at DESC, id DESC
             LIMIT ?
             """,

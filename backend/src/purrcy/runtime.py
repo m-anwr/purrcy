@@ -13,6 +13,7 @@ from purrcy.contracts import (
     CapturedNotificationIngestItem,
     CapturedNotificationIngestResponse,
     DeviceEventIngestResponse,
+    DevicePlatform,
 )
 
 if TYPE_CHECKING:
@@ -49,30 +50,23 @@ class _NotificationStoreProto(Protocol):
         self,
         device_id: str,
         items: list[CapturedNotificationIngestItem],
-    ) -> tuple[CapturedNotificationIngestResponse, list[Any]]:
-        ...
+    ) -> tuple[CapturedNotificationIngestResponse, list[Any]]: ...
 
 
 class _AuthPlatformProto(Protocol):
-    async def mark_device_platform(self, device_id: str, platform: str) -> bool:
-        ...
+    async def mark_device_platform(self, device_id: str, platform: DevicePlatform) -> bool: ...
 
 
 class _AndroidStatusRefresher(Protocol):
-    async def refresh_android_paired_status(self) -> bool:
-        ...
+    async def refresh_android_paired_status(self) -> bool: ...
 
 
 class _ReminderSignalSink(Protocol):
-    async def on_context_signal(
-        self, *, signal_type: str, target: str
-    ) -> list[Any]:
-        ...
+    async def on_context_signal(self, *, signal_type: str, target: str) -> list[Any]: ...
 
 
 class _RoutineEventSink(Protocol):
-    async def on_notifications_ingested(self, records: list[Any]) -> int:
-        ...
+    async def on_notifications_ingested(self, records: list[Any]) -> Any: ...
 
     async def on_sms_received(
         self,
@@ -81,8 +75,7 @@ class _RoutineEventSink(Protocol):
         sender: str,
         body: str,
         received_at: datetime | None,
-    ) -> int:
-        ...
+    ) -> int: ...
 
     async def on_missed_call(
         self,
@@ -91,8 +84,7 @@ class _RoutineEventSink(Protocol):
         number: str,
         caller_name: str | None,
         occurred_at: datetime | None,
-    ) -> int:
-        ...
+    ) -> int: ...
 
     async def on_context_signal(
         self,
@@ -101,13 +93,11 @@ class _RoutineEventSink(Protocol):
         signal_type: str,
         target: str,
         occurred_at: datetime | None,
-    ) -> int:
-        ...
+    ) -> int: ...
 
 
 class _TraceEmitter(Protocol):
-    def emit(self, event: str, **fields: Any) -> None:
-        ...
+    def emit(self, event_type: str, /, **fields: Any) -> Any: ...
 
 
 def _parse_iso_timestamp(raw: str | None) -> datetime | None:

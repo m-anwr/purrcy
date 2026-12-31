@@ -51,8 +51,7 @@ async def list_extensions(
                 auto_approve_readonly=bool(item["auto_approve_readonly"]),
                 tool_count=int(item["tool_count"]),
                 env_vars=[
-                    McpEnvVarStatus(**var)
-                    for var in cast(list[dict[str, Any]], item["env_vars"])
+                    McpEnvVarStatus(**var) for var in cast(list[dict[str, Any]], item["env_vars"])
                 ],
             )
         )

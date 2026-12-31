@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from typing import Any
+from typing import Any, cast
 
 from purrcy.deps import LLMRouter
 
@@ -43,8 +43,9 @@ def _parse_verdict(raw: str) -> tuple[bool, str]:
         return False, "Judge response was not parseable; asking the user."
     if not isinstance(payload, dict):
         return False, "Judge response was not parseable; asking the user."
-    verdict = str(payload.get("verdict", "")).strip().lower()
-    reason = str(payload.get("reason", "")).strip()[:300]
+    payload_dict = cast(dict[str, Any], payload)
+    verdict = str(payload_dict.get("verdict", "")).strip().lower()
+    reason = str(payload_dict.get("reason", "")).strip()[:300]
     if verdict == "allow":
         return True, reason or "Judge allowed the action."
     return False, reason or "Judge deferred to the user."

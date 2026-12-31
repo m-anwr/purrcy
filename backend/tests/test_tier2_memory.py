@@ -268,6 +268,7 @@ class _ScriptedMemoryLLMRouter:
         yield LLMTextDelta(delta=self._default_reply)
         yield LLMStepMetadata(model_provider="openai", model_id="openai/gpt-4o")
 
+
 def _build_deps(home: Path, llm_router: Any, embedder: Any) -> HostNodeDeps:
     return HostNodeDeps(
         llm_router=llm_router,
@@ -713,10 +714,7 @@ def test_list_memories_pagination_and_true_total(tmp_path: Path) -> None:
         assert body3["total"] == 5
         assert len(body3["entries"]) == 1
 
-        all_ids = [
-            e["id"]
-            for e in (body1["entries"] + body2["entries"] + body3["entries"])
-        ]
+        all_ids = [e["id"] for e in (body1["entries"] + body2["entries"] + body3["entries"])]
         assert len(set(all_ids)) == 5
 
         # Search also returns true total across pages

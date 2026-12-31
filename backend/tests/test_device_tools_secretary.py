@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from asgi_lifespan import LifespanManager
@@ -50,7 +50,7 @@ class _ScriptedDeviceSocket:
 
 def _deps(home: Path) -> HostNodeDeps:
     return HostNodeDeps(
-        llm_router=None,
+        llm_router=cast(Any, None),
         embedder=_FakeEmbedder(),
         secret_store=InMemorySecretStore(),
         env={"PURRCY_HOME": str(home)},
@@ -273,4 +273,3 @@ async def test_sms_read_always_taints_and_call_phone_is_interactive_hard_floor_o
             web_tainted=False,
         )
         assert allowed_call is False
-

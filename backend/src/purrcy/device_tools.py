@@ -92,9 +92,7 @@ class DeviceToolDispatcher:
     def _connected_capable_device_ids(self) -> list[str]:
         seen: set[str] = set()
         ordered: list[str] = []
-        for conn in self._ws_manager.list_device_service_sockets(
-            capability=DEVICE_TOOL_CAPABILITY
-        ):
+        for conn in self._ws_manager.list_device_service_sockets(capability=DEVICE_TOOL_CAPABILITY):
             if conn.device_id not in seen:
                 seen.add(conn.device_id)
                 ordered.append(conn.device_id)
@@ -118,9 +116,7 @@ class DeviceToolDispatcher:
     ) -> None:
         """Fail all in-flight calls targeting ``device_id`` when its socket disconnects."""
         to_cancel = [
-            call_id
-            for call_id, (target_id, _) in self._pending.items()
-            if target_id == device_id
+            call_id for call_id, (target_id, _) in self._pending.items() if target_id == device_id
         ]
         for call_id in to_cancel:
             entry = self._pending.pop(call_id, None)
@@ -146,8 +142,7 @@ class DeviceToolDispatcher:
         ]
         connected_set = set(connected_ids)
         connected_devices = [
-            {"device_id": dev_id, "device_name": paired_by_id[dev_id]}
-            for dev_id in connected_ids
+            {"device_id": dev_id, "device_name": paired_by_id[dev_id]} for dev_id in connected_ids
         ]
 
         target_id, target_name, resolution_error = self._resolve_target(
@@ -337,9 +332,7 @@ class DeviceToolDispatcher:
             only = connected_devices[0]
             return only["device_id"], only["device_name"], None
         if len(connected_devices) > 1:
-            names = ", ".join(
-                f"{d['device_name']} ({d['device_id']})" for d in connected_devices
-            )
+            names = ", ".join(f"{d['device_name']} ({d['device_id']})" for d in connected_devices)
             return (
                 None,
                 None,

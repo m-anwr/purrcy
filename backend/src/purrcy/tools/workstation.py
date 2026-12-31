@@ -98,9 +98,7 @@ class WorkstationTools:
             body = ""
         else:
             selected = lines[start_idx - 1 : end_idx]
-            body = "\n".join(
-                f"{idx}: {line}" for idx, line in enumerate(selected, start=start_idx)
-            )
+            body = "\n".join(f"{idx}: {line}" for idx, line in enumerate(selected, start=start_idx))
 
         header = f"File: {target} (lines {start_idx}-{end_idx} of {total_lines})"
         combined = f"{header}\n{body}" if body else header

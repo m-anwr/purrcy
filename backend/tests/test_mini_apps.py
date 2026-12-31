@@ -275,8 +275,7 @@ def test_background_agent_task_and_reactive_wakeup_expose_mini_app_tools(tmp_pat
 
         # Reactive wakeup Turns (interactive=False) still expose mini_app_* schemas
         wakeup_tool_names = {
-            s["function"]["name"]
-            for s in app.state.turns._active_tool_schemas(interactive=False)
+            s["function"]["name"] for s in app.state.turns._active_tool_schemas(interactive=False)
         }
         assert "mini_app_create" in wakeup_tool_names
         assert "mini_app_update" in wakeup_tool_names
@@ -300,4 +299,3 @@ def test_background_agent_task_and_reactive_wakeup_expose_mini_app_tools(tmp_pat
                 break
             time.sleep(0.05)
         assert found, "Background Agent Task did not create the Mini-App"
-

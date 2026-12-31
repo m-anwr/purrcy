@@ -25,6 +25,7 @@ class _FakeEmbedder:
     async def embed(self, texts: list[str]) -> list[list[float]]:
         return [[0.0] for _ in texts]
 
+
 class _ScriptedRouter:
     def __init__(self, steps: list[list[LLMToolCall] | str]) -> None:
         self._steps = list(steps)
@@ -141,9 +142,7 @@ class TestRoutineReplyRulesValidationAndGate:
             await runner.refresh_android_paired_status()
 
             # Without allow_notification_reply, schema is NOT exposed and call is denied
-            schemas_without = {
-                s["function"]["name"] for s in runner.get_routine_tool_schemas()
-            }
+            schemas_without = {s["function"]["name"] for s in runner.get_routine_tool_schemas()}
             assert "android_reply_notification" not in schemas_without
             ok_no, _ = runner.routine_tool_allowed(
                 "android_reply_notification",
@@ -256,7 +255,7 @@ class TestRoutineScopedAutoReplyAndAudit:
             # 3) replies to Alice (in scope -> succeeds)
             # 4) tries a second reply to Alice (max_replies_per_run / per-chat cap -> blocked)
             # 5) returns outcome="nothing" -> Host MUST still force an audit report!
-            router._steps = [
+            router._steps = [  # pyright: ignore[reportPrivateUsage]
                 [
                     LLMToolCall(
                         call_id="c1",
@@ -320,7 +319,7 @@ class TestRoutineScopedAutoReplyAndAudit:
             assert "Yes, free at 6!" in summary
 
             # Run 2 immediately after: cooldown must block another reply to Alice
-            router._steps = [
+            router._steps = [  # pyright: ignore[reportPrivateUsage]
                 [
                     LLMToolCall(
                         call_id="c5",
@@ -521,7 +520,7 @@ class TestNotificationTriggeredRoutines:
                 )
                 await _ingest_alice()
                 alice_id = alice_id_holder[0]
-                router._steps = [
+                router._steps = [  # pyright: ignore[reportPrivateUsage]
                     [
                         LLMToolCall(
                             call_id="t1",
@@ -585,4 +584,3 @@ class TestNotificationTriggeredRoutines:
                 await asyncio.sleep(1.2)
                 snap_after = await app.state.routines.get(routine.id)
                 assert snap_after.last_run_at == prev_run_at
-

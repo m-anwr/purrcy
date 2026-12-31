@@ -476,9 +476,7 @@ class AttachmentStore:
                         snippet, truncated = _truncate_utf8(extracted, budget)
                         remaining_inline -= len(snippet.encode("utf-8"))
                         note = (
-                            f"\n[Truncated — read full file at {record.path}]"
-                            if truncated
-                            else ""
+                            f"\n[Truncated — read full file at {record.path}]" if truncated else ""
                         )
                         payload.text_blocks.append(f"{header}\n{snippet}{note}")
                     else:
@@ -505,11 +503,7 @@ class AttachmentStore:
                 if budget > 0:
                     snippet, truncated = _truncate_utf8(decoded, budget)
                     remaining_inline -= len(snippet.encode("utf-8"))
-                    note = (
-                        f"\n[Truncated — read full file at {record.path}]"
-                        if truncated
-                        else ""
-                    )
+                    note = f"\n[Truncated — read full file at {record.path}]" if truncated else ""
                     payload.text_blocks.append(f"{header}\n{snippet}{note}")
                 else:
                     payload.text_blocks.append(

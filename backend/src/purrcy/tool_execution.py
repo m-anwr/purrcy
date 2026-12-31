@@ -61,11 +61,9 @@ class ToolBatchOutcome:
 class ToolRunSink(Protocol):
     """Narrow host-side adapter implemented by foreground Turns and Background Tasks."""
 
-    def redact_args(self, tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
-        ...
+    def redact_args(self, tool_name: str, args: dict[str, Any]) -> dict[str, Any]: ...
 
-    def active_browser_url(self) -> str | None:
-        ...
+    def active_browser_url(self) -> str | None: ...
 
     async def on_browser_handoff(
         self,
@@ -74,16 +72,14 @@ class ToolRunSink(Protocol):
         canonical_args_json: str,
         tool_ordinal: int,
         remaining_tool_calls: Sequence[LLMToolCall],
-    ) -> Literal["handled", "stop"]:
-        ...
+    ) -> Literal["handled", "stop"]: ...
 
     async def prepare_call(
         self,
         tc: LLMToolCall,
         parsed_args: dict[str, Any],
         canonical_args_json: str,
-    ) -> ToolCallPreparation:
-        ...
+    ) -> ToolCallPreparation: ...
 
     async def on_routine_rejection(
         self,
@@ -92,35 +88,30 @@ class ToolRunSink(Protocol):
         *,
         tool_ordinal: int,
         args_json: str,
-    ) -> None:
-        ...
+    ) -> None: ...
 
-    async def on_judge_start(self) -> None:
-        ...
+    async def on_judge_start(self) -> None: ...
 
     async def request_approval(
         self,
         tool_name: str,
         args: dict[str, Any],
         policy_decision: PolicyDecision,
-    ) -> tuple[str | None, str]:
-        ...
+    ) -> tuple[str | None, str]: ...
 
     async def on_after_approval(
         self,
         tool_name: str,
         args: dict[str, Any],
         decision: str,
-    ) -> None:
-        ...
+    ) -> None: ...
 
     async def on_execute_start(
         self,
         tool_name: str,
         args: dict[str, Any],
         stage_label: str,
-    ) -> None:
-        ...
+    ) -> None: ...
 
     async def dispatch_tool(
         self,
@@ -132,8 +123,7 @@ class ToolRunSink(Protocol):
         tool_run_id: str,
         prepared: PreparedArtifact,
         extra: Any,
-    ) -> ToolExecutionResult:
-        ...
+    ) -> ToolExecutionResult: ...
 
     async def persist_tool_run(
         self,
@@ -153,8 +143,7 @@ class ToolRunSink(Protocol):
         approval_origin: str | None = None,
         approval_reason: str | None = None,
         device_id: str | None = None,
-    ) -> None:
-        ...
+    ) -> None: ...
 
     async def on_tool_executed(
         self,
@@ -162,8 +151,7 @@ class ToolRunSink(Protocol):
         args: dict[str, Any],
         result: ToolExecutionResult,
         extra: Any,
-    ) -> None:
-        ...
+    ) -> None: ...
 
     async def maybe_handoff_remaining(
         self,
@@ -313,9 +301,7 @@ class ToolRunExecutor:
                 )
 
             if policy_decision.outcome == "block":
-                block_msg = (
-                    policy_decision.block_payload or "Error: Tool call blocked by policy."
-                )
+                block_msg = policy_decision.block_payload or "Error: Tool call blocked by policy."
                 if routine_scope is not None:
                     await sink.on_routine_rejection(
                         tc,

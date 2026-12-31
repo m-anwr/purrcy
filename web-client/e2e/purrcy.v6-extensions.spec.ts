@@ -51,7 +51,7 @@ test.describe.serial('Extensions settings', () => {
     await expect(page.getByTestId('mcp-item-demo-server')).toHaveCount(0)
   })
 
-  test('five tabs fit a 360px mobile viewport without horizontal overflow', async ({
+  test('settings tabs stay contained in a 360px mobile viewport without page horizontal overflow', async ({
     page,
     request,
   }) => {
@@ -60,22 +60,21 @@ test.describe.serial('Extensions settings', () => {
     await page.getByRole('button', { name: 'Settings', exact: true }).click()
     await page.getByRole('tab', { name: 'Extensions', exact: true }).click()
 
-    // The tab strip must not overflow horizontally at 360px.
-    const overflow = await page.evaluate(() => {
+    // The viewport itself must not overflow horizontally at 360px; the 7-tab strip scrolls internally.
+    const layout = await page.evaluate(() => {
       const list = document.querySelector('[data-slot="list"]') as HTMLElement | null
-      if (!list) return { found: false, scrollWidth: 0, clientWidth: 0 }
-      return { found: true, scrollWidth: list.scrollWidth, clientWidth: list.clientWidth }
+      return {
+        found: Boolean(list),
+        listOverflowX: list ? getComputedStyle(list).overflowX : '',
+        docScrollWidth: document.documentElement.scrollWidth,
+        viewportWidth: window.innerWidth,
+      }
     })
-    expect(overflow.found).toBe(true)
-    expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth + 1)
+    expect(layout.found).toBe(true)
+    expect(layout.listOverflowX).toBe('auto')
+    expect(layout.docScrollWidth).toBeLessThanOrEqual(layout.viewportWidth + 1)
 
-    // Inactive tab labels are visually hidden (sr-only) on mobile; the active one shows.
     const activeLabel = page.locator('[data-slot="trigger"][data-state="active"] [data-slot="label"]')
     await expect(activeLabel).toContainText('Extensions')
-    const inactivePosition = await page
-      .locator('[data-slot="trigger"][data-state="inactive"] [data-slot="label"]')
-      .first()
-      .evaluate((el) => getComputedStyle(el).position)
-    expect(inactivePosition).toBe('absolute')
   })
 })

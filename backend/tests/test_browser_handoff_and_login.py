@@ -25,6 +25,7 @@ class _LocalFakeEmbedder:
     async def embed(self, texts: list[str]) -> list[list[float]]:
         return [[0.1, 0.2, 0.3, 0.4] for _ in texts]
 
+
 def _pair_device(client: Any, app: Any) -> str:
     code = app.state.auth.create_pairing_code().code
     resp = client.post("/api/auth/pair", json={"code": code, "device_name": "handoff-test"})

@@ -1,0 +1,9 @@
+# Verified false positives: synthetic unit-test fixtures in backend/tests/
+# exercising secret redaction and environment/config monkeypatching.
+3ff6b434dde83cdf81e87674c74adf45fece230e:backend/tests/test_browser_handoff_and_login.py:github-pat:823
+3ff6b434dde83cdf81e87674c74adf45fece230e:backend/tests/test_browser_handoff_and_login.py:github-pat:845
+70d6831f075f1304d18e2ff6dbdfd1d99199d6e3:backend/tests/test_web_access.py:generic-api-key:570
+70d6831f075f1304d18e2ff6dbdfd1d99199d6e3:backend/tests/test_web_access.py:generic-api-key:918
+88b30aa26e387dbbdfcb7bc17108a7be801bd74d:backend/tests/test_browser_screenshots_and_vision.py:generic-api-key:416
+96075352ce3f126beda662b327c7bdc97b626d30:backend/tests/test_browser_policy_and_redaction.py:generic-api-key:328
+3c7199829a7699663ecea01502d97e703cd773a7:backend/tests/test_background_tasks_inspect_cancel.py:generic-api-key:170

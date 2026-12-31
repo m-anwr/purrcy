@@ -298,7 +298,7 @@ class RoutineDefinition(BaseModel):
         "(readOnlyHint: true) this Routine may call.",
     )
     allowed_android_capabilities: list[AndroidCapability] = Field(
-        default_factory=list,
+        default_factory=list[AndroidCapability],
         max_length=7,
         description="Optional explicit Android read capabilities pre-approved for this Routine "
         "(notifications, device_status, location, calendar, contacts, sms, call_log). "
@@ -800,9 +800,7 @@ class RoutineService:
             await delete_routine_replies(self._db, routine_id)
 
     async def _rows(self) -> list[Row]:
-        cursor = await self._db.connection.execute(
-            "SELECT * FROM routines ORDER BY id ASC"
-        )
+        cursor = await self._db.connection.execute("SELECT * FROM routines ORDER BY id ASC")
         rows = list(await cursor.fetchall())
         await cursor.close()
         return rows
@@ -1274,9 +1272,13 @@ class RoutineService:
             async with self._lock:
                 row = await self._row(routine.id)
                 key = (result.dedupe_key or report_text)[:200]
-                report = bool(sent_replies) or bool(emergency_rings) or (
-                    result.outcome == "report"
-                    and (routine.report_mode == "always" or key != row["dedupe_key"])
+                report = (
+                    bool(sent_replies)
+                    or bool(emergency_rings)
+                    or (
+                        result.outcome == "report"
+                        and (routine.report_mode == "always" or key != row["dedupe_key"])
+                    )
                 )
                 if report:
                     urgency: NotificationUrgency = (
@@ -1325,9 +1327,7 @@ class RoutineService:
                 combined_audit = "\n\n".join(audit_sections)[:4000]
                 await self._tasks.queue_routine_report(
                     task_id,
-                    f"Routine encountered an error after taking action.\n\n{combined_audit}"[
-                        :4000
-                    ],
+                    f"Routine encountered an error after taking action.\n\n{combined_audit}"[:4000],
                     "urgent" if emergency_rings else "normal",
                     allow_non_completed=True,
                 )

@@ -53,7 +53,7 @@ class _FakePushTransport:
                 "urgency": urgency,
             }
         )
-        return PushSendResult(ok=True, status_code=201)
+        return PushSendResult(status_code=201)
 
 
 class _ScriptedToolRouter:
@@ -359,8 +359,7 @@ def test_interactive_reminder_tools_no_gate_and_timeline_cards(tmp_path: Path) -
                     "type": "prompt.send",
                     "client_msg_id": "cmsg-rem-1",
                     "text": (
-                        "Remind me to call dentist tomorrow at 9, "
-                        "also I need to pack my passport"
+                        "Remind me to call dentist tomorrow at 9, also I need to pack my passport"
                     ),
                 }
             )
@@ -440,7 +439,7 @@ async def test_routine_allow_reminders_opt_in_and_web_taint_block(tmp_path: Path
         )
         await routines.run_now(created.id)
         for _ in range(50):
-            if created.id not in routines._runs:
+            if created.id not in routines._runs:  # pyright: ignore[reportPrivateUsage]
                 break
             await asyncio.sleep(0.05)
 
@@ -458,9 +457,7 @@ async def test_routine_allow_reminders_opt_in_and_web_taint_block(tmp_path: Path
                 LLMToolCall(
                     call_id="rt_deny",
                     name="reminder_upsert",
-                    arguments=json.dumps(
-                        {"source_ref": "x:1", "title": "Should not exist"}
-                    ),
+                    arguments=json.dumps({"source_ref": "x:1", "title": "Should not exist"}),
                 )
             ],
             json.dumps({"outcome": "nothing", "report": "", "carry_over": ""}),
@@ -485,15 +482,14 @@ async def test_routine_allow_reminders_opt_in_and_web_taint_block(tmp_path: Path
         )
         await routines_d.run_now(created_d.id)
         for _ in range(50):
-            if created_d.id not in routines_d._runs:
+            if created_d.id not in routines_d._runs:  # pyright: ignore[reportPrivateUsage]
                 break
             await asyncio.sleep(0.05)
 
         assert await app_denied.state.reminders.list_open() == []
         assert "reminder_upsert" not in router_denied.tool_names_seen
         assert any(
-            "not available" in out or "not authorized" in out
-            for out in router_denied.tool_results
+            "not available" in out or "not authorized" in out for out in router_denied.tool_results
         )
 
     # Case 3: allow_reminders=True but web_tainted -> blocked
@@ -510,9 +506,7 @@ async def test_routine_allow_reminders_opt_in_and_web_taint_block(tmp_path: Path
                 LLMToolCall(
                     call_id="rt_tainted_rem",
                     name="reminder_upsert",
-                    arguments=json.dumps(
-                        {"source_ref": "evil:1", "title": "Injected reminder"}
-                    ),
+                    arguments=json.dumps({"source_ref": "evil:1", "title": "Injected reminder"}),
                 )
             ],
             json.dumps({"outcome": "nothing", "report": "", "carry_over": ""}),
@@ -526,6 +520,7 @@ async def test_routine_allow_reminders_opt_in_and_web_taint_block(tmp_path: Path
     )
     app_taint = create_app(deps=deps_taint)
     async with LifespanManager(app_taint):
+
         class _FakeSearchProvider:
             name = "fake"
 
@@ -555,7 +550,7 @@ async def test_routine_allow_reminders_opt_in_and_web_taint_block(tmp_path: Path
         )
         await routines_t.run_now(created_t.id)
         for _ in range(50):
-            if created_t.id not in routines_t._runs:
+            if created_t.id not in routines_t._runs:  # pyright: ignore[reportPrivateUsage]
                 break
             await asyncio.sleep(0.05)
 
@@ -795,7 +790,7 @@ async def test_routine_alarm_reminder_requires_allow_alarm_reminders_opt_in(
         )
         await routines.run_now(r.id)
         for _ in range(50):
-            if r.id not in routines._runs:
+            if r.id not in routines._runs:  # pyright: ignore[reportPrivateUsage]
                 break
             await asyncio.sleep(0.05)
 
@@ -843,7 +838,7 @@ async def test_routine_alarm_reminder_requires_allow_alarm_reminders_opt_in(
         )
         await routines2.run_now(r2.id)
         for _ in range(50):
-            if r2.id not in routines2._runs:
+            if r2.id not in routines2._runs:  # pyright: ignore[reportPrivateUsage]
                 break
             await asyncio.sleep(0.05)
 
@@ -851,5 +846,3 @@ async def test_routine_alarm_reminder_requires_allow_alarm_reminders_opt_in(
         assert len(open_rems) == 1
         assert open_rems[0].alert_mode == "alarm"
         assert open_rems[0].priority == "urgent"
-
-

@@ -184,6 +184,7 @@ class ApprovalPolicyEngine:
         self._get_browser_downloads_dir = get_browser_downloads_dir or (lambda: None)
         self._get_browser_traces_dir = get_browser_traces_dir or (lambda: None)
         self._get_active_browser_url = get_active_browser_url or (lambda: None)
+
         def _empty_refs() -> dict[str, str]:
             return {}
 
@@ -836,9 +837,7 @@ class ApprovalPolicyEngine:
             raw = str(args.get("path", ""))
             if self._path_zone(raw) != "other":
                 return None
-            return StandingApprovalItem(
-                kind="write_path", value=str(self.resolve_path(raw).parent)
-            )
+            return StandingApprovalItem(kind="write_path", value=str(self.resolve_path(raw).parent))
         return None
 
     def turn_grant_keys(self, tool_name: str, args: dict[str, Any]) -> list[str]:

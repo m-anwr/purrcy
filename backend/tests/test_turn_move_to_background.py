@@ -23,6 +23,7 @@ class _FakeEmbedder:
     async def embed(self, texts: list[str]) -> list[list[float]]:
         return [[0.2, 0.3, 0.4, 0.5] for _ in texts]
 
+
 def _deps(
     home: Path,
     llm_router: Any,

@@ -187,9 +187,7 @@ _SYSTEM_PROMPT = (
     "answer. Omit the caption for short conversational replies."
 )
 
-_CAPTION_OPEN_RE = re.compile(
-    r"<caption(?:\s[^>]*)?>|\[caption(?:\s[^\]]*)?\]", re.IGNORECASE
-)
+_CAPTION_OPEN_RE = re.compile(r"<caption(?:\s[^>]*)?>|\[caption(?:\s[^\]]*)?\]", re.IGNORECASE)
 _CAPTION_BLOCK_RE = re.compile(
     r"<caption(?:\s[^>]*)?>(.*?)</caption>|\[caption(?:\s[^\]]*)?\](.*?)\[/caption\]",
     re.IGNORECASE | re.DOTALL,
@@ -520,7 +518,7 @@ def _parse_reminder_cards_json(raw: Any) -> list[ReminderCardItem]:
         parsed = json.loads(raw)
         if not isinstance(parsed, list):
             return []
-        return [ReminderCardItem.model_validate(item) for item in parsed]
+        return [ReminderCardItem.model_validate(item) for item in cast(list[Any], parsed)]
     except Exception:
         return []
 
@@ -532,7 +530,7 @@ def _parse_mini_app_cards_json(raw: Any) -> list[MiniAppCardItem]:
         parsed = json.loads(raw)
         if not isinstance(parsed, list):
             return []
-        return [MiniAppCardItem.model_validate(item) for item in parsed]
+        return [MiniAppCardItem.model_validate(item) for item in cast(list[Any], parsed)]
     except Exception:
         return []
 
@@ -2459,7 +2457,7 @@ class TurnOrchestrator:
                         tc: LLMToolCall,
                         parsed_args: dict[str, Any],
                         canonical_args_json: str,
-                        ordinal: int,
+                        tool_ordinal: int,
                         remaining_tool_calls: Sequence[LLMToolCall],
                     ) -> Literal["handled", "stop"]:
                         promoted = await self._orch._handle_browser_handoff_tool_call(
@@ -2468,13 +2466,13 @@ class TurnOrchestrator:
                             user_text=user_text,
                             started_monotonic=started_monotonic,
                             iteration=self._iteration,
-                            tool_ordinal=ordinal,
+                            tool_ordinal=tool_ordinal,
                             tc=tc,
                             parsed_args=parsed_args,
                             canonical_args_json=canonical_args_json,
                             messages=messages,
                             metrics=metrics,
-                            remaining_tool_calls=remaining_tool_calls,
+                            remaining_tool_calls=list(remaining_tool_calls),
                         )
                         return "stop" if promoted else "handled"
 
@@ -2737,7 +2735,7 @@ class TurnOrchestrator:
                                 starting_iteration=self._iteration + 1,
                                 tool_ordinal=tool_ordinal,
                                 model_id=metrics.model_id,
-                                pending_tool_calls=remaining_tool_calls,
+                                pending_tool_calls=list(remaining_tool_calls),
                             )
                             return True
                         return False
@@ -3401,9 +3399,7 @@ class TurnOrchestrator:
     ) -> TimelineMessageItem:
         message_id = f"msg_{uuid4().hex[:16]}"
         cards = list(reminder_cards or [])
-        cards_json = (
-            json.dumps([card.model_dump(mode="json") for card in cards]) if cards else None
-        )
+        cards_json = json.dumps([card.model_dump(mode="json") for card in cards]) if cards else None
         app_cards = list(mini_app_cards or [])
         app_cards_json = (
             json.dumps([card.model_dump(mode="json") for card in app_cards]) if app_cards else None

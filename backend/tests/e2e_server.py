@@ -30,7 +30,6 @@ from PIL import Image
 from pydantic import BaseModel
 
 from purrcy.app import create_app
-from purrcy.auth import SlidingWindowRateLimiter
 from purrcy.browser_handoff import FakeHeadedBrowserLauncher
 from purrcy.contracts import ModelOption, ProviderType
 from purrcy.deps import HostNodeDeps
@@ -42,6 +41,7 @@ from purrcy.mcp_client import (
     McpToolCallResult,
 )
 from purrcy.secrets import InMemorySecretStore
+from purrcy.timestamps import strip_leading_timestamp
 
 _DELAY_RE = re.compile(r"\[DELAY_MS=(\d+)\]")
 _GATE_TAG_RE = re.compile(r"\[GATE=([A-Za-z0-9_-]+)\]")
@@ -53,6 +53,7 @@ _STREAM_GATED_RE = re.compile(r"\[STREAM_GATED:gate=([A-Za-z0-9_-]+)\]")
 _PROMOTE_GATED_RE = re.compile(r"\[PROMOTE_GATED:gate=([A-Za-z0-9_-]+)\]")
 _GATE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _COMPLETION_TASK_RE = re.compile(r"^- Task: (.+?) \(id=", re.MULTILINE)
+
 
 class DeterministicHashEmbedder:
     """Fast offline embedder using normalized hashed bag-of-words vectors."""
@@ -205,7 +206,7 @@ class FakeLLMRouter:
         for idx, msg in enumerate(messages):
             if msg.get("role") == "user" and isinstance(msg.get("content"), str):
                 last_user_idx = idx
-                last_user_text = msg["content"]
+                last_user_text = strip_leading_timestamp(msg["content"])
 
         tool_messages_after_user = [
             msg for msg in messages[last_user_idx + 1 :] if msg.get("role") == "tool"
@@ -700,7 +701,7 @@ def create_e2e_app(
 
     @app.post("/_e2e/pair-code", include_in_schema=False)
     async def create_e2e_pair_code() -> dict[str, str]:
-        app.state.rate_limiter = SlidingWindowRateLimiter()
+        app.state.rate_limiter.reset()
         pairing = app.state.auth.create_pairing_code()
         return {"code": pairing.code, "expires_at": pairing.expires_at.isoformat()}
 

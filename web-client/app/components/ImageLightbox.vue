@@ -19,7 +19,7 @@ const emit = defineEmits<{
     <div
       v-if="lightbox"
       data-testid="image-lightbox"
-      class="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4"
+      class="pointer-events-auto fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4"
       @click.self="emit('close')"
     >
       <div class="relative flex max-h-full max-w-5xl flex-col gap-2 rounded-xl border border-default bg-default p-3 shadow-2xl">

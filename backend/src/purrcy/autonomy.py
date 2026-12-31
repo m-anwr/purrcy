@@ -12,7 +12,7 @@ import os
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from purrcy.browser_policy import check_credential_read_path
 from purrcy.contracts import StandingApprovalItem
@@ -56,7 +56,7 @@ async def get_autonomy_level(db: Database) -> tuple[AutonomyLevel, str | None]:
         parsed = json.loads(str(row["value_json"]))
     except json.JSONDecodeError:
         return DEFAULT_AUTONOMY_LEVEL, None
-    level = parsed.get("level") if isinstance(parsed, dict) else None
+    level = cast(dict[str, Any], parsed).get("level") if isinstance(parsed, dict) else None
     if not isinstance(level, str) or not is_autonomy_level(level):
         return DEFAULT_AUTONOMY_LEVEL, None
     return level, str(row["updated_at"])  # type: ignore[return-value]
@@ -96,7 +96,7 @@ async def get_standing_approvals(db: Database) -> list[StandingApprovalItem]:
     if not isinstance(parsed, list):
         return []
     items: list[StandingApprovalItem] = []
-    for entry in parsed:
+    for entry in cast(list[Any], parsed):
         try:
             items.append(StandingApprovalItem.model_validate(entry))
         except ValueError:

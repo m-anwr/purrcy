@@ -97,64 +97,91 @@ class DeviceToolsAdapter:
         """Validate reply args and resolve the Host-owned Captured Notification row."""
         notif_id, reply_text = self.notification_reply_key(args)
         if not notif_id:
-            return None, "", json.dumps(
-                {
-                    "ok": False,
-                    "error_code": "invalid_arguments",
-                    "error": "Missing required 'notification_id' argument.",
-                },
-                sort_keys=True,
+            return (
+                None,
+                "",
+                json.dumps(
+                    {
+                        "ok": False,
+                        "error_code": "invalid_arguments",
+                        "error": "Missing required 'notification_id' argument.",
+                    },
+                    sort_keys=True,
+                ),
             )
         if not reply_text:
-            return None, "", json.dumps(
-                {
-                    "ok": False,
-                    "error_code": "invalid_arguments",
-                    "error": "Missing required 'reply_text' argument.",
-                },
-                sort_keys=True,
+            return (
+                None,
+                "",
+                json.dumps(
+                    {
+                        "ok": False,
+                        "error_code": "invalid_arguments",
+                        "error": "Missing required 'reply_text' argument.",
+                    },
+                    sort_keys=True,
+                ),
             )
         if len(reply_text) > ANDROID_REPLY_NOTIFICATION_MAX_CHARS:
-            return None, "", json.dumps(
-                {
-                    "ok": False,
-                    "error_code": "invalid_arguments",
-                    "error": (
-                        f"reply_text must be at most {ANDROID_REPLY_NOTIFICATION_MAX_CHARS} "
-                        "characters."
-                    ),
-                },
-                sort_keys=True,
+            return (
+                None,
+                "",
+                json.dumps(
+                    {
+                        "ok": False,
+                        "error_code": "invalid_arguments",
+                        "error": (
+                            f"reply_text must be at most {ANDROID_REPLY_NOTIFICATION_MAX_CHARS} "
+                            "characters."
+                        ),
+                    },
+                    sort_keys=True,
+                ),
             )
         if self._captured_notifications is None:
-            return None, "", json.dumps(
-                {
-                    "ok": False,
-                    "error_code": "store_unavailable",
-                    "error": "Captured Notifications store is unavailable.",
-                },
-                sort_keys=True,
+            return (
+                None,
+                "",
+                json.dumps(
+                    {
+                        "ok": False,
+                        "error_code": "store_unavailable",
+                        "error": "Captured Notifications store is unavailable.",
+                    },
+                    sort_keys=True,
+                ),
             )
         record = await self._captured_notifications.get_by_id(notif_id)
         if record is None:
-            return None, "", json.dumps(
-                {
-                    "ok": False,
-                    "error_code": "notification_not_found",
-                    "error": f"Captured Notification '{notif_id}' was not found or has expired.",
-                },
-                sort_keys=True,
+            return (
+                None,
+                "",
+                json.dumps(
+                    {
+                        "ok": False,
+                        "error_code": "notification_not_found",
+                        "error": (
+                            f"Captured Notification '{notif_id}' was not found or has expired."
+                        ),
+                    },
+                    sort_keys=True,
+                ),
             )
         if not record.can_reply:
-            return None, "", json.dumps(
-                {
-                    "ok": False,
-                    "error_code": "not_replyable",
-                    "error": (
-                        f"Captured Notification '{notif_id}' does not support inline quick reply."
-                    ),
-                },
-                sort_keys=True,
+            return (
+                None,
+                "",
+                json.dumps(
+                    {
+                        "ok": False,
+                        "error_code": "not_replyable",
+                        "error": (
+                            f"Captured Notification '{notif_id}' does not support "
+                            "inline quick reply."
+                        ),
+                    },
+                    sort_keys=True,
+                ),
             )
         return record, reply_text, None
 
@@ -384,9 +411,7 @@ class DeviceToolsAdapter:
                             item_index=idx,
                             source=ANDROID_READ_SMS_TOOL_NAME,
                             verified_metadata={
-                                k: v
-                                for k, v in msg.items()
-                                if k in _SMS_VERIFIED_METADATA_KEYS
+                                k: v for k, v in msg.items() if k in _SMS_VERIFIED_METADATA_KEYS
                             },
                             raw_text=str(msg.get("body") or msg.get("text") or ""),
                         )

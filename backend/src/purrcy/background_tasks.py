@@ -199,9 +199,7 @@ class _RunningBackgroundTask:
     routine_trigger_notification_key: str | None = None
     routine_initial_web_tainted: bool = False
     routine_replies_sent: list[dict[str, str]] = field(default_factory=list[dict[str, str]])
-    routine_emergency_rings_sent: list[dict[str, str]] = field(
-        default_factory=list[dict[str, str]]
-    )
+    routine_emergency_rings_sent: list[dict[str, str]] = field(default_factory=list[dict[str, str]])
 
 
 def _utc_now_iso() -> str:
@@ -484,9 +482,7 @@ class BackgroundTaskManager:
             duration_ms=duration_ms,
         )
 
-    async def _execute_routine_memory_search(
-        self, args: dict[str, Any]
-    ) -> ToolExecutionResult:
+    async def _execute_routine_memory_search(self, args: dict[str, Any]) -> ToolExecutionResult:
         started = time.monotonic()
         if self._tier2_store is None:
             msg = "Error: Long-term memory service is unavailable."
@@ -1620,7 +1616,7 @@ class BackgroundTaskManager:
                 tc: LLMToolCall,
                 parsed_args: dict[str, Any],
                 canonical_args_json: str,
-                ordinal: int,
+                tool_ordinal: int,
                 remaining_tool_calls: Sequence[LLMToolCall],
             ) -> Literal["handled", "stop"]:
                 handoff_started = time.monotonic()
@@ -1634,7 +1630,7 @@ class BackgroundTaskManager:
                 if prep_err is not None:
                     await self._mgr._persist_agent_tool_run(
                         task_id=task_id,
-                        ordinal=ordinal,
+                        ordinal=tool_ordinal,
                         tool_name=tc.name,
                         args_json=canonical_args_json,
                         approval_status="auto",
@@ -1652,7 +1648,7 @@ class BackgroundTaskManager:
                     err_msg = "Approval coordinator is unavailable."
                     await self._mgr._persist_agent_tool_run(
                         task_id=task_id,
-                        ordinal=ordinal,
+                        ordinal=tool_ordinal,
                         tool_name=tc.name,
                         args_json=canonical_args_json,
                         approval_status="rejected",
@@ -1705,7 +1701,7 @@ class BackgroundTaskManager:
                     cancel_msg = "User cancelled browser handoff."
                     await self._mgr._persist_agent_tool_run(
                         task_id=task_id,
-                        ordinal=ordinal,
+                        ordinal=tool_ordinal,
                         tool_name=tc.name,
                         args_json=canonical_args_json,
                         approval_status=approval_status_bg,
@@ -1739,7 +1735,7 @@ class BackgroundTaskManager:
                 )
                 await self._mgr._persist_agent_tool_run(
                     task_id=task_id,
-                    ordinal=ordinal,
+                    ordinal=tool_ordinal,
                     tool_name=tc.name,
                     args_json=canonical_args_json,
                     approval_status="approved",
@@ -1882,9 +1878,7 @@ class BackgroundTaskManager:
                 )
 
             async def on_judge_start(self) -> None:
-                await self._mgr._update_task_snapshot(
-                    task_id, progress_preview="Checking action…"
-                )
+                await self._mgr._update_task_snapshot(task_id, progress_preview="Checking action…")
 
             async def request_approval(
                 self,

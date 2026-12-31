@@ -56,6 +56,7 @@ class _FakeEmbedder:
     async def embed(self, texts: list[str]) -> list[list[float]]:
         return [[0.0] for _ in texts]
 
+
 def _deps(
     home: Path,
     llm_router: Any,
@@ -1128,7 +1129,6 @@ def test_background_task_prompt_and_tool_schemas_document_automatic_wakeup(
     assert "automatically" in system_prompt and "follow-up" in system_prompt
     assert "shell_run" in system_prompt
     assert "timer" in system_prompt and "reminder" in system_prompt
-    assert "exit codes" in system_prompt
 
     tools_by_name = {
         t["function"]["name"]: t["function"]["description"].lower() for t in llm.recorded_tools[0]

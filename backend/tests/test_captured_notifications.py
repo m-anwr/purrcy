@@ -29,6 +29,7 @@ class _FakeEmbedder:
     async def embed(self, texts: list[str]) -> list[list[float]]:
         return [[0.0] for _ in texts]
 
+
 def _deps(home: Path) -> HostNodeDeps:
     return HostNodeDeps(
         llm_router=_FakeLLMRouter(),
@@ -217,9 +218,7 @@ class TestCapturedNotificationIngestApi:
 
 
 class TestCapturedNotificationToolsAndTaint:
-    async def test_tools_registered_only_when_android_device_paired(
-        self, tmp_path: Path
-    ) -> None:
+    async def test_tools_registered_only_when_android_device_paired(self, tmp_path: Path) -> None:
         app = create_app(deps=_deps(tmp_path / "home"))
         async with LifespanManager(app):
             runner = app.state.tool_runner
@@ -239,9 +238,7 @@ class TestCapturedNotificationToolsAndTaint:
                     json={"code": web_code, "device_name": "Chrome", "platform": "web"},
                 )
                 assert r_web.status_code == 200
-                fg_names_web = {
-                    s["function"]["name"] for s in runner.get_foreground_tool_schemas()
-                }
+                fg_names_web = {s["function"]["name"] for s in runner.get_foreground_tool_schemas()}
                 assert "captured_notifications_list" not in fg_names_web
 
                 # Pairing an Android device enables both tools across all execution contexts
@@ -329,8 +326,7 @@ class TestCapturedNotificationToolsAndTaint:
                 assert ctx.web_tainted is False
                 # Untainted scratch write is NOT on the hard floor (Auto Approval Judge eligible)
                 assert (
-                    runner.is_hard_floor("file_write", {"path": "scratch/note.txt"}, ctx)
-                    is False
+                    runner.is_hard_floor("file_write", {"path": "scratch/note.txt"}, ctx) is False
                 )
 
                 # List filtered by app and time window

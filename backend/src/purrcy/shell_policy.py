@@ -492,9 +492,7 @@ def _builtin_safe(words: Sequence[str]) -> bool:
         return not any(a in _FIND_BLOCKED_FLAGS for a in args)
     if cmd == "fd":
         return not any(
-            a in _FD_BLOCKED_FLAGS
-            or a.startswith("--exec=")
-            or a.startswith("--exec-batch=")
+            a in _FD_BLOCKED_FLAGS or a.startswith("--exec=") or a.startswith("--exec-batch=")
             for a in args
         )
     if cmd == "sort":
