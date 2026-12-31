@@ -139,7 +139,7 @@ def test_foreground_turn_lazy_mcp_redacted_stage_trace_and_system_prompt(tmp_pat
 
         token = _pair(client, app)
         with client.websocket_connect(
-            "/ws/agent", headers={"Origin": "http://localhost:3000"}
+            "/ws/agent", headers={"Origin": "https://app.purrcy.ai"}
         ) as ws:
             ws.send_json({"type": "auth.hello", "token": token})
             _ = ws.receive_json()  # session.snapshot
@@ -229,7 +229,7 @@ def test_in_loop_snapshot_pruning_keeps_latest_two_in_turn(tmp_path: Path) -> No
     with TestClient(app) as client:
         token = _pair(client, app)
         with client.websocket_connect(
-            "/ws/agent", headers={"Origin": "http://localhost:3000"}
+            "/ws/agent", headers={"Origin": "https://app.purrcy.ai"}
         ) as ws:
             ws.send_json({"type": "auth.hello", "token": token})
             _ = ws.receive_json()
@@ -293,7 +293,7 @@ def test_background_agent_task_browser_tools_and_trace_metadata(tmp_path: Path) 
     with TestClient(app) as client:
         token = _pair(client, app)
         with client.websocket_connect(
-            "/ws/agent", headers={"Origin": "http://localhost:3000"}
+            "/ws/agent", headers={"Origin": "https://app.purrcy.ai"}
         ) as ws:
             ws.send_json({"type": "auth.hello", "token": token})
             _ = ws.receive_json()
@@ -385,7 +385,7 @@ def test_move_to_background_transfers_browser_lease_seamlessly(tmp_path: Path) -
     with TestClient(app) as client:
         token = _pair(client, app)
         with client.websocket_connect(
-            "/ws/agent", headers={"Origin": "http://localhost:3000"}
+            "/ws/agent", headers={"Origin": "https://app.purrcy.ai"}
         ) as ws:
             ws.send_json({"type": "auth.hello", "token": token})
             _ = ws.receive_json()

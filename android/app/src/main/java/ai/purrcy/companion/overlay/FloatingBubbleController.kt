@@ -4,11 +4,13 @@ import ai.purrcy.companion.MainActivity
 import ai.purrcy.companion.PurrcyApplication
 import ai.purrcy.companion.R
 import ai.purrcy.companion.bridge.CompanionStatusPayload
+import ai.purrcy.companion.bridge.DeviceNameResolver
 import ai.purrcy.companion.bridge.InstalledAppPayload
 import ai.purrcy.companion.bridge.NativeBridgeHost
 import ai.purrcy.companion.bridge.NativeQrScanResult
 import ai.purrcy.companion.bridge.PurrcyBridgeDispatcher
 import ai.purrcy.companion.bridge.PurrcyWebMessageBridge
+import ai.purrcy.companion.pairing.HostUrlPolicy
 import ai.purrcy.companion.pairing.PairingDeepLink
 import ai.purrcy.companion.service.PurrcyDeviceService
 import ai.purrcy.companion.webview.WebAssetPathHandler
@@ -62,6 +64,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.ByteArrayInputStream
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -694,7 +697,20 @@ class FloatingBubbleController(
             override fun shouldInterceptRequest(
                 view: WebView,
                 request: WebResourceRequest,
-            ): WebResourceResponse? = assetLoader.shouldInterceptRequest(request.url)
+            ): WebResourceResponse? {
+                if (!HostUrlPolicy.isWebViewRequestAllowed(request.url.scheme, request.url.host)) {
+                    Log.w(TAG, "Blocked public cleartext overlay WebView request: ${request.url}")
+                    return WebResourceResponse(
+                        "text/plain",
+                        "utf-8",
+                        403,
+                        "Forbidden",
+                        emptyMap(),
+                        ByteArrayInputStream(ByteArray(0)),
+                    )
+                }
+                return assetLoader.shouldInterceptRequest(request.url)
+            }
 
             override fun onReceivedError(
                 view: WebView,
@@ -864,6 +880,7 @@ class FloatingBubbleController(
     private class OverlayNativeBridgeHost(
         private val app: PurrcyApplication,
     ) : NativeBridgeHost {
+        override suspend fun getDeviceName(): String = DeviceNameResolver.fromContext(app)
         override suspend fun scanQrCode(): NativeQrScanResult = NativeQrScanResult(cancelled = true)
         override suspend fun getCompanionStatus(): CompanionStatusPayload = CompanionStatusPayload(
             backgroundSyncEnabled = app.companionPreferences.backgroundSyncEnabled,

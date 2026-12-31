@@ -1,0 +1,79 @@
+name: Bug Report
+description: Report a bug in the Host Node, Web/PWA Paired Device, or Android Paired Device
+title: "[Bug]: "
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug!
+        - If this is a **security vulnerability**, please do **not** open a public issue — report it privately via [GitHub Security Advisories](https://github.com/m-anwr/purrcy/security/advisories/new).
+        - Please use canonical terms from [`GLOSSARY.md`](https://github.com/m-anwr/purrcy/blob/master/GLOSSARY.md) (**Host Node**, **Paired Device**, **Timeline**, **Approval Gate**, **Routine**, **Mini-App**, etc.).
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected Component
+      description: Which part of Purrcy is affected?
+      options:
+        - Host Node (Linux Python service / CLI)
+        - Web/PWA Paired Device (app.purrcy.ai or self-hosted)
+        - Android Paired Device (preview APK)
+        - Documentation (purrcy.ai)
+        - Multiple / Cross-stack
+    validations:
+      required: true
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected instead.
+      placeholder: Expected the Approval Gate to appear in the Floating Status Stage, but...
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: Minimal steps to reproduce the issue.
+      placeholder: |
+        1. Start the Host Node with `purrcy start`
+        2. Pair a Web/PWA Paired Device
+        3. Send a message on the Timeline...
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Versions and setup details (never paste API keys, bearer tokens, or secrets).
+      value: |
+        - Purrcy version (`purrcy --version`):
+        - Linux distro & Python version:
+        - Paired Device (browser / Android version):
+        - LLM provider & model:
+        - Connection method (localhost / Tailscale Serve / reverse proxy / LAN HTTP):
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Logs or Turn Trace
+      description: Redacted Host Node logs, browser console errors, or Turn Trace output.
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Pre-submission Checks
+      options:
+        - label: I have checked that this is not a security vulnerability (security issues go to GitHub Security Advisories).
+          required: true
+        - label: I have redacted any API keys, tokens, or personal secrets from logs and screenshots.
+          required: true

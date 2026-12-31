@@ -12,7 +12,8 @@ from asgi_lifespan import LifespanManager
 from starlette.requests import Request
 
 from purrcy.app import create_app
-from purrcy.auth import resolve_client_ip
+from purrcy.auth import MAX_ACTIVE_PAIRING_CODES, SlidingWindowRateLimiter, resolve_client_ip
+from purrcy.config import SecurityConfig, load_or_create_config
 from purrcy.deps import HostNodeDeps
 from purrcy.secrets import InMemorySecretStore
 
@@ -30,6 +31,7 @@ class _FakeLLMRouter:
 class _FakeEmbedder:
     async def embed(self, texts: list[str]) -> list[list[float]]:
         return [[0.0] for _ in texts]
+
 
 def _deps(home: Path, extra_env: dict[str, str] | None = None) -> HostNodeDeps:
     env = {"PURRCY_HOME": str(home)}
@@ -179,6 +181,63 @@ class TestPairingAndTokenLifecycle:
                         headers={"Authorization": f"Bearer {dev1['access_token']}"},
                     )
                 ).status_code == 200
+
+    async def test_active_pairing_codes_are_capped_and_evict_oldest(self, tmp_path: Path) -> None:
+        app = create_app(deps=_deps(tmp_path / "home"))
+        async with LifespanManager(app):
+            overflow = 4
+            codes = [
+                app.state.auth.create_pairing_code().code
+                for _ in range(MAX_ACTIVE_PAIRING_CODES + overflow)
+            ]
+            assert app.state.auth.active_pairing_code_count == MAX_ACTIVE_PAIRING_CODES
+
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                # Oldest codes beyond the cap were evicted -> 401 Unauthorized
+                evicted_resp = await client.post(
+                    "/api/auth/pair",
+                    headers={"X-Forwarded-For": "203.0.113.50"},
+                    json={"code": codes[0], "device_name": "Evicted"},
+                )
+                assert evicted_resp.status_code == 401
+
+                # Oldest surviving code and newest code remain valid -> 200 OK
+                oldest_kept = await client.post(
+                    "/api/auth/pair",
+                    headers={"X-Forwarded-For": "203.0.113.51"},
+                    json={"code": codes[overflow], "device_name": "Kept Oldest"},
+                )
+                assert oldest_kept.status_code == 200
+
+                newest_kept = await client.post(
+                    "/api/auth/pair",
+                    headers={"X-Forwarded-For": "203.0.113.52"},
+                    json={"code": codes[-1], "device_name": "Kept Newest"},
+                )
+                assert newest_kept.status_code == 200
+
+    async def test_pairing_code_cap_evicts_expired_before_active_codes(
+        self, tmp_path: Path
+    ) -> None:
+        app = create_app(deps=_deps(tmp_path / "home"))
+        async with LifespanManager(app):
+            for _ in range(MAX_ACTIVE_PAIRING_CODES):
+                app.state.auth.create_pairing_code(ttl_seconds=-1)
+
+            fresh = [
+                app.state.auth.create_pairing_code().code for _ in range(MAX_ACTIVE_PAIRING_CODES)
+            ]
+            assert app.state.auth.active_pairing_code_count == MAX_ACTIVE_PAIRING_CODES
+
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                resp = await client.post(
+                    "/api/auth/pair",
+                    headers={"X-Forwarded-For": "203.0.113.60"},
+                    json={"code": fresh[0], "device_name": "Fresh First"},
+                )
+                assert resp.status_code == 200
 
 
 class TestOriginAndRateLimiting:
@@ -394,3 +453,94 @@ class TestOriginAndRateLimiting:
                     resp.headers.get("access-control-allow-origin")
                     == "https://appassets.androidplatform.net"
                 )
+
+    async def test_default_allowed_origins_excludes_local_dev_origins(self, tmp_path: Path) -> None:
+        expected_defaults = [
+            "https://app.purrcy.ai",
+            "https://appassets.androidplatform.net",
+        ]
+        assert SecurityConfig().allowed_origins == expected_defaults
+
+        loaded = load_or_create_config(tmp_path / "config.toml", env={})
+        assert loaded.security.allowed_origins == expected_defaults
+
+        app = create_app(deps=_deps(tmp_path / "home"))
+        async with LifespanManager(app):
+            pairing = app.state.auth.create_pairing_code()
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                for dev_origin in ("http://localhost:3000", "http://127.0.0.1:3000"):
+                    rejected = await client.post(
+                        "/api/auth/pair",
+                        headers={"Origin": dev_origin},
+                        json={"code": pairing.code, "device_name": "Local Dev"},
+                    )
+                    assert rejected.status_code == 403
+
+                allowed = await client.post(
+                    "/api/auth/pair",
+                    headers={"Origin": "https://app.purrcy.ai"},
+                    json={"code": pairing.code, "device_name": "Hosted PWA"},
+                )
+                assert allowed.status_code == 200
+                assert allowed.headers.get("access-control-allow-origin") == "https://app.purrcy.ai"
+
+    async def test_allowed_origins_env_override_enables_local_dev_origin(
+        self, tmp_path: Path
+    ) -> None:
+        app = create_app(
+            deps=_deps(
+                tmp_path / "home",
+                extra_env={
+                    "PURRCY_SECURITY_ALLOWED_ORIGINS": (
+                        "https://app.purrcy.ai,http://localhost:3000"
+                    )
+                },
+            )
+        )
+        async with LifespanManager(app):
+            pairing = app.state.auth.create_pairing_code()
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                resp = await client.post(
+                    "/api/auth/pair",
+                    headers={"Origin": "http://localhost:3000"},
+                    json={"code": pairing.code, "device_name": "Local Dev"},
+                )
+                assert resp.status_code == 200
+                assert resp.headers.get("access-control-allow-origin") == "http://localhost:3000"
+
+    def test_rate_limiter_prunes_stale_ip_buckets_after_window(self) -> None:
+        now = 100.0
+        limiter = SlidingWindowRateLimiter(
+            max_attempts=5,
+            window_seconds=60.0,
+            clock=lambda: now,
+        )
+
+        for i in range(25):
+            assert limiter.check(f"pair:198.51.100.{i}") is None
+        assert limiter.bucket_count == 25
+
+        # Advance past the sliding window; the next check prunes all stale IP buckets.
+        now += 61.0
+        assert limiter.check("pair:203.0.113.1") is None
+        assert limiter.bucket_count == 1
+
+    def test_rate_limiter_bounds_bucket_count_under_unique_ip_flood(self) -> None:
+        now = 100.0
+        limiter = SlidingWindowRateLimiter(
+            max_attempts=2,
+            window_seconds=60.0,
+            clock=lambda: now,
+            max_buckets=5,
+        )
+
+        for i in range(12):
+            assert limiter.check(f"pair:198.51.100.{i}") is None
+        assert limiter.bucket_count == 5
+
+        # Most recent IP is still tracked and rate-limited on subsequent attempts.
+        assert limiter.check("pair:198.51.100.11") is None
+        retry_after = limiter.check("pair:198.51.100.11")
+        assert retry_after is not None and retry_after >= 1

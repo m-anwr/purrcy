@@ -1,5 +1,6 @@
 package ai.purrcy.companion.pairing
 
+import ai.purrcy.companion.auth.PublicAuthState
 import ai.purrcy.companion.qr.QrCodeDecoder
 import ai.purrcy.companion.webview.WebAssetPathHandler
 import com.google.zxing.BarcodeFormat
@@ -46,6 +47,23 @@ class PairingDeepLinkAndAssetPathTest {
     }
 
     @Test
+    fun `drops invalid or public cleartext hostUrl during deep-link parsing while preserving private LAN http`() {
+        val lanLink = PairingDeepLink.parse("purrcy://pair#host=http%3A%2F%2F192.168.1.50%3A8787&code=LAN-1234")
+        assertEquals("http://192.168.1.50:8787", lanLink.hostUrl)
+        assertEquals("LAN-1234", lanLink.code)
+
+        val publicHttp = PairingDeepLink.parse("purrcy://pair#host=http%3A%2F%2Fevil.example.com&code=BAD-1")
+        assertNull(publicHttp.hostUrl)
+        assertEquals("BAD-1", publicHttp.code)
+
+        val userinfo = PairingDeepLink.parse("purrcy://pair#host=https%3A%2F%2Fuser%3Apass%40host.example&code=BAD-2")
+        assertNull(userinfo.hostUrl)
+
+        val jsScheme = PairingDeepLink.parse("purrcy://pair#host=javascript%3Aalert(1)&code=BAD-3")
+        assertNull(jsScheme.hostUrl)
+    }
+
+    @Test
     fun `normalizes web asset paths and blocks traversal`() {
         assertEquals("index.html", WebAssetPathHandler.normalizePath(""))
         assertEquals("index.html", WebAssetPathHandler.normalizePath("/assets/web/"))
@@ -76,5 +94,33 @@ class PairingDeepLinkAndAssetPathTest {
 
         val decoded = QrCodeDecoder().decodeYuv(yPlane = yPlane, width = size, height = size)
         assertEquals(payload, decoded)
+    }
+
+    @Test
+    fun `planNavigation navigates immediately when unpaired and requests confirmation naming current host when paired`() {
+        val raw = "purrcy://pair#host=https%3A%2F%2Fnew-host.example&code=NEW-1234"
+        val unpaired = PublicAuthState(paired = false)
+        val immediate = PairingDeepLink.planNavigation(raw, unpaired)
+        assertTrue(immediate is PairingNavigationPlan.NavigateImmediately)
+        assertEquals(
+            "https://appassets.androidplatform.net/pair#host=https%3A%2F%2Fnew-host.example&code=NEW-1234",
+            (immediate as PairingNavigationPlan.NavigateImmediately).pairUrl,
+        )
+
+        val paired = PublicAuthState(
+            paired = true,
+            hostUrl = "https://old-host.example",
+            deviceId = "dev_1",
+            deviceName = "Pixel 9",
+        )
+        val confirm = PairingDeepLink.planNavigation(raw, paired)
+        assertTrue(confirm is PairingNavigationPlan.ConfirmReplacePairing)
+        val replace = confirm as PairingNavigationPlan.ConfirmReplacePairing
+        assertEquals("https://old-host.example", replace.currentHostUrl)
+        assertTrue(replace.message.contains("https://old-host.example"))
+        assertEquals(
+            "https://appassets.androidplatform.net/pair#host=https%3A%2F%2Fnew-host.example&code=NEW-1234",
+            replace.pairUrl,
+        )
     }
 }

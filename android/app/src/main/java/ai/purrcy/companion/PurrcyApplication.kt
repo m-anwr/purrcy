@@ -12,6 +12,7 @@ import ai.purrcy.companion.notifications.CapturedNotificationQueue
 import ai.purrcy.companion.notifications.CapturedNotificationUploader
 import ai.purrcy.companion.notifications.PurrcyNotificationChannels
 import ai.purrcy.companion.notifications.ReminderActionClient
+import ai.purrcy.companion.pairing.CleartextPolicyInterceptor
 import ai.purrcy.companion.settings.CompanionPreferences
 import ai.purrcy.companion.tools.AndroidDeviceToolPlatform
 import ai.purrcy.companion.tools.DeviceToolExecutor
@@ -75,6 +76,7 @@ class PurrcyApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         httpClient = OkHttpClient.Builder()
+            .addInterceptor(CleartextPolicyInterceptor())
             .pingInterval(25, TimeUnit.SECONDS)
             .build()
         authRepository = AuthRepository(

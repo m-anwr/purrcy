@@ -22,8 +22,10 @@ from purrcy.deps import SecretStore
 ACCESS_TOKEN_TTL_SECONDS = 15 * 60  # 15 minutes
 REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60  # 30 days
 PAIRING_CODE_TTL_SECONDS = 5 * 60  # 5 minutes
+MAX_ACTIVE_PAIRING_CODES = 16
 RATE_LIMIT_MAX_ATTEMPTS = 5
 RATE_LIMIT_WINDOW_SECONDS = 60.0
+RATE_LIMIT_MAX_BUCKETS = 10_000
 JWT_SIGNING_KEY_NAME = "jwt_signing_key"
 JWT_ALGORITHM = "HS256"
 
@@ -90,23 +92,55 @@ class SlidingWindowRateLimiter:
         max_attempts: int = RATE_LIMIT_MAX_ATTEMPTS,
         window_seconds: float = RATE_LIMIT_WINDOW_SECONDS,
         clock: Callable[[], float] = time.monotonic,
+        max_buckets: int = RATE_LIMIT_MAX_BUCKETS,
     ) -> None:
         self._max_attempts = max_attempts
         self._window_seconds = window_seconds
         self._clock = clock
+        self._max_buckets = max(1, max_buckets)
         self._buckets: dict[str, deque[float]] = {}
+        self._last_prune: float = clock()
+
+    @property
+    def bucket_count(self) -> int:
+        """Number of IP buckets currently tracked in memory."""
+        return len(self._buckets)
+
+    def _prune_stale_buckets(self, cutoff: float) -> None:
+        stale_keys = [
+            bucket_key
+            for bucket_key, timestamps in self._buckets.items()
+            if not timestamps or timestamps[-1] <= cutoff
+        ]
+        for bucket_key in stale_keys:
+            self._buckets.pop(bucket_key, None)
 
     def check(self, key: str) -> int | None:
         """Record an attempt for ``key``. Returns retry_after seconds if rate-limited, else None."""
         now = self._clock()
         cutoff = now - self._window_seconds
-        bucket = self._buckets.setdefault(key, deque())
+        if (
+            now - self._last_prune >= self._window_seconds
+            or len(self._buckets) >= self._max_buckets
+        ):
+            self._prune_stale_buckets(cutoff)
+            self._last_prune = now
+
+        bucket = self._buckets.pop(key, None)
+        if bucket is None:
+            while len(self._buckets) >= self._max_buckets:
+                oldest_key = next(iter(self._buckets))
+                self._buckets.pop(oldest_key, None)
+            bucket = deque[float]()
+
         while bucket and bucket[0] <= cutoff:
             bucket.popleft()
         if len(bucket) >= self._max_attempts:
+            self._buckets[key] = bucket
             retry_after = max(1, int(self._window_seconds - (now - bucket[0])) + 1)
             return retry_after
         bucket.append(now)
+        self._buckets[key] = bucket
         return None
 
 
@@ -125,13 +159,23 @@ class AuthService:
         db: Database,
         secret_store: SecretStore,
         on_device_revoked: Callable[[str], Awaitable[None]] | None = None,
+        max_pairing_codes: int = MAX_ACTIVE_PAIRING_CODES,
     ) -> None:
         self._db = db
         self._secret_store = secret_store
         self._on_device_revoked = on_device_revoked
+        self._max_pairing_codes = max(1, max_pairing_codes)
         self._pairing_codes: dict[str, PairingCodeRecord] = {}
         self._signing_key: str | None = None
         self._refresh_lock = asyncio.Lock()
+
+    @property
+    def active_pairing_code_count(self) -> int:
+        """Number of currently active (unused and unexpired) Pairing Codes."""
+        now = _utc_now()
+        return sum(
+            1 for rec in self._pairing_codes.values() if not rec.used and rec.expires_at > now
+        )
 
     def ensure_signing_key(self) -> str:
         """Load or generate the HS256 JWT signing key inside SecretStore."""
@@ -149,6 +193,7 @@ class AuthService:
     def create_pairing_code(self, ttl_seconds: int = PAIRING_CODE_TTL_SECONDS) -> PairingCodeRecord:
         """Generate a short-lived, single-use Pairing Code."""
         self._prune_old_codes()
+        self._enforce_pairing_code_cap()
         part_a = "".join(secrets.choice(_PAIRING_ALPHABET) for _ in range(4))
         part_b = "".join(secrets.choice(_PAIRING_ALPHABET) for _ in range(4))
         code = f"{part_a}-{part_b}"
@@ -166,6 +211,21 @@ class AuthService:
         ]
         for key in expired_keys:
             self._pairing_codes.pop(key, None)
+
+    def _enforce_pairing_code_cap(self) -> None:
+        if len(self._pairing_codes) < self._max_pairing_codes:
+            return
+        now = _utc_now()
+        inactive_keys = [
+            code for code, rec in self._pairing_codes.items() if rec.used or rec.expires_at <= now
+        ]
+        for key in inactive_keys:
+            self._pairing_codes.pop(key, None)
+            if len(self._pairing_codes) < self._max_pairing_codes:
+                return
+        while len(self._pairing_codes) >= self._max_pairing_codes:
+            oldest_key = next(iter(self._pairing_codes))
+            self._pairing_codes.pop(oldest_key, None)
 
     def _mint_access_token(self, device_id: str) -> str:
         now = int(time.time())

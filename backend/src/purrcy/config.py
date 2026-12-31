@@ -24,12 +24,12 @@ port = 8787
 # public_url = ""
 
 [security]
-# Explicit browser origins allowed for CORS and WebSocket upgrades
+# Explicit browser origins allowed for CORS and WebSocket upgrades.
+# For local web-client dev, add "http://localhost:3000" / "http://127.0.0.1:3000"
+# or set PURRCY_SECURITY_ALLOWED_ORIGINS in the environment.
 allowed_origins = [
     "https://app.purrcy.ai",
     "https://appassets.androidplatform.net",
-    "http://localhost:3000",
-    "http://127.0.0.1:3000",
 ]
 # Options: "keyring", "vault"
 secret_store = "keyring"
@@ -106,8 +106,6 @@ class SecurityConfig(BaseModel):
         default_factory=lambda: [
             "https://app.purrcy.ai",
             "https://appassets.androidplatform.net",
-            "http://localhost:3000",
-            "http://127.0.0.1:3000",
         ]
     )
     secret_store: Literal["keyring", "vault"] = "keyring"

@@ -33,6 +33,7 @@ private class FakeBridgeSecureStore : SecureStore {
 }
 
 private class FakeNativeBridgeHost : NativeBridgeHost {
+    var deviceName = "Anwer's Pixel 9"
     var backgroundSync = true
     var floatingBubble = false
     var overlayPermission = false
@@ -47,6 +48,7 @@ private class FakeNativeBridgeHost : NativeBridgeHost {
     )
 
     override suspend fun scanQrCode(): NativeQrScanResult = qrResult
+    override suspend fun getDeviceName(): String = deviceName
 
     override suspend fun getCompanionStatus(): CompanionStatusPayload = CompanionStatusPayload(
         backgroundSyncEnabled = backgroundSync,
@@ -253,5 +255,46 @@ class PurrcyBridgeDispatcherTest {
         )
         assertTrue(Json.parseToJsonElement(permResp!!).jsonObject["ok"]!!.jsonPrimitive.boolean)
         assertTrue(host.openedOverlaySettings)
+    }
+
+    @Test
+    fun `getDeviceName RPC returns native device name from host`() = runTest {
+        val resp = dispatcher.handleMessage(
+            rawMessage = """{"id":"nb_10","method":"getDeviceName"}""",
+            sourceOrigin = PurrcyBridgeDispatcher.ALLOWED_ORIGIN,
+            isMainFrame = true,
+        )
+        assertNotNull(resp)
+        val parsed = Json.parseToJsonElement(resp!!).jsonObject
+        assertTrue(parsed["ok"]!!.jsonPrimitive.boolean)
+        assertEquals("Anwer's Pixel 9", parsed["result"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `DeviceNameResolver prefers system device name and falls back cleanly to manufacturer plus model`() {
+        assertEquals(
+            "Anwer's Pixel 9",
+            DeviceNameResolver.resolve("  Anwer's Pixel 9  ", "Google", "Pixel 9"),
+        )
+        assertEquals(
+            "Google Pixel 9",
+            DeviceNameResolver.resolve(null, "Google", "Pixel 9"),
+        )
+        assertEquals(
+            "Google Pixel 9",
+            DeviceNameResolver.resolve("   ", "Google", "Google Pixel 9"),
+        )
+        assertEquals(
+            "Samsung SM-S928B",
+            DeviceNameResolver.resolve(null, "samsung", "SM-S928B"),
+        )
+        assertEquals(
+            "Pixel 9",
+            DeviceNameResolver.resolve(null, null, "Pixel 9"),
+        )
+        assertEquals(
+            "Android Device",
+            DeviceNameResolver.resolve(null, "  ", ""),
+        )
     }
 }

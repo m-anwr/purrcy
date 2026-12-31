@@ -1,0 +1,56 @@
+name: Feature Request
+description: Propose a new capability or enhancement for Purrcy
+title: "[Feature]: "
+labels: ["enhancement", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for suggesting an improvement to Purrcy!
+        - Before submitting, please review the **Non-Goals / Out of Scope for v1** section of [`CONTRIBUTING.md`](https://github.com/m-anwr/purrcy/blob/master/CONTRIBUTING.md) and [`GLOSSARY.md`](https://github.com/m-anwr/purrcy/blob/master/GLOSSARY.md).
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Target Area
+      options:
+        - Host Node (models, tools, memory, Routines, Reminders)
+        - Web/PWA Paired Device (Companion Mode, Chat Mode, Mini-Apps, Settings Drawer)
+        - Android Paired Device (Device Tools, Captured Notifications, Context Signals, Floating Bubble)
+        - Extensions (Skills / MCP Servers)
+        - Documentation / Onboarding
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement
+      description: What problem or workflow friction are you trying to solve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Behavior
+      description: Describe how you envision this working, using canonical terms from GLOSSARY.md where applicable.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered & ADR Impact
+      description: Any workarounds you considered, or whether this changes an existing decision in `docs/adr/`.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: scope_check
+    attributes:
+      label: Scope Check
+      options:
+        - label: I have checked that this does not fall under the v1 non-goals in CONTRIBUTING.md (hosted multi-tenant SaaS, macOS/Windows Host Node, Docker packaging, Play Store/F-Droid).
+          required: true

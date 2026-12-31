@@ -1,5 +1,6 @@
 package ai.purrcy.companion.pairing
 
+import ai.purrcy.companion.auth.PublicAuthState
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
@@ -9,6 +10,15 @@ data class ParsedPairingLink(
     val code: String? = null,
 ) {
     val hasAnyValue: Boolean get() = !hostUrl.isNullOrBlank() || !code.isNullOrBlank()
+}
+
+sealed interface PairingNavigationPlan {
+    data class NavigateImmediately(val pairUrl: String) : PairingNavigationPlan
+    data class ConfirmReplacePairing(
+        val currentHostUrl: String,
+        val pairUrl: String,
+        val message: String,
+    ) : PairingNavigationPlan
 }
 
 /**
@@ -29,7 +39,13 @@ object PairingDeepLink {
         val fragmentParams = parseKeyValues(uri?.rawFragment ?: extractRawFragment(trimmed))
         val queryParams = parseKeyValues(uri?.rawQuery)
 
-        val host = (fragmentParams["host"] ?: queryParams["host"])?.trim()?.ifEmpty { null }
+        val rawHost = (fragmentParams["host"] ?: queryParams["host"])?.trim()?.ifEmpty { null }
+        val host = rawHost?.let {
+            when (val validated = HostUrlPolicy.validate(it)) {
+                is HostUrlValidation.Valid -> validated.normalizedUrl
+                is HostUrlValidation.Invalid -> null
+            }
+        }
         val code = (fragmentParams["code"] ?: queryParams["code"])?.trim()?.ifEmpty { null }
         return ParsedPairingLink(hostUrl = host, code = code)
     }
@@ -62,6 +78,24 @@ object PairingDeepLink {
             "$APP_ASSETS_ORIGIN/pair"
         } else {
             "$APP_ASSETS_ORIGIN/pair#${parts.joinToString("&")}"
+        }
+    }
+
+    /**
+     * Decides whether a pairing deep link can open `/pair` immediately or must first prompt
+     * the user to confirm replacing an existing pairing.
+     */
+    fun planNavigation(rawUri: String, authState: PublicAuthState): PairingNavigationPlan {
+        val pairUrl = buildWebViewPairUrl(parse(rawUri))
+        val existingHost = authState.hostUrl?.trim()?.takeIf { it.isNotEmpty() }
+        return if (authState.paired && existingHost != null) {
+            PairingNavigationPlan.ConfirmReplacePairing(
+                currentHostUrl = existingHost,
+                pairUrl = pairUrl,
+                message = "Already paired to $existingHost — replace existing pairing?",
+            )
+        } else {
+            PairingNavigationPlan.NavigateImmediately(pairUrl = pairUrl)
         }
     }
 

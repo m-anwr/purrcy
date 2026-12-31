@@ -6,6 +6,9 @@ import ai.purrcy.companion.auth.PublicAuthState
 import ai.purrcy.companion.auth.PublicTokenResult
 import ai.purrcy.companion.pairing.PairingDeepLink
 import android.annotation.SuppressLint
+import android.content.Context
+import android.os.Build
+import android.provider.Settings
 import android.webkit.WebView
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebViewCompat
@@ -65,9 +68,49 @@ data class InstalledAppPayload(
 )
 
 /**
+ * Resolves a human-friendly Android device name for Pairing, preferring the user-configured
+ * system device name (`Settings.Global.DEVICE_NAME`) and falling back to manufacturer + model.
+ */
+object DeviceNameResolver {
+    fun resolve(
+        settingsDeviceName: String?,
+        manufacturer: String?,
+        model: String?,
+    ): String {
+        val custom = settingsDeviceName?.trim()?.takeIf { it.isNotEmpty() }
+        if (custom != null) return custom
+
+        val cleanManufacturer = manufacturer?.trim().orEmpty()
+        val cleanModel = model?.trim().orEmpty()
+        if (cleanModel.isEmpty() && cleanManufacturer.isEmpty()) {
+            return "Android Device"
+        }
+        if (cleanManufacturer.isEmpty()) return cleanModel
+        if (cleanModel.isEmpty()) return capitalizeFirst(cleanManufacturer)
+
+        return if (cleanModel.startsWith(cleanManufacturer, ignoreCase = true)) {
+            capitalizeFirst(cleanModel)
+        } else {
+            "${capitalizeFirst(cleanManufacturer)} $cleanModel"
+        }
+    }
+
+    fun fromContext(context: Context): String {
+        val systemName = runCatching {
+            Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
+        }.getOrNull()
+        return resolve(systemName, Build.MANUFACTURER, Build.MODEL)
+    }
+
+    private fun capitalizeFirst(value: String): String =
+        value.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+}
+
+/**
  * Host platform callbacks invoked by [PurrcyBridgeDispatcher] for UI/system actions.
  */
 interface NativeBridgeHost {
+    suspend fun getDeviceName(): String = DeviceNameResolver.resolve(null, Build.MANUFACTURER, Build.MODEL)
     suspend fun scanQrCode(): NativeQrScanResult
     suspend fun getCompanionStatus(): CompanionStatusPayload
     suspend fun setBackgroundSync(enabled: Boolean): CompanionStatusPayload
@@ -151,6 +194,7 @@ class PurrcyBridgeDispatcher(
                     host.onAuthStateChanged()
                     JsonNull
                 }
+                "getDeviceName" -> JsonPrimitive(host.getDeviceName())
                 "scanQrCode" -> json.encodeToJsonElement(
                     NativeQrScanResult.serializer(),
                     host.scanQrCode(),
