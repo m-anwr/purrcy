@@ -281,8 +281,8 @@ class LocalToolRunner:
 
     def scratch_prompt_block(self) -> str:
         return (
-            f"Scratch space: a dedicated Scratch Directory at {self._scratch_dir} is available "
-            "for throwaway files and temporary command output; prefer it for temporary work.\n\n"
+            f"\n\nScratch space: a dedicated Scratch Directory at {self._scratch_dir} is available "
+            "for throwaway files and temporary command output; prefer it for temporary work."
         )
 
     @property
