@@ -1,5 +1,5 @@
 import type { AttachmentItem } from '../types/generated/types.gen'
-import type { AuthorizedFetchFn } from './providersClient'
+import type { AuthorizedFetchFn } from './hostHttpClient'
 
 export const MAX_ATTACHMENTS = 10
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024

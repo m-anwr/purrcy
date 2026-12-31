@@ -4,7 +4,7 @@ import type {
   BackgroundTaskTraceResponse,
   TurnTraceResponse,
 } from '../types/generated/types.gen'
-import type { AuthorizedFetchFn } from './providersClient'
+import type { AuthorizedFetchFn } from './hostHttpClient'
 
 export async function fetchTurnTrace(
   authorizedFetch: AuthorizedFetchFn,

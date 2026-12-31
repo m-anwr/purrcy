@@ -8,7 +8,7 @@ import {
   isAcceptedImage,
   uploadAttachment,
 } from '../utils/attachmentsClient'
-import type { AuthorizedFetchFn } from '../utils/providersClient'
+import type { AuthorizedFetchFn } from '../utils/hostHttpClient'
 
 export interface ComposerAttachment {
   key: string

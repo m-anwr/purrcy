@@ -12,8 +12,6 @@ import type {
 } from '../types/generated/types.gen'
 import { normalizeHostUrl } from './authClient'
 import type { AuthorizedFetchFn } from './hostHttpClient'
-
-export type { AuthorizedFetchFn }
 export type ProviderType = ProviderTypeInfo['id']
 export type ProviderId = string
 
