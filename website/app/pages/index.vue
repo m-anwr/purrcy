@@ -161,10 +161,20 @@ const quickSteps = [
               </UButton>
 
               <UButton
+                to="#see-purrcy-in-action"
+                color="neutral"
+                variant="outline"
+                size="lg"
+                icon="i-lucide-play-circle"
+              >
+                Watch 3-min Video
+              </UButton>
+
+              <UButton
                 to="https://app.purrcy.ai"
                 target="_blank"
                 color="neutral"
-                variant="outline"
+                variant="ghost"
                 size="lg"
                 trailing-icon="i-lucide-arrow-up-right"
               >
@@ -229,7 +239,7 @@ const quickSteps = [
 
     <!-- Hero Media Showcase -->
     <section class="py-16 sm:py-20">
-      <UContainer class="space-y-8">
+      <UContainer class="space-y-10">
         <div class="text-center max-w-2xl mx-auto space-y-3">
           <h2 id="see-purrcy-in-action" class="text-3xl sm:text-4xl font-bold tracking-tight text-highlighted">
             See Purrcy in action
@@ -237,6 +247,10 @@ const quickSteps = [
           <p class="text-muted text-base sm:text-lg">
             Designed to feel like a calm, capable companion — never a cluttered dashboard.
           </p>
+        </div>
+
+        <div class="max-w-4xl mx-auto">
+          <QuickStartVideo />
         </div>
 
         <HeroMediaShowcase />
@@ -342,9 +356,19 @@ const quickSteps = [
                   Linux Quick Start
                 </UButton>
                 <UButton
-                  to="/docs/quick-start/android"
+                  to="https://youtu.be/ghNirvE0A70"
+                  target="_blank"
                   color="neutral"
                   variant="outline"
+                  size="md"
+                  icon="i-lucide-play-circle"
+                >
+                  Watch 3-min video
+                </UButton>
+                <UButton
+                  to="/docs/quick-start/android"
+                  color="neutral"
+                  variant="ghost"
                   size="md"
                   icon="i-lucide-smartphone"
                 >

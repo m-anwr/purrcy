@@ -10,6 +10,7 @@ Choose the Quick Start that matches what you are setting up right now:
 
 - **[Linux Host Node + Web App](/docs/quick-start/linux)** — Install `purrcy` on your Linux machine, start the background service, pair with [`app.purrcy.ai`](https://app.purrcy.ai), and optionally enable Tailscale Serve for your phone.
 - **[Android Paired Device (Preview)](/docs/quick-start/android)** — Install and verify the signed GitHub Release APK, scan a **Pairing Code** QR link, and review every Android permission and Android 13+ Restricted Settings step.
+- **[3-minute Quick Start video (YouTube)](https://youtu.be/ghNirvE0A70)** — Watch the full walkthrough from install to your first message on the **Timeline**.
 
 ::mascot-callout{state="greeting-happy" title="Privacy-first by design"}
 Your **Host Node** runs directly on your own Linux workstation and owns your **Timeline**, **Memory Entries**, **Reminders**, **Routines**, and local **Tool Runs**. The hosted Web/PWA client at `https://app.purrcy.ai` is a static thin client that talks directly to your **Host Node** — Purrcy never stores your conversations or API keys on a cloud server.

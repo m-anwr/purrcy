@@ -10,7 +10,7 @@
 [![CI](https://github.com/m-anwr/purrcy/actions/workflows/ci.yml/badge.svg)](https://github.com/m-anwr/purrcy/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/purrcy.svg)](https://pypi.org/project/purrcy/)
 
-[Website & Docs](https://purrcy.ai) · [Quick Start](https://purrcy.ai/docs/quick-start/linux) · [Hosted Web/PWA (`app.purrcy.ai`)](https://app.purrcy.ai) · [Android Preview](https://purrcy.ai/docs/quick-start/android)
+[Website & Docs](https://purrcy.ai) · [Quick Start](https://purrcy.ai/docs/quick-start/linux) · [3-Min Video](https://youtu.be/ghNirvE0A70) · [Hosted Web/PWA (`app.purrcy.ai`)](https://app.purrcy.ai) · [Android Preview](https://purrcy.ai/docs/quick-start/android)
 
 </div>
 
@@ -19,6 +19,8 @@ Purrcy runs continuously on your own Linux workstation (**Host Node**) and pairs
 ---
 
 ## See Purrcy in action
+
+**[Watch the 3-minute Quick Start video on YouTube](https://youtu.be/ghNirvE0A70)** — from installing your Linux **Host Node** to pairing your browser and chatting on the **Timeline**.
 
 <!-- HERO-MEDIA-SLOT: 20-30s silent hero loop
      Target path: website/public/media/hero-loop.gif
@@ -59,7 +61,7 @@ Purrcy connects directly from your **Host Node** to the providers you already us
 
 ## Try it in under 5 minutes
 
-Start on your Linux desktop over `localhost` with zero tunnel setup:
+Start on your Linux desktop over `localhost` with zero tunnel setup (or follow along with the [3-minute Quick Start video](https://youtu.be/ghNirvE0A70)):
 
 1. **Install Purrcy** *(requires Linux and Python 3.12+)*:
 
