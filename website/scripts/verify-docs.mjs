@@ -326,16 +326,26 @@ export function verifyDocsSite({ publicDir, manifestPath }) {
 export function loadSurface(websiteDir, argv) {
   const flag = argv.indexOf('--surface')
   if (flag >= 0) return JSON.parse(fs.readFileSync(argv[flag + 1], 'utf8'))
-  const run = spawnSync(
-    'uv',
-    ['run', '--project', '../backend', 'python', 'scripts/introspect_surface.py'],
-    { cwd: websiteDir, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
-  )
-  if (run.status !== 0) {
-    console.error(run.stderr || run.error)
-    throw new Error('Could not introspect the Purrcy CLI/config surface (is `uv` installed?)')
+  const opts = { cwd: websiteDir, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }
+  const venvPython = path.resolve(websiteDir, '../backend/.venv/bin/python')
+  const attempts = fs.existsSync(venvPython)
+    ? [
+        [venvPython, ['scripts/introspect_surface.py']],
+        ['uv', ['run', '--offline', '--project', '../backend', 'python', 'scripts/introspect_surface.py']],
+        ['uv', ['run', '--project', '../backend', 'python', 'scripts/introspect_surface.py']],
+      ]
+    : [
+        ['uv', ['run', '--offline', '--project', '../backend', 'python', 'scripts/introspect_surface.py']],
+        ['uv', ['run', '--project', '../backend', 'python', 'scripts/introspect_surface.py']],
+      ]
+  let lastRun = null
+  for (const [cmd, cmdArgs] of attempts) {
+    const run = spawnSync(cmd, cmdArgs, opts)
+    if (run.status === 0) return JSON.parse(run.stdout)
+    lastRun = run
   }
-  return JSON.parse(run.stdout)
+  console.error(lastRun?.stderr || lastRun?.error)
+  throw new Error('Could not introspect the Purrcy CLI/config surface (is `uv` installed?)')
 }
 
 function runCli() {
