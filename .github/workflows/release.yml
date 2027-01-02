@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - "v*"
+      - "android-v*"
 
 permissions:
   contents: read
@@ -11,6 +12,7 @@ permissions:
 jobs:
   publish-pypi:
     name: Publish Host Node to PyPI
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -68,8 +70,22 @@ jobs:
         with:
           packages-dir: backend/dist
 
+  host-release:
+    name: Publish Host Node GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [publish-pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create GitHub Release with generated notes
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+
   android-release:
     name: Android Signed Release APK
+    if: startsWith(github.ref, 'refs/tags/android-v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -119,14 +135,15 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          export PURRCY_VERSION_NAME="${PURRCY_VERSION_NAME#v}"
+          export PURRCY_VERSION_NAME="${PURRCY_VERSION_NAME#android-v}"
           ./gradlew syncWebAssets assembleRelease
 
       - name: Package APK and SHA-256 checksum
         run: |
           mkdir -p dist
           APK_SOURCE="android/app/build/outputs/apk/release/app-release.apk"
-          APK_NAME="purrcy-android-${GITHUB_REF_NAME}.apk"
+          VERSION_TAG="${GITHUB_REF_NAME#android-}"
+          APK_NAME="purrcy-android-${VERSION_TAG}.apk"
           cp "${APK_SOURCE}" "dist/${APK_NAME}"
           (cd dist && sha256sum "${APK_NAME}" > "${APK_NAME}.sha256")
           cat "dist/${APK_NAME}.sha256"

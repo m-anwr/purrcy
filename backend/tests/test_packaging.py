@@ -174,13 +174,17 @@ def test_release_workflow_configures_pypi_trusted_publishing() -> None:
     push_block: Any = cast(dict[Any, Any], on_block).get("push", {})
     assert isinstance(push_block, dict)
     tags: Any = cast(dict[Any, Any], push_block).get("tags", [])
-    assert isinstance(tags, list) and "v*" in tags
+    assert isinstance(tags, list) and "v*" in tags and "android-v*" in tags
 
     jobs: Any = workflow.get("jobs", {})
     assert isinstance(jobs, dict)
     jobs_map = cast(dict[str, Any], jobs)
     assert "publish-pypi" in jobs_map
+    assert "android-release" in jobs_map
     publish_job = cast(dict[str, Any], jobs_map["publish-pypi"])
+    android_job = cast(dict[str, Any], jobs_map["android-release"])
+    assert "refs/tags/v" in str(publish_job.get("if", ""))
+    assert "refs/tags/android-v" in str(android_job.get("if", ""))
 
     env: Any = publish_job.get("environment")
     env_name: Any = cast(dict[str, Any], env)["name"] if isinstance(env, dict) else env
