@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -579,7 +580,7 @@ class TestDeviceToolRegistrationAndPolicy:
                         app_label="WhatsApp",
                         title="Unknown",
                         text="Open https://example.com now!",
-                        posted_at="2026-12-26T12:00:00Z",
+                        posted_at=datetime.now(UTC).isoformat(),
                         notification_key="0|com.whatsapp|1|null|10001",
                     )
                 ],
