@@ -3,14 +3,14 @@ useSeoMeta({
   title: 'A proactive, private AI companion',
   titleTemplate: 'Purrcy — %s',
   description:
-    'Purrcy is a proactive, private AI companion running continuously on your Linux Host Node and pairing with your browser and phone. Bring your own models: Anthropic, OpenAI, Google Gemini, OpenRouter, or local Ollama.',
+    'Purrcy is a proactive, private AI companion running continuously on your own Host Node (Linux, Apple Silicon macOS, or Windows via WSL2) and pairing with your browser and phone. Bring your own models: Anthropic, OpenAI, Google Gemini, OpenRouter, or local Ollama.',
 })
 
 const mascotStates = [
   {
     id: 'greeting-sparkle',
     label: 'Greeting',
-    line: 'Ready on your Linux Host Node — private, fast, and paired in under 5 minutes.',
+    line: 'Ready on your Host Node — private, fast, and paired in under 5 minutes.',
   },
   {
     id: 'thinking',
@@ -59,7 +59,7 @@ const providers = [
   },
   {
     name: 'Local Ollama',
-    detail: 'Run completely offline on your own Linux GPU or CPU',
+    detail: 'Run completely offline on your own local GPU or CPU',
     icon: 'i-lucide-shield-check',
   },
 ]
@@ -75,7 +75,7 @@ const differentiators = [
     title: 'Private by architecture',
     icon: 'i-lucide-lock',
     description:
-      'Your Linux Host Node owns your Timeline, Memory Entries, Rolling Summary, and local Tool Runs. No Purrcy cloud stores your chats, files, or API keys.',
+      'Your Host Node owns your Timeline, Memory Entries, Rolling Summary, and local Tool Runs. No Purrcy cloud stores your chats, files, or API keys.',
   },
   {
     title: 'Safety with real boundaries',
@@ -136,7 +136,7 @@ const quickSteps = [
           <div class="lg:col-span-7 space-y-6">
             <div class="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300">
               <span class="size-2 rounded-full bg-emerald-500" />
-              <span>Open Source (Apache-2.0) · Linux Host Node + Web/PWA + Android Preview</span>
+              <span>Open Source (Apache-2.0) · Self-Hosted Host Node + Web/PWA + Android Preview</span>
             </div>
 
             <h1 id="hero" class="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-highlighted leading-[1.08]">
@@ -144,20 +144,21 @@ const quickSteps = [
             </h1>
 
             <p class="text-lg sm:text-xl text-muted leading-relaxed max-w-2xl">
-              Purrcy runs continuously on your own Linux <strong>Host Node</strong> and pairs with
-              your browser and phone — keeping your <strong>Timeline</strong>, long-term
-              <strong>Memory Entries</strong>, <strong>Reminders</strong>, <strong>Routines</strong>,
-              and local tools under your roof.
+              Purrcy runs continuously on your own <strong>Host Node</strong> (Linux, Apple Silicon
+              macOS, or Windows via WSL2) and pairs with your browser and phone — keeping your
+              <strong>Timeline</strong>, long-term <strong>Memory Entries</strong>,
+              <strong>Reminders</strong>, <strong>Routines</strong>, and local tools under your
+              roof.
             </p>
 
             <div class="flex flex-wrap items-center gap-3 pt-1">
               <UButton
-                to="/docs/quick-start/linux"
+                to="/docs/quick-start/host-node"
                 color="primary"
                 size="lg"
                 icon="i-lucide-rocket"
               >
-                Get Started on Linux
+                Get Started
               </UButton>
 
               <UButton
@@ -304,7 +305,7 @@ const quickSteps = [
           </h2>
           <p class="text-muted text-base sm:text-lg leading-relaxed">
             Every concept in Purrcy is designed around long-lived continuity, transparent
-            permissions, and genuine usefulness on your own Linux workstation and phone.
+            permissions, and genuine usefulness on your own workstation and phone.
           </p>
         </div>
 
@@ -347,13 +348,13 @@ const quickSteps = [
                 Running in under 5 minutes
               </h2>
               <p class="text-muted leading-relaxed">
-                Start on your Linux desktop over localhost with zero tunnel configuration, then pair
-                your phone over Tailscale Serve or try the Android <strong>Paired Device</strong>
-                preview.
+                Start on Linux, Apple Silicon macOS, or Windows (WSL2) over localhost with zero
+                tunnel configuration, then pair your phone over Tailscale Serve or try the Android
+                <strong>Paired Device</strong> preview.
               </p>
               <div class="flex flex-wrap gap-3 pt-2">
-                <UButton to="/docs/quick-start/linux" color="primary" size="md" icon="i-lucide-terminal">
-                  Linux Quick Start
+                <UButton to="/docs/quick-start/host-node" color="primary" size="md" icon="i-lucide-terminal">
+                  Host Node Quick Start
                 </UButton>
                 <UButton
                   to="https://youtu.be/ghNirvE0A70"

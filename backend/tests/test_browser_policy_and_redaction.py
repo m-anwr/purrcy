@@ -134,6 +134,10 @@ class TestCredentialUploadPathBlocking:
         gcloud_file.parent.mkdir(parents=True)
         gcloud_file.write_text("GCLOUD")
 
+        mac_keychain = home / "Library" / "Keychains" / "login.keychain-db"
+        mac_keychain.parent.mkdir(parents=True)
+        mac_keychain.write_text("KEYCHAIN")
+
         profile_cookies = paths.browser_profile_dir / "Default" / "Cookies"
         profile_cookies.parent.mkdir(parents=True)
         profile_cookies.write_text("COOKIES")
@@ -154,6 +158,7 @@ class TestCredentialUploadPathBlocking:
             aws_creds,
             gnupg_file,
             gcloud_file,
+            mac_keychain,
             profile_cookies,
             purrcy_db,
             sneaky_link,

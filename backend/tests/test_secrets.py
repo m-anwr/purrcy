@@ -83,12 +83,24 @@ class TestKeyringSecretStore:
         assert "vault" in exc_info.value.message.lower()
 
     def test_unavailable_fail_keyring_fails_loudly_without_plaintext_fallback(self) -> None:
-        store = KeyringSecretStore(backend=keyring.backends.fail.Keyring())
+        store = KeyringSecretStore(backend=keyring.backends.fail.Keyring(), platform_name="linux")
 
         with pytest.raises(SecretStoreError) as exc_info:
             store.set("jwt_signing_key", "secret-123")
 
         assert exc_info.value.code == "keyring_unavailable"
+        assert "wsl2" in exc_info.value.message.lower()
+        assert "vault" in exc_info.value.message.lower()
+
+    def test_darwin_keyring_error_mentions_macos_keychain(self) -> None:
+        store = KeyringSecretStore(backend=_LockedKeyringBackend(), platform_name="darwin")
+
+        with pytest.raises(SecretStoreError) as exc_info:
+            store.get("jwt_signing_key")
+
+        assert exc_info.value.code == "keyring_locked"
+        assert "macos keychain" in exc_info.value.message.lower()
+        assert "linux" not in exc_info.value.message.lower()
 
 
 class TestEncryptedVaultSecretStore:

@@ -7,7 +7,7 @@ const docsNav = useDocsNavigation()
 const items = computed<NavigationMenuItem[]>(() => [
   {
     label: 'Quick Starts',
-    to: '/docs/quick-start/linux',
+    to: '/docs/quick-start/host-node',
     active: route.path.startsWith('/docs/quick-start'),
   },
   {

@@ -18,7 +18,7 @@ const year = 2026
             <span class="text-lg">Purrcy</span>
           </NuxtLink>
           <p class="text-sm text-muted max-w-sm leading-relaxed">
-            A proactive, private AI companion running on your own Linux <strong>Host Node</strong>
+            A proactive, private AI companion running on your own <strong>Host Node</strong>
             and pairing with your browser and phone.
           </p>
           <p class="text-xs text-dimmed">
@@ -30,8 +30,8 @@ const year = 2026
           <p class="font-semibold text-highlighted">Quick Starts</p>
           <ul class="space-y-2 text-muted">
             <li>
-              <NuxtLink to="/docs/quick-start/linux" class="hover:text-primary transition-colors">
-                Linux Host Node + Web App
+              <NuxtLink to="/docs/quick-start/host-node" class="hover:text-primary transition-colors">
+                Host Node + Web App
               </NuxtLink>
             </li>
             <li>

@@ -183,16 +183,20 @@
       "_5-staying-updated",
       "_6-build-from-source"
     ],
-    "/docs/quick-start/linux": [
+    "/docs/quick-start/host-node": [
       "_1-install-purrcy",
       "_2-start-your-host-node",
       "_3-pair-with-apppurrcyai",
       "_4-connect-a-model-and-send-your-first-message",
+      "platform-notes-fixes-windows-wsl2-macos",
+      "windows-wsl2",
+      "macos-apple-silicon-arm64",
       "pair-your-phone-remote-https-access",
       "recommended-default-tailscale-serve",
       "alternatives-tailscale-funnel-or-reverse-proxy",
       "next-steps"
     ],
+    "/docs/quick-start/linux": [],
     "/docs/reference/cli": [
       "host-node-lifecycle",
       "purrcy-start",
@@ -300,6 +304,8 @@
       "extensions-tab"
     ]
   },
-  "redirects": {},
+  "redirects": {
+    "/docs/quick-start/linux": "/docs/quick-start/host-node"
+  },
   "anchorAliases": {}
 }

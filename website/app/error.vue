@@ -55,13 +55,13 @@ useHead({
               Back to Home
             </UButton>
             <UButton
-              to="/docs/quick-start/linux"
+              to="/docs/quick-start/host-node"
               color="neutral"
               variant="outline"
               size="md"
               icon="i-lucide-rocket"
             >
-              Linux Quick Start
+              Host Node Quick Start
             </UButton>
             <UButton to="/docs" color="neutral" variant="ghost" size="md">
               Browse Docs

@@ -1,7 +1,7 @@
 """Secret storage backends for the Purrcy Host Node.
 
 Provides:
-- ``KeyringSecretStore``: Linux Secret Service (``keyring``/libsecret) default backend.
+- ``KeyringSecretStore``: System keyring (Linux Secret Service / macOS Keychain) default backend.
 - ``EncryptedVaultSecretStore``: Explicit ``0600`` Fernet-encrypted local vault file
   unlocked via ``PURRCY_VAULT_KEY_FILE`` or systemd ``LoadCredential=`` (``CREDENTIALS_DIRECTORY``).
 - ``InMemorySecretStore``: Ephemeral in-memory fake for tests.
@@ -16,6 +16,7 @@ import base64
 import hashlib
 import json
 import os
+import sys
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
@@ -64,27 +65,42 @@ class InMemorySecretStore:
 
 
 class KeyringSecretStore:
-    """Linux Secret Service (libsecret / keyring) SecretStore backend."""
+    """System keyring (Linux Secret Service / macOS Keychain) SecretStore backend."""
 
     def __init__(
         self,
         service_name: str = SERVICE_NAME,
         backend: Any = None,
+        platform_name: str | None = None,
     ) -> None:
         self._service_name = service_name
         self._backend = backend
+        self._platform_name = platform_name or sys.platform
+
+    def _keyring_label(self) -> str:
+        if self._platform_name == "darwin":
+            return "macOS Keychain"
+        return "system keyring (Linux Secret Service)"
+
+    def _vault_hint(self) -> str:
+        if self._platform_name == "darwin":
+            return (
+                "Unlock your macOS login keychain, or configure "
+                "security.secret_store = 'vault' with PURRCY_VAULT_KEY_FILE "
+                "for headless/SSH sessions."
+            )
+        return (
+            "Unlock or install a Secret Service provider, or (recommended for WSL2 and "
+            "headless servers) configure security.secret_store = 'vault' with "
+            "PURRCY_VAULT_KEY_FILE or systemd LoadCredential=."
+        )
 
     def _resolve_backend(self) -> _KeyringLike:
         backend: Any = self._backend if self._backend is not None else keyring.get_keyring()
         if isinstance(backend, (keyring.backends.fail.Keyring, keyring.backends.null.Keyring)):
             raise SecretStoreError(
                 code="keyring_unavailable",
-                message=(
-                    "No usable Linux Secret Service keyring is available. "
-                    "Unlock or install a Secret Service provider, or configure "
-                    "security.secret_store = 'vault' with PURRCY_VAULT_KEY_FILE or "
-                    "systemd LoadCredential=."
-                ),
+                message=f"No usable {self._keyring_label()} is available. {self._vault_hint()}",
             )
         return backend  # type: ignore[return-value]
 
@@ -94,24 +110,16 @@ class KeyringSecretStore:
         if isinstance(exc, keyring.errors.KeyringLocked):
             return SecretStoreError(
                 code="keyring_locked",
-                message=(
-                    "Linux Secret Service keyring is locked. Unlock your session keyring, "
-                    "or configure security.secret_store = 'vault' with PURRCY_VAULT_KEY_FILE "
-                    "or systemd LoadCredential=."
-                ),
+                message=f"{self._keyring_label()} is locked. {self._vault_hint()}",
             )
         if isinstance(exc, (keyring.errors.NoKeyringError, keyring.errors.InitError)):
             return SecretStoreError(
                 code="keyring_unavailable",
-                message=(
-                    f"Linux Secret Service keyring is unavailable ({exc}). "
-                    "Configure security.secret_store = 'vault' with PURRCY_VAULT_KEY_FILE "
-                    "or systemd LoadCredential= for headless hosts."
-                ),
+                message=f"{self._keyring_label()} is unavailable ({exc}). {self._vault_hint()}",
             )
         return SecretStoreError(
             code="keyring_error",
-            message=f"Secret Service keyring operation failed: {exc}",
+            message=f"{self._keyring_label()} operation failed: {exc}",
         )
 
     def get(self, key: str) -> str | None:

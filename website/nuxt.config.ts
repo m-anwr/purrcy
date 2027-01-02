@@ -24,7 +24,7 @@ export default defineNuxtConfig({
         {
           name: 'description',
           content:
-            'Purrcy is a proactive, private AI companion running on your Linux Host Node and pairing with your browser and phone.',
+            'Purrcy is a proactive, private AI companion running on your own Host Node (Linux, Apple Silicon macOS, or Windows via WSL2) and pairing with your browser and phone.',
         },
         { name: 'viewport', content: 'width=device-width, initial-scale=1' },
         { name: 'theme-color', content: '#faf8f5', media: '(prefers-color-scheme: light)' },
@@ -76,7 +76,10 @@ export default defineNuxtConfig({
     ],
     prerender: {
       crawlLinks: true,
-      routes: ['/', '/docs', '/docs/quick-start/linux', '/docs/quick-start/android', '/404.html'],
+      routes: ['/', '/docs', '/docs/quick-start/host-node', '/docs/quick-start/android', '/404.html'],
     },
+  },
+  routeRules: {
+    '/docs/quick-start/linux': { redirect: '/docs/quick-start/host-node' },
   },
 })

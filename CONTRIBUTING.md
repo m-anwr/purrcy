@@ -13,7 +13,7 @@ Thank you for your interest in contributing to Purrcy! Whether you are fixing a 
 
 Purrcy is a monorepo with four main components:
 
-- `backend/` — The Python Linux **Host Node** (`uv`, Python 3.12+)
+- `backend/` — The Python **Host Node** (`uv`, Python 3.12+; primary CI target is Linux, best-effort on Apple Silicon macOS and WSL2)
 - `web-client/` — The Nuxt 4 Web/PWA **Paired Device** (`pnpm`, Node.js 22+)
 - `android/` — The Android **Paired Device** preview (Kotlin / Gradle)
 - `website/` — The Nuxt 4 landing and documentation site (`purrcy.ai`, `pnpm`, Node.js 22+)
@@ -85,8 +85,8 @@ AI-assisted contributions are welcome under a **"transparent + human-owned"** ru
 To keep Purrcy focused and maintainable, please do not open PRs for the following v1 non-goals without prior maintainer agreement:
 
 - **Hosted cloud SaaS or multi-tenant Host Node**: Purrcy is a single-user, self-hosted personal AI companion.
-- **macOS or Windows native Host Node support**: The **Host Node** targets Linux first for v1.
-- **Docker or container packaging for the Host Node**: v1 focuses on native Linux installation (`uv` / `pipx` + `systemd --user`) so local tools, keyring, and desktop workflows work directly.
+- **Native Windows (non-WSL) and Intel (`x86_64`) macOS Host Node support**: Linux is the primary CI-tested platform for v1; Apple Silicon (`arm64`) macOS and Windows via WSL2 are supported best-effort, while native Windows and Intel macOS are out of scope.
+- **Docker or container packaging for the Host Node**: v1 focuses on native installation (`uv` / `pipx` + `systemd --user` / `launchd`) so local tools, keyring, and desktop workflows work directly.
 - **Google Play Store or F-Droid distribution**: The Android **Paired Device** ships as a sideloaded signed release APK (or build-from-source) for v1.
 
 ## Governance & Licensing

@@ -68,6 +68,7 @@ _SENSITIVE_HOME_REL_PATHS: tuple[str, ...] = (
     ".pypirc",
     ".docker/config.json",
     ".git-credentials",
+    "Library/Keychains",
 )
 
 _SENSITIVE_SYSTEM_PATHS: tuple[Path, ...] = (

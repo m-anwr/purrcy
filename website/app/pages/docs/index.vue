@@ -21,7 +21,7 @@ useSeoMeta({
       :title="page?.title || 'Purrcy Documentation'"
       :description="
         page?.description ||
-        'Everything you need to install your Linux Host Node, pair your browser or Android phone, and make Purrcy yours.'
+        'Everything you need to install your Host Node, pair your browser or Android phone, and make Purrcy yours.'
       "
     >
       <template #headline>
@@ -41,13 +41,13 @@ useSeoMeta({
     <UPageBody>
       <div class="grid gap-4 sm:grid-cols-2 not-prose mb-8">
         <NuxtLink
-          to="/docs/quick-start/linux"
+          to="/docs/quick-start/host-node"
           class="group rounded-2xl border border-default bg-default/90 p-5 transition-colors hover:border-primary"
         >
           <div class="flex items-start gap-4">
             <img
               src="/mascot/executing.webp"
-              alt="Purrcy on a Linux workstation"
+              alt="Purrcy running on your Host Node"
               width="56"
               height="56"
               class="size-14 rounded-xl bg-elevated p-1 object-contain shrink-0"
@@ -55,13 +55,13 @@ useSeoMeta({
             <div class="space-y-1">
               <div class="flex items-center gap-2">
                 <span class="font-semibold text-highlighted group-hover:text-primary transition-colors">
-                  Linux Host Node + Web App
+                  Host Node + Web App
                 </span>
                 <UBadge color="primary" variant="subtle" size="xs">Start here</UBadge>
               </div>
               <p class="text-sm text-muted leading-relaxed">
-                4-step localhost setup with <code>uv tool install purrcy</code> and
-                <code>app.purrcy.ai</code>, plus Tailscale Serve for your phone.
+                4-step localhost setup on Linux, Apple Silicon macOS, or Windows (WSL2) with
+                <code>uv tool install purrcy</code> and <code>app.purrcy.ai</code>.
               </p>
             </div>
           </div>

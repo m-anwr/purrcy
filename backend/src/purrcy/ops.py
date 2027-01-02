@@ -1,4 +1,4 @@
-"""Linux Host Node operational helpers: doctor checks and systemd --user service management."""
+"""Host Node operational helpers: doctor checks and user service management (systemd / launchd)."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import fcntl
 import getpass
 import importlib.util
 import os
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -20,6 +21,9 @@ from purrcy.deps import ProductionSecretStore
 from purrcy.diagnostics import probe_secret_store
 from purrcy.ingress import discover_ingress
 from purrcy.paths import resolve_paths
+
+LAUNCHD_LABEL = "ai.purrcy.host"
+_DARWIN_UNIX_SOCK_MAX_BYTES = 103  # 104-byte sun_path minus trailing NUL byte
 
 _REQUIRED_MODULES: tuple[str, ...] = (
     "aiosqlite",
@@ -99,9 +103,14 @@ def _check_lockfile(lock_path: Path) -> DoctorCheck:
         os.close(fd)
 
 
-def run_doctor(env: Mapping[str, str] | None = None) -> list[DoctorCheck]:
+def run_doctor(
+    env: Mapping[str, str] | None = None,
+    *,
+    platform_name: str | None = None,
+) -> list[DoctorCheck]:
     """Run Host Node environment, config, SecretStore, tunnel binary, and lockfile checks."""
     resolved_env = os.environ if env is None else env
+    plat = platform_name or sys.platform
     checks: list[DoctorCheck] = [_check_python_and_deps()]
 
     paths = resolve_paths(resolved_env)
@@ -149,13 +158,35 @@ def run_doctor(env: Mapping[str, str] | None = None) -> list[DoctorCheck]:
             )
         )
     else:
+        hint = ""
+        if secret_backend == "keyring":
+            hint = (
+                " See https://purrcy.ai/docs/guides/headless-vps-vault for encrypted vault "
+                "setup on WSL2 or headless hosts."
+            )
         checks.append(
             DoctorCheck(
                 name="secret_store",
                 status="fail",
-                detail=f"SecretStore ({secret_backend}) error: {secret_diag.error}",
+                detail=f"SecretStore ({secret_backend}) error: {secret_diag.error}{hint}",
             )
         )
+
+    # macOS AF_UNIX sun_path 104-byte limit check
+    if plat == "darwin":
+        sock_bytes = len(str(paths.admin_sock).encode("utf-8"))
+        if sock_bytes > _DARWIN_UNIX_SOCK_MAX_BYTES:
+            checks.append(
+                DoctorCheck(
+                    name="admin_socket",
+                    status="warn",
+                    detail=(
+                        f"Admin socket path ({sock_bytes} bytes) exceeds macOS's 103-byte "
+                        f"Unix socket limit: {paths.admin_sock}. "
+                        "Set PURRCY_RUNTIME_DIR=/tmp/purrcy or use a shorter PURRCY_HOME."
+                    ),
+                )
+            )
 
     # Passive ingress / Tailscale informational check (never fails doctor)
     resolved_cfg = config if config is not None else HostConfig()
@@ -206,11 +237,15 @@ def resolve_systemd_unit_path(env: Mapping[str, str] | None = None) -> Path:
     return base / "systemd" / "user" / "purrcy.service"
 
 
-def _resolve_purrcy_exec_start() -> str:
+def _resolve_purrcy_exec_args() -> list[str]:
     found = shutil.which("purrcy")
     if found:
-        return f"{found} start"
-    return f"{sys.executable} -m purrcy.cli start"
+        return [found, "start"]
+    return [sys.executable, "-m", "purrcy.cli", "start"]
+
+
+def _resolve_purrcy_exec_start() -> str:
+    return " ".join(_resolve_purrcy_exec_args())
 
 
 def render_systemd_unit(exec_start: str | None = None) -> str:
@@ -297,3 +332,131 @@ def uninstall_systemd_service(env: Mapping[str, str] | None = None) -> tuple[Pat
     ok = disable_ok and reload_ok
     note = reload_note if disable_ok else disable_note
     return unit_path, ok, note
+
+
+def resolve_launchd_plist_path(env: Mapping[str, str] | None = None) -> Path:
+    resolved_env = os.environ if env is None else env
+    home_override = resolved_env.get("HOME")
+    base = Path(home_override).expanduser() if home_override else Path.home()
+    return base / "Library" / "LaunchAgents" / f"{LAUNCHD_LABEL}.plist"
+
+
+def render_launchd_plist(
+    exec_args: list[str] | None = None,
+    *,
+    log_path: Path | None = None,
+) -> str:
+    args = exec_args or _resolve_purrcy_exec_args()
+    resolved_log = log_path or (resolve_paths().logs_dir / "launchd.log")
+    payload: dict[str, object] = {
+        "Label": LAUNCHD_LABEL,
+        "ProgramArguments": args,
+        "RunAtLoad": True,
+        "KeepAlive": {"SuccessfulExit": False},
+        "EnvironmentVariables": {"PYTHONUNBUFFERED": "1"},
+        "StandardOutPath": str(resolved_log),
+        "StandardErrorPath": str(resolved_log),
+    }
+    return plistlib.dumps(payload, fmt=plistlib.FMT_XML, sort_keys=True).decode("utf-8")
+
+
+def _run_launchctl(args: list[str], env: Mapping[str, str]) -> tuple[bool, str]:
+    launchctl_bin = shutil.which("launchctl", path=env.get("PATH"))
+    if launchctl_bin is None:
+        return False, "launchctl not found on PATH."
+    proc = subprocess.run(
+        [launchctl_bin, *args],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or f"exit code {proc.returncode}").strip()
+        return False, detail
+    return True, (proc.stdout or "ok").strip()
+
+
+@dataclass(frozen=True, slots=True)
+class HostServiceInstallResult:
+    manager: Literal["systemd", "launchd"]
+    unit_path: Path
+    activated: bool
+    activation_note: str
+    next_step_note: str | None = None
+
+
+def install_launchd_service(
+    env: Mapping[str, str] | None = None,
+    *,
+    exec_args: list[str] | None = None,
+) -> HostServiceInstallResult:
+    resolved_env = os.environ if env is None else env
+    paths = resolve_paths(resolved_env)
+    paths.logs_dir.mkdir(parents=True, exist_ok=True)
+    log_path = paths.logs_dir / "launchd.log"
+
+    plist_path = resolve_launchd_plist_path(resolved_env)
+    plist_path.parent.mkdir(parents=True, exist_ok=True)
+    plist_path.write_text(
+        render_launchd_plist(exec_args=exec_args, log_path=log_path),
+        encoding="utf-8",
+    )
+
+    domain = f"gui/{os.getuid()}"
+    # Unload any prior agent definition before bootstrapping the updated plist.
+    _run_launchctl(["bootout", f"{domain}/{LAUNCHD_LABEL}"], resolved_env)
+    ok, note = _run_launchctl(["bootstrap", domain, str(plist_path)], resolved_env)
+    return HostServiceInstallResult(
+        manager="launchd",
+        unit_path=plist_path,
+        activated=ok,
+        activation_note=note,
+        next_step_note=(
+            f"Manual load command: launchctl bootstrap {domain} {plist_path}"
+            if not ok
+            else f"Logs will be written to {log_path}"
+        ),
+    )
+
+
+def uninstall_launchd_service(env: Mapping[str, str] | None = None) -> tuple[Path, bool, str]:
+    resolved_env = os.environ if env is None else env
+    plist_path = resolve_launchd_plist_path(resolved_env)
+    domain = f"gui/{os.getuid()}"
+    ok, note = _run_launchctl(["bootout", f"{domain}/{LAUNCHD_LABEL}"], resolved_env)
+    if plist_path.exists():
+        plist_path.unlink()
+    return plist_path, ok, note
+
+
+def install_host_service(
+    env: Mapping[str, str] | None = None,
+    *,
+    platform_name: str | None = None,
+) -> HostServiceInstallResult:
+    plat = platform_name or sys.platform
+    if plat == "darwin":
+        return install_launchd_service(env=env)
+    res = install_systemd_service(env=env)
+    return HostServiceInstallResult(
+        manager="systemd",
+        unit_path=res.unit_path,
+        activated=res.systemctl_ok,
+        activation_note=res.systemctl_note,
+        next_step_note=(
+            f"To keep Purrcy running after logout, enable lingering with:\n  {res.linger_command}"
+        ),
+    )
+
+
+def uninstall_host_service(
+    env: Mapping[str, str] | None = None,
+    *,
+    platform_name: str | None = None,
+) -> tuple[Literal["systemd", "launchd"], Path, bool, str]:
+    plat = platform_name or sys.platform
+    if plat == "darwin":
+        plist_path, ok, note = uninstall_launchd_service(env=env)
+        return "launchd", plist_path, ok, note
+    unit_path, ok, note = uninstall_systemd_service(env=env)
+    return "systemd", unit_path, ok, note

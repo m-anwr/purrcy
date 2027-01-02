@@ -559,3 +559,63 @@ class TestCLIOperations:
         rc_uninstall = main(["service", "uninstall"])
         assert rc_uninstall == 0
         assert not unit_path.exists()
+
+    def test_launchd_service_install_and_uninstall_on_darwin(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        import plistlib
+
+        from purrcy.ops import LAUNCHD_LABEL, install_host_service, uninstall_host_service
+
+        fake_home = tmp_path / "mac-home"
+        env = {
+            "HOME": str(fake_home),
+            "PURRCY_HOME": str(tmp_path / "purrcy-home"),
+            "PATH": str(tmp_path / "empty-bin"),
+        }
+
+        res = install_host_service(env=env, platform_name="darwin")
+        assert res.manager == "launchd"
+        expected_plist = fake_home / "Library" / "LaunchAgents" / f"{LAUNCHD_LABEL}.plist"
+        assert res.unit_path == expected_plist
+        assert expected_plist.exists()
+
+        parsed = plistlib.loads(expected_plist.read_bytes())
+        assert parsed["Label"] == LAUNCHD_LABEL
+        assert parsed["RunAtLoad"] is True
+        assert parsed["KeepAlive"] == {"SuccessfulExit": False}
+        assert parsed["EnvironmentVariables"] == {"PYTHONUNBUFFERED": "1"}
+        assert "start" in parsed["ProgramArguments"]
+        assert parsed["StandardOutPath"].endswith("launchd.log")
+
+        manager, removed_path, _ok, _note = uninstall_host_service(env=env, platform_name="darwin")
+        assert manager == "launchd"
+        assert removed_path == expected_plist
+        assert not expected_plist.exists()
+
+    def test_doctor_warns_when_darwin_admin_socket_path_exceeds_limit(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        from purrcy.ops import run_doctor
+
+        deep_home = tmp_path / ("a" * 60) / ("b" * 60)
+        deep_home.mkdir(parents=True, exist_ok=True)
+        key_file = tmp_path / "vault.key"
+        key_file.write_text("doctor-darwin-test-key", encoding="utf-8")
+        (deep_home / "config.toml").write_text(
+            '[security]\nsecret_store = "vault"\n',
+            encoding="utf-8",
+        )
+        env = {
+            "PURRCY_HOME": str(deep_home),
+            "PURRCY_VAULT_KEY_FILE": str(key_file),
+            "PATH": str(tmp_path / "empty-bin"),
+        }
+
+        checks = run_doctor(env=env, platform_name="darwin")
+        sock_checks = [c for c in checks if c.name == "admin_socket"]
+        assert len(sock_checks) == 1
+        assert sock_checks[0].status == "warn"
+        assert "PURRCY_RUNTIME_DIR" in sock_checks[0].detail

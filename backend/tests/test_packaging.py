@@ -91,6 +91,7 @@ def test_wheel_metadata_contains_pypi_fields(
     classifiers = set(msg.get_all("Classifier") or [])
     assert "Programming Language :: Python :: 3.12" in classifiers
     assert "Operating System :: POSIX :: Linux" in classifiers
+    assert "Operating System :: MacOS :: MacOS X" in classifiers
     # PEP 639: PyPI rejects combining License-Expression with License :: classifiers.
     assert not any(c.startswith("License ::") for c in classifiers)
 

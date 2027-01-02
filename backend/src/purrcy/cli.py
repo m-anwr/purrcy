@@ -26,9 +26,9 @@ from purrcy.contracts import DiagnosticsResponse, export_contracts, validate_mas
 from purrcy.db import Database
 from purrcy.ingress import is_loopback_url
 from purrcy.ops import (
-    install_systemd_service,
+    install_host_service,
     run_doctor,
-    uninstall_systemd_service,
+    uninstall_host_service,
 )
 from purrcy.paths import resolve_paths
 from purrcy.skills import SkillManager
@@ -116,13 +116,16 @@ def main(argv: list[str] | None = None) -> int:
 
     service_parser = subparsers.add_parser(
         "service",
-        help="Manage the systemd --user service for the Purrcy Host Node",
+        help="Manage the user background service (systemd --user on Linux, launchd on macOS)",
     )
     service_sub = service_parser.add_subparsers(dest="service_command", required=True)
-    service_sub.add_parser("install", help="Write and enable ~/.config/systemd/user/purrcy.service")
+    service_sub.add_parser(
+        "install",
+        help="Install and start the user background service (systemd --user or macOS launchd)",
+    )
     service_sub.add_parser(
         "uninstall",
-        help="Disable and remove ~/.config/systemd/user/purrcy.service",
+        help="Stop and remove the user background service (systemd --user or macOS launchd)",
     )
 
     pair_parser = subparsers.add_parser(
@@ -645,23 +648,37 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "service":
         if args.service_command == "install":
-            result = install_systemd_service()
-            print(f"Installed systemd user unit at {result.unit_path}")
-            if not result.systemctl_ok:
-                print(
-                    f"Note: systemctl --user did not complete ({result.systemctl_note}). "
-                    "You can enable it manually with: systemctl --user enable --now purrcy.service"
-                )
-            print(
-                "To keep Purrcy running after logout, enable lingering with:\n"
-                f"  {result.linger_command}"
-            )
+            result = install_host_service()
+            if result.manager == "launchd":
+                print(f"Installed launchd LaunchAgent at {result.unit_path}")
+                if not result.activated:
+                    print(
+                        f"Note: launchctl did not complete ({result.activation_note}). "
+                        "You can also run 'purrcy start' in the foreground."
+                    )
+            else:
+                print(f"Installed systemd user unit at {result.unit_path}")
+                if not result.activated:
+                    print(
+                        f"Note: systemctl --user did not complete ({result.activation_note}). "
+                        "You can enable it manually with: "
+                        "systemctl --user enable --now purrcy.service\n"
+                        "On WSL2 or minimal Linux without systemd --user, "
+                        "run 'purrcy start' instead."
+                    )
+            if result.next_step_note:
+                print(result.next_step_note)
             return 0
         if args.service_command == "uninstall":
-            unit_path, ok, note = uninstall_systemd_service()
-            print(f"Removed systemd user unit {unit_path}")
-            if not ok:
-                print(f"Note: systemctl --user reported: {note}")
+            manager, unit_path, ok, note = uninstall_host_service()
+            if manager == "launchd":
+                print(f"Removed launchd LaunchAgent {unit_path}")
+                if not ok:
+                    print(f"Note: launchctl reported: {note}")
+            else:
+                print(f"Removed systemd user unit {unit_path}")
+                if not ok:
+                    print(f"Note: systemctl --user reported: {note}")
             return 0
 
     if args.command == "start":

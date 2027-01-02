@@ -1,6 +1,6 @@
 ---
 title: Purrcy Documentation
-description: Get your Linux Host Node running in under five minutes and pair your browser or Android phone.
+description: Get your Host Node running on Linux, Apple Silicon macOS, or Windows (WSL2) in under five minutes and pair your browser or Android phone.
 navigation: false
 ---
 
@@ -8,12 +8,12 @@ navigation: false
 
 Choose the Quick Start that matches what you are setting up right now:
 
-- **[Linux Host Node + Web App](/docs/quick-start/linux)** — Install `purrcy` on your Linux machine, start the background service, pair with [`app.purrcy.ai`](https://app.purrcy.ai), and optionally enable Tailscale Serve for your phone.
+- **[Host Node + Web App](/docs/quick-start/host-node)** — Install `purrcy` on Linux, Apple Silicon macOS, or Windows (WSL2), start the background service, pair with [`app.purrcy.ai`](https://app.purrcy.ai), and optionally enable Tailscale Serve for your phone.
 - **[Android Paired Device (Preview)](/docs/quick-start/android)** — Install and verify the signed GitHub Release APK, scan a **Pairing Code** QR link, and review every Android permission and Android 13+ Restricted Settings step.
 - **[3-minute Quick Start video (YouTube)](https://youtu.be/ghNirvE0A70)** — Watch the full walkthrough from install to your first message on the **Timeline**.
 
 ::mascot-callout{state="greeting-happy" title="Privacy-first by design"}
-Your **Host Node** runs directly on your own Linux workstation and owns your **Timeline**, **Memory Entries**, **Reminders**, **Routines**, and local **Tool Runs**. The hosted Web/PWA client at `https://app.purrcy.ai` is a static thin client that talks directly to your **Host Node** — Purrcy never stores your conversations or API keys on a cloud server.
+Your **Host Node** runs directly on your own machine (Linux, Apple Silicon macOS, or Windows via WSL2) and owns your **Timeline**, **Memory Entries**, **Reminders**, **Routines**, and local **Tool Runs**. The hosted Web/PWA client at `https://app.purrcy.ai` is a static thin client that talks directly to your **Host Node** — Purrcy never stores your conversations or API keys on a cloud server.
 ::
 
 ## How the docs are organized
@@ -32,7 +32,7 @@ Purrcy’s documentation is structured around four complementary sections:
    - [8. Notifications & Android Context](/docs/learn/notifications-and-android-context)
 3. **[Guides](/docs/guides/remote-phone-pairing)** — Focused task recipes:
    - [1. Pair your phone over Tailscale Serve, Funnel, or a reverse proxy](/docs/guides/remote-phone-pairing)
-   - [2. Run Purrcy on a headless Linux server or VPS](/docs/guides/headless-vps-vault)
+   - [2. Run Purrcy on WSL2, a headless server, or a VPS (encrypted vault)](/docs/guides/headless-vps-vault)
    - [3. Configure LLM providers and local Ollama](/docs/guides/llm-providers-and-ollama)
    - [4. Set up browser automation and Browser Handoff](/docs/guides/browser-automation-and-handoff)
    - [5. Self-host the Web/PWA client](/docs/guides/self-hosting-web-client)

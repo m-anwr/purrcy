@@ -10,17 +10,17 @@
 [![CI](https://github.com/m-anwr/purrcy/actions/workflows/ci.yml/badge.svg)](https://github.com/m-anwr/purrcy/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/purrcy.svg)](https://pypi.org/project/purrcy/)
 
-[Website & Docs](https://purrcy.ai) · [Quick Start](https://purrcy.ai/docs/quick-start/linux) · [3-Min Video](https://youtu.be/ghNirvE0A70) · [Hosted Web/PWA (`app.purrcy.ai`)](https://app.purrcy.ai) · [Android Preview](https://purrcy.ai/docs/quick-start/android)
+[Website & Docs](https://purrcy.ai) · [Quick Start](https://purrcy.ai/docs/quick-start/host-node) · [3-Min Video](https://youtu.be/ghNirvE0A70) · [Hosted Web/PWA (`app.purrcy.ai`)](https://app.purrcy.ai) · [Android Preview](https://purrcy.ai/docs/quick-start/android)
 
 </div>
 
-Purrcy runs continuously on your own Linux workstation (**Host Node**) and pairs with the hosted Web/PWA client at [app.purrcy.ai](https://app.purrcy.ai) or the opt-in Android **Paired Device** preview. Your **Timeline**, long-term **Memory Entries**, **Rolling Summary**, **Reminders**, **Routines**, and local tools stay under your roof — with no Purrcy cloud storing your data or provider keys.
+Purrcy runs continuously on your own workstation (**Host Node** — Linux, Apple Silicon macOS, or Windows via WSL2; primary CI-tested platform is Linux) and pairs with the hosted Web/PWA client at [app.purrcy.ai](https://app.purrcy.ai) or the opt-in Android **Paired Device** preview. Your **Timeline**, long-term **Memory Entries**, **Rolling Summary**, **Reminders**, **Routines**, and local tools stay under your roof — with no Purrcy cloud storing your data or provider keys.
 
 ---
 
 ## See Purrcy in action
 
-**[Watch the 3-minute Quick Start video on YouTube](https://youtu.be/ghNirvE0A70)** — from installing your Linux **Host Node** to pairing your browser and chatting on the **Timeline**.
+**[Watch the 3-minute Quick Start video on YouTube](https://youtu.be/ghNirvE0A70)** — from installing your **Host Node** to pairing your browser and chatting on the **Timeline**.
 
 <!-- HERO-MEDIA-SLOT: 20-30s silent hero loop
      Target path: website/public/media/hero-loop.gif
@@ -43,7 +43,7 @@ Purrcy runs continuously on your own Linux workstation (**Host Node**) and pairs
 
 ## What makes Purrcy different
 
-- **Private & self-hosted by architecture** — Your Linux **Host Node** owns your **Timeline**, **Memory Entries**, **Rolling Summary**, and isolated **Browser Profile**. Thin **Paired Devices** connect directly to your **Host Node** over `localhost` or your own encrypted tunnel.
+- **Private & self-hosted by architecture** — Your **Host Node** owns your **Timeline**, **Memory Entries**, **Rolling Summary**, and isolated **Browser Profile**. Thin **Paired Devices** connect directly to your **Host Node** over `localhost` or your own encrypted tunnel.
 - **Proactive, not just reactive** — Schedule deterministic **Reminders** and persistent **Alarm Reminders**, launch asynchronous **Background Tasks** (**Agent Tasks** and **Shell Tasks**), or set up unattended **Routines** triggered by schedules, **Captured Notifications**, **Context Signals** (such as **Saved Places**), or watched folders — silent unless there is something worth reporting.
 - **Safe local & phone actions** — Execute local **Tool Runs**, **Device Tools**, **Browser Handoff**, reusable **Skills**, and **MCP Servers** behind deterministic **Approval Gates** and your chosen **Autonomy Level** (`Careful`, `Balanced`, or `Auto`), with **Standing Approvals**, **Turn Grants**, and a **Quarantined Reader** isolating **Untrusted External Content**.
 - **Bring your own models** — Connect directly from your **Host Node** to **Anthropic**, **OpenAI**, **Google Gemini**, **OpenRouter**, or local **Ollama**. Mix frontier models for deep reasoning with fast or offline local models for everyday **Turns**, **Routines**, and **Memory Entries**.
@@ -57,13 +57,13 @@ Purrcy connects directly from your **Host Node** to the providers you already us
 - **OpenAI** — GPT and reasoning models with vision and structured outputs
 - **Google Gemini** — Fast multimodal models with generous context windows
 - **OpenRouter** — Switch across frontier and open-weight models through one provider key
-- **Local Ollama** — Run completely offline on your own Linux GPU or CPU
+- **Local Ollama** — Run completely offline on your own local GPU or CPU
 
 ## Try it in under 5 minutes
 
-Start on your Linux desktop over `localhost` with zero tunnel setup (or follow along with the [3-minute Quick Start video](https://youtu.be/ghNirvE0A70)):
+Start on **Linux, macOS (Apple Silicon), or Windows (WSL2)** over `localhost` with zero tunnel setup (or follow along with the [3-minute Quick Start video](https://youtu.be/ghNirvE0A70)):
 
-1. **Install Purrcy** *(requires Linux and Python 3.12+)*:
+1. **Install Purrcy** *(requires Python 3.12+ on Linux, Apple Silicon macOS, or Windows via WSL2; Linux is our primary CI-tested platform)*:
 
    ```bash
    uv tool install purrcy
@@ -71,13 +71,13 @@ Start on your Linux desktop over `localhost` with zero tunnel setup (or follow a
 
    *(Using pipx? Run `pipx install purrcy` instead.)*
 
-2. **Install and start the Host Node service**:
+2. **Install and start the Host Node service** (`systemd --user` on Linux, `launchd` on macOS):
 
    ```bash
    purrcy service install
    ```
 
-   *(No `systemd --user`? Run `purrcy start` in the foreground.)*
+   *(On WSL2 or minimal Linux without `systemd --user`, run `purrcy start` in the foreground. On WSL2 without a Secret Service keyring, see the [WSL2 & Headless Vault guide](https://purrcy.ai/docs/guides/headless-vps-vault).)*
 
 3. **Generate a one-time Pairing Code**:
 
@@ -92,7 +92,7 @@ Start on your Linux desktop over `localhost` with zero tunnel setup (or follow a
 
 Ready to reach your **Host Node** away from your desk or try the opt-in Android app?
 
-- **Linux Quick Start & Tailscale Serve phone pairing:** [purrcy.ai/docs/quick-start/linux](https://purrcy.ai/docs/quick-start/linux)
+- **Host Node Quick Start & Tailscale Serve phone pairing:** [purrcy.ai/docs/quick-start/host-node](https://purrcy.ai/docs/quick-start/host-node)
 - **Android Paired Device Preview (signed APK & permissions):** [purrcy.ai/docs/quick-start/android](https://purrcy.ai/docs/quick-start/android)
 - **Full documentation — Learn, Guides & Reference:** [purrcy.ai/docs/](https://purrcy.ai/docs/)
 
@@ -100,7 +100,7 @@ Ready to reach your **Host Node** away from your desk or try the opt-in Android 
 
 | Path | Description |
 | :--- | :--- |
-| [`backend/`](./backend/) | Python Linux **Host Node** (`purrcy` on PyPI) |
+| [`backend/`](./backend/) | Python **Host Node** (`purrcy` on PyPI — Linux, Apple Silicon macOS, WSL2) |
 | [`web-client/`](./web-client/) | Nuxt 4 Web/PWA **Paired Device** hosted at [app.purrcy.ai](https://app.purrcy.ai) |
 | [`android/`](./android/) | Opt-in Android **Paired Device** preview (Kotlin / Gradle) |
 | [`website/`](./website/) | Combined landing and documentation site at [purrcy.ai](https://purrcy.ai) |

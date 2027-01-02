@@ -1,14 +1,14 @@
 [project]
 name = "purrcy"
 version = "0.1.0"
-description = "Purrcy Host Node — Linux-first personal companion AI service"
+description = "Purrcy Host Node — self-hosted personal companion AI service"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
 authors = [
     { name = "Mohamed Anwer" },
 ]
-keywords = ["ai", "companion", "assistant", "self-hosted", "linux", "mcp"]
+keywords = ["ai", "companion", "assistant", "self-hosted", "linux", "macos", "mcp"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
@@ -16,6 +16,7 @@ classifiers = [
     "Intended Audience :: Developers",
     "Intended Audience :: End Users/Desktop",
     "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS :: MacOS X",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
