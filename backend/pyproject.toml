@@ -1,6 +1,6 @@
 [project]
 name = "purrcy"
-version = "0.1.0"
+version = "0.1.1"
 description = "Purrcy Host Node — self-hosted personal companion AI service"
 readme = "README.md"
 license = "Apache-2.0"

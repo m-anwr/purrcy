@@ -73,7 +73,7 @@ def test_wheel_metadata_contains_pypi_fields(
     msg = Parser().parsestr(raw_metadata)
 
     assert msg["Name"] == "purrcy"
-    assert msg["Version"] == "0.1.0"
+    assert msg["Version"] == "0.1.1"
     assert msg["License-Expression"] == "Apache-2.0"
     assert msg["Description-Content-Type"] == "text/markdown"
 
