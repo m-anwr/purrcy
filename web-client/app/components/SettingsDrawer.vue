@@ -39,10 +39,12 @@ const {
 const {
   providers,
   providerTypes,
+  catalogSource,
   modelSettings,
   modelsCache,
   loadingModels,
   refreshAll: refreshProvidersAndModels,
+  refreshCatalog,
   loadModels,
   loadAllConfiguredModels,
   createProvider,
@@ -328,6 +330,7 @@ watch(
               v-else
               :providers="providers"
               :provider-types="providerTypes"
+              :catalog-source="catalogSource"
               :model-settings="modelSettings"
               :models-cache="modelsCache"
               :loading-models="loadingModels"
@@ -337,6 +340,7 @@ watch(
               :on-verify-draft="verifyDraft"
               :on-verify="verify"
               :on-load-models="loadModels"
+              :on-refresh-catalog="refreshCatalog"
               :on-save-model-settings="saveModelSettings"
             />
           </section>

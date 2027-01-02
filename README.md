@@ -46,18 +46,16 @@ Purrcy runs continuously on your own workstation (**Host Node** — Linux, Apple
 - **Private & self-hosted by architecture** — Your **Host Node** owns your **Timeline**, **Memory Entries**, **Rolling Summary**, and isolated **Browser Profile**. Thin **Paired Devices** connect directly to your **Host Node** over `localhost` or your own encrypted tunnel.
 - **Proactive, not just reactive** — Schedule deterministic **Reminders** and persistent **Alarm Reminders**, launch asynchronous **Background Tasks** (**Agent Tasks** and **Shell Tasks**), or set up unattended **Routines** triggered by schedules, **Captured Notifications**, **Context Signals** (such as **Saved Places**), or watched folders — silent unless there is something worth reporting.
 - **Safe local & phone actions** — Execute local **Tool Runs**, **Device Tools**, **Browser Handoff**, reusable **Skills**, and **MCP Servers** behind deterministic **Approval Gates** and your chosen **Autonomy Level** (`Careful`, `Balanced`, or `Auto`), with **Standing Approvals**, **Turn Grants**, and a **Quarantined Reader** isolating **Untrusted External Content**.
-- **Bring your own models** — Connect directly from your **Host Node** to **Anthropic**, **OpenAI**, **Google Gemini**, **OpenRouter**, or local **Ollama**. Mix frontier models for deep reasoning with fast or offline local models for everyday **Turns**, **Routines**, and **Memory Entries**.
+- **Bring your own models** — Connect directly from your **Host Node** to **Anthropic**, **OpenAI**, **Google Gemini**, **OpenRouter**, **300+ catalog providers & gateways** (Groq, DeepSeek, xAI, Vercel AI Gateway, OpenCode, and more via `models.dev`), **custom OpenAI-/Anthropic-compatible endpoints**, or local **Ollama** / **LM Studio**. Mix frontier models for deep reasoning with fast or offline local models for everyday **Turns**, **Routines**, and **Memory Entries**.
 - **Companion-first UX** — Switch seamlessly between **Companion Mode** (live **Mascot States**, **Captions**, **Response Box**, **Reading Sheet**, and **Petting**) and full-screen **Chat Mode** (with the **Floating Status Stage**), or ask Purrcy to build interactive **Mini-Apps** synced across every **Paired Device**.
 
 ### Bring your own models
 
-Purrcy connects directly from your **Host Node** to the providers you already use — cloud, local, or both:
+Purrcy connects directly from your **Host Node** to the **Model Providers** you already use — direct vendors, multi-model gateways, custom endpoints, or local runners:
 
-- **Anthropic** — Claude models with prompt caching and strong tool use
-- **OpenAI** — GPT and reasoning models with vision and structured outputs
-- **Google Gemini** — Fast multimodal models with generous context windows
-- **OpenRouter** — Switch across frontier and open-weight models through one provider key
-- **Local Ollama** — Run completely offline on your own local GPU or CPU
+- **Direct & catalog cloud providers** — **Anthropic**, **OpenAI**, **Google Gemini**, **Groq**, **DeepSeek**, **xAI**, **Mistral**, **Fireworks**, **Together**, and 300+ more via the bundled `models.dev` catalog
+- **Multi-model & custom gateways** — **OpenRouter**, **Vercel AI Gateway**, **OpenCode**, or any custom OpenAI-compatible / Anthropic-compatible gateway with Base URL overrides and write-only custom HTTP headers
+- **Local runners** — **Ollama**, **LM Studio**, **llama.cpp**, or **vLLM** running completely offline on your own GPU or CPU
 
 ## Try it in under 5 minutes
 
@@ -86,7 +84,7 @@ Start on **Linux, macOS (Apple Silicon), or Windows (WSL2)** over `localhost` wi
    ```
 
 4. **Pair and connect a model**:
-   Open [https://app.purrcy.ai](https://app.purrcy.ai), enter your **Pairing Code**, and add a provider key (**Anthropic**, **OpenAI**, **Google Gemini**, **OpenRouter**) or connect local **Ollama** in the **Settings Drawer**.
+   Open [https://app.purrcy.ai](https://app.purrcy.ai), enter your **Pairing Code**, and add a **Model Provider** (from the searchable `models.dev` catalog, a custom OpenAI-/Anthropic-compatible gateway, or local **Ollama** / **LM Studio**) in the **Settings Drawer**.
 
 ### Pair your phone & explore the docs
 

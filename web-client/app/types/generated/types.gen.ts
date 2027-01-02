@@ -621,6 +621,32 @@ export type CapturedNotificationIngestResponse = {
     pruned: number;
 };
 
+/**
+ * CatalogRefreshResponse
+ */
+export type CatalogRefreshResponse = {
+    /**
+     * Message
+     */
+    message: string;
+    /**
+     * Ok
+     */
+    ok: boolean;
+    /**
+     * Provider Count
+     */
+    provider_count: number;
+    /**
+     * Source
+     */
+    source: 'bundled' | 'cache' | 'live';
+    /**
+     * Updated At
+     */
+    updated_at?: string | null;
+};
+
 export type ClientEvent = ({
     type: 'auth.hello';
 } & AuthHelloEvent) | ({
@@ -1964,13 +1990,37 @@ export type ProviderCreateRequest = {
      */
     base_url?: string | null;
     /**
+     * Custom Headers
+     */
+    custom_headers?: {
+        [key: string]: string;
+    } | null;
+    /**
      * Name
      */
     name: string;
     /**
      * Provider Type
      */
-    provider_type: 'openai' | 'anthropic' | 'gemini' | 'openrouter' | 'ollama';
+    provider_type: string;
+    /**
+     * Wire Format
+     */
+    wire_format?: ('openai_compatible' | 'anthropic' | 'gemini' | 'openrouter' | 'ollama') | null;
+};
+
+/**
+ * ProviderHeaderMask
+ */
+export type ProviderHeaderMask = {
+    /**
+     * Masked Value
+     */
+    masked_value: string;
+    /**
+     * Name
+     */
+    name: string;
 };
 
 /**
@@ -1986,6 +2036,10 @@ export type ProviderInfo = {
      */
     configured: boolean;
     /**
+     * Custom Headers
+     */
+    custom_headers?: Array<ProviderHeaderMask>;
+    /**
      * Id
      */
     id: string;
@@ -2000,11 +2054,15 @@ export type ProviderInfo = {
     /**
      * Provider Type
      */
-    provider_type: 'openai' | 'anthropic' | 'gemini' | 'openrouter' | 'ollama';
+    provider_type: string;
     /**
      * Requires Api Key
      */
     requires_api_key: boolean;
+    /**
+     * Wire Format
+     */
+    wire_format: 'openai_compatible' | 'anthropic' | 'gemini' | 'openrouter' | 'ollama';
 };
 
 /**
@@ -2020,15 +2078,33 @@ export type ProviderKeyUpdateRequest = {
      */
     base_url?: string | null;
     /**
+     * Custom Headers
+     */
+    custom_headers?: {
+        [key: string]: string;
+    } | null;
+    /**
      * Name
      */
     name?: string | null;
+    /**
+     * Remove Headers
+     */
+    remove_headers?: Array<string> | null;
 };
 
 /**
  * ProviderListResponse
  */
 export type ProviderListResponse = {
+    /**
+     * Catalog Source
+     */
+    catalog_source?: 'bundled' | 'cache' | 'live';
+    /**
+     * Catalog Updated At
+     */
+    catalog_updated_at?: string | null;
     /**
      * Has Configured Provider
      */
@@ -2062,11 +2138,11 @@ export type ProviderModelsResponse = {
     /**
      * Provider Type
      */
-    provider_type: 'openai' | 'anthropic' | 'gemini' | 'openrouter' | 'ollama';
+    provider_type: string;
     /**
      * Source
      */
-    source: 'live' | 'registry' | 'cache';
+    source: 'live' | 'catalog' | 'registry' | 'cache';
     /**
      * Warning
      */
@@ -2082,17 +2158,41 @@ export type ProviderTypeInfo = {
      */
     default_base_url?: string | null;
     /**
+     * Doc Url
+     */
+    doc_url?: string | null;
+    /**
      * Id
      */
-    id: 'openai' | 'anthropic' | 'gemini' | 'openrouter' | 'ollama';
+    id: string;
+    /**
+     * Is Custom
+     */
+    is_custom?: boolean;
+    /**
+     * Is Local
+     */
+    is_local?: boolean;
+    /**
+     * Model Count
+     */
+    model_count?: number;
     /**
      * Name
      */
     name: string;
     /**
+     * Pinned
+     */
+    pinned?: boolean;
+    /**
      * Requires Api Key
      */
     requires_api_key: boolean;
+    /**
+     * Wire Format
+     */
+    wire_format: 'openai_compatible' | 'anthropic' | 'gemini' | 'openrouter' | 'ollama';
 };
 
 /**
@@ -2108,9 +2208,19 @@ export type ProviderVerifyRequest = {
      */
     base_url?: string | null;
     /**
+     * Custom Headers
+     */
+    custom_headers?: {
+        [key: string]: string;
+    } | null;
+    /**
      * Provider Type
      */
-    provider_type?: ('openai' | 'anthropic' | 'gemini' | 'openrouter' | 'ollama') | null;
+    provider_type?: string | null;
+    /**
+     * Wire Format
+     */
+    wire_format?: ('openai_compatible' | 'anthropic' | 'gemini' | 'openrouter' | 'ollama') | null;
 };
 
 /**
@@ -2133,6 +2243,10 @@ export type ProviderVerifyResponse = {
      * Provider Id
      */
     provider_id: string;
+    /**
+     * Warning
+     */
+    warning?: boolean;
 };
 
 /**
@@ -4675,6 +4789,22 @@ export type CreateProviderResponses = {
 };
 
 export type CreateProviderResponse = CreateProviderResponses[keyof CreateProviderResponses];
+
+export type RefreshProviderCatalogData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/providers/catalog/refresh';
+};
+
+export type RefreshProviderCatalogResponses = {
+    /**
+     * Successful Response
+     */
+    200: CatalogRefreshResponse;
+};
+
+export type RefreshProviderCatalogResponse = RefreshProviderCatalogResponses[keyof RefreshProviderCatalogResponses];
 
 export type VerifyProviderDraftData = {
     body: ProviderVerifyRequest;

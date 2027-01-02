@@ -1,4 +1,5 @@
 import type {
+  CatalogRefreshResponse,
   ModelSettingsResponse,
   ModelSettingsUpdateRequest,
   ProviderCreateRequest,
@@ -113,6 +114,15 @@ export class ProvidersClient {
 
   listProviders(hostUrl: string): Promise<ProviderListResponse> {
     return this.requestJson(hostUrl, '/api/providers', 'Failed to load LLM providers')
+  }
+
+  refreshCatalog(hostUrl: string): Promise<CatalogRefreshResponse> {
+    return this.requestJson(
+      hostUrl,
+      '/api/providers/catalog/refresh',
+      'Failed to refresh provider catalog',
+      { method: 'POST' },
+    )
   }
 
   createProvider(hostUrl: string, payload: ProviderCreateRequest): Promise<ProviderInfo> {

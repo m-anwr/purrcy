@@ -220,7 +220,7 @@ class TestProviderKeyManagement:
             assert verify_resp.status_code == 200
             assert verify_resp.json()["ok"] is True
             assert verify_resp.json()["model_count"] == 2
-            assert discovery.verify_calls[-1] == ("openai", raw_key, None)
+            assert discovery.verify_calls[-1] == ("openai", raw_key, "https://api.openai.com/v1")
 
             # Unknown provider / attempt to access tunnel or JWT secrets is rejected with 404
             for forbidden in ("jwt_signing_key", "tunnel_token", "../jwt_signing_key"):
@@ -386,17 +386,17 @@ class TestModelDiscoveryAndRegistryFallback:
             assert second.json()["source"] == "cache"
             assert discovery.list_calls == ["openai"]
 
-            # Anthropic live failure falls back to LiteLLM's built-in registry
+            # Anthropic live failure falls back to models.dev catalog with provider-native IDs
             fallback = client.get(
                 "/api/providers/anthropic/models",
                 headers=_auth_headers(token),
             )
             assert fallback.status_code == 200
             fb_body = fallback.json()
-            assert fb_body["source"] == "registry"
+            assert fb_body["source"] == "catalog"
             assert fb_body["allows_custom"] is True
             assert len(fb_body["models"]) > 0
-            assert all(m["id"].startswith("anthropic/") for m in fb_body["models"])
+            assert all(not m["id"].startswith("anthropic/") for m in fb_body["models"])
 
 
 class TestModelRoutingAndHotRebuild:

@@ -243,6 +243,7 @@
       "llm",
       "llmdefault_chat_model",
       "llmfallback_models",
+      "llmcatalog_refresh_enabled",
       "memory",
       "memoryembedding_model",
       "memoryembedding_provider",

@@ -1182,6 +1182,50 @@
         "title": "CapturedNotificationIngestResponse",
         "type": "object"
       },
+      "CatalogRefreshResponse": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "provider_count": {
+            "title": "Provider Count",
+            "type": "integer"
+          },
+          "source": {
+            "enum": [
+              "bundled",
+              "cache",
+              "live"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "ok",
+          "source",
+          "provider_count",
+          "message"
+        ],
+        "title": "CatalogRefreshResponse",
+        "type": "object"
+      },
       "ClientEvent": {
         "discriminator": {
           "mapping": {
@@ -3471,6 +3515,20 @@
             ],
             "title": "Base Url"
           },
+          "custom_headers": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Headers"
+          },
           "name": {
             "maxLength": 80,
             "minLength": 1,
@@ -3478,15 +3536,28 @@
             "type": "string"
           },
           "provider_type": {
-            "enum": [
-              "openai",
-              "anthropic",
-              "gemini",
-              "openrouter",
-              "ollama"
-            ],
+            "maxLength": 80,
+            "minLength": 1,
             "title": "Provider Type",
             "type": "string"
+          },
+          "wire_format": {
+            "anyOf": [
+              {
+                "enum": [
+                  "openai_compatible",
+                  "anthropic",
+                  "gemini",
+                  "openrouter",
+                  "ollama"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wire Format"
           }
         },
         "required": [
@@ -3494,6 +3565,24 @@
           "name"
         ],
         "title": "ProviderCreateRequest",
+        "type": "object"
+      },
+      "ProviderHeaderMask": {
+        "properties": {
+          "masked_value": {
+            "title": "Masked Value",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "masked_value"
+        ],
+        "title": "ProviderHeaderMask",
         "type": "object"
       },
       "ProviderInfo": {
@@ -3512,6 +3601,13 @@
           "configured": {
             "title": "Configured",
             "type": "boolean"
+          },
+          "custom_headers": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderHeaderMask"
+            },
+            "title": "Custom Headers",
+            "type": "array"
           },
           "id": {
             "title": "Id",
@@ -3533,24 +3629,29 @@
             "type": "string"
           },
           "provider_type": {
-            "enum": [
-              "openai",
-              "anthropic",
-              "gemini",
-              "openrouter",
-              "ollama"
-            ],
             "title": "Provider Type",
             "type": "string"
           },
           "requires_api_key": {
             "title": "Requires Api Key",
             "type": "boolean"
+          },
+          "wire_format": {
+            "enum": [
+              "openai_compatible",
+              "anthropic",
+              "gemini",
+              "openrouter",
+              "ollama"
+            ],
+            "title": "Wire Format",
+            "type": "string"
           }
         },
         "required": [
           "id",
           "provider_type",
+          "wire_format",
           "name",
           "requires_api_key",
           "configured"
@@ -3582,6 +3683,20 @@
             ],
             "title": "Base Url"
           },
+          "custom_headers": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Headers"
+          },
           "name": {
             "anyOf": [
               {
@@ -3594,6 +3709,20 @@
               }
             ],
             "title": "Name"
+          },
+          "remove_headers": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remove Headers"
           }
         },
         "title": "ProviderKeyUpdateRequest",
@@ -3601,6 +3730,27 @@
       },
       "ProviderListResponse": {
         "properties": {
+          "catalog_source": {
+            "default": "bundled",
+            "enum": [
+              "bundled",
+              "cache",
+              "live"
+            ],
+            "title": "Catalog Source",
+            "type": "string"
+          },
+          "catalog_updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Updated At"
+          },
           "has_configured_provider": {
             "title": "Has Configured Provider",
             "type": "boolean"
@@ -3647,19 +3797,13 @@
             "type": "string"
           },
           "provider_type": {
-            "enum": [
-              "openai",
-              "anthropic",
-              "gemini",
-              "openrouter",
-              "ollama"
-            ],
             "title": "Provider Type",
             "type": "string"
           },
           "source": {
             "enum": [
               "live",
+              "catalog",
               "registry",
               "cache"
             ],
@@ -3700,29 +3844,65 @@
             ],
             "title": "Default Base Url"
           },
-          "id": {
-            "enum": [
-              "openai",
-              "anthropic",
-              "gemini",
-              "openrouter",
-              "ollama"
+          "doc_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ],
+            "title": "Doc Url"
+          },
+          "id": {
             "title": "Id",
             "type": "string"
+          },
+          "is_custom": {
+            "default": false,
+            "title": "Is Custom",
+            "type": "boolean"
+          },
+          "is_local": {
+            "default": false,
+            "title": "Is Local",
+            "type": "boolean"
+          },
+          "model_count": {
+            "default": 0,
+            "title": "Model Count",
+            "type": "integer"
           },
           "name": {
             "title": "Name",
             "type": "string"
           },
+          "pinned": {
+            "default": false,
+            "title": "Pinned",
+            "type": "boolean"
+          },
           "requires_api_key": {
             "title": "Requires Api Key",
             "type": "boolean"
+          },
+          "wire_format": {
+            "enum": [
+              "openai_compatible",
+              "anthropic",
+              "gemini",
+              "openrouter",
+              "ollama"
+            ],
+            "title": "Wire Format",
+            "type": "string"
           }
         },
         "required": [
           "id",
           "name",
+          "wire_format",
           "requires_api_key"
         ],
         "title": "ProviderTypeInfo",
@@ -3752,11 +3932,36 @@
             ],
             "title": "Base Url"
           },
+          "custom_headers": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Headers"
+          },
           "provider_type": {
             "anyOf": [
               {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Type"
+          },
+          "wire_format": {
+            "anyOf": [
+              {
                 "enum": [
-                  "openai",
+                  "openai_compatible",
                   "anthropic",
                   "gemini",
                   "openrouter",
@@ -3768,7 +3973,7 @@
                 "type": "null"
               }
             ],
-            "title": "Provider Type"
+            "title": "Wire Format"
           }
         },
         "title": "ProviderVerifyRequest",
@@ -3798,6 +4003,11 @@
           "provider_id": {
             "title": "Provider Id",
             "type": "string"
+          },
+          "warning": {
+            "default": false,
+            "title": "Warning",
+            "type": "boolean"
           }
         },
         "required": [
@@ -8400,6 +8610,32 @@
           }
         ],
         "summary": "Create Provider",
+        "tags": [
+          "providers"
+        ]
+      }
+    },
+    "/api/providers/catalog/refresh": {
+      "post": {
+        "operationId": "refreshProviderCatalog",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogRefreshResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Refresh Provider Catalog",
         "tags": [
           "providers"
         ]

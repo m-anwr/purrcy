@@ -159,7 +159,6 @@ class TestRegistryCapability:
     def test_openrouter_listing_payload_reports_image_modality(self) -> None:
         client = HttpProviderDiscoveryClient()
         options = client._parse_data_list(  # pyright: ignore[reportPrivateUsage]
-            "openrouter",
             [
                 {
                     "id": "deepseek/deepseek-v4.1-flash-1214",
@@ -173,9 +172,9 @@ class TestRegistryCapability:
             ],
         )
         by_id = {opt.id: opt for opt in options}
-        assert by_id["openrouter/deepseek/deepseek-v4.1-flash-1214"].supports_vision is True
-        assert by_id["openrouter/deepseek/deepseek-v4.1-flash-text"].supports_vision is False
-        assert by_id["openrouter/vendor/model-without-architecture"].supports_vision is None
+        assert by_id["deepseek/deepseek-v4.1-flash-1214"].supports_vision is True
+        assert by_id["deepseek/deepseek-v4.1-flash-text"].supports_vision is False
+        assert by_id["vendor/model-without-architecture"].supports_vision is None
 
 
 class TestRouterCapability:

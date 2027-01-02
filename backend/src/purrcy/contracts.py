@@ -430,50 +430,72 @@ class RollingSummaryResponse(BaseModel):
 # --- Provider & Model Routing REST contracts ---
 
 
-ProviderType = Literal["openai", "anthropic", "gemini", "openrouter", "ollama"]
-ProviderId = ProviderType
+WireFormat = Literal["openai_compatible", "anthropic", "gemini", "openrouter", "ollama"]
+ProviderType = str
+ProviderId = str
+
+
+class ProviderHeaderMask(BaseModel):
+    name: str
+    masked_value: str
 
 
 class ProviderTypeInfo(BaseModel):
-    id: ProviderType
+    id: str
     name: str
+    wire_format: WireFormat
     requires_api_key: bool
     default_base_url: str | None = None
+    is_custom: bool = False
+    is_local: bool = False
+    pinned: bool = False
+    doc_url: str | None = None
+    model_count: int = 0
 
 
 class ProviderInfo(BaseModel):
     id: str
-    provider_type: ProviderType
+    provider_type: str
+    wire_format: WireFormat
     name: str
     requires_api_key: bool
     configured: bool
     masked_suffix: str | None = None
     base_url: str | None = None
+    custom_headers: list[ProviderHeaderMask] = Field(default_factory=list[ProviderHeaderMask])
 
 
 class ProviderListResponse(BaseModel):
     providers: list[ProviderInfo]
     provider_types: list[ProviderTypeInfo]
     has_configured_provider: bool
+    catalog_source: Literal["bundled", "cache", "live"] = "bundled"
+    catalog_updated_at: str | None = None
 
 
 class ProviderCreateRequest(BaseModel):
-    provider_type: ProviderType
+    provider_type: str = Field(min_length=1, max_length=80)
+    wire_format: WireFormat | None = None
     name: str = Field(min_length=1, max_length=80)
     api_key: str | None = None
     base_url: str | None = None
+    custom_headers: dict[str, str] | None = None
 
 
 class ProviderKeyUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=80)
     api_key: str | None = None
     base_url: str | None = None
+    custom_headers: dict[str, str] | None = None
+    remove_headers: list[str] | None = None
 
 
 class ProviderVerifyRequest(BaseModel):
-    provider_type: ProviderType | None = None
+    provider_type: str | None = None
+    wire_format: WireFormat | None = None
     api_key: str | None = None
     base_url: str | None = None
+    custom_headers: dict[str, str] | None = None
 
 
 class ProviderVerifyResponse(BaseModel):
@@ -481,6 +503,15 @@ class ProviderVerifyResponse(BaseModel):
     ok: bool
     message: str
     model_count: int | None = None
+    warning: bool = False
+
+
+class CatalogRefreshResponse(BaseModel):
+    ok: bool
+    source: Literal["bundled", "cache", "live"]
+    provider_count: int
+    updated_at: str | None = None
+    message: str
 
 
 class ModelOption(BaseModel):
@@ -494,8 +525,8 @@ class ModelOption(BaseModel):
 
 class ProviderModelsResponse(BaseModel):
     provider_id: str
-    provider_type: ProviderType
-    source: Literal["live", "registry", "cache"]
+    provider_type: str
+    source: Literal["live", "catalog", "registry", "cache"]
     models: list[ModelOption]
     allows_custom: bool = True
     warning: str | None = None

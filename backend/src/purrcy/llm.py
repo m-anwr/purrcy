@@ -30,6 +30,10 @@ def _empty_str_dict() -> dict[str, str]:
     return {}
 
 
+def _empty_headers_dict() -> dict[str, dict[str, str]]:
+    return {}
+
+
 @dataclass(frozen=True, slots=True)
 class LLMTextDelta:
     delta: str
@@ -68,6 +72,11 @@ class RouterConfig:
     fallback_providers: tuple[str | None, ...] = ()
     instance_api_keys: Mapping[str, str] = field(default_factory=_empty_str_dict)
     instance_base_urls: Mapping[str, str] = field(default_factory=_empty_str_dict)
+    instance_wire_formats: Mapping[str, str] = field(default_factory=_empty_str_dict)
+    instance_provider_types: Mapping[str, str] = field(default_factory=_empty_str_dict)
+    instance_extra_headers: Mapping[str, Mapping[str, str]] = field(
+        default_factory=_empty_headers_dict
+    )
     vision_capabilities: Mapping[str, bool] = field(default_factory=dict)  # pyright: ignore[reportUnknownVariableType]
     pdf_capabilities: Mapping[str, bool] = field(default_factory=dict)  # pyright: ignore[reportUnknownVariableType]
 
@@ -275,6 +284,37 @@ def _default_router_factory(
     return Router(model_list=model_list, fallbacks=fallbacks)
 
 
+def litellm_model_for_wire_format(model_id: str, wire_format: str | None) -> str:
+    """Resolve the LiteLLM model identifier for a provider-native model ID and wire format."""
+    cleaned = model_id.strip()
+    if not cleaned or not wire_format:
+        return cleaned
+    wf = wire_format.strip().lower()
+    if wf == "openai_compatible":
+        if cleaned.startswith("openai/"):
+            return cleaned
+        return f"openai/{cleaned}"
+    if wf == "anthropic":
+        if cleaned.startswith("anthropic/"):
+            return cleaned
+        return f"anthropic/{cleaned}"
+    if wf == "gemini":
+        if cleaned.startswith("gemini/"):
+            return cleaned
+        if cleaned.startswith("models/"):
+            cleaned = cleaned.removeprefix("models/")
+        return f"gemini/{cleaned}"
+    if wf == "openrouter":
+        if cleaned.startswith("openrouter/"):
+            return cleaned
+        return f"openrouter/{cleaned}"
+    if wf == "ollama":
+        if cleaned.startswith(("ollama/", "ollama_chat/")):
+            return cleaned
+        return f"ollama/{cleaned}"
+    return cleaned
+
+
 def _build_litellm_params(
     model_id: str,
     api_keys: Mapping[str, str],
@@ -283,8 +323,12 @@ def _build_litellm_params(
     provider_instance_id: str | None = None,
     instance_api_keys: Mapping[str, str] = {},
     instance_base_urls: Mapping[str, str] = {},
+    instance_wire_formats: Mapping[str, str] = {},
+    instance_extra_headers: Mapping[str, Mapping[str, str]] = {},
 ) -> dict[str, Any]:
-    params: dict[str, Any] = {"model": model_id}
+    wire_format = instance_wire_formats.get(provider_instance_id) if provider_instance_id else None
+    resolved_model = litellm_model_for_wire_format(model_id, wire_format)
+    params: dict[str, Any] = {"model": resolved_model}
     if provider_instance_id:
         inst_key = instance_api_keys.get(provider_instance_id)
         if inst_key:
@@ -292,7 +336,14 @@ def _build_litellm_params(
         inst_url = instance_base_urls.get(provider_instance_id)
         if inst_url:
             params["api_base"] = inst_url
-        if "api_key" in params or "api_base" in params:
+        inst_headers = instance_extra_headers.get(provider_instance_id)
+        if inst_headers:
+            params["extra_headers"] = dict(inst_headers)
+        # Keyless OpenAI-compatible local/custom servers still require a non-empty api_key
+        # string for the underlying OpenAI SDK client when api_base is configured.
+        if wire_format == "openai_compatible" and "api_base" in params and "api_key" not in params:
+            params["api_key"] = "purrcy-no-key"
+        if "api_key" in params or "api_base" in params or "extra_headers" in params or wire_format:
             return params
 
     provider = infer_provider_from_model(model_id)
@@ -374,6 +425,8 @@ class LiteLLMRouter:
                         provider_instance_id=role_instance_id,
                         instance_api_keys=cfg.instance_api_keys,
                         instance_base_urls=cfg.instance_base_urls,
+                        instance_wire_formats=cfg.instance_wire_formats,
+                        instance_extra_headers=cfg.instance_extra_headers,
                     ),
                 }
             )
@@ -397,6 +450,8 @@ class LiteLLMRouter:
                         provider_instance_id=fb_instance_id,
                         instance_api_keys=cfg.instance_api_keys,
                         instance_base_urls=cfg.instance_base_urls,
+                        instance_wire_formats=cfg.instance_wire_formats,
+                        instance_extra_headers=cfg.instance_extra_headers,
                     ),
                 }
             )

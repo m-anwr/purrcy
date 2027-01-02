@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import type {
+  CatalogRefreshResponse,
   ModelOption,
   ModelSettingsResponse,
   ModelSettingsUpdateRequest,
@@ -24,6 +25,7 @@ interface FallbackEntry {
 const props = defineProps<{
   providers: ProviderInfo[]
   providerTypes: ProviderTypeInfo[]
+  catalogSource?: 'bundled' | 'cache' | 'live'
   modelSettings: ModelSettingsResponse | null
   modelsCache: Record<string, ProviderModelsEntry>
   loadingModels: boolean
@@ -36,13 +38,18 @@ const props = defineProps<{
     payload?: ProviderVerifyRequest,
   ) => Promise<ProviderVerifyResponse>
   onLoadModels: (providerId: string, refresh?: boolean) => Promise<void>
+  onRefreshCatalog?: () => Promise<CatalogRefreshResponse>
   onSaveModelSettings: (payload: ModelSettingsUpdateRequest) => Promise<void>
 }>()
 
 const modalOpen = ref(false)
 const editingProvider = ref<ProviderInfo | null>(null)
+const refreshingCatalog = ref(false)
+const catalogFeedback = ref<{ ok: boolean; message: string } | null>(null)
 const providerBusy = reactive<Record<string, boolean>>({})
-const providerFeedback = reactive<Record<string, { ok: boolean; message: string } | null>>({})
+const providerFeedback = reactive<
+  Record<string, { ok: boolean; warning?: boolean; message: string } | null>
+>({})
 
 const selectedProviderId = ref<string>('')
 const chatModelId = ref<string>('')
@@ -190,12 +197,35 @@ async function handleUpdateProvider(
   await props.onSaveKey(providerId, payload)
 }
 
+async function handleRefreshCatalog(): Promise<void> {
+  if (!props.onRefreshCatalog) {
+    return
+  }
+  refreshingCatalog.value = true
+  catalogFeedback.value = null
+  try {
+    const result = await props.onRefreshCatalog()
+    catalogFeedback.value = { ok: result.ok, message: result.message }
+  } catch (err) {
+    catalogFeedback.value = {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Unable to refresh model catalog.',
+    }
+  } finally {
+    refreshingCatalog.value = false
+  }
+}
+
 async function handleVerifyCard(provider: ProviderInfo): Promise<void> {
   providerBusy[provider.id] = true
   providerFeedback[provider.id] = null
   try {
     const result = await props.onVerify(provider.id, {})
-    providerFeedback[provider.id] = { ok: result.ok, message: result.message }
+    providerFeedback[provider.id] = {
+      ok: result.ok,
+      warning: Boolean(result.warning),
+      message: result.message,
+    }
   } catch (err) {
     providerFeedback[provider.id] = {
       ok: false,
@@ -357,16 +387,38 @@ async function handleSaveModelSettings(): Promise<void> {
               Add one or more named provider instances (e.g. OpenRouter 1, Google Dev).
             </p>
           </div>
-          <UButton
-            size="sm"
-            icon="i-lucide-plus"
-            data-testid="open-configure-provider-btn"
-            class="shrink-0"
-            @click="openAddProviderModal"
-          >
-            Configure provider
-          </UButton>
+          <div class="flex shrink-0 items-center gap-2">
+            <UButton
+              v-if="onRefreshCatalog"
+              size="sm"
+              color="neutral"
+              variant="outline"
+              icon="i-lucide-refresh-cw"
+              data-testid="refresh-catalog-btn"
+              :loading="refreshingCatalog"
+              @click="handleRefreshCatalog"
+            >
+              Refresh catalog
+            </UButton>
+            <UButton
+              size="sm"
+              icon="i-lucide-plus"
+              data-testid="open-configure-provider-btn"
+              class="shrink-0"
+              @click="openAddProviderModal"
+            >
+              Configure provider
+            </UButton>
+          </div>
         </div>
+        <UAlert
+          v-if="catalogFeedback"
+          :color="catalogFeedback.ok ? 'primary' : 'warning'"
+          variant="subtle"
+          :description="catalogFeedback.message"
+          class="mt-3"
+          data-testid="catalog-refresh-feedback"
+        />
       </template>
 
       <UEmpty
@@ -407,8 +459,11 @@ async function handleSaveModelSettings(): Promise<void> {
                 <template v-if="provider.masked_suffix">
                   Key {{ provider.masked_suffix }}
                 </template>
-                <template v-else-if="provider.base_url">
-                  {{ provider.base_url }}
+                <template v-if="provider.base_url">
+                  <template v-if="provider.masked_suffix"> · </template>{{ provider.base_url }}
+                </template>
+                <template v-if="provider.custom_headers && provider.custom_headers.length > 0">
+                  · {{ provider.custom_headers.length }} header{{ provider.custom_headers.length === 1 ? '' : 's' }}
                 </template>
               </p>
             </div>
@@ -450,7 +505,13 @@ async function handleSaveModelSettings(): Promise<void> {
           <p
             v-if="providerFeedback[provider.id]"
             class="text-xs"
-            :class="providerFeedback[provider.id]?.ok ? 'text-primary' : 'text-error'"
+            :class="
+              providerFeedback[provider.id]?.ok
+                ? providerFeedback[provider.id]?.warning
+                  ? 'text-warning'
+                  : 'text-primary'
+                : 'text-error'
+            "
           >
             {{ providerFeedback[provider.id]?.message }}
           </p>

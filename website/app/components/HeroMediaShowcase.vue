@@ -49,7 +49,7 @@ const slides = [
     caption:
       'Configure model providers, Autonomy Level (Careful, Balanced, Auto), Standing Approvals, Memory Entries, Extensions, and Paired Devices without leaving the Timeline.',
     highlights: [
-      'Bring your own keys (Anthropic, OpenAI, Gemini, OpenRouter) or local Ollama',
+      'Bring your own keys (300+ catalog providers & gateways, custom endpoints) or local Ollama / LM Studio',
       'Inspect and revoke Paired Devices or Standing Approvals in one click',
       'Device Settings stay local while Host Settings sync everywhere',
     ],

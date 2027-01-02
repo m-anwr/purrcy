@@ -164,8 +164,12 @@ _Avoid_: Sanitizer model, dual-LLM wrapper, pre-filter, summarizer pass
 A file carried by a **Timeline** message (up to 10 per message)—uploaded by the user over HTTP (any file type, with images normalized to JPEG and other files stored as-is) or attached as an image by Purrcy via `attach_image`—stored on the **Host Node** until deleted and rendered as thumbnails or file cards on every **Paired Device**. Only the **Turn** it belongs to receives its image pixels or inline content; later **Turns** see a compact placeholder (with metadata and local path for files).
 _Avoid_: Upload, file, media, picture
 
+**Model Provider**:
+A configured LLM endpoint—whether a direct vendor, multi-model gateway, or local runner—owned by the **Host Node** as a **Host Setting** and referenced by model routing and fallback rules.
+_Avoid_: Provider instance, LLM gateway, API provider, backend provider
+
 **Vision Capability**:
-A model's ability to accept image inputs, resolved as one of three states—supports images, text-only, or unknown. The **Host Node** prefers what the provider reports about the model (e.g. OpenRouter's accepted input modalities) and falls back to LiteLLM's model registry; a model it has never heard of stays unknown instead of being assumed text-only, so a newer model release is not blocked by a stale registry.
+A model's ability to accept image inputs, resolved as one of three states—supports images, text-only, or unknown. The **Host Node** prefers what the **Model Provider** reports about the model, then the model catalog, then the local model registry; a model it has never heard of stays unknown instead of being assumed text-only, so a newer model release is not blocked by a stale registry.
 _Avoid_: Vision support, image support, multimodal flag
 
 **Chat Mode**:
@@ -213,7 +217,7 @@ A preference stored only on the current **Paired Device**—theme, **Chat Mode**
 _Avoid_: Local setting, per-browser preference, client config
 
 **Host Setting**:
-A configuration owned by the **Host Node**—time zone, provider keys, model routing, **Autonomy Level**, **Standing Approvals**, **Saved Places**, **Memory Entries**, **Rolling Summary**, and **Paired Devices**—that syncs across every connected **Paired Device**.
+A configuration owned by the **Host Node**—time zone, **Model Providers**, model routing, **Autonomy Level**, **Standing Approvals**, **Saved Places**, **Memory Entries**, **Rolling Summary**, and **Paired Devices**—that syncs across every connected **Paired Device**.
 _Avoid_: Server setting, global setting, shared config
 
 **Skill**:

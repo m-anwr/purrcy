@@ -16,6 +16,7 @@ from purrcy.autonomy import (
 from purrcy.contracts import (
     AutonomySettingsResponse,
     AutonomySettingsUpdateRequest,
+    CatalogRefreshResponse,
     ModelSettingsResponse,
     ModelSettingsUpdateRequest,
     ProviderCreateRequest,
@@ -68,6 +69,19 @@ async def create_provider(
     _device_id: PairedDeviceDep,
 ) -> ProviderInfo:
     return await runtime.providers.create_provider(body)
+
+
+@router.post(
+    "/api/providers/catalog/refresh",
+    response_model=CatalogRefreshResponse,
+    operation_id="refreshProviderCatalog",
+    tags=["providers"],
+)
+async def refresh_provider_catalog(
+    runtime: RuntimeDep,
+    _device_id: PairedDeviceDep,
+) -> CatalogRefreshResponse:
+    return await runtime.providers.refresh_catalog()
 
 
 @router.post(

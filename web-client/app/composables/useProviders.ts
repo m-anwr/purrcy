@@ -1,4 +1,5 @@
 import type {
+  CatalogRefreshResponse,
   ModelOption,
   ModelSettingsResponse,
   ModelSettingsUpdateRequest,
@@ -13,7 +14,7 @@ import { ProvidersClient, type ProviderId } from '~/utils/providersClient'
 
 export interface ProviderModelsEntry {
   models: ModelOption[]
-  source: 'live' | 'registry' | 'cache'
+  source: 'live' | 'catalog' | 'registry' | 'cache'
   warning: string | null
 }
 
@@ -22,6 +23,11 @@ export function useProviders() {
 
   const providers = useState<ProviderInfo[]>('purrcy.providers.list', () => [])
   const providerTypes = useState<ProviderTypeInfo[]>('purrcy.providers.types', () => [])
+  const catalogSource = useState<'bundled' | 'cache' | 'live'>(
+    'purrcy.providers.catalogSource',
+    () => 'bundled',
+  )
+  const catalogUpdatedAt = useState<string | null>('purrcy.providers.catalogUpdatedAt', () => null)
   const hasConfiguredProvider = useState<boolean>('purrcy.providers.hasConfigured', () => false)
   const providersLoaded = useState<boolean>('purrcy.providers.loaded', () => false)
   const modelSettings = useState<ModelSettingsResponse | null>(
@@ -51,6 +57,8 @@ export function useProviders() {
       const res = await api.listProviders(activeHostUrl.value)
       providers.value = res.providers
       providerTypes.value = res.provider_types
+      catalogSource.value = res.catalog_source ?? 'bundled'
+      catalogUpdatedAt.value = res.catalog_updated_at ?? null
       hasConfiguredProvider.value = res.has_configured_provider
       providersLoaded.value = true
       errorMessage.value = null
@@ -144,6 +152,16 @@ export function useProviders() {
     return await api.verifyProvider(activeHostUrl.value, providerId, payload)
   }
 
+  async function refreshCatalog(): Promise<CatalogRefreshResponse> {
+    errorMessage.value = null
+    const res = await api.refreshCatalog(activeHostUrl.value)
+    if (res.ok) {
+      modelsCache.value = {}
+      await refreshProviders()
+    }
+    return res
+  }
+
   async function saveModelSettings(payload: ModelSettingsUpdateRequest): Promise<void> {
     errorMessage.value = null
     modelSettings.value = await api.updateModelSettings(activeHostUrl.value, payload)
@@ -152,6 +170,8 @@ export function useProviders() {
   return {
     providers,
     providerTypes,
+    catalogSource,
+    catalogUpdatedAt,
     hasConfiguredProvider,
     providersLoaded,
     modelSettings,
@@ -159,6 +179,7 @@ export function useProviders() {
     loadingModels,
     errorMessage,
     refreshProviders,
+    refreshCatalog,
     refreshModelSettings,
     refreshAll,
     loadModels,

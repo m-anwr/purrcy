@@ -110,6 +110,7 @@ const MODELS_STUBS = {
   UCard: UCardStub,
   UCollapsible: UCollapsibleStub,
   USelect: USelectStub,
+  USelectMenu: USelectStub,
   UModal: UModalStub,
   UFormField: UFormFieldStub,
   UInput: UInputStub,
@@ -127,15 +128,17 @@ function jsonResponse(payload: unknown, status = 200): Response {
 }
 
 const SAMPLE_PROVIDER_TYPES: ProviderTypeInfo[] = [
-  { id: 'openai', name: 'OpenAI', requires_api_key: true, default_base_url: null },
-  { id: 'anthropic', name: 'Anthropic', requires_api_key: true, default_base_url: null },
-  { id: 'gemini', name: 'Google Gemini', requires_api_key: true, default_base_url: null },
-  { id: 'openrouter', name: 'OpenRouter', requires_api_key: true, default_base_url: null },
+  { id: 'openai', name: 'OpenAI', wire_format: 'openai_compatible', requires_api_key: true, default_base_url: null },
+  { id: 'anthropic', name: 'Anthropic', wire_format: 'anthropic', requires_api_key: true, default_base_url: null },
+  { id: 'gemini', name: 'Google Gemini', wire_format: 'gemini', requires_api_key: true, default_base_url: null },
+  { id: 'openrouter', name: 'OpenRouter', wire_format: 'openrouter', requires_api_key: true, default_base_url: null },
   {
     id: 'ollama',
     name: 'Ollama (Local)',
+    wire_format: 'ollama',
     requires_api_key: false,
     default_base_url: 'http://127.0.0.1:11434',
+    is_local: true,
   },
 ]
 
@@ -143,6 +146,7 @@ const SAMPLE_PROVIDERS: ProviderInfo[] = [
   {
     id: 'prov_or1',
     provider_type: 'openrouter',
+    wire_format: 'openrouter',
     name: 'OpenRouter 1',
     requires_api_key: true,
     configured: true,
@@ -152,6 +156,7 @@ const SAMPLE_PROVIDERS: ProviderInfo[] = [
   {
     id: 'prov_or2',
     provider_type: 'openrouter',
+    wire_format: 'openrouter',
     name: 'OpenRouter 2',
     requires_api_key: true,
     configured: true,
@@ -348,6 +353,7 @@ describe('ModelsProvidersSettings component', () => {
       provider_type: 'gemini',
       api_key: 'AIza-test-secret',
       base_url: null,
+      custom_headers: null,
     })
 
     await wrapper.get('form').trigger('submit')
@@ -356,6 +362,7 @@ describe('ModelsProvidersSettings component', () => {
       name: 'Google Dev',
       api_key: 'AIza-test-secret',
       base_url: null,
+      custom_headers: null,
     })
 
     // Searchable dropdown for Active Chat Model filters models and supports custom model IDs

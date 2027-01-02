@@ -38,6 +38,8 @@ secret_store = "keyring"
 # Initial defaults seeded into runtime settings on first boot
 default_chat_model = ""
 fallback_models = []
+# Set false on air-gapped hosts to use only the bundled models.dev catalog snapshot
+catalog_refresh_enabled = true
 
 [memory]
 embedding_model = "BAAI/bge-small-en-v1.5"
@@ -114,6 +116,7 @@ class SecurityConfig(BaseModel):
 class LLMConfig(BaseModel):
     default_chat_model: str = ""
     fallback_models: list[str] = Field(default_factory=list)
+    catalog_refresh_enabled: bool = True
 
 
 class MemoryConfig(BaseModel):
@@ -195,6 +198,7 @@ _ENV_MAP: dict[str, tuple[str, str, type[Any]]] = {
     "PURRCY_SECURITY_SECRET_STORE": ("security", "secret_store", str),
     "PURRCY_LLM_DEFAULT_CHAT_MODEL": ("llm", "default_chat_model", str),
     "PURRCY_LLM_FALLBACK_MODELS": ("llm", "fallback_models", list),
+    "PURRCY_LLM_CATALOG_REFRESH_ENABLED": ("llm", "catalog_refresh_enabled", bool),
     "PURRCY_MEMORY_EMBEDDING_MODEL": ("memory", "embedding_model", str),
     "PURRCY_MEMORY_EMBEDDING_PROVIDER": ("memory", "embedding_provider", str),
     "PURRCY_MEMORY_TRACE_RETENTION_DAYS": ("memory", "trace_retention_days", int),

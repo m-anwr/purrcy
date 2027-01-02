@@ -359,6 +359,7 @@ def create_app(deps: HostNodeDeps | None = None) -> FastAPI:
                 llm_router=resolved_deps.llm_router,
                 config=config,
                 discovery=resolved_deps.provider_discovery,
+                catalog_cache_path=paths.data_dir / "models-catalog.json",
                 on_settings_updated=_broadcast_settings_update,
             )
             await providers.initialize()
