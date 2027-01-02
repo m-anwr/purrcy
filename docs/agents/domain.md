@@ -7,6 +7,8 @@ How contributors and coding agents should use Purrcy's domain documentation when
 - **`GLOSSARY.md`** at the repo root: canonical definitions for Purrcy's domain concepts (**Host Node**, **Paired Device**, **Turn**, **Timeline**, **Approval Gate**, **Routine**, **Mini-App**, etc.).
 - **`docs/adr/`**: Architecture Decision Records covering the area you are about to work in.
 
+If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill creates them lazily when terms or decisions actually get resolved.
+
 ## File structure
 
 Purrcy uses a single-context layout at the repository root:
@@ -26,7 +28,7 @@ Purrcy uses a single-context layout at the repository root:
 
 When naming a domain concept (in an issue title, refactor proposal, doc page, or test name), use the term as defined in `GLOSSARY.md`. Do not drift to synonyms the glossary explicitly avoids.
 
-If a concept you need is not in `GLOSSARY.md` yet, either reconsider whether an existing term fits or add the new term to `GLOSSARY.md` alongside the change.
+If a concept you need is not in `GLOSSARY.md` yet, either reconsider whether an existing term fits or note it for `/domain-modeling` (or add it to `GLOSSARY.md` alongside the change).
 
 ## Flag ADR conflicts
 
